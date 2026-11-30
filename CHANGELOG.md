@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.2](https://github.com/metril/3d-model-manager/compare/v0.26.1...v0.26.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **printerd:** push-driven live state, no polling ([#343](https://github.com/metril/3d-model-manager/issues/343)) ([8a8c2e0](https://github.com/metril/3d-model-manager/commit/8a8c2e05943d2595f16c49a2bce64582f65463c1))
+
 ## [0.26.1](https://github.com/metril/3d-model-manager/compare/v0.26.0...v0.26.1) (2026-11-27)
 
 
