@@ -1,7 +1,7 @@
 """IGES -> GLB conversion via raw OCCT bindings (SPEC pipeline row 3; RESEARCH
 §2): ``cascadio`` (used for STEP, see ``app.pipeline.convert``) is STEP-only
 -- its README lists IGES as future work -- so IGES goes through
-``cadquery-ocp``'s raw OCCT 7.9 bindings directly: read the file, tessellate
+``cadquery-ocp``'s raw OCCT bindings directly: read the file, tessellate
 every face, and walk the resulting triangulation into one concatenated
 ``trimesh.Trimesh`` ourselves.
 
@@ -59,7 +59,7 @@ def iges_to_glb(src: Path, dst: Path) -> None:
     faces: list[tuple[int, int, int]] = []
     explorer = TopExp_Explorer(shape, TopAbs_FACE)
     while explorer.More():
-        face = TopoDS.Face_s(explorer.Current())
+        face = TopoDS.Face(explorer.Current())
         loc = TopLoc_Location()
         triangulation = BRep_Tool.Triangulation_s(face, loc)
         if triangulation is None:
