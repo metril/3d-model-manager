@@ -13,9 +13,10 @@ import re
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.models.enums import PrinterKind, PrintJobOrigin
+from app.printers.ams_types import describe, detect_type
 from app.printers.camera_select import redact_options
 
 if TYPE_CHECKING:
@@ -278,6 +279,8 @@ class HmsEntryOut(BaseModel):
 class AmsModuleFwOut(BaseModel):
     id: int
     sw_ver: str | None = None
+    name: str | None = None  # get_version module name, e.g. "ams_f1/0"
+    product_name: str | None = None
 
 
 class FirmwareOut(BaseModel):
@@ -285,8 +288,18 @@ class FirmwareOut(BaseModel):
     ams: list[AmsModuleFwOut] = Field(default_factory=list)
 
 
+class AmsFeaturesOut(BaseModel):
+    humidity: bool = True
+    temperature: bool = True
+    drying: bool = True
+
+
 class AmsUnitOut(BaseModel):
     id: int
+    type: str | None = None  # open string: ams | ams_lite | ams_2_pro | ams_ht; None = unknown
+    model: str | None = None  # display name ("AMS Lite")
+    slots: int | None = None
+    features: AmsFeaturesOut | None = None  # always explicit; unknown type = all true
     humidity: float | None = None  # relative humidity %, never the 1-5 index
     temp: float | None = None
     serial: str | None = None
@@ -301,6 +314,24 @@ class AmsUnitOut(BaseModel):
     dry_target_temp: int | None = None
     dry_filament: str | None = None
     dry_started_at: float | None = None
+
+    @model_validator(mode="after")
+    def _fill_type_info(self):
+        # Older cached state lacks the type fields: derive them so clients never have to.
+        if self.type is None and self.features is None:
+            self.type = detect_type(None, None, self.id)
+        d = describe(self.type)
+        if self.model is None:
+            self.model = d["model"]
+        if self.slots is None:
+            self.slots = d["slots"]
+        if self.features is None:
+            self.features = AmsFeaturesOut(**d["features"])
+        if not self.features.humidity:
+            self.humidity = self.humidity_index = None
+        if not self.features.temperature:
+            self.temp = None
+        return self
 
 
 class ExtruderOut(BaseModel):

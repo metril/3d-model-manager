@@ -79,7 +79,7 @@ export function DryChip({
           type="button"
           variant="ghost"
           size="icon-xs"
-          aria-label={t("drying.stopUnit", { unit: unit.label || unitLabel(id) })}
+          aria-label={t("drying.stopUnit", { unit: unit.label || unitLabel(id, unit.model) })}
           disabled={drying.pending}
           onClick={() => void drying.stop(id)}
         >

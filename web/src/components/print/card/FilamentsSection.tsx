@@ -152,13 +152,13 @@ function UnitHeader({
   const [renameOpen, setRenameOpen] = useState(false);
   const detail = (
     <span className="pc-t10 flex items-center gap-2 font-mono tabular-nums text-muted-foreground">
-      {unit?.humidity != null ? (
+      {unit?.features?.humidity !== false && unit?.humidity != null ? (
         <span className="flex items-center gap-0.5">
           <DropletsIcon className="size-3" />
           {Math.round(unit.humidity)}%
         </span>
       ) : null}
-      {unit?.temp != null ? (
+      {unit?.features?.temperature !== false && unit?.temp != null ? (
         <span className="flex items-center gap-0.5">
           <ThermometerIcon className="size-3" />
           {Math.round(unit.temp)}°
@@ -168,13 +168,13 @@ function UnitHeader({
   );
   return (
     <div className="flex items-center gap-2">
-      <span className="pc-t10 font-medium">{unit?.label || unitLabel(id)}</span>
+      <span className="pc-t10 font-medium">{unit?.label || unitLabel(id, unit?.model)}</span>
       {canRename && id < 254 ? (
         <>
           <OverflowMenu
             size="icon-xs"
             align="start"
-            ariaLabel={t("card.filaments.unitMenu", { label: unit?.label || unitLabel(id) })}
+            ariaLabel={t("card.filaments.unitMenu", { label: unit?.label || unitLabel(id, unit?.model) })}
             groups={[{ items: [{ id: "rename", label: t("printerOps.ams.rename"), onSelect: () => setRenameOpen(true) }] }]}
           />
           {renameOpen ? (
@@ -188,8 +188,12 @@ function UnitHeader({
             <TooltipTrigger asChild>{detail}</TooltipTrigger>
             <TooltipContent>
               <div className="space-y-0.5 text-xs">
-                <div>{t("card.filaments.humidity", { v: unit.humidity != null ? `${Math.round(unit.humidity)}%` : "--" })}</div>
-                <div>{t("card.filaments.temp", { v: unit.temp != null ? `${Math.round(unit.temp)} °C` : "--" })}</div>
+                {unit.features?.humidity !== false ? (
+                  <div>{t("card.filaments.humidity", { v: unit.humidity != null ? `${Math.round(unit.humidity)}%` : "--" })}</div>
+                ) : null}
+                {unit.features?.temperature !== false ? (
+                  <div>{t("card.filaments.temp", { v: unit.temp != null ? `${Math.round(unit.temp)} °C` : "--" })}</div>
+                ) : null}
                 {unit.serial ? <div>{t("card.filaments.serial", { v: unit.serial })}</div> : null}
                 {unit.fw ? <div>{t("card.filaments.firmware", { v: unit.fw })}</div> : null}
               </div>
@@ -200,7 +204,7 @@ function UnitHeader({
       {unit && (unit.dry_status ?? 0) > 0 ? (
         <DryChip printerId={printerId} id={id} unit={unit} canStop={!!canStop} screenOnly={!!screenOnly} />
       ) : null}
-      {onDry && !screenOnly ? (
+      {onDry && !screenOnly && unit?.features?.drying !== false ? (
         <Button
           type="button"
           variant="outline"
