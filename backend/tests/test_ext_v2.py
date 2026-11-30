@@ -16,7 +16,7 @@ from sqlalchemy import select
 
 from app.models import ApiToken, AuditLog, User
 from app.models.enums import UserRole
-from app.printers.base import cmd_result_key, command_channel, state_key
+from app.printers.base import cmd_reply_channel, command_channel, state_key
 from app.services import api_tokens
 
 pytestmark = pytest.mark.usefixtures("library_root", "data_dir")
@@ -66,10 +66,9 @@ def printerd_stub(redis_url):
                 if m and m["type"] == "message":
                     env = json.loads(m["data"])
                     received.append(env)
-                    c.set(
-                        cmd_result_key(pid, env["request_id"]),
+                    c.publish(
+                        cmd_reply_channel(pid, env["request_id"]),
                         json.dumps(result or {"ok": True}),
-                        ex=30,
                     )
             ps.close()
             c.close()
@@ -159,6 +158,14 @@ async def test_revoke_key(authenticated_client, client):
     assert r.status_code == 204
     assert (await client.get("/api/ext/v2/ping", headers=_h(minted["key"]))).status_code == 401
     assert (await authenticated_client.delete("/api/settings/api-keys/9999")).status_code == 404
+
+
+async def test_ping_carries_echo_hold(authenticated_client, client):
+    from app.printers.bambu import ECHO_HOLD_S
+
+    minted = await _mint(authenticated_client)
+    r = await client.get("/api/ext/v2/ping", headers=_h(minted["key"]))
+    assert r.json()["echo_hold_s"] == ECHO_HOLD_S
 
 
 # -- auth ----------------------------------------------------------------------

@@ -339,19 +339,24 @@ def test_snapshot_a1_mini_v2_fields(monkeypatch):
     assert ps.light_on is True and ps.speed_level == 2 and ps.stage is None
     assert ps.hms == [{"attr": 83886336, "code": 65545}]
     assert ps.sdcard is True and ps.nozzle_type == "hardened_steel" and ps.ipcam is True
-    assert ps.firmware == {"ota": "01.07.00.00", "ams": [{"id": 0, "sw_ver": "00.00.06.49"}]}
+    assert ps.firmware["ota"] == "01.07.00.00"
+    assert [(m["id"], m["sw_ver"]) for m in ps.firmware["ams"]] == [(0, "00.00.06.49")]
     assert ps.ams_units == [
         {
             "id": 0,
-            "humidity": 31.0,
-            "temp": 24.6,
+            "type": "ams_lite",  # stub module is ams_f1: sensorless, so no humidity/temp
+            "model": "AMS Lite",
+            "slots": 4,
+            "features": {"humidity": False, "temperature": False, "drying": False},
+            "humidity": None,
+            "temp": None,
             "serial": "AMS123",
             "fw": "00.00.06.49",
             "dry_time_min": None,
             "dry_status": None,
             "dry_sub_status": None,
             "dry_sf_reason": [],
-            "humidity_index": 4,
+            "humidity_index": None,
         }
     ]
     assert ps.ext_tray is not None and ps.ext_tray["material"] == "PLA"

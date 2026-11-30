@@ -25,6 +25,7 @@ from typing import ClassVar
 
 from app.models.enums import PrinterKind, PrintJobState
 from app.printers import probe
+from app.printers.ams_types import describe, detect_type
 from app.printers.base import (
     CameraSource,
     PrinterAdapter,
@@ -349,7 +350,7 @@ def hms_action_payload(print_error: str, action: str, job_id: str | None) -> lis
 
 
 # -- T3 print options / AMS slot / SD helpers ---------------------------------
-ECHO_HOLD_S = 3.0  # ignore printer echoes of a value we just set (Studio's pattern)
+ECHO_HOLD_S = 3.0  # ignore printer echoes of an option we just set (Studio's pattern)
 _CFG_SENS = {0: "low", 1: "medium", 2: "high"}
 # xcam `cfg` bitmask: [sens(2 bits), enabled(1 bit)] per detector, by start bit.
 _CFG_DETECTORS = {
@@ -441,13 +442,74 @@ def parse_print_options(dump: dict) -> dict:
     return out
 
 
+def _expire_holds(holds: dict, now: float) -> None:
+    """Event-driven expiry: checked when a report arrives, never on a timer."""
+    for key in [k for k, (_, at) in holds.items() if now - at > ECHO_HOLD_S]:
+        del holds[key]
+
+
+# Control setpoints (light, speed, fans, targets) are held by REPORT COUNT, like
+# BambuStudio's COMMAND_TIMEOUT: a command sets ``reports_left = HOLD_REPORTS``;
+# each push_status carrying the field decrements it. From HOLD_MIN_REPORTS on, the
+# first report matching the setpoint releases early (the printer follows a match
+# with a stale report, and fans report the ramp). At 0 the real value shows, which
+# is how a rejected command reverts. No timers, no polling.
+HOLD_REPORTS = 5
+HOLD_MIN_REPORTS = 2
+_FAN_FIELDS = ("fan_part_pct", "fan_aux_pct", "fan_chamber_pct")
+_FAN_GEARS = 15  # fans report 0-15 gears, 1/15 = 6.7% per step
+# snapshot field -> key of the raw ``print`` dict a push_status carries it under
+_CTL_RAW = {
+    "nozzle_target": "nozzle_target_temper",
+    "bed_target": "bed_target_temper",
+    "chamber_target": "chamber_target_temper",
+    "fan_part_pct": "cooling_fan_speed",
+    "fan_aux_pct": "big_fan1_speed",
+    "fan_chamber_pct": "big_fan2_speed",
+    "speed_level": "spd_lvl",
+    "light_on": "lights_report",
+}
+
+
+def _gear(pct) -> int:
+    return round(float(pct) * _FAN_GEARS / 100)
+
+
+def _ctl_matches(field: str, setpoint, value) -> bool:
+    """Exact for everything but fans, which match within one gear."""
+    if value is None:
+        return False
+    if field in _FAN_FIELDS:
+        return abs(_gear(value) - _gear(setpoint)) <= 1
+    return value == setpoint
+
+
+def _report_value(field: str, pr: dict):
+    """``(carried, value)``: whether this push_status carries the field, and its
+    value in snapshot units."""
+    raw_key = _CTL_RAW[field]
+    if raw_key not in pr:
+        return False, None
+    raw = pr[raw_key]
+    if field in _FAN_FIELDS:
+        return True, _fan_pct(raw)
+    if field == "light_on":
+        if isinstance(raw, list):
+            for r in raw:
+                if isinstance(r, dict) and r.get("node") == "chamber_light":
+                    return True, r.get("mode") == "on"
+        return False, None
+    if field == "speed_level":
+        return True, _as_int(raw)
+    return True, _as_float(raw)
+
+
 def apply_option_holds(parsed: dict, holds: dict, now: float) -> dict:
     """Overlay still-fresh optimistic values (``holds``) over ``parsed``;
     expired holds are dropped. ``holds`` keys: ``("xcam", module)`` ->
     ``{"enable","sensitivity"}``, ``("opt", name)`` -> bool; values are
     ``(payload, set_at)``."""
-    for key in [k for k, (_, at) in holds.items() if now - at > ECHO_HOLD_S]:
-        del holds[key]
+    _expire_holds(holds, now)
     for (kind, name), (val, _) in holds.items():
         if kind == "xcam":
             cur = parsed["xcam"].get(name) or {"enable": False, "sensitivity": None}
@@ -890,7 +952,14 @@ def _firmware(dump: dict) -> dict | None:
         elif _AMS_MODULE.match(name):
             uid = _as_int(name.split("/", 1)[1])
             if uid is not None:
-                ams.append({"id": uid, "sw_ver": m.get("sw_ver")})
+                ams.append(
+                    {
+                        "id": uid,
+                        "sw_ver": m.get("sw_ver"),
+                        "name": name,
+                        "product_name": m.get("product_name"),
+                    }
+                )
     if ota is None and not ams:
         return None
     return {"ota": ota, "ams": ams}
@@ -901,24 +970,33 @@ def _ams_units(dump: dict, firmware: dict | None) -> list[dict]:
     units = section.get("ams") if isinstance(section, dict) else None
     if not isinstance(units, list):
         return []
-    fw = {m["id"]: m.get("sw_ver") for m in (firmware or {}).get("ams", [])}
+    mods = {m["id"]: m for m in (firmware or {}).get("ams", [])}
     out: list[dict] = []
     for pos, u in enumerate(units):
         if not isinstance(u, dict):
             continue
         uid = _as_int(u.get("id"))
         uid = pos if uid is None else uid
+        desc = describe(detect_type((mods.get(uid) or {}).get("name"), u.get("info"), uid))
         out.append(
             {
                 "id": uid,
+                **desc,
                 # humidity_raw is relative-humidity %; the 1-5 `humidity` is an
                 # inverted drop index and is deliberately never used.
                 "temp": _as_float(u.get("temp")),
                 "serial": u.get("sn") or None,
-                "fw": fw.get(uid),
+                "fw": (mods.get(uid) or {}).get("sw_ver"),
                 **_dry_fields(u),
             }
         )
+        # Sensorless units (AMS Lite) report 0.0; surface that as unknown.
+        feats = desc["features"]
+        if not feats["humidity"]:
+            out[-1]["humidity"] = None
+            out[-1]["humidity_index"] = None
+        if not feats["temperature"]:
+            out[-1]["temp"] = None
     return out
 
 
@@ -1134,6 +1212,12 @@ class BambuLanAdapter(PrinterAdapter):
         self._dump_sig: str | None = None
         self._report_at: str | None = None
         self._opt_holds: dict[tuple[str, str], tuple[object, float]] = {}
+        # One-shot deadline per control hold: when it passes, wake printerd so a
+        # rejected command reverts even if the printer stays silent.
+        self._ctl_lock = threading.Lock()
+        # field -> (setpoint, reports_left, reports_seen)
+        self._ctl: dict[str, tuple[object, int, int]] = {}
+        self._fan_set: dict[str, int] = {}  # last commanded fan pct, sticky past the hold
         # T1: the printer never echoes a drying cycle's target, so cache what
         # we sent per AMS unit; dropped once the unit reports status 0 again.
         self._dry_targets: dict[int, dict] = {}
@@ -1212,6 +1296,9 @@ class BambuLanAdapter(PrinterAdapter):
             "fan_part_pct": None,
             "fan_aux_pct": None,
             "fan_chamber_pct": None,
+            "fan_part_actual_pct": None,
+            "fan_aux_actual_pct": None,
+            "fan_chamber_actual_pct": None,
             "last_report_at": None,
         }
 
@@ -1236,7 +1323,7 @@ class BambuLanAdapter(PrinterAdapter):
         sdcard = _dump_get(dump, "sdcard")
         extruders = _extruders(dump)
         left = next((e for e in extruders if e["id"] == 1), None)
-        return {
+        snap = {
             "connected": True,
             "extruders": extruders,
             "active_extruder": _active_extruder(dump) if extruders else None,
@@ -1288,6 +1375,56 @@ class BambuLanAdapter(PrinterAdapter):
                 parse_print_options(dump), self._opt_holds, time.monotonic()
             ),
         }
+        for field, raw_key in (
+            ("fan_part_actual_pct", "cooling_fan_speed"),
+            ("fan_aux_actual_pct", "big_fan1_speed"),
+            ("fan_chamber_actual_pct", "big_fan2_speed"),
+        ):
+            snap[field] = _fan_pct(_dump_get(dump, raw_key))  # raw measured, never held
+        self._apply_ctl(snap)
+        return snap
+
+    def _apply_ctl(self, snap: dict) -> dict:
+        """Show the commanded value of every active hold; for fans whose hold has
+        released, keep it while the measured value stays within one gear and drop
+        it on a larger deviation (something else moved the fan)."""
+        with self._ctl_lock:
+            for field, (setpoint, _left, _seen) in self._ctl.items():
+                snap[field] = setpoint
+            for field in _FAN_FIELDS:
+                if field not in self._fan_set or field in self._ctl:
+                    continue
+                cur = snap.get(field)
+                if cur is None:
+                    continue
+                if abs(_gear(cur) - _gear(self._fan_set[field])) <= 1:
+                    snap[field] = self._fan_set[field]
+                else:
+                    del self._fan_set[field]
+        return snap
+
+    def _count_reports(self, pr: dict) -> None:
+        """One push_status arrived: age every control hold whose field it carries
+        (paho thread)."""
+        with self._ctl_lock:
+            for field in list(self._ctl):
+                carried, value = _report_value(field, pr)
+                if not carried:
+                    continue
+                setpoint, left, seen = self._ctl[field]
+                left, seen = left - 1, seen + 1
+                if left <= 0 or (seen >= HOLD_MIN_REPORTS and _ctl_matches(field, setpoint, value)):
+                    del self._ctl[field]
+                else:
+                    self._ctl[field] = (setpoint, left, seen)
+
+    def _hold(self, field: str, value) -> None:
+        """Remember a value we just commanded so stale reports can't flip it back."""
+        with self._ctl_lock:
+            self._ctl[field] = (value, HOLD_REPORTS, 0)
+            if field in _FAN_FIELDS:
+                self._fan_set[field] = int(value)
+        self._signal_push()  # show the commanded value now (local snapshot, no printer traffic)
 
     def merge_report(self, prev: dict | None, report: dict) -> dict:
         # The lib delivers a FULL merged snapshot (not a diff), so the latest
@@ -1325,6 +1462,7 @@ class BambuLanAdapter(PrinterAdapter):
         mqtt = getattr(p, "mqtt_client", None)
         if mqtt is not None:
             mqtt.on_message_handler = self._tap_message
+            mqtt.on_disconnect_handler = self._on_link_down
             _guard_cali_merge(mqtt)
         p.mqtt_start()
 
@@ -1345,10 +1483,24 @@ class BambuLanAdapter(PrinterAdapter):
                 and self._reply_handler is not None
             ):
                 self._reply_handler(pr)
+            if isinstance(pr, dict):
+                self._count_reports(pr)
+                self._signal_push()  # state arrived: printerd writes it now
         except Exception:  # noqa: BLE001
             pass
 
+    def _on_link_down(self, *_args) -> None:
+        """MQTT dropped: wake printerd so it publishes offline immediately
+        (paho thread; replaces any timer-based stale sweep)."""
+        with self._ctl_lock:
+            self._ctl.clear()
+            self._fan_set.clear()
+        self._signal_push()
+
     def close(self) -> None:
+        with self._ctl_lock:
+            self._ctl.clear()
+            self._fan_set.clear()
         if self._printer is not None:
             try:
                 self._printer.disconnect()
@@ -1361,7 +1513,8 @@ class BambuLanAdapter(PrinterAdapter):
     def request_full_status(self) -> None:
         # For the lib-backed adapter this is a cheap LOCAL read of the lib's
         # merged state, emitted to printerd's handler (no printer traffic --
-        # the lib already ran pushall on connect and keeps state current).
+        # the lib runs pushall on (re)connect and keeps state current). It is
+        # called on arrival of a report (push signal), never on a timer.
         if self._handler is not None:
             self._handler(self._snapshot())
 
@@ -1390,10 +1543,13 @@ class BambuLanAdapter(PrinterAdapter):
             # override=True: the lib otherwise silently drops targets < 40 C,
             # which is exactly how a user turns heating off.
             self._sent(p.mqtt_client.set_nozzle_temperature(value, override=True))
+            self._hold("nozzle_target", float(value))
         elif target == "bed":
             self._sent(p.mqtt_client.set_bed_temperature(value, override=True))
+            self._hold("bed_target", float(value))
         elif target == "chamber":
             self._sent(p.gcode(f"M141 S{value}", gcode_check=False))
+            self._hold("chamber_target", float(value))
         else:
             raise ValueError(target)
 
@@ -1409,13 +1565,18 @@ class BambuLanAdapter(PrinterAdapter):
             "chamber": p.set_chamber_fan_speed,
         }[fan]
         self._sent(setter(raw))
+        self._hold(
+            {"part": "fan_part_pct", "aux": "fan_aux_pct", "chamber": "fan_chamber_pct"}[fan], pct
+        )
 
     def set_light(self, on: bool) -> None:
         p = self._client()
         self._sent(p.turn_light_on() if on else p.turn_light_off())
+        self._hold("light_on", bool(on))
 
     def set_speed(self, level: int) -> None:
         self._sent(self._client().set_print_speed(level))
+        self._hold("speed_level", int(level))
 
     def home(self) -> None:
         self._sent(self._client().home_printer())

@@ -997,7 +997,10 @@ export interface PrinterStatusOut {
   hms?: Array<{ attr: number; code: number }>;
   sdcard?: boolean | null;
   nozzle_type?: string | null;
-  firmware?: { ota: string | null; ams: Array<{ id: number; sw_ver: string | null }> } | null;
+  firmware?: {
+    ota: string | null;
+    ams: Array<{ id: number; sw_ver: string | null; name?: string | null; product_name?: string | null }>;
+  } | null;
   ams_units?: AmsUnit[];
   ext_tray?: AmsTray | null;
   /** Loaded tray (AMS `tray_now`): global slot id, 254 = external spool, 255 = none. */
@@ -1038,8 +1041,21 @@ export interface ExtruderState {
   type: string | null;
 }
 
+export interface AmsFeatures {
+  humidity: boolean;
+  temperature: boolean;
+  drying: boolean;
+}
+
 export interface AmsUnit {
   id: number;
+  /** "ams" | "ams_lite" | "ams_2_pro" | "ams_ht"; null when unknown. */
+  type?: string | null;
+  /** Display name ("AMS Lite"). */
+  model?: string | null;
+  slots?: number | null;
+  /** Sensorless units (AMS Lite) report humidity/temperature/drying as false. */
+  features?: AmsFeatures | null;
   label?: string | null;
   humidity: number | null;
   temp: number | null;

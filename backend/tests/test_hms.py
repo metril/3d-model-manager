@@ -72,7 +72,7 @@ async def test_hms_clear_and_action_use_command_bus(
 ):
     import threading
 
-    from app.printers.base import cmd_result_key
+    from app.printers.base import cmd_reply_channel
 
     pid = (await authenticated_client.post("/api/printers", json=CREATE)).json()["id"]
     c = redis_lib.Redis.from_url(redis_url)
@@ -88,7 +88,7 @@ async def test_hms_clear_and_action_use_command_bus(
             if m and m["type"] == "message":
                 env = json.loads(m["data"])
                 got.append(env)
-                c.set(cmd_result_key(pid, env["request_id"]), json.dumps({"ok": True}), ex=30)
+                c.publish(cmd_reply_channel(pid, env["request_id"]), json.dumps({"ok": True}))
 
     threading.Thread(target=loop, daemon=True).start()
     time.sleep(0.2)

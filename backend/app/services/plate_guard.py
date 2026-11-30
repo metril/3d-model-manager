@@ -11,8 +11,9 @@ import anyio
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.models import AuditLog, Printer
-from app.services import hooks
+from app.services import hooks, printer_events
 from app.services.printer_state import failed_hold_reason
 from app.services.queue_settings import get_queue_config
 
@@ -55,6 +56,7 @@ def acknowledge_plate(db: AsyncSession, ctx: AuthContext, printer: Printer) -> N
 
 async def fire_cleared(printer_id: int, ctx: AuthContext) -> None:
     await anyio.to_thread.run_sync(hooks.plate_cleared, printer_id, ctx.user.id)  # sync DB hook
+    await printer_events.anotify_url(get_settings().redis_url, printer_id)  # status shows the flag
 
 
 async def check_direct_hold(
