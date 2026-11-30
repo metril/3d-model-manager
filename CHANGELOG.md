@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.0](https://github.com/metril/3d-model-manager/compare/v0.26.2...v0.27.0) (2026-11-30)
+
+
+### Features
+
+* **printers:** AMS type, model, slots, features ([#346](https://github.com/metril/3d-model-manager/issues/346)) ([0cab401](https://github.com/metril/3d-model-manager/commit/0cab401916e5d2a20b41351d9b639ede8ccabe2a))
+
 ## [0.26.2](https://github.com/metril/3d-model-manager/compare/v0.26.1...v0.26.2) (2026-11-30)
 
 
