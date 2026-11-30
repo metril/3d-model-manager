@@ -85,7 +85,14 @@ from app.schemas.printers import (
     ProbeOut,
     seed_build_volume_mm,
 )
-from app.services import camera_http, maintenance, signed_urls, spool_inventory, spoolman
+from app.services import (
+    camera_http,
+    maintenance,
+    printer_events,
+    signed_urls,
+    spool_inventory,
+    spoolman,
+)
 from app.services import camera_state as cs
 from app.services import firmware as fw
 from app.services import hms as hms_svc
@@ -283,6 +290,7 @@ async def update_printer(
             printer.build_volume_mm = seeded
     await db.commit()
     await db.refresh(printer)
+    await printer_events.anotify_url(settings.redis_url, printer.id)
     return PrinterOut.from_model(printer)
 
 
@@ -435,6 +443,7 @@ async def set_slot(
             await anyio.to_thread.run_sync(_assign)
         except IntegrityError as e:
             raise HTTPException(status.HTTP_409_CONFLICT, "slot already assigned") from e
+        await printer_events.anotify_url(settings.redis_url, printer_id)
         with contextlib.suppress(Exception):  # T2: fresh assignment -> fixer starts over
             flags = get_async_redis(settings.redis_url)
             try:

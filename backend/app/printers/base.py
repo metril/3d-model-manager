@@ -10,6 +10,7 @@ its own build function.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 import time
@@ -173,6 +174,17 @@ def command_channel(printer_id: int) -> str:
     return f"printer:{printer_id}:commands"
 
 
+def status_doc_key(printer_id: int) -> str:
+    """Redis key holding the fully built (DB-overlaid) public status JSON,
+    written once per state change by printerd's status publisher."""
+    return f"printer:{printer_id}:status_doc"
+
+
+def cmd_reply_channel(printer_id: int, request_id: str) -> str:
+    """Pub/sub channel printerd publishes a command's result JSON on."""
+    return f"printer:{printer_id}:cmd_reply:{request_id}"
+
+
 def cmd_result_key(printer_id: int, request_id: str) -> str:
     """Redis key (30 s TTL) printerd writes a command's result JSON to."""
     return f"printer:{printer_id}:cmd_result:{request_id}"
@@ -189,24 +201,31 @@ def request_command_sync(
     printerd's own, or ``{"ok": False, "code": "no_printerd" | "timeout"}``
     when nobody is listening / no result arrived within ``wait_s``."""
     request_id = uuid.uuid4().hex
-    receivers = redis_client.publish(
-        command_channel(printer_id),
-        json.dumps({"command": command, "args": args or {}, "request_id": request_id}),
-    )
-    if not receivers:
-        return {"ok": False, "code": "no_printerd", "message": "printerd is not running"}
-    key = cmd_result_key(printer_id, request_id)
-    deadline = time.monotonic() + wait_s
-    while time.monotonic() < deadline:
-        raw = redis_client.get(key)
-        if raw:
+    ps = redis_client.pubsub()
+    try:
+        ps.subscribe(cmd_reply_channel(printer_id, request_id))
+        # Confirm the subscription before publishing so the reply can't be missed.
+        ps.get_message(timeout=1.0)
+        receivers = redis_client.publish(
+            command_channel(printer_id),
+            json.dumps({"command": command, "args": args or {}, "request_id": request_id}),
+        )
+        if not receivers:
+            return {"ok": False, "code": "no_printerd", "message": "printerd is not running"}
+        deadline = time.monotonic() + wait_s
+        while (remaining := deadline - time.monotonic()) > 0:
+            msg = ps.get_message(ignore_subscribe_messages=True, timeout=remaining)
+            if msg is None:
+                continue
             try:
-                res = json.loads(raw)
-            except ValueError:
+                res = json.loads(msg["data"])
+            except (ValueError, TypeError):
                 res = None
             return res if isinstance(res, dict) else {"ok": True}
-        time.sleep(0.1)
-    return {"ok": False, "code": "timeout", "message": "printerd did not answer in time"}
+        return {"ok": False, "code": "timeout", "message": "printerd did not answer in time"}
+    finally:
+        with contextlib.suppress(Exception):
+            ps.close()
 
 
 ReplyHandler = Callable[[dict], None]
@@ -222,9 +241,22 @@ class PrinterAdapter(ABC):
         self.conn = conn
         self._reply_handler: ReplyHandler | None = None
         self._raw_tap: Callable[[str, bytes], None] | None = None
+        self._push_signal: Callable[[], None] | None = None
 
     def set_reply_handler(self, handler: ReplyHandler) -> None:
         self._reply_handler = handler
+
+    def set_push_signal(self, signal: Callable[[], None]) -> None:
+        """Register printerd's wake-up: the adapter calls it (from any thread)
+        whenever new printer data arrives or the link drops, so state is
+        written on arrival instead of on a timer."""
+        self._push_signal = signal
+
+    def _signal_push(self) -> None:
+        cb = self._push_signal
+        if cb is not None:
+            with contextlib.suppress(Exception):
+                cb()
 
     def set_raw_tap(self, tap: Callable[[str, bytes], None]) -> None:
         """Receive every raw MQTT message ``(topic, payload)`` (debug feed)."""

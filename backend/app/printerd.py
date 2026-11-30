@@ -1,7 +1,8 @@
 """printerd: long-lived Bambu MQTT supervisor (SPEC "Architecture"). Holds one
 bambulabs_api client session per enabled printer (the lib owns the MQTT
-stream + incremental merge); POLLS the adapter's normalized snapshot on a
-short interval into Redis printer:{id}:state; transitions the active
+stream + incremental merge); on every report (push, coalesced ~100 ms) writes
+the adapter's normalized snapshot into Redis printer:{id}:state and wakes the
+status publisher, which builds + publishes the SSE delta once -- no polling; transitions the active
 print_jobs row + publishes a coarse print_job.updated SSE event; subscribes
 a Redis command channel for pause/resume/stop. NOT a Celery task -- a plain
 long-lived process (compose service, always-on -- Round 10 T3 retired the
@@ -11,7 +12,7 @@ Round 10 T3: the daemon itself is no longer gated on the `printer_enabled`
 flag at process start -- it always runs. The flag (DB-backed `AppConfig`,
 `PUT /settings/app`) is instead read LIVE, once per `reconcile()` tick, in
 `enabled_printers()` below: off means every running worker tears down within
-one `_POLL_INTERVAL_S` cycle (the same presence-diff teardown a disabled
+one `_HOUSEKEEPING_S` cycle (the same presence-diff teardown a disabled
 `Printer` row already drives); back on means every enabled printer is picked
 back up on the very next tick. No process restart, no compose profile,
 required either way."""
@@ -41,6 +42,7 @@ from app.printers.base import (
     CMD_RESULT_TTL_S,
     PrinterAdapter,
     PrinterPublicState,
+    cmd_reply_channel,
     cmd_result_key,
     command_channel,
     state_key,
@@ -59,6 +61,7 @@ from app.services import (
     kprofiles,
     layer_timelapse,
     mqtt_debug,
+    printer_events,
     spool_inventory,
 )
 from app.services.app_config import get_app_config_sync
@@ -67,10 +70,12 @@ from app.services.events import publish_print_job_event_sync
 from app.services.notify import hms_dedup
 from app.services.notify.events import emit_bg
 from app.services.printer_state import CANCEL_ERROR_CODES, STATE_UNKNOWN_ERROR, data_gap_key
+from app.services.printer_stream import fingerprint
 from app.services.queue_settings import get_queue_config_sync
 from app.services.redis_pool import get_sync_redis
 from app.services.server_config import seed_all_sync_safe
 from app.services.service_status import PRINTERD_KEY as PRINTERD_HEARTBEAT_KEY
+from app.services.status_publisher import StatusPublisher
 from app.tasks import base
 
 log = logging.getLogger("printerd")
@@ -80,14 +85,15 @@ _LIVE_JOB_STATES = {
     PrintJobState.UPLOADING.value,
     PrintJobState.STARTING.value,
 }
-# The lib keeps its own state fresh from the MQTT stream; request_full_status()
-# is a cheap LOCAL read of the lib's accessors, so poll it every few seconds.
-_POLL_INTERVAL_S = 2.5
-# A report older than this no longer counts as "connected" (the adapter bumps
-# last_report_at on every MQTT message, so a healthy printer is far fresher).
-STALE_AFTER_S = 120.0
-# Redis state TTL: if printerd itself dies the key expires -> API says offline.
-STATE_TTL_S = 300
+# Config-reconcile + liveness-heartbeat cadence only (NOT the state path: state
+# is written when a report arrives, see PrinterWorker._push_loop).
+_HOUSEKEEPING_S = 2.5
+# Reports arriving within this window of a write are folded into one more write.
+PUSH_COALESCE_S = 0.1
+# Redis state key = liveness LEASE: housekeeping renews it for every live worker,
+# so expiry means printerd died (not "printer quiet") and the API marks the
+# printer offline (services/offline_watcher.py).
+STATE_TTL_S = 60
 # Q8b: sensor-history sampling cadence (no extra printer polling).
 SENSOR_INTERVAL_S = 60.0
 # How long a command waits for the printer's MQTT reply (adapters that emit
@@ -185,20 +191,6 @@ def _tray_pcts(trays: list[dict]) -> list[int | None]:
     return out
 
 
-def _is_stale(last_report_at: str | None, now: datetime | None = None) -> bool:
-    """True when a report time exists but is older than ``STALE_AFTER_S``. A
-    missing time is not judged here (the adapter already says "no data")."""
-    if not last_report_at:
-        return False
-    try:
-        ts = datetime.fromisoformat(last_report_at)
-    except ValueError:
-        return False
-    if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=UTC)
-    return ((now or datetime.now(UTC)) - ts).total_seconds() > STALE_AFTER_S
-
-
 def _signature(printer: Printer) -> tuple[str, str, str]:
     """The subset of a ``Printer`` row that a running worker's MQTT session
     is actually built from (Round 8 T2) -- ``connection_from_printer``'s
@@ -242,6 +234,11 @@ class PrinterWorker:
         self._public: PrinterPublicState | None = None
         self._reply_evt = threading.Event()
         self._write_lock = threading.RLock()  # report + reply threads both write state
+        self._report_lock = threading.RLock()  # push thread + startup both handle reports
+        self._status_fp: str | None = None
+        self._push_evt = threading.Event()
+        self._push_stop = threading.Event()
+        self._push_thread: threading.Thread | None = None
         self._last_reply: dict | None = None
         self._kp_evt = threading.Event()
         self._kp_results: dict[str, dict] = {}
@@ -292,6 +289,35 @@ class PrinterWorker:
         self._sensor_thread = t
         return True
 
+    def start_push(self) -> None:
+        """Wire the adapter's arrival signal to the coalescing write thread.
+        Event-driven: the thread sleeps on an Event the MQTT callback sets."""
+        self.adapter.set_push_signal(self._push_evt.set)
+        t = threading.Thread(target=self._push_loop, daemon=True, name=f"push-{self.printer_id}")
+        t.start()
+        self._push_thread = t
+
+    def stop_push(self) -> None:
+        self._push_stop.set()
+        self._push_evt.set()
+        t = self._push_thread
+        if t is not None and t.ident is not None and t is not threading.current_thread():
+            t.join(timeout=2.0)
+
+    def _push_loop(self) -> None:
+        while True:
+            self._push_evt.wait()
+            if self._push_stop.is_set():
+                return
+            self._push_evt.clear()
+            try:
+                self.adapter.request_full_status()  # local read -> handle_report
+            except Exception as exc:  # noqa: BLE001 -- type only: text could echo the access code
+                log.error("printerd: state write failed: %s", type(exc).__name__)
+            # Fold a burst of reports into one more write instead of one each.
+            if self._push_stop.wait(PUSH_COALESCE_S):
+                return
+
     def is_running(self) -> bool:
         return (self._merged or {}).get("gcode_state") == "RUNNING"
 
@@ -308,18 +334,21 @@ class PrinterWorker:
     def _write_public_locked(self, public: PrinterPublicState) -> None:
         public.dev_mode = self.devmode.state
         public.dev_mode_reason = self.devmode.reason
-        public.connected = bool(public.connected) and not _is_stale(public.last_report_at)
         if not public.connected or public.gcode_state is None:
             self._mark_data_gap()
         self._pause_tick(public)
         self._layer_tick(public)
         self._notify_changes(public)
         self._public = public
-        self.redis.set(
-            state_key(self.printer_id),
-            json.dumps(dataclasses.asdict(public)),
-            ex=STATE_TTL_S,
-        )
+        state = dataclasses.asdict(public)
+        self.redis.set(state_key(self.printer_id), json.dumps(state), ex=STATE_TTL_S)
+        try:
+            fp = fingerprint(state)
+        except Exception:  # noqa: BLE001 -- unfingerprintable: publish anyway
+            fp = None
+        if fp is None or fp != self._status_fp:
+            self._status_fp = fp
+            printer_events.notify(self.redis, self.printer_id)
 
     def _layer_tick(self, public: PrinterPublicState) -> None:
         """Layer timelapse: while a layer-timelapse printer is RUNNING, keep a
@@ -477,6 +506,10 @@ class PrinterWorker:
                 self._write_public(self._public)
 
     def handle_report(self, report: dict) -> None:
+        with self._report_lock:
+            self._handle_report(report)
+
+    def _handle_report(self, report: dict) -> None:
         self._merged = self.adapter.merge_report(self._merged, report)
         probe = self.devmode.on_report(self._merged, time.monotonic())
         if probe is not None:
@@ -494,11 +527,15 @@ class PrinterWorker:
         self._report_prev = prev_gcode
         self._prev_gcode = public.gcode_state
         self._track_failed_at(public.gcode_state, prev_gcode)
-        self._write_public(public)
-        self._auto_assign_on_tray_change(public)
-        self._persist_nozzle(public)
-        self._reapply_on_idle(public)
-        self._transition_active_job(public)
+        # DB-side effects first, then ONE state write: the status publisher then
+        # builds with the fresh DB overlay (paused_at, spools) in the same delta.
+        try:
+            self._transition_active_job(public)
+            self._auto_assign_on_tray_change(public)
+            self._persist_nozzle(public)
+            self._reapply_on_idle(public)
+        finally:
+            self._write_public(public)
 
     def _track_failed_at(self, gcode: str | None, prev: str | None) -> None:
         """Stamp ``printers.failed_at`` when the printer enters FAILED and clear
@@ -988,6 +1025,10 @@ class PrinterWorker:
                     json.dumps(result),
                     ex=CMD_RESULT_TTL_S,
                 )
+            with contextlib.suppress(Exception):
+                self.redis.publish(
+                    cmd_reply_channel(self.printer_id, request_id), json.dumps(result)
+                )
         return result
 
     def _consume_seq(self) -> str | None:
@@ -1089,6 +1130,7 @@ class PrinterDaemon:
         self.obico = ObicoSupervisor(self.redis, settings)
         self.ha = HaBridge(self.redis, self.settings, active_ids=lambda: set(self._workers))
         self.relay = MqttRelay(self.redis, self.settings, active_ids=lambda: set(self._workers))
+        self.publisher = StatusPublisher(settings)
 
     def enabled_printers(self) -> list[Printer]:
         """Every `enabled` Printer row -- but only when the `printer_enabled`
@@ -1109,6 +1151,7 @@ class PrinterDaemon:
         try:
             worker = PrinterWorker(self.settings, printer.id, adapter, self.redis)
             adapter.set_report_handler(worker.handle_report)
+            worker.start_push()
             adapter.connect()
             adapter.request_full_status()
             # Publish to ``_workers`` only once the cmd thread is running, so
@@ -1222,8 +1265,13 @@ class PrinterDaemon:
                 pubsub.close()  # unblocks the listen() loop
         worker = self._workers.pop(printer_id, None)
         if worker is not None:
+            worker.stop_push()
             with contextlib.suppress(Exception):
                 worker.adapter.close()
+            # Disabled / removed / restarting: no live state any more -> offline now.
+            with contextlib.suppress(Exception):
+                self.redis.delete(state_key(printer_id))
+            printer_events.notify(self.redis, printer_id)
         thread = self._threads.pop(printer_id, None)
         if thread is not None and thread.ident is not None:
             thread.join(timeout=2.0)
@@ -1255,8 +1303,10 @@ class PrinterDaemon:
         self.obico.start()
         self.ha.start()
         self.relay.start()
+        self._enable_expiry_events()
+        self.publisher.start()
         level_poller = LevelPoller(ttl_s=30)
-        while not self._stop.wait(_POLL_INTERVAL_S):
+        while not self._stop.wait(_HOUSEKEEPING_S):
             with contextlib.suppress(Exception):  # liveness for Settings -> Server status
                 self.redis.set(
                     PRINTERD_HEARTBEAT_KEY,
@@ -1278,14 +1328,28 @@ class PrinterDaemon:
                 log.error("printerd: reconcile failed: %s", type(exc).__name__)
             for worker in list(self._workers.values()):
                 with contextlib.suppress(Exception):
+                    # Lease renewal (not a state read): keeps "key expired" == "printerd died".
+                    self.redis.expire(state_key(worker.printer_id), STATE_TTL_S)
+                with contextlib.suppress(Exception):
                     worker.sensor_tick()
-                try:
-                    # emit a fresh lib snapshot -> Redis + transitions
-                    worker.adapter.request_full_status()
-                except Exception as exc:
-                    # Same access-code leak concern as the start-failure log
-                    # above -- type only, never the full exception body.
-                    log.error("printerd: status poll failed: %s", type(exc).__name__)
+
+    def _enable_expiry_events(self) -> None:
+        """Key-expiry notifications ("Ex") let the API push an offline status when
+        a state lease lapses (printerd died). Refused -> logged; offline then only
+        shows once printerd is back."""
+        try:
+            cur = str(
+                self.redis.config_get("notify-keyspace-events").get("notify-keyspace-events", "")
+            )
+            want = cur + "".join(c for c in "Ex" if c not in cur and "A" not in cur)
+            if want != cur:
+                self.redis.config_set("notify-keyspace-events", want)
+        except Exception as exc:  # noqa: BLE001
+            log.warning(
+                "printerd: cannot enable redis expiry notifications (%s); set "
+                "notify-keyspace-events=Ex to get an offline push if printerd dies",
+                type(exc).__name__,
+            )
 
     def stop(self) -> None:
         self._stop.set()
@@ -1295,6 +1359,7 @@ class PrinterDaemon:
         self.obico.stop()
         self.ha.stop()
         self.relay.stop()
+        self.publisher.stop()
 
 
 def main() -> None:
