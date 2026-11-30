@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.1](https://github.com/metril/3d-model-manager/compare/v0.27.0...v0.27.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **printers:** echo hold survives stale reports; no reply wait for fire-and-forget commands ([#348](https://github.com/metril/3d-model-manager/issues/348)) ([6753e71](https://github.com/metril/3d-model-manager/commit/6753e71e1a6a37f78cd33c0e12d516a1f1d8f679))
+
 ## [0.27.0](https://github.com/metril/3d-model-manager/compare/v0.26.2...v0.27.0) (2026-11-30)
 
 
