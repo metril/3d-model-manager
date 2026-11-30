@@ -6,7 +6,7 @@ waits <=3 s for printerd's ``cmd_result``: 200 {ok} | 409 | 422 | 202."""
 
 from __future__ import annotations
 
-import asyncio
+import contextlib
 import json
 import time
 import uuid
@@ -32,7 +32,7 @@ from app.db import get_db
 from app.models import AuditLog, File, Printer, PrintJob
 from app.models.enums import PrintJobState
 from app.printers import commands as cmds
-from app.printers.base import cmd_result_key, command_channel
+from app.printers.base import cmd_reply_channel, command_channel
 from app.printers.capabilities import capabilities_for
 from app.printers.gcode3mf import printable_objects
 from app.services import drying, plate_guard
@@ -47,7 +47,6 @@ router = APIRouter(
 )
 
 RESULT_WAIT_S = 3.0
-_POLL_S = 0.05
 _BODY = Body(default_factory=dict)
 _AUDITED = {
     "gcode",
@@ -180,25 +179,32 @@ async def run_command(
             )
             await db.commit()
         request_id = uuid.uuid4().hex
-        await client.publish(
-            command_channel(printer.id),
-            json.dumps({"command": command, "args": clean, "request_id": request_id}),
-        )
-        deadline = time.monotonic() + RESULT_WAIT_S
-        key = cmd_result_key(printer.id, request_id)
-        while time.monotonic() < deadline:
-            raw = await client.get(key)
-            if raw:
-                result = json.loads(raw)
-                if result.get("ok"):
-                    body = {"ok": True}
-                    if result.get("payload") is not None:
-                        body["payload"] = result["payload"]
-                    return JSONResponse(status_code=200, content=body)
-                code = result.get("code", "error")
-                extra = {k: v for k, v in result.items() if k in ("codes", "messages")}
-                return _err(cmds.HTTP_STATUS.get(code, 409), code, result.get("message", ""), extra)
-            await asyncio.sleep(_POLL_S)
+        # Subscribe BEFORE publishing so printerd's reply can't be missed; the
+        # wait is a pub/sub await with a timeout, not a poll.
+        ps = client.pubsub()
+        try:
+            await ps.subscribe(cmd_reply_channel(printer.id, request_id))
+            await client.publish(
+                command_channel(printer.id),
+                json.dumps({"command": command, "args": clean, "request_id": request_id}),
+            )
+            deadline = time.monotonic() + RESULT_WAIT_S
+            msg = None
+            while msg is None and (left := deadline - time.monotonic()) > 0:
+                msg = await ps.get_message(ignore_subscribe_messages=True, timeout=left)
+        finally:
+            with contextlib.suppress(Exception):
+                await ps.aclose()
+        if msg is not None:
+            result = json.loads(msg["data"])
+            if result.get("ok"):
+                body = {"ok": True}
+                if result.get("payload") is not None:
+                    body["payload"] = result["payload"]
+                return JSONResponse(status_code=200, content=body)
+            code = result.get("code", "error")
+            extra = {k: v for k, v in result.items() if k in ("codes", "messages")}
+            return _err(cmds.HTTP_STATUS.get(code, 409), code, result.get("message", ""), extra)
         return JSONResponse(
             status_code=202, content={"status": "pending", "request_id": request_id}
         )

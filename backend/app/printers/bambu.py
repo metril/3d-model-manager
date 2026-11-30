@@ -441,14 +441,45 @@ def parse_print_options(dump: dict) -> dict:
     return out
 
 
+def _expire_holds(holds: dict, now: float) -> None:
+    """Event-driven expiry: checked when a report arrives, never on a timer."""
+    for key in [k for k, (_, at) in holds.items() if now - at > ECHO_HOLD_S]:
+        del holds[key]
+
+
+# Control setpoints held after a successful command: snapshot field -> how far
+# the reported value may sit from the commanded one and still count as a match
+# (fan gears are quantised, so a commanded percent never echoes exactly).
+_CTL_TOLERANCE = {"fan_part_pct": 8, "fan_aux_pct": 8, "fan_chamber_pct": 8}
+
+
+def apply_control_holds(snap: dict, holds: dict, now: float) -> dict:
+    """Mask stale reports of a just-commanded control value (``("ctl", field)``
+    holds, the same dict as the print-option holds). A report carrying the
+    commanded value clears its hold; one still carrying the old value is
+    overwritten with the commanded value until ``ECHO_HOLD_S`` passes."""
+    _expire_holds(holds, now)
+    for key in [k for k in holds if k[0] == "ctl"]:
+        val, _ = holds[key]
+        field = key[1]
+        cur = snap.get(field)
+        tol = _CTL_TOLERANCE.get(field, 0)
+        if cur is not None and abs(float(cur) - float(val)) <= tol:
+            del holds[key]  # printer caught up: the real value wins from here
+        else:
+            snap[field] = val
+    return snap
+
+
 def apply_option_holds(parsed: dict, holds: dict, now: float) -> dict:
     """Overlay still-fresh optimistic values (``holds``) over ``parsed``;
     expired holds are dropped. ``holds`` keys: ``("xcam", module)`` ->
     ``{"enable","sensitivity"}``, ``("opt", name)`` -> bool; values are
     ``(payload, set_at)``."""
-    for key in [k for k, (_, at) in holds.items() if now - at > ECHO_HOLD_S]:
-        del holds[key]
+    _expire_holds(holds, now)
     for (kind, name), (val, _) in holds.items():
+        if kind == "ctl":
+            continue
         if kind == "xcam":
             cur = parsed["xcam"].get(name) or {"enable": False, "sensitivity": None}
             parsed["xcam"][name] = {
@@ -1236,7 +1267,7 @@ class BambuLanAdapter(PrinterAdapter):
         sdcard = _dump_get(dump, "sdcard")
         extruders = _extruders(dump)
         left = next((e for e in extruders if e["id"] == 1), None)
-        return {
+        snap = {
             "connected": True,
             "extruders": extruders,
             "active_extruder": _active_extruder(dump) if extruders else None,
@@ -1288,6 +1319,12 @@ class BambuLanAdapter(PrinterAdapter):
                 parse_print_options(dump), self._opt_holds, time.monotonic()
             ),
         }
+        return apply_control_holds(snap, self._opt_holds, time.monotonic())
+
+    def _hold(self, field: str, value) -> None:
+        """Remember a value we just commanded so stale reports can't flip it back."""
+        self._opt_holds[("ctl", field)] = (value, time.monotonic())
+        self._signal_push()  # show the commanded value now (local snapshot, no printer traffic)
 
     def merge_report(self, prev: dict | None, report: dict) -> dict:
         # The lib delivers a FULL merged snapshot (not a diff), so the latest
@@ -1325,6 +1362,7 @@ class BambuLanAdapter(PrinterAdapter):
         mqtt = getattr(p, "mqtt_client", None)
         if mqtt is not None:
             mqtt.on_message_handler = self._tap_message
+            mqtt.on_disconnect_handler = self._on_link_down
             _guard_cali_merge(mqtt)
         p.mqtt_start()
 
@@ -1345,8 +1383,15 @@ class BambuLanAdapter(PrinterAdapter):
                 and self._reply_handler is not None
             ):
                 self._reply_handler(pr)
+            if isinstance(pr, dict):
+                self._signal_push()  # state arrived: printerd writes it now
         except Exception:  # noqa: BLE001
             pass
+
+    def _on_link_down(self, *_args) -> None:
+        """MQTT dropped: wake printerd so it publishes offline immediately
+        (paho thread; replaces any timer-based stale sweep)."""
+        self._signal_push()
 
     def close(self) -> None:
         if self._printer is not None:
@@ -1361,7 +1406,8 @@ class BambuLanAdapter(PrinterAdapter):
     def request_full_status(self) -> None:
         # For the lib-backed adapter this is a cheap LOCAL read of the lib's
         # merged state, emitted to printerd's handler (no printer traffic --
-        # the lib already ran pushall on connect and keeps state current).
+        # the lib runs pushall on (re)connect and keeps state current). It is
+        # called on arrival of a report (push signal), never on a timer.
         if self._handler is not None:
             self._handler(self._snapshot())
 
@@ -1390,10 +1436,13 @@ class BambuLanAdapter(PrinterAdapter):
             # override=True: the lib otherwise silently drops targets < 40 C,
             # which is exactly how a user turns heating off.
             self._sent(p.mqtt_client.set_nozzle_temperature(value, override=True))
+            self._hold("nozzle_target", float(value))
         elif target == "bed":
             self._sent(p.mqtt_client.set_bed_temperature(value, override=True))
+            self._hold("bed_target", float(value))
         elif target == "chamber":
             self._sent(p.gcode(f"M141 S{value}", gcode_check=False))
+            self._hold("chamber_target", float(value))
         else:
             raise ValueError(target)
 
@@ -1409,13 +1458,18 @@ class BambuLanAdapter(PrinterAdapter):
             "chamber": p.set_chamber_fan_speed,
         }[fan]
         self._sent(setter(raw))
+        self._hold(
+            {"part": "fan_part_pct", "aux": "fan_aux_pct", "chamber": "fan_chamber_pct"}[fan], pct
+        )
 
     def set_light(self, on: bool) -> None:
         p = self._client()
         self._sent(p.turn_light_on() if on else p.turn_light_off())
+        self._hold("light_on", bool(on))
 
     def set_speed(self, level: int) -> None:
         self._sent(self._client().set_print_speed(level))
+        self._hold("speed_level", int(level))
 
     def home(self) -> None:
         self._sent(self._client().home_printer())

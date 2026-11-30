@@ -36,10 +36,13 @@ from app.config import Settings, get_settings
 from app.db import get_db, get_sessionmaker
 from app.models import User
 from app.models.printing import Printer
-from app.services import api_tokens, printer_stream
+from app.printers.bambu import ECHO_HOLD_S
+from app.printers.base import state_key, status_doc_key
+from app.schemas.printers import PrinterStatusOut
+from app.services import api_tokens
 from app.services.events import CHANNEL
 from app.services.permissions import load_grants
-from app.services.printer_stream import PrinterStream
+from app.services.printer_events import STATE_CHANGED
 from app.services.redis_pool import get_async_redis
 from app.services.server_config import get_server_config
 
@@ -47,14 +50,36 @@ router = APIRouter(tags=["events"])
 
 
 PING_MAX_S = 15.0
-RECHECK_S = printer_stream.KEEPALIVE_S  # key re-verification cadence
+RECHECK_S = 300.0  # key re-verification cadence
+
+
+async def _snapshot(client, ids: list[int]) -> list[dict]:
+    """Initial ``printer.status`` per printer, straight from the status docs
+    printerd's publisher stored (no DB read, no build here)."""
+    docs = await client.mget([status_doc_key(p) for p in ids])
+    states = await client.mget([state_key(p) for p in ids])
+    events: list[dict] = []
+    for pid, raw_doc, raw_state in zip(ids, docs, states, strict=True):
+        try:
+            state = json.loads(raw_state) if raw_state else None
+            doc = json.loads(raw_doc) if raw_doc else None
+        except (TypeError, ValueError):
+            state = doc = None
+        if state is None or doc is None:
+            # printerd gone / never reported: offline, nothing to overlay.
+            doc = PrinterStatusOut(online=False).model_dump(mode="json")
+        else:
+            doc["last_report_at"] = state.get("last_report_at", doc.get("last_report_at"))
+        events.append(
+            {"type": "printer.status", "printer_id": pid, "status": doc, "echo_hold_s": ECHO_HOLD_S}
+        )
+    return events
 
 
 async def _event_stream(
     redis_url: str,
     heartbeat_interval: float,
     *,
-    settings: Settings | None = None,
     printer_ids: list[int] | None = None,
     key_stream: bool = False,
     recheck: Callable[[], Awaitable[set[int] | None]] | None = None,
@@ -62,7 +87,8 @@ async def _event_stream(
 ) -> AsyncIterator[bytes]:
     """``printer_ids`` (already ACL-intersected) enables ``printer.*`` events;
     ``key_stream`` restricts the stream to ``print_job.updated`` + ``printer.*``
-    for those printers."""
+    for those printers. Pure relay: the snapshot comes from the stored status
+    docs and ``printer.delta`` events are forwarded as printerd published them."""
     client = get_async_redis(redis_url)
     pubsub = client.pubsub()
     await pubsub.subscribe(CHANNEL)
@@ -70,16 +96,19 @@ async def _event_stream(
     # Non-admin web sessions: print_job.*/printer.* always limited to the
     # caller's visible printers, even with no printer_ids param.
     scope = ids if (ids or key_stream or visible_ids is None) else visible_ids
-    streamer = PrinterStream(settings, client, sorted(ids)) if ids and settings else None
+    want_printer = bool(ids)
     heartbeat = min(heartbeat_interval, PING_MAX_S)
     last_out = time.monotonic()
-    next_tick = last_out  # poll immediately: initial printer.status
     next_recheck = last_out + RECHECK_S
     filter_ids = key_stream or bool(ids) or visible_ids is not None
     try:
+        if ids:
+            for ev in await _snapshot(client, sorted(ids)):
+                last_out = time.monotonic()
+                yield f"data: {json.dumps(ev, separators=(',', ':'))}\n\n".encode()
         while True:
             now = time.monotonic()
-            due = min(next_tick if streamer else now + heartbeat, last_out + heartbeat)
+            due = last_out + heartbeat
             if recheck:
                 due = min(due, next_recheck)
             message = await pubsub.get_message(
@@ -89,7 +118,7 @@ async def _event_stream(
                 data = message["data"]
                 if isinstance(data, bytes):
                     data = data.decode()
-                if _forward(data, scope, key_stream, filter_ids):
+                if _forward(data, scope, key_stream, filter_ids, want_printer):
                     last_out = time.monotonic()
                     yield f"data: {data}\n\n".encode()
             if recheck and time.monotonic() >= next_recheck:
@@ -98,13 +127,6 @@ async def _event_stream(
                 if allowed is None:
                     return  # key revoked / expired / owner deactivated
                 ids &= allowed
-                if streamer and set(streamer.ids) != ids:
-                    streamer.narrow(ids)
-            if streamer and time.monotonic() >= next_tick:
-                next_tick = time.monotonic() + printer_stream.TICK_S
-                for ev in await streamer.poll():
-                    last_out = time.monotonic()
-                    yield f"data: {json.dumps(ev, separators=(',', ':'))}\n\n".encode()
             if time.monotonic() - last_out >= heartbeat:
                 last_out = time.monotonic()
                 yield b": ping\n\n"
@@ -123,22 +145,25 @@ async def _event_stream(
             await client.aclose()
 
 
-def _forward(data: str, ids: set[int], key_stream: bool, filter_ids: bool) -> bool:
+def _forward(
+    data: str, ids: set[int], key_stream: bool, filter_ids: bool, want_printer: bool = True
+) -> bool:
     """Whether a pub/sub payload goes out on this stream. Streams with a
     printer set (always for keys) get only allowed printers' print/printer
-    events; others are unfiltered."""
+    events; others are unfiltered. ``printer.state_changed`` is an internal
+    wake-up and never leaves; ``printer.*`` needs ``want_printer``."""
     try:
         ev = json.loads(data)
     except ValueError:
         return not key_stream
     typ = ev.get("type", "") if isinstance(ev, dict) else ""
-    if typ == "print_job.updated":
-        printer_stream.invalidate(ev.get("printer_id"))
-    if typ.startswith(("print_job.", "printer.")):
+    if typ == STATE_CHANGED:
+        return False
+    if typ.startswith("printer."):
+        return want_printer and ev.get("printer_id") in ids
+    if typ.startswith("print_job."):
         return not filter_ids or ev.get("printer_id") in ids
-    if not key_stream:
-        return True
-    return typ.startswith("printer.") and ev.get("printer_id") in ids
+    return not key_stream
 
 
 def _key_recheck(token: str) -> Callable[[], Awaitable[set[int] | None]]:
@@ -241,7 +266,6 @@ async def sse_events(
         _event_stream(
             settings.redis_url,
             heartbeat,
-            settings=settings,
             printer_ids=sorted(ids),
             key_stream=auth.is_key,
             visible_ids=None if auth.is_key else auth.allowed,

@@ -13,6 +13,8 @@ from __future__ import annotations
 import struct
 import time
 
+from app.services import printer_events
+
 VIEWER_TTL_S = 10
 HEARTBEAT_S = 5
 FRAME_TTL_S = 5
@@ -68,8 +70,10 @@ def job_frame_key(printer_id: int, job_id: int) -> str:
 def add_viewer(r, printer_id: int, viewer_id: str, *, now: float | None = None) -> None:
     t = now if now is not None else time.time()
     key = viewers_key(printer_id)
-    r.zadd(key, {viewer_id: t + VIEWER_TTL_S})
+    added = r.zadd(key, {viewer_id: t + VIEWER_TTL_S})
     r.expire(key, VIEWERS_KEY_TTL_S)
+    if added:
+        printer_events.notify(r, printer_id)  # camera_state: off -> warming
 
 
 def remove_viewer(r, printer_id: int, viewer_id: str) -> None:
@@ -99,11 +103,15 @@ def get_frame(r, printer_id: int) -> bytes | None:
 
 
 def clear_status(r, printer_id: int) -> None:
-    r.delete(status_key(printer_id))
+    if r.delete(status_key(printer_id)):
+        printer_events.notify(r, printer_id)
 
 
 def set_status(r, printer_id: int, status: str) -> None:
+    prev = r.get(status_key(printer_id))
     r.set(status_key(printer_id), status, ex=15)
+    if (prev.decode() if isinstance(prev, bytes) else prev) != status:
+        printer_events.notify(r, printer_id)  # camera_state is part of the status
 
 
 def get_status(r, printer_id: int) -> str | None:
@@ -144,8 +152,10 @@ def wait_for_frame(r, printer_id: int, *, timeout: float = 12.0, viewer_id: str)
 async def aadd_viewer(r, printer_id: int, viewer_id: str, *, now: float | None = None) -> None:
     t = now if now is not None else time.time()
     key = viewers_key(printer_id)
-    await r.zadd(key, {viewer_id: t + VIEWER_TTL_S})
+    added = await r.zadd(key, {viewer_id: t + VIEWER_TTL_S})
     await r.expire(key, VIEWERS_KEY_TTL_S)
+    if added:
+        await printer_events.anotify(r, printer_id)
 
 
 async def aremove_viewer(r, printer_id: int, viewer_id: str) -> None:

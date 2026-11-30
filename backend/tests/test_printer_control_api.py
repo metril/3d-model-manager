@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 from app.api import printer_control
 from app.models import AuditLog, Group, GroupMember, PrinterAccess
-from app.printers.base import cmd_result_key, command_channel, state_key
+from app.printers.base import cmd_reply_channel, command_channel, state_key
 from app.printers.gcode3mf import printable_objects
 
 CREATE = {
@@ -70,7 +70,7 @@ def printerd_stub(redis_url):
                     env = json.loads(m["data"])
                     received.append(env)
                     if result is not None:
-                        c.set(cmd_result_key(pid, env["request_id"]), json.dumps(result), ex=30)
+                        c.publish(cmd_reply_channel(pid, env["request_id"]), json.dumps(result))
             ps.close()
             c.close()
 

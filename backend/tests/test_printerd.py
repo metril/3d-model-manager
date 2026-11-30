@@ -76,7 +76,9 @@ def _next_event(pubsub, timeout=5.0):
     while time.monotonic() < deadline:
         msg = pubsub.get_message(ignore_subscribe_messages=True, timeout=0.5)
         if msg and msg["type"] == "message":
-            return json.loads(msg["data"])
+            evt = json.loads(msg["data"])
+            if evt.get("type") != "printer.state_changed":  # internal wake-up
+                return evt
     raise AssertionError("no event published")
 
 
@@ -309,47 +311,6 @@ def test_run_logs_start_failure_type_only(caplog, monkeypatch, redis_url):
     assert "RuntimeError" in caplog.text
 
 
-def test_run_logs_poll_failure_type_only(caplog, monkeypatch, redis_url):
-    """Same leak-surface concern as above, for the status-poll log line."""
-    settings = get_settings()
-    daemon = PrinterDaemon(settings)
-
-    class _StubPrinterRow:
-        id = 1
-        host = "h"
-        serial = "S"
-        access_code_enc = "x"
-
-    # Task 5: run() now reconciles every tick, diffing enabled_printers()
-    # against _workers -- stub printer 1 as still enabled so reconcile()
-    # doesn't tear the injected stub worker down before the poll below runs.
-    monkeypatch.setattr(daemon, "enabled_printers", lambda: [_StubPrinterRow()])
-    monkeypatch.setattr(printerd_module, "_POLL_INTERVAL_S", 0.0)
-
-    class _BoomAdapter:
-        def request_full_status(self):
-            daemon._stop.set()  # stop the loop after this one poll iteration
-            raise RuntimeError("ftps auth failed for access code 87654321")
-
-    class _StubWorker:
-        adapter = _BoomAdapter()
-
-    daemon._workers[1] = _StubWorker()
-    # Round 8 T2: reconcile() now ALSO diffs each still-enabled printer's
-    # connection signature against the one its running worker was started
-    # with, to catch a host/serial/access_code edit -- pre-seed a matching
-    # signature so this poll-failure test (unrelated to that diff) doesn't
-    # trip a restart of the injected stub worker before the poll below runs.
-    daemon._signatures[1] = ("h", "S", "x")
-
-    with caplog.at_level(logging.ERROR, logger="printerd"):
-        daemon.run()
-
-    assert "status poll failed" in caplog.text
-    assert "87654321" not in caplog.text
-    assert "RuntimeError" in caplog.text
-
-
 def test_run_survives_transient_reconcile_failure(caplog, monkeypatch, redis_url):
     """I1 regression: `reconcile()` (which now also does a `Setting` read in
     `enabled_printers()`, on top of its existing `Printer` select) used to be
@@ -360,7 +321,7 @@ def test_run_survives_transient_reconcile_failure(caplog, monkeypatch, redis_url
     access-code-safety poll-failure guard) and the loop must keep ticking."""
     settings = get_settings()
     daemon = PrinterDaemon(settings)
-    monkeypatch.setattr(printerd_module, "_POLL_INTERVAL_S", 0.0)
+    monkeypatch.setattr(printerd_module, "_HOUSEKEEPING_S", 0.0)
 
     calls = {"n": 0}
 
@@ -444,7 +405,7 @@ def test_run_reconciles_newly_enabled_printer(
     """A printer enabled/created AFTER printerd's run() loop has started must
     be picked up within a poll tick or two -- no process restart required."""
     settings = get_settings()
-    monkeypatch.setattr(printerd_module, "_POLL_INTERVAL_S", 0.05)
+    monkeypatch.setattr(printerd_module, "_HOUSEKEEPING_S", 0.05)
     daemon = PrinterDaemon(settings)
     thread = threading.Thread(target=daemon.run, daemon=True)
     thread.start()
@@ -471,7 +432,7 @@ def test_reconcile_tears_down_disabled_printer_thread(
     `self._workers.pop(id)` leaves the thread (and its Redis connection)
     running forever."""
     settings = get_settings()
-    monkeypatch.setattr(printerd_module, "_POLL_INTERVAL_S", 0.05)
+    monkeypatch.setattr(printerd_module, "_HOUSEKEEPING_S", 0.05)
     id1 = _seed_printer(settings, name="keep", enabled=True)
     id2 = _seed_printer(settings, name="drop", enabled=True)
 
@@ -666,7 +627,7 @@ def test_run_tears_down_and_restarts_all_workers_on_db_flag_flip(
     `test_run_reconciles_newly_enabled_printer`/
     `test_reconcile_tears_down_disabled_printer_thread`): flipping the DB
     row off must tear the running worker (and its `cmd-{id}` thread) down
-    within a few `_POLL_INTERVAL_S` ticks -- with NO printerd restart -- and
+    within a few `_HOUSEKEEPING_S` ticks -- with NO printerd restart -- and
     flipping it back on must pick the printer back up, again with no
     restart.
 
@@ -679,7 +640,7 @@ def test_run_tears_down_and_restarts_all_workers_on_db_flag_flip(
     still be one accidental missing `stop()` away from returning the wrong
     thread and failing the liveness assertions below spuriously."""
     settings = get_settings()
-    monkeypatch.setattr(printerd_module, "_POLL_INTERVAL_S", 0.05)
+    monkeypatch.setattr(printerd_module, "_HOUSEKEEPING_S", 0.05)
     pid = _seed_printer(settings, name="p", enabled=True)
 
     daemon = PrinterDaemon(settings)
@@ -841,7 +802,7 @@ def test_daemon_never_blocks_on_hung_camera(redis_url, printer_enabled, migrated
     adapter = FakePrinterAdapter(PrinterConnection(host="h", serial="S", access_code="x"))
     adapter.camera = FakeCamera([], hang=True)
     monkeypatch.setattr(printerd_module, "build_adapter", lambda kind, conn: adapter)
-    monkeypatch.setattr(printerd_module, "_POLL_INTERVAL_S", 0.05)
+    monkeypatch.setattr(printerd_module, "_HOUSEKEEPING_S", 0.05)
 
     daemon = PrinterDaemon(settings)
     thread = threading.Thread(target=daemon.run, daemon=True)
@@ -853,8 +814,9 @@ def test_daemon_never_blocks_on_hung_camera(redis_url, printer_enabled, migrated
         assert _wait_until(lambda: pid in daemon.camera._workers, timeout=3.0)
 
         count_before = adapter.full_status_requests
-        assert _wait_until(lambda: adapter.full_status_requests > count_before + 2, timeout=3.0), (
-            "status polls stalled -- the hung camera worker blocked the main loop"
+        adapter._signal_push()  # a report arrives while the camera worker is hung
+        assert _wait_until(lambda: adapter.full_status_requests > count_before, timeout=3.0), (
+            "state writes stalled -- the hung camera worker blocked the push thread"
         )
 
         t0 = time.monotonic()
@@ -876,7 +838,7 @@ def test_run_starts_and_stop_joins_ha_bridge(redis_url, printer_enabled, migrate
     own, so a name-based lookup could grab one of those instead of this
     daemon's."""
     settings = get_settings()
-    monkeypatch.setattr(printerd_module, "_POLL_INTERVAL_S", 0.05)
+    monkeypatch.setattr(printerd_module, "_HOUSEKEEPING_S", 0.05)
     daemon = PrinterDaemon(settings)
     thread = threading.Thread(target=daemon.run, daemon=True)
     thread.start()
@@ -1146,6 +1108,8 @@ def test_next_pause_in_status_and_one_shot_heads_up(worker, monkeypatch):
     w, _adapter, pid, client = worker
     sent = []
     monkeypatch.setattr(printerd_module, "emit_bg", lambda *a, **k: sent.append(a))
+    # An app-started job is in flight (an adopted external job clears the points).
+    _seed_active_job(pid)
     # PRINTING snapshot: layer 66, 21 min left -> a pause at 18 min left is 3 min away.
     pause_eta.store_points(client, pid, 99, [{"layer": 70, "remaining_min": 18}])
     try:

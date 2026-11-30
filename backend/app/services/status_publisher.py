@@ -1,0 +1,187 @@
+"""Single status publisher (runs inside printerd).
+
+Builds each printer's full public status -- printerd's live state plus the DB
+overlays (job, queue flags, spools, ...) -- ONCE per change, stores it in
+``status_doc_key`` and publishes the RFC 7386 delta on the events channel.
+SSE connections only relay: snapshot from the stored doc, then the published
+deltas. Event-driven: it blocks on the events pubsub and wakes only for
+``printer.state_changed`` / ``print_job.updated``; there is no timer.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import threading
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.config import Settings
+from app.models.printing import Printer
+from app.printers.base import state_key, status_doc_key
+from app.services.events import CHANNEL
+from app.services.printer_events import STATE_CHANGED
+from app.services.printer_status import build_status
+from app.services.printer_stream import comparable, merge_patch_diff
+from app.services.redis_pool import get_async_redis
+
+log = logging.getLogger("printerd.status")
+_WAKE_TYPES = frozenset({STATE_CHANGED, "print_job.updated"})
+RESUBSCRIBE_BACKOFF_S = 2.0
+
+
+class StatusPublisher:
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self._last: dict[int, dict] = {}
+        self._dirty: set[int] = set()
+        self._wake: asyncio.Event | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._stop: asyncio.Event | None = None
+        self._thread: threading.Thread | None = None
+        self._ready = threading.Event()
+        self._sessions: async_sessionmaker | None = None
+        self.builds = 0  # status builds (DB overlay queries) performed
+
+    # -- lifecycle ------------------------------------------------------
+    def start(self) -> None:
+        self._thread = threading.Thread(
+            target=lambda: asyncio.run(self._main()), daemon=True, name="status-publisher"
+        )
+        self._thread.start()
+        self._ready.wait(5.0)
+
+    def stop(self) -> None:
+        loop, stop = self._loop, self._stop
+        if loop is not None and stop is not None:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(stop.set)
+        if self._thread is not None:
+            self._thread.join(timeout=3.0)
+
+    # -- internals ------------------------------------------------------
+    async def _main(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        self._wake = asyncio.Event()
+        self._stop = asyncio.Event()
+        self._ready.set()
+        # Own engine: asyncpg connections are bound to this loop, so the
+        # process-wide cached engine (other loops) must not be shared.
+        engine = create_async_engine(self.settings.database_url, pool_pre_ping=True)
+        self._sessions = async_sessionmaker(engine, expire_on_commit=False)
+        r = get_async_redis(self.settings.redis_url)
+        drain = asyncio.create_task(self._drain(r))
+        try:
+            while not self._stop.is_set():
+                ps = r.pubsub()
+                try:
+                    await ps.subscribe(CHANNEL)
+                    await self._seed()
+                    listen = asyncio.create_task(self._listen(ps))
+                    stopper = asyncio.create_task(self._stop.wait())
+                    await asyncio.wait({listen, stopper}, return_when=asyncio.FIRST_COMPLETED)
+                    listen.cancel()
+                    stopper.cancel()
+                except Exception as exc:  # noqa: BLE001
+                    log.error("status publisher pubsub failed: %s", type(exc).__name__)
+                finally:
+                    with contextlib.suppress(Exception):
+                        await ps.aclose()
+                if not self._stop.is_set():
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(self._stop.wait(), RESUBSCRIBE_BACKOFF_S)
+        finally:
+            drain.cancel()
+            with contextlib.suppress(Exception):
+                await r.aclose()
+            with contextlib.suppress(Exception):
+                await engine.dispose()
+
+    async def _listen(self, ps) -> None:
+        async for msg in ps.listen():
+            if msg.get("type") != "message":
+                continue
+            try:
+                ev = json.loads(msg["data"])
+            except (ValueError, TypeError):
+                continue
+            pid = ev.get("printer_id") if isinstance(ev, dict) else None
+            if isinstance(pid, int) and ev.get("type") in _WAKE_TYPES:
+                self.mark(pid)
+
+    def mark(self, printer_id: int) -> None:
+        self._dirty.add(printer_id)
+        if self._wake is not None:
+            self._wake.set()
+
+    def notify(self, printer_id: int) -> None:
+        """Thread-safe wake (printerd threads)."""
+        loop = self._loop
+        if loop is not None:
+            with contextlib.suppress(RuntimeError):
+                loop.call_soon_threadsafe(self.mark, printer_id)
+
+    async def _seed(self) -> None:
+        """Rebuild every printer once per (re)subscribe so stored docs match
+        reality after a restart / missed events."""
+        async with self._sessions() as db:
+            ids = (await db.execute(select(Printer.id))).scalars().all()
+        for pid in ids:
+            self.mark(pid)
+
+    async def _drain(self, r) -> None:
+        assert self._wake is not None
+        while True:
+            await self._wake.wait()
+            self._wake.clear()
+            batch, self._dirty = self._dirty, set()
+            for pid in sorted(batch):
+                try:
+                    await self.refresh(r, pid)
+                except Exception as exc:  # noqa: BLE001
+                    log.error("status build failed for %s: %s", pid, type(exc).__name__)
+
+    async def refresh(self, r, printer_id: int) -> bool:
+        """Build once, store, publish the delta when something changed.
+        Returns whether a delta was published."""
+        raw = await r.get(state_key(printer_id))
+        try:
+            state = json.loads(raw) if raw else None
+        except (TypeError, ValueError):
+            state = None
+        async with self._sessions() as db:
+            printer = await db.get(Printer, printer_id)
+            if printer is None:
+                self._last.pop(printer_id, None)
+                await r.delete(status_doc_key(printer_id))
+                return False
+            out = await build_status(db, self.settings, printer, state, redis=r)
+        self.builds += 1
+        doc = out.model_dump(mode="json")
+        cmp = comparable(doc)
+        last = self._last.get(printer_id)
+        if last is None:  # after a restart: diff against what clients last saw
+            prev = await r.get(status_doc_key(printer_id))
+            with contextlib.suppress(TypeError, ValueError):
+                last = comparable(json.loads(prev)) if prev else None
+        # Stored before published: a client that subscribed then reads the doc
+        # never misses a change (merge patches are idempotent when replayed).
+        await r.set(status_doc_key(printer_id), json.dumps(doc))
+        self._last[printer_id] = cmp
+        if last is None or cmp == last:
+            return False
+        await r.publish(
+            CHANNEL,
+            json.dumps(
+                {
+                    "type": "printer.delta",
+                    "printer_id": printer_id,
+                    "patch": merge_patch_diff(last, cmp),
+                },
+                separators=(",", ":"),
+            ),
+        )
+        return True
