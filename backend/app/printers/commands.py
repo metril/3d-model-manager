@@ -463,6 +463,9 @@ class Spec:
     # T1: ``(clean, state)`` hook run after the generic guards; may backfill
     # ``clean`` in place or raise ``CommandError`` (with ``extra``).
     preflight: Callable[[dict, dict], None] | None = None
+    # The MQTT message gets no reply from the printer (e.g. the ``system``
+    # topic light command), so printerd answers ok without waiting.
+    no_reply: bool = False
 
 
 DISPATCH: dict[str, Spec] = {
@@ -477,7 +480,7 @@ DISPATCH: dict[str, Spec] = {
         _v_select_extruder, lambda a, x: a.select_extruder(x["extruder_id"]), refuse_printing=True
     ),
     "set_fan": Spec(_v_fan, lambda a, x: a.set_fan(x["fan"], x["pct"])),
-    "set_light": Spec(_v_light, lambda a, x: a.set_light(x["on"])),
+    "set_light": Spec(_v_light, lambda a, x: a.set_light(x["on"]), no_reply=True),
     "set_speed": Spec(_v_speed, lambda a, x: a.set_speed(x["level"])),
     "home": Spec(_v_none, lambda a, _: a.home(), refuse_printing=True),
     "jog": Spec(_v_jog, lambda a, x: a.jog(x["axis"], x["mm"]), refuse_printing=True),

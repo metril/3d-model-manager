@@ -131,14 +131,13 @@ def test_stale_off_report_after_light_on_keeps_it_on(monkeypatch):
     assert a._snapshot()["light_on"] is True
 
 
-def test_matching_report_clears_hold(monkeypatch):
+def test_match_then_stale_then_real_keeps_commanded_value(monkeypatch):
     a, stub = _light_adapter(monkeypatch)
     a.set_light(True)
-    stub.light = "on"
-    assert a._snapshot()["light_on"] is True
-    assert ("ctl", "light_on") not in a._opt_holds
-    stub.light = "off"  # a genuine later change is no longer masked
-    assert a._snapshot()["light_on"] is False
+    for reported in ("on", "off", "on"):  # matching, stale, real
+        stub.light = reported
+        assert a._snapshot()["light_on"] is True
+        assert ("ctl", "light_on") in a._opt_holds  # a match never clears the hold
 
 
 def test_hold_expires_and_real_value_wins(monkeypatch):
@@ -163,7 +162,12 @@ def test_apply_control_holds_covers_speed_fans_targets():
     out = apply_control_holds(
         {"speed_level": 4, "fan_part_pct": 97, "bed_target": 60.0}, holds, now
     )
-    assert holds == {} and out["fan_part_pct"] == 97  # reported values win once matched
+    assert out["fan_part_pct"] == 97  # a matching reading is kept, hold stays
+    assert len(holds) == 3
+    out = apply_control_holds({"speed_level": 2, "fan_part_pct": 40, "bed_target": 0.0}, holds, now)
+    assert out == {"speed_level": 4, "fan_part_pct": 100, "bed_target": 60.0}  # stale still masked
+    out = apply_control_holds({"speed_level": 2}, holds, now + ECHO_HOLD_S + 1)
+    assert holds == {} and out["speed_level"] == 2  # expiry reverts to the real value
 
 
 # -- stop_printer / lease / keyspace events -----------------------------------------
@@ -238,7 +242,7 @@ def test_expiry_events_enabled_and_refusal_is_logged(worker, caplog):  # noqa: F
 # -- hold deadline -----------------------------------------------------------------
 
 
-def test_hold_deadline_reverts_a_silent_rejection_and_match_cancels_it(monkeypatch):
+def test_hold_deadline_reverts_a_silent_rejection_and_match_keeps_it_to_expiry(monkeypatch):
     monkeypatch.setattr(bambu, "ECHO_HOLD_S", 0.1)
     a, stub = _light_adapter(monkeypatch)
     hits: list[int] = []
@@ -252,8 +256,11 @@ def test_hold_deadline_reverts_a_silent_rejection_and_match_cancels_it(monkeypat
     stub.light = "on"
     a.set_light(True)
     stub.light = "on"
-    a._snapshot()  # matching report clears the hold ...
-    assert a._hold_timers == {}  # ... and cancels its deadline
+    a._snapshot()  # a matching report keeps the hold (a stale one may follow) ...
+    assert ("ctl", "light_on") in a._opt_holds and "light_on" in a._hold_timers
+    time.sleep(0.4)  # ... until its deadline expires it and the timer is cleaned up
+    a._snapshot()
+    assert a._opt_holds == {} and a._hold_timers == {}
 
 
 # -- no polling guard -------------------------------------------------------------
