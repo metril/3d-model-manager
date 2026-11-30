@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.2](https://github.com/metril/3d-model-manager/compare/v0.27.1...v0.27.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **printers:** report-count control holds (BambuStudio-style) + actual fan speeds ([#350](https://github.com/metril/3d-model-manager/issues/350)) ([18c4c4f](https://github.com/metril/3d-model-manager/commit/18c4c4f5e358ed658017106b0de9bb851a9c4fcc))
+
 ## [0.27.1](https://github.com/metril/3d-model-manager/compare/v0.27.0...v0.27.1) (2026-11-30)
 
 
