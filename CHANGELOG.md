@@ -1,5 +1,97 @@
 # Changelog
 
+## [0.27.2](https://github.com/metril/3d-model-manager/compare/v0.27.1...v0.27.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **printers:** report-count control holds (BambuStudio-style) + actual fan speeds ([#350](https://github.com/metril/3d-model-manager/issues/350)) ([18c4c4f](https://github.com/metril/3d-model-manager/commit/18c4c4f5e358ed658017106b0de9bb851a9c4fcc))
+
+## [0.27.1](https://github.com/metril/3d-model-manager/compare/v0.27.0...v0.27.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* **printers:** echo hold survives stale reports; no reply wait for fire-and-forget commands ([#348](https://github.com/metril/3d-model-manager/issues/348)) ([6753e71](https://github.com/metril/3d-model-manager/commit/6753e71e1a6a37f78cd33c0e12d516a1f1d8f679))
+
+## [0.27.0](https://github.com/metril/3d-model-manager/compare/v0.26.2...v0.27.0) (2026-11-30)
+
+
+### Features
+
+* **printers:** AMS type, model, slots, features ([#346](https://github.com/metril/3d-model-manager/issues/346)) ([0cab401](https://github.com/metril/3d-model-manager/commit/0cab401916e5d2a20b41351d9b639ede8ccabe2a))
+
+## [0.26.2](https://github.com/metril/3d-model-manager/compare/v0.26.1...v0.26.2) (2026-11-30)
+
+
+### Bug Fixes
+
+* **printerd:** push-driven live state, no polling ([#343](https://github.com/metril/3d-model-manager/issues/343)) ([8a8c2e0](https://github.com/metril/3d-model-manager/commit/8a8c2e05943d2595f16c49a2bce64582f65463c1))
+
+## [0.26.1](https://github.com/metril/3d-model-manager/compare/v0.26.0...v0.26.1) (2026-11-27)
+
+
+### Bug Fixes
+
+* **ext:** paused_at lag between live state and DB ([#341](https://github.com/metril/3d-model-manager/issues/341)) ([3f8f1c9](https://github.com/metril/3d-model-manager/commit/3f8f1c933ca19c0a3f678c5aa24dc5639f0d67e5))
+
+## [0.26.0](https://github.com/metril/3d-model-manager/compare/v0.25.4...v0.26.0) (2026-11-27)
+
+
+### Features
+
+* **ext:** frame timestamp, camera_state, paused_at ([#339](https://github.com/metril/3d-model-manager/issues/339)) ([c4bca14](https://github.com/metril/3d-model-manager/commit/c4bca1434d1ca7c1ad408af3448c0be3d3817a37))
+
+## [0.25.4](https://github.com/metril/3d-model-manager/compare/v0.25.3...v0.25.4) (2026-11-22)
+
+
+### Bug Fixes
+
+* **printerd:** publish ha-bridge thread only after start; guard join of unstarted thread ([#337](https://github.com/metril/3d-model-manager/issues/337)) ([cc90d5c](https://github.com/metril/3d-model-manager/commit/cc90d5cbc7f3fb0bf31c269432f388dbe08508e0))
+
+## [0.25.3](https://github.com/metril/3d-model-manager/compare/v0.25.2...v0.25.3) (2026-11-22)
+
+
+### Bug Fixes
+
+* **scan:** adopt without sidecar when folder is unwritable; e2e exec as app user ([#335](https://github.com/metril/3d-model-manager/issues/335)) ([30b445c](https://github.com/metril/3d-model-manager/commit/30b445c8adcb2bef910f3952b9746a51a54de797))
+
+## [0.25.2](https://github.com/metril/3d-model-manager/compare/v0.25.1...v0.25.2) (2026-11-16)
+
+
+### Bug Fixes
+
+* **web:** label only external prints on the printer card ([#331](https://github.com/metril/3d-model-manager/issues/331)) ([e4ba3af](https://github.com/metril/3d-model-manager/commit/e4ba3af669a7183c94eeb3cbbd3118ae8ec71dd8))
+
+## [0.25.1](https://github.com/metril/3d-model-manager/compare/v0.25.0...v0.25.1) (2026-11-16)
+
+
+### Bug Fixes
+
+* **web:** stack print history date under name on narrow panels ([#329](https://github.com/metril/3d-model-manager/issues/329)) ([cafca25](https://github.com/metril/3d-model-manager/commit/cafca2596107aecb766b1ba54a6b10c525666064))
+
+## [0.25.0](https://github.com/metril/3d-model-manager/compare/v0.24.0...v0.25.0) (2026-11-16)
+
+
+### Features
+
+* **extension:** Safari build (unsigned macOS app via CI) ([#322](https://github.com/metril/3d-model-manager/issues/322)) ([e356b4c](https://github.com/metril/3d-model-manager/commit/e356b4c9c68c4d1e3bd419798ce550e2069bd660))
+* **web:** open-printer link on dashboard printer cards ([#328](https://github.com/metril/3d-model-manager/issues/328)) ([18f3df8](https://github.com/metril/3d-model-manager/commit/18f3df8579d9d3750390a982ecdeed40dc199f75))
+
+
+### Bug Fixes
+
+* **printers:** surface plate-clear/failed hold on overview cards ([#325](https://github.com/metril/3d-model-manager/issues/325)) ([1180155](https://github.com/metril/3d-model-manager/commit/11801554a050648757f04f811598f88b3f4fb1b7))
+* **web:** stop print history table overflowing horizontally on narrow panels ([#327](https://github.com/metril/3d-model-manager/issues/327)) ([34b40b2](https://github.com/metril/3d-model-manager/commit/34b40b21a09bb7761ca09f43e24f155c2ce961de))
+* **web:** stop recipe form re-rendering every profile option per keystroke ([#326](https://github.com/metril/3d-model-manager/issues/326)) ([4f6dfc3](https://github.com/metril/3d-model-manager/commit/4f6dfc3d200c266cfb9b565853cfe19ebb9e79c7))
+
+## [0.24.0](https://github.com/metril/3d-model-manager/compare/v0.23.0...v0.24.0) (2026-11-11)
+
+
+### Features
+
+* **web:** Layout menu + edit banner for dock/stats layout lock ([#318](https://github.com/metril/3d-model-manager/issues/318)) ([4101790](https://github.com/metril/3d-model-manager/commit/41017904e561455bfdb2e49661285ee6b3268fff))
+
 ## [0.23.0](https://github.com/metril/3d-model-manager/compare/v0.22.4...v0.23.0) (2026-11-11)
 
 

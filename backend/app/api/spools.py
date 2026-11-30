@@ -15,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, require_owner_or_admin, require_perm, require_session
+from app.config import Settings, get_settings
 from app.db import get_db
 from app.models import Model, Print
 from app.models.enums import SpoolUsageSource
@@ -30,6 +31,7 @@ from app.schemas.inventory import (
     SpoolUpdate,
     UsageRowOut,
 )
+from app.services import printer_events
 from app.services.housekeeping import spool_suppliers
 
 router = APIRouter(prefix="/spools", tags=["spools"])
@@ -178,6 +180,20 @@ async def get_spool(
     )
 
 
+async def _slot_printer_ids(db: AsyncSession, spool_id: int) -> list[int]:
+    return list(
+        (await db.scalars(select(SpoolSlot.printer_id).where(SpoolSlot.spool_id == spool_id)))
+        .unique()
+        .all()
+    )
+
+
+async def _wake_slot_printers(db: AsyncSession, settings: Settings, spool_id: int) -> None:
+    """The spool shows on its printer's AMS tray in the status: refresh it."""
+    for pid in await _slot_printer_ids(db, spool_id):
+        await printer_events.anotify_url(settings.redis_url, pid)
+
+
 @router.patch(
     "/{spool_id}",
     response_model=SpoolOut,
@@ -187,6 +203,7 @@ async def update_spool(
     spool_id: int,
     payload: SpoolUpdate,
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> SpoolOut:
     spool = await _get_or_404(db, spool_id)
     data = payload.model_dump(exclude_unset=True)
@@ -206,6 +223,7 @@ async def update_spool(
     except IntegrityError as e:
         await db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "tray_uuid already in use") from e
+    await _wake_slot_printers(db, settings, spool_id)
     await db.refresh(spool)
     return await _out(db, spool)
 
@@ -219,6 +237,7 @@ async def delete_spool(
     spool_id: int,
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
+    settings: Settings = Depends(get_settings),
 ) -> None:
     spool = await _get_or_404(db, spool_id)
     require_owner_or_admin(ctx, spool.created_by_user_id)
@@ -227,8 +246,11 @@ async def delete_spool(
     ).first()
     if has_usage is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "spool has usage history; archive it instead")
+    pids = await _slot_printer_ids(db, spool_id)  # slot rows cascade away with the spool
     await db.delete(spool)
     await db.commit()
+    for pid in pids:
+        await printer_events.anotify_url(settings.redis_url, pid)
 
 
 @router.post(
@@ -241,12 +263,14 @@ async def add_manual_usage(
     spool_id: int,
     payload: ManualUsageIn,
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> UsageRowOut:
     spool = await _get_or_404(db, spool_id)
     row = SpoolUsage(spool_id=spool_id, grams=payload.grams, source=SpoolUsageSource.MANUAL)
     spool.weight_used_g += payload.grams
     db.add(row)
     await db.commit()
+    await _wake_slot_printers(db, settings, spool_id)
     await db.refresh(row)
     return UsageRowOut(
         id=row.id,

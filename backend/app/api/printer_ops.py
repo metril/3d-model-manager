@@ -46,7 +46,7 @@ from app.schemas.printer_ops import (
     SdPrintIn,
     SdStorageOut,
 )
-from app.services import ams_backup, kprofiles, plate_guard
+from app.services import ams_backup, kprofiles, plate_guard, printer_events
 from app.services.printer_state import read_state_async
 from app.services.redis_pool import get_async_redis
 
@@ -116,6 +116,7 @@ async def put_ams_label(
         )
     )
     await db.commit()
+    await printer_events.anotify_url(settings.redis_url, printer_id)
     return AmsLabelOut(ams_id=ams_id, ams_serial=key, label=label)
 
 
@@ -147,6 +148,7 @@ async def delete_ams_label(
         )
     )
     await db.commit()
+    await printer_events.anotify_url(settings.redis_url, printer_id)
 
 
 async def _label_key(db: AsyncSession, settings: Settings, printer: Printer, ams_id: int) -> str:
@@ -453,4 +455,5 @@ async def print_sd(
     await db.commit()
     if needs_ack:
         await plate_guard.fire_cleared(printer_id, ctx)
+    await printer_events.anotify_url(settings.redis_url, printer_id)  # new job shows in status
     return JSONResponse(status_code=resp.status_code, content={"ok": True, "job_id": job.id})

@@ -1,42 +1,19 @@
-"""Live ``printer.status`` / ``printer.delta`` SSE events.
+"""Pure helpers for the live ``printer.status`` / ``printer.delta`` SSE events.
 
-A per-connection poller reads printerd's Redis state for the allowed printers
-(one ``MGET``), builds the shared ``PrinterStatusOut`` (DB overlays cached per
-process, invalidated on ``print_job.updated``), and emits a full status on
-connect / every ``KEEPALIVE_S``, otherwise an RFC 7386 merge-patch against the
-last status *sent* -- only when something other than ``VOLATILE`` changed.
+The status is built once per change by printerd's ``StatusPublisher``
+(``app.services.status_publisher``); SSE connections only relay. This module
+holds the shared RFC 7386 merge-patch helpers and the state fingerprint.
 """
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
-import time
 
-from app.config import Settings
-from app.db import get_sessionmaker
-from app.models.printing import Printer
-from app.printers.base import state_key
-from app.schemas.printers import PrinterStatusOut, status_from_state
-from app.services.printer_status import build_status, normalize_status
+from app.schemas.printers import status_from_state
+from app.services.printer_status import normalize_status
 
-TICK_S = 1.0  # poll cadence == max delta rate per printer
-KEEPALIVE_S = 300.0  # full status resend
-CACHE_TTL_S = 5.0  # DB-overlay freshness bound
 VOLATILE = frozenset({"last_report_at"})
-
-# (printer_id) -> (state fingerprint, built-at monotonic, status)
-_cache: dict[int, tuple[str, float, PrinterStatusOut]] = {}
-_locks: dict[int, asyncio.Lock] = {}
-
-
-def invalidate(printer_id: int | None = None) -> None:
-    if printer_id is None:
-        _cache.clear()
-        _locks.clear()
-    else:
-        _cache.pop(printer_id, None)
 
 
 def _strip(v):
@@ -78,89 +55,10 @@ def apply_merge_patch(target, patch):
     return out
 
 
-def _fingerprint(state: dict | None) -> str:
+def fingerprint(state: dict | None) -> str:
     """Hash of the normalized (rounded/sorted) state-derived fields, so
     jitter/reorders/volatile fields don't force a DB overlay rebuild."""
     if state is None:
         return "-"
     doc = normalize_status(status_from_state(state)).model_dump(mode="json", exclude=set(VOLATILE))
     return hashlib.sha1(json.dumps(doc, sort_keys=True, default=str).encode()).hexdigest()
-
-
-async def _status_for(settings: Settings, pid: int, state: dict | None) -> PrinterStatusOut | None:
-    fp = _fingerprint(state)
-    hit = _cache.get(pid)
-    if hit is not None and hit[0] == fp and time.monotonic() - hit[1] < CACHE_TTL_S:
-        out = hit[2].model_copy()
-    else:
-        # One rebuild per printer at a time: N SSE connections hitting a stale
-        # cache entry together would otherwise each run the DB overlay build.
-        async with _locks.setdefault(pid, asyncio.Lock()):
-            hit = _cache.get(pid)
-            now = time.monotonic()
-            if hit is not None and hit[0] == fp and now - hit[1] < CACHE_TTL_S:
-                out = hit[2].model_copy()
-            else:
-                async with get_sessionmaker()() as db:
-                    printer = await db.get(Printer, pid)
-                    if printer is None:
-                        _cache.pop(pid, None)
-                        return None
-                    out = await build_status(db, settings, printer, state)
-                _cache[pid] = (fp, now, out)
-                out = out.model_copy()
-    # last_report_at is VOLATILE (excluded from the fingerprint), so a cache hit
-    # carries a stale value: always overlay the live one.
-    out.last_report_at = (state or {}).get("last_report_at", out.last_report_at)
-    return out
-
-
-class PrinterStream:
-    """State for one SSE connection. ``poll()`` returns the events due now."""
-
-    def __init__(self, settings: Settings, redis_client, printer_ids: list[int]) -> None:
-        self.settings = settings
-        self.redis = redis_client
-        self.ids = sorted(printer_ids)
-        self._sent: dict[int, dict] = {}
-        self._full_at: dict[int, float] = {}
-
-    def narrow(self, ids: set[int]) -> None:
-        self.ids = sorted(ids)
-        for pid in list(self._sent):
-            if pid not in ids:
-                self._sent.pop(pid, None)
-                self._full_at.pop(pid, None)
-
-    async def poll(self) -> list[dict]:
-        if not self.ids:
-            return []
-        raws = await self.redis.mget([state_key(p) for p in self.ids])
-        now = time.monotonic()
-        events: list[dict] = []
-        for pid, raw in zip(self.ids, raws, strict=True):
-            try:
-                state = json.loads(raw) if raw else None
-            except (TypeError, ValueError):
-                state = None
-            out = await _status_for(self.settings, pid, state)
-            if out is None:
-                continue
-            doc = out.model_dump(mode="json")
-            cmp = comparable(doc)
-            last = self._sent.get(pid)
-            if last is None or now - self._full_at[pid] >= KEEPALIVE_S:
-                events.append({"type": "printer.status", "printer_id": pid, "status": doc})
-                self._full_at[pid] = now
-            elif cmp != last:
-                events.append(
-                    {
-                        "type": "printer.delta",
-                        "printer_id": pid,
-                        "patch": merge_patch_diff(last, cmp),
-                    }
-                )
-            else:
-                continue
-            self._sent[pid] = cmp
-        return events

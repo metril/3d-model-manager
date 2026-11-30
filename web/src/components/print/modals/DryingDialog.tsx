@@ -143,7 +143,7 @@ export function DryingDialog({
   return (
     <FormDialog open={open} onOpenChange={onOpenChange} dirty={dirty} busy={drying.pending} className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{t("drying.title", { unit: unit?.label || unitLabel(unitId) })}</DialogTitle>
+          <DialogTitle>{t("drying.title", { unit: unit?.label || unitLabel(unitId, unit?.model) })}</DialogTitle>
           <DialogDescription>{t("drying.description")}</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">

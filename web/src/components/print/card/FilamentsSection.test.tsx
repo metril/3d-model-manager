@@ -34,6 +34,20 @@ describe("FilamentsSection", () => {
     expect(screen.getAllByTestId("slot-assign-popover")).toHaveLength(2);
   });
 
+  it("shows the model and hides sensor readouts for a sensorless AMS Lite", async () => {
+    const unit = {
+      id: 0, type: "ams_lite", model: "AMS Lite", slots: 4,
+      features: { humidity: false, temperature: false, drying: false },
+      humidity: 41, temp: 27, serial: null, fw: null,
+    };
+    const it = a1Mini({}, { trays: TRAYS, ams_units: [unit] });
+    renderCard(<FilamentsSection printer={it.printer} status={it.status} canControl onDry={() => {}} />);
+    expect(await screen.findByText("AMS Lite 1")).toBeInTheDocument();
+    expect(screen.queryByText("41%")).toBeNull();
+    expect(screen.queryByText("27°")).toBeNull();
+    expect(screen.queryByRole("button", { name: /dry/i })).toBeNull();
+  });
+
   it("hover reveals serial and firmware", async () => {
     const it = a1Mini({}, { trays: TRAYS, ams_units: [{ id: 0, humidity: 41, temp: 27, serial: "SER1", fw: "1.2" }] });
     renderCard(<FilamentsSection printer={it.printer} status={it.status} canControl />);

@@ -52,6 +52,7 @@ from app.db import get_db
 from app.models import ApiToken, AuditLog, Printer, PrintJob, User
 from app.models.enums import BlobFormat
 from app.models.library import Blob, File, Model, PrintQueueEntry
+from app.printers.bambu import ECHO_HOLD_S
 from app.schemas.imports import ImportCreate, ImportOut
 from app.schemas.library import ModelCreate, RevisionCreate
 from app.schemas.printers import (
@@ -211,6 +212,7 @@ async def ping(auth: KeyAuth = Depends(require_key)) -> dict:
     k = auth.key
     return {
         "ok": True,
+        "echo_hold_s": ECHO_HOLD_S,
         "key": {
             "id": k.id,
             "label": k.label,
