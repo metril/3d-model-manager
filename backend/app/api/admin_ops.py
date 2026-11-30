@@ -240,8 +240,14 @@ async def get_update(
                 await r.aclose()
         if cache and updates._parse(cache.get("latest")):
             return UpdateOut(
-                latest=None, current=settings.app_version, url=None, notes=None,
-                update_available=False, checked_at=None, error=None, checking=enabled,
+                latest=None,
+                current=settings.app_version,
+                url=None,
+                notes=None,
+                update_available=False,
+                checked_at=None,
+                error=None,
+                checking=enabled,
             )
     cache = cache or {}
     return UpdateOut(

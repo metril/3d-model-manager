@@ -72,7 +72,11 @@ async def test_stale_cache_enqueues_once_and_hides_old_latest(authenticated_clie
         set_update_cache_sync(s, {"latest": "v1.0.0", "url": "u", "error": None})
     for _ in range(2):
         body = (await authenticated_client.get("/api/system/update")).json()
-        assert body["latest"] is None and body["update_available"] is False and body["checking"] is True
+        assert (
+            body["latest"] is None
+            and body["update_available"] is False
+            and body["checking"] is True
+        )
     assert len(calls) == 1  # deduped by the Redis lock
 
 
