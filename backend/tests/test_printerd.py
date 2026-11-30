@@ -1013,14 +1013,23 @@ def test_verify_failed_reply_becomes_dev_mode_off_and_state_flips(worker):
         "result": "failed",
         "reason": "mqtt message verify failed",
     }
-    res = w.handle_command("set_light", {"on": True}, "rid-off")
+    res = w.handle_command("set_fan", {"fan": "part", "pct": 50}, "rid-off")
     assert res["code"] == "dev_mode_off"
     assert _result(client, pid, "rid-off")["code"] == "dev_mode_off"
     state = json.loads(client.get(state_key(pid)))
     assert state["dev_mode"] is False and state["dev_mode_reason"] == "command_verify_failed"
     adapter.reply = {"command": "gcode_line", "result": "success"}
-    assert w.handle_command("set_light", {"on": False}) == {"ok": True}
+    assert w.handle_command("set_fan", {"fan": "part", "pct": 0}) == {"ok": True}
     assert json.loads(client.get(state_key(pid)))["dev_mode"] is True
+
+
+def test_light_is_fire_and_forget_no_reply_wait(worker, monkeypatch):
+    w, adapter, _pid, _c = worker
+    w.handle_report({"gcode_state": "IDLE"})
+    monkeypatch.setattr(
+        w, "_wait_reply", lambda *_: (_ for _ in ()).throw(AssertionError("waited"))
+    )
+    assert w.handle_command("set_light", {"on": True}) == {"ok": True}
 
 
 def test_report_publishes_dev_mode_and_sends_guarded_probe(worker, monkeypatch):

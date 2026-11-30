@@ -131,14 +131,13 @@ def test_stale_off_report_after_light_on_keeps_it_on(monkeypatch):
     assert a._snapshot()["light_on"] is True
 
 
-def test_matching_report_clears_hold(monkeypatch):
+def test_match_then_stale_then_real_keeps_commanded_value(monkeypatch):
     a, stub = _light_adapter(monkeypatch)
     a.set_light(True)
-    stub.light = "on"
-    assert a._snapshot()["light_on"] is True
-    assert ("ctl", "light_on") not in a._opt_holds
-    stub.light = "off"  # a genuine later change is no longer masked
-    assert a._snapshot()["light_on"] is False
+    for reported in ("on", "off", "on"):  # matching, stale, real
+        stub.light = reported
+        assert a._snapshot()["light_on"] is True
+        assert ("ctl", "light_on") in a._opt_holds  # a match never clears the hold
 
 
 def test_hold_expires_and_real_value_wins(monkeypatch):
@@ -163,7 +162,12 @@ def test_apply_control_holds_covers_speed_fans_targets():
     out = apply_control_holds(
         {"speed_level": 4, "fan_part_pct": 97, "bed_target": 60.0}, holds, now
     )
-    assert holds == {} and out["fan_part_pct"] == 97  # reported values win once matched
+    assert out["fan_part_pct"] == 97  # a matching reading is kept, hold stays
+    assert len(holds) == 3
+    out = apply_control_holds({"speed_level": 2, "fan_part_pct": 40, "bed_target": 0.0}, holds, now)
+    assert out == {"speed_level": 4, "fan_part_pct": 100, "bed_target": 60.0}  # stale still masked
+    out = apply_control_holds({"speed_level": 2}, holds, now + ECHO_HOLD_S + 1)
+    assert holds == {} and out["speed_level"] == 2  # expiry reverts to the real value
 
 
 # -- stop_printer / lease / keyspace events -----------------------------------------

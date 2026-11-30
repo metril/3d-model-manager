@@ -457,17 +457,17 @@ _CTL_TOLERANCE = {"fan_part_pct": 8, "fan_aux_pct": 8, "fan_chamber_pct": 8}
 def apply_control_holds(snap: dict, holds: dict, now: float) -> dict:
     """Mask stale reports of a just-commanded control value (``("ctl", field)``
     holds, the same dict as the print-option holds). A report carrying the
-    commanded value clears its hold; one still carrying the old value is
-    overwritten with the commanded value until ``ECHO_HOLD_S`` passes."""
+    commanded value does NOT clear its hold (the printer follows a matching
+    report with a stale one, then the real one); every report is overwritten
+    with the commanded value until ``ECHO_HOLD_S`` passes."""
     _expire_holds(holds, now)
     for key in [k for k in holds if k[0] == "ctl"]:
         val, _ = holds[key]
         field = key[1]
         cur = snap.get(field)
         tol = _CTL_TOLERANCE.get(field, 0)
-        if cur is not None and abs(float(cur) - float(val)) <= tol:
-            del holds[key]  # printer caught up: the real value wins from here
-        else:
+        # A match keeps the real (quantised) reading, but the hold stays.
+        if cur is None or abs(float(cur) - float(val)) > tol:
             snap[field] = val
     return snap
 
@@ -1341,7 +1341,7 @@ class BambuLanAdapter(PrinterAdapter):
         }
         apply_control_holds(snap, self._opt_holds, time.monotonic())
         for field in [f for f in self._hold_timers if ("ctl", f) not in self._opt_holds]:
-            self._hold_timers.pop(field).cancel()  # hold cleared (matched / expired)
+            self._hold_timers.pop(field).cancel()  # hold expired
         return snap
 
     def _hold(self, field: str, value) -> None:

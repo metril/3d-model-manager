@@ -1087,6 +1087,8 @@ class PrinterWorker:
             if command == "kprofile_list":
                 return self._finish_kprofile_list(clean)
             # Adapters that don't emit async replies may still answer synchronously.
+            if spec.no_reply:
+                return {"ok": True}  # fire-and-forget: no reply will ever come
             reply = self._wait_reply(expected) if self.adapter.emits_replies else self._last_reply
             if is_verify_failed_reply(reply):
                 return {
