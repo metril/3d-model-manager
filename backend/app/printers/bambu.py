@@ -350,7 +350,8 @@ def hms_action_payload(print_error: str, action: str, job_id: str | None) -> lis
 
 
 # -- T3 print options / AMS slot / SD helpers ---------------------------------
-ECHO_HOLD_S = 3.0  # ignore printer echoes of a value we just set (Studio's pattern)
+ECHO_HOLD_S = 3.0  # min: always mask a value we just set (Studio's pattern)
+ECHO_HOLD_MAX_S = 10.0  # control holds release here even if the printer never matches
 _CFG_SENS = {0: "low", 1: "medium", 2: "high"}
 # xcam `cfg` bitmask: [sens(2 bits), enabled(1 bit)] per detector, by start bit.
 _CFG_DETECTORS = {
@@ -444,30 +445,41 @@ def parse_print_options(dump: dict) -> dict:
 
 def _expire_holds(holds: dict, now: float) -> None:
     """Event-driven expiry: checked when a report arrives, never on a timer."""
-    for key in [k for k, (_, at) in holds.items() if now - at > ECHO_HOLD_S]:
+    for key in [
+        k
+        for k, (_, at) in holds.items()
+        if now - at > (ECHO_HOLD_MAX_S if k[0] == "ctl" else ECHO_HOLD_S)
+    ]:
         del holds[key]
 
 
 # Control setpoints held after a successful command: snapshot field -> how far
 # the reported value may sit from the commanded one and still count as a match
 # (fan gears are quantised, so a commanded percent never echoes exactly).
-_CTL_TOLERANCE = {"fan_part_pct": 8, "fan_aux_pct": 8, "fan_chamber_pct": 8}
+# Gear step is 1/15 (6.7%), so quantisation error is at most ~3.4.
+_FAN_FIELDS = ("fan_part_pct", "fan_aux_pct", "fan_chamber_pct")
+# A steady-state fan jitters by one gear (6.7%), so the sticky setpoint is wider
+# than the hold-release match (which must not fire on a mid-ramp reading).
+_FAN_STICKY_TOL = 8
+_CTL_TOLERANCE = {"fan_part_pct": 4, "fan_aux_pct": 4, "fan_chamber_pct": 4}
 
 
 def apply_control_holds(snap: dict, holds: dict, now: float) -> dict:
     """Mask stale reports of a just-commanded control value (``("ctl", field)``
-    holds, the same dict as the print-option holds). A report carrying the
-    commanded value does NOT clear its hold (the printer follows a matching
-    report with a stale one, then the real one); every report is overwritten
-    with the commanded value until ``ECHO_HOLD_S`` passes."""
+    holds, the same dict as the print-option holds). Every report is overwritten
+    with the commanded value for at least ``ECHO_HOLD_S`` (the printer follows a
+    matching report with a stale one, and fans report the ramp). After that the
+    first report matching within ``_CTL_TOLERANCE`` releases the hold; otherwise
+    it releases at ``ECHO_HOLD_MAX_S``."""
     _expire_holds(holds, now)
     for key in [k for k in holds if k[0] == "ctl"]:
-        val, _ = holds[key]
+        val, at = holds[key]
         field = key[1]
         cur = snap.get(field)
-        tol = _CTL_TOLERANCE.get(field, 0)
-        # A match keeps the real (quantised) reading, but the hold stays.
-        if cur is None or abs(float(cur) - float(val)) > tol:
+        matches = cur is not None and abs(float(cur) - float(val)) <= _CTL_TOLERANCE.get(field, 0)
+        if now - at > ECHO_HOLD_S and matches:
+            del holds[key]  # settled: the real (quantised) reading wins
+        elif not matches:
             snap[field] = val
     return snap
 
@@ -1185,6 +1197,7 @@ class BambuLanAdapter(PrinterAdapter):
         # One-shot deadline per control hold: when it passes, wake printerd so a
         # rejected command reverts even if the printer stays silent.
         self._hold_timers: dict[str, threading.Timer] = {}
+        self._fan_set: dict[str, int] = {}  # last commanded fan pct, sticky past the hold
         # T1: the printer never echoes a drying cycle's target, so cache what
         # we sent per AMS unit; dropped once the unit reports status 0 again.
         self._dry_targets: dict[int, dict] = {}
@@ -1340,21 +1353,51 @@ class BambuLanAdapter(PrinterAdapter):
             ),
         }
         apply_control_holds(snap, self._opt_holds, time.monotonic())
+        self._apply_sticky(snap)
         for field in [f for f in self._hold_timers if ("ctl", f) not in self._opt_holds]:
             self._hold_timers.pop(field).cancel()  # hold expired
         return snap
 
+    def _apply_sticky(self, snap: dict) -> dict:
+        """Keep reporting the commanded fan pct once its hold has released, while
+        the measured value stays near it; drop it when something else moved it."""
+        for field in _FAN_FIELDS:
+            if field not in self._fan_set or ("ctl", field) in self._opt_holds:
+                continue
+            cur = snap.get(field)
+            if cur is None:
+                continue
+            if abs(float(cur) - self._fan_set[field]) <= _FAN_STICKY_TOL:
+                snap[field] = self._fan_set[field]  # gear jitter: keep the commanded pct
+            else:
+                del self._fan_set[field]  # changed externally (print gcode): real value
+        return snap
+
     def _hold(self, field: str, value) -> None:
         """Remember a value we just commanded so stale reports can't flip it back."""
-        self._opt_holds[("ctl", field)] = (value, time.monotonic())
+        at = time.monotonic()
+        if field in _FAN_FIELDS:
+            self._fan_set[field] = int(value)
+        self._opt_holds[("ctl", field)] = (value, at)
         old = self._hold_timers.pop(field, None)
         if old is not None:
             old.cancel()
-        timer = threading.Timer(ECHO_HOLD_S + 0.05, self._signal_push)
+        self._arm_hold_timer(field, at, ECHO_HOLD_S + 0.05, rearm=True)
+        self._signal_push()  # show the commanded value now (local snapshot, no printer traffic)
+
+    def _arm_hold_timer(self, field: str, at: float, delay: float, rearm: bool) -> None:
+        def fire() -> None:
+            held = self._opt_holds.get(("ctl", field))
+            if held is None or held[1] != at:
+                return  # released or replaced by a newer command
+            if rearm:  # min reached: wake once more at the max deadline
+                self._arm_hold_timer(field, at, ECHO_HOLD_MAX_S - ECHO_HOLD_S, rearm=False)
+            self._signal_push()
+
+        timer = threading.Timer(delay, fire)
         timer.daemon = True
         self._hold_timers[field] = timer
         timer.start()
-        self._signal_push()  # show the commanded value now (local snapshot, no printer traffic)
 
     def merge_report(self, prev: dict | None, report: dict) -> dict:
         # The lib delivers a FULL merged snapshot (not a diff), so the latest
@@ -1421,12 +1464,14 @@ class BambuLanAdapter(PrinterAdapter):
     def _on_link_down(self, *_args) -> None:
         """MQTT dropped: wake printerd so it publishes offline immediately
         (paho thread; replaces any timer-based stale sweep)."""
+        self._fan_set.clear()
         self._signal_push()
 
     def close(self) -> None:
         for timer in self._hold_timers.values():
             timer.cancel()
         self._hold_timers.clear()
+        self._fan_set.clear()
         if self._printer is not None:
             try:
                 self._printer.disconnect()
