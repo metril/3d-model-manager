@@ -33,7 +33,7 @@ from app.pipeline.slicedmeta import parse_gcode_3mf
 from app.printers.connection import connection_from_printer
 from app.printers.gcode3mf import NotSendableError, plates_in_gcode_3mf
 from app.printers.registry import build_adapter
-from app.services import archive_confirm, billing, spool_inventory, spoolman
+from app.services import archive_confirm, billing, printer_events, spool_inventory, spoolman
 from app.services.app_config import get_app_config_sync
 from app.services.archive_lookup import archive_for_job
 from app.services.costing import (
@@ -471,6 +471,7 @@ def _archive_job(
     except Exception:
         logger.exception("confirm request failed for job %s", job.id)
     session.commit()
+    printer_events.notify_url(settings.redis_url, job.printer_id)  # spool usage / low_stock
     # Q9: after the commit; push_usages sends only the delta vs. what was
     # already pushed for this job, so a redelivery can't double-debit.
     spoolman.push_usages(session, job.id, usages)

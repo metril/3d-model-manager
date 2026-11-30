@@ -1067,17 +1067,9 @@ def test_raw_tap_only_while_viewer_flag_set(worker):
     client.delete(mqtt_debug.list_key(pid), mqtt_debug.viewer_key(pid))
 
 
-def test_write_public_marks_stale_report_disconnected(worker):
-    from datetime import UTC, datetime, timedelta
-
+def test_state_key_carries_a_lease_ttl(worker):
     w, _adapter, pid, client = worker
-    old = (datetime.now(UTC) - timedelta(seconds=printerd_module.STALE_AFTER_S + 5)).isoformat()
-    w.handle_report({**cass.SNAPSHOT_IDLE, "last_report_at": old})
-    assert json.loads(client.get(state_key(pid)))["connected"] is False
-    fresh = datetime.now(UTC).isoformat()
-    w.handle_report({**cass.SNAPSHOT_IDLE, "last_report_at": fresh})
-    state = json.loads(client.get(state_key(pid)))
-    assert state["connected"] is True
+    w.handle_report(cass.SNAPSHOT_IDLE)
     assert 0 < client.ttl(state_key(pid)) <= printerd_module.STATE_TTL_S
 
 

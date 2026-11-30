@@ -1165,6 +1165,9 @@ class BambuLanAdapter(PrinterAdapter):
         self._dump_sig: str | None = None
         self._report_at: str | None = None
         self._opt_holds: dict[tuple[str, str], tuple[object, float]] = {}
+        # One-shot deadline per control hold: when it passes, wake printerd so a
+        # rejected command reverts even if the printer stays silent.
+        self._hold_timers: dict[str, threading.Timer] = {}
         # T1: the printer never echoes a drying cycle's target, so cache what
         # we sent per AMS unit; dropped once the unit reports status 0 again.
         self._dry_targets: dict[int, dict] = {}
@@ -1319,11 +1322,21 @@ class BambuLanAdapter(PrinterAdapter):
                 parse_print_options(dump), self._opt_holds, time.monotonic()
             ),
         }
-        return apply_control_holds(snap, self._opt_holds, time.monotonic())
+        apply_control_holds(snap, self._opt_holds, time.monotonic())
+        for field in [f for f in self._hold_timers if ("ctl", f) not in self._opt_holds]:
+            self._hold_timers.pop(field).cancel()  # hold cleared (matched / expired)
+        return snap
 
     def _hold(self, field: str, value) -> None:
         """Remember a value we just commanded so stale reports can't flip it back."""
         self._opt_holds[("ctl", field)] = (value, time.monotonic())
+        old = self._hold_timers.pop(field, None)
+        if old is not None:
+            old.cancel()
+        timer = threading.Timer(ECHO_HOLD_S + 0.05, self._signal_push)
+        timer.daemon = True
+        self._hold_timers[field] = timer
+        timer.start()
         self._signal_push()  # show the commanded value now (local snapshot, no printer traffic)
 
     def merge_report(self, prev: dict | None, report: dict) -> dict:
@@ -1394,6 +1407,9 @@ class BambuLanAdapter(PrinterAdapter):
         self._signal_push()
 
     def close(self) -> None:
+        for timer in self._hold_timers.values():
+            timer.cancel()
+        self._hold_timers.clear()
         if self._printer is not None:
             try:
                 self._printer.disconnect()

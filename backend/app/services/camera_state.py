@@ -200,3 +200,24 @@ async def acamera_state(r, printer_id: int, *, now: float | None = None) -> str:
         return "live"
     # Stale frame with nobody watching = the idle worker was stopped, not a stall.
     return "stalled" if viewers else "off"
+
+
+async def anext_deadline_s(r, printer_id: int, *, now: float | None = None) -> float | None:
+    """Seconds until ``acamera_state`` could next change by time alone (status
+    key expiry, last viewer lapsing, a frame going stale), else ``None``. The
+    status publisher arms ONE one-shot deadline per printer from this."""
+    t = now if now is not None else time.time()
+    pipe = r.pipeline(transaction=False)
+    pipe.pttl(status_key(printer_id))
+    pipe.get(frame_ts_key(printer_id))
+    pipe.zrevrange(viewers_key(printer_id), 0, 0, withscores=True)
+    pttl, ts, top = await pipe.execute()
+    cands: list[float] = []
+    if pttl is not None and pttl > 0:
+        cands.append(pttl / 1000.0)
+    if ts is not None:
+        cands.append(int(ts) / 1000.0 + STALL_AFTER_S - t)
+    if top:
+        cands.append(float(top[0][1]) - t)
+    cands = [c for c in cands if c > 0]
+    return min(cands) if cands else None

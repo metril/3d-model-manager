@@ -90,11 +90,10 @@ _LIVE_JOB_STATES = {
 _HOUSEKEEPING_S = 2.5
 # Reports arriving within this window of a write are folded into one more write.
 PUSH_COALESCE_S = 0.1
-# A report older than this no longer counts as "connected" (the adapter bumps
-# last_report_at on every MQTT message, so a healthy printer is far fresher).
-STALE_AFTER_S = 120.0
-# Redis state TTL: if printerd itself dies the key expires -> API says offline.
-STATE_TTL_S = 300
+# Redis state key = liveness LEASE: housekeeping renews it for every live worker,
+# so expiry means printerd died (not "printer quiet") and the API marks the
+# printer offline (services/offline_watcher.py).
+STATE_TTL_S = 60
 # Q8b: sensor-history sampling cadence (no extra printer polling).
 SENSOR_INTERVAL_S = 60.0
 # How long a command waits for the printer's MQTT reply (adapters that emit
@@ -190,20 +189,6 @@ def _tray_pcts(trays: list[dict]) -> list[int | None]:
         if slot is not None and 0 <= slot < size:
             out[slot] = t.get("remain_pct")
     return out
-
-
-def _is_stale(last_report_at: str | None, now: datetime | None = None) -> bool:
-    """True when a report time exists but is older than ``STALE_AFTER_S``. A
-    missing time is not judged here (the adapter already says "no data")."""
-    if not last_report_at:
-        return False
-    try:
-        ts = datetime.fromisoformat(last_report_at)
-    except ValueError:
-        return False
-    if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=UTC)
-    return ((now or datetime.now(UTC)) - ts).total_seconds() > STALE_AFTER_S
 
 
 def _signature(printer: Printer) -> tuple[str, str, str]:
@@ -349,7 +334,6 @@ class PrinterWorker:
     def _write_public_locked(self, public: PrinterPublicState) -> None:
         public.dev_mode = self.devmode.state
         public.dev_mode_reason = self.devmode.reason
-        public.connected = bool(public.connected) and not _is_stale(public.last_report_at)
         if not public.connected or public.gcode_state is None:
             self._mark_data_gap()
         self._pause_tick(public)
@@ -1284,6 +1268,10 @@ class PrinterDaemon:
             worker.stop_push()
             with contextlib.suppress(Exception):
                 worker.adapter.close()
+            # Disabled / removed / restarting: no live state any more -> offline now.
+            with contextlib.suppress(Exception):
+                self.redis.delete(state_key(printer_id))
+            printer_events.notify(self.redis, printer_id)
         thread = self._threads.pop(printer_id, None)
         if thread is not None and thread.ident is not None:
             thread.join(timeout=2.0)
@@ -1315,6 +1303,7 @@ class PrinterDaemon:
         self.obico.start()
         self.ha.start()
         self.relay.start()
+        self._enable_expiry_events()
         self.publisher.start()
         level_poller = LevelPoller(ttl_s=30)
         while not self._stop.wait(_HOUSEKEEPING_S):
@@ -1339,7 +1328,28 @@ class PrinterDaemon:
                 log.error("printerd: reconcile failed: %s", type(exc).__name__)
             for worker in list(self._workers.values()):
                 with contextlib.suppress(Exception):
+                    # Lease renewal (not a state read): keeps "key expired" == "printerd died".
+                    self.redis.expire(state_key(worker.printer_id), STATE_TTL_S)
+                with contextlib.suppress(Exception):
                     worker.sensor_tick()
+
+    def _enable_expiry_events(self) -> None:
+        """Key-expiry notifications ("Ex") let the API push an offline status when
+        a state lease lapses (printerd died). Refused -> logged; offline then only
+        shows once printerd is back."""
+        try:
+            cur = str(
+                self.redis.config_get("notify-keyspace-events").get("notify-keyspace-events", "")
+            )
+            want = cur + "".join(c for c in "Ex" if c not in cur and "A" not in cur)
+            if want != cur:
+                self.redis.config_set("notify-keyspace-events", want)
+        except Exception as exc:  # noqa: BLE001
+            log.warning(
+                "printerd: cannot enable redis expiry notifications (%s); set "
+                "notify-keyspace-events=Ex to get an offline push if printerd dies",
+                type(exc).__name__,
+            )
 
     def stop(self) -> None:
         self._stop.set()

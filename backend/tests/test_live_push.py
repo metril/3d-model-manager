@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
+
+import redis as redis_lib
 
 from app.printers import bambu
 from app.printers.bambu import ECHO_HOLD_S, BambuLanAdapter, apply_control_holds
@@ -161,6 +164,96 @@ def test_apply_control_holds_covers_speed_fans_targets():
         {"speed_level": 4, "fan_part_pct": 97, "bed_target": 60.0}, holds, now
     )
     assert holds == {} and out["fan_part_pct"] == 97  # reported values win once matched
+
+
+# -- stop_printer / lease / keyspace events -----------------------------------------
+
+
+def test_stop_printer_drops_state_and_notifies(worker):  # noqa: F811
+    from app.config import get_settings
+    from app.printerd import PrinterDaemon
+    from app.services.events import CHANNEL
+
+    w, _adapter, pid, client = worker
+    w.handle_report(cass.SNAPSHOT_IDLE)
+    daemon = PrinterDaemon(get_settings())
+    daemon._workers[pid] = w
+    ps = client.pubsub()
+    ps.subscribe(CHANNEL)
+    ps.get_message(timeout=1)
+    daemon.stop_printer(pid)
+    assert client.get(state_key(pid)) is None
+    seen = []
+    while (m := ps.get_message(ignore_subscribe_messages=True, timeout=0.5)) is not None:
+        seen.append(json.loads(m["data"])["type"])
+    assert "printer.state_changed" in seen
+
+
+def test_housekeeping_renews_the_state_lease(worker, monkeypatch):  # noqa: F811
+    from app import printerd as printerd_module
+    from app.config import get_settings
+    from app.printerd import PrinterDaemon
+
+    w, _adapter, pid, client = worker
+    client.set(state_key(pid), "{}", ex=5)
+    monkeypatch.setattr(printerd_module, "_HOUSEKEEPING_S", 0.05)
+    daemon = PrinterDaemon(get_settings())
+    monkeypatch.setattr(daemon, "reconcile", lambda: None)
+    daemon._workers[pid] = w
+    t = threading.Thread(target=daemon.run, daemon=True)
+    t.start()
+    try:
+        end = time.monotonic() + 3
+        while client.ttl(state_key(pid)) <= 5 and time.monotonic() < end:
+            time.sleep(0.02)
+        assert client.ttl(state_key(pid)) > 5
+    finally:
+        daemon._workers.pop(pid, None)
+        daemon.stop()
+        t.join(timeout=3)
+
+
+def test_expiry_events_enabled_and_refusal_is_logged(worker, caplog):  # noqa: F811
+    import logging
+
+    from app.config import get_settings
+    from app.printerd import PrinterDaemon
+
+    _w, _a, _pid, client = worker
+    daemon = PrinterDaemon(get_settings())
+    daemon._enable_expiry_events()
+    flags = client.config_get("notify-keyspace-events")["notify-keyspace-events"]
+    assert "E" in flags and ("x" in flags or "A" in flags)
+
+    class _Refuse:
+        def config_get(self, *_):
+            raise redis_lib.ResponseError("CONFIG disabled")
+
+    daemon.redis = _Refuse()
+    with caplog.at_level(logging.WARNING, logger="printerd"):
+        daemon._enable_expiry_events()
+    assert "cannot enable redis expiry notifications" in caplog.text
+
+
+# -- hold deadline -----------------------------------------------------------------
+
+
+def test_hold_deadline_reverts_a_silent_rejection_and_match_cancels_it(monkeypatch):
+    monkeypatch.setattr(bambu, "ECHO_HOLD_S", 0.1)
+    a, stub = _light_adapter(monkeypatch)
+    hits: list[int] = []
+    a.set_push_signal(lambda: hits.append(1))
+    a.set_light(True)
+    n = len(hits)
+    time.sleep(0.4)  # printer stays silent: the deadline itself wakes printerd
+    assert len(hits) > n
+    assert a._snapshot()["light_on"] is False  # expired: real value wins
+    assert a._hold_timers == {}
+    stub.light = "on"
+    a.set_light(True)
+    stub.light = "on"
+    a._snapshot()  # matching report clears the hold ...
+    assert a._hold_timers == {}  # ... and cancels its deadline
 
 
 # -- no polling guard -------------------------------------------------------------

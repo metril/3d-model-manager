@@ -28,14 +28,14 @@ from redis import Redis
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.models.enums import Fanout, PrintJobState, QueueState, ReviewState
 from app.models.library import File, Model, PrintQueueEntry
 from app.models.printing import PlateReference, Printer, PrintJob
 from app.models.processing import BlobMeta
 from app.models.slicing import PrintRecipe
 from app.schemas.printers import PrintRequest
-from app.services import billing, drying_tick, ha_state, hms, queue_schedule
+from app.services import billing, drying_tick, ha_state, hms, printer_events, queue_schedule
 from app.services import camera_state as cs
 from app.services import plate_detection as pd
 from app.services import spool_inventory as sinv
@@ -390,6 +390,13 @@ def _printer_error_text(code: str | None) -> str:
     return f"printer error {entry['code']}" + (f": {text}" if text else "")[:180]
 
 
+def _wake_status(client: Redis | None, printer_id: int) -> None:
+    if client is not None:
+        printer_events.notify(client, printer_id)
+    else:
+        printer_events.notify_url(get_settings().redis_url, printer_id)
+
+
 def _reconcile(session: Session, counts: dict, client: Redis | None = None) -> None:
     """Step 1 (I5): a `dispatched` item's job now tells the whole story --
     FINISHED means the print actually completed (-> `done`, the item's
@@ -410,6 +417,7 @@ def _reconcile(session: Session, counts: dict, client: Redis | None = None) -> N
     Step 0: a job stuck in UPLOADING (`started_at IS NULL`) for over
     `UPLOADING_STALE_S` is failed first, so step 1 retries its item.
     """
+    touched: set[int] = set()  # printers whose status overlay changed
     upload_cutoff = datetime.now(UTC) - timedelta(seconds=UPLOADING_STALE_S)
     for stuck in session.scalars(
         select(PrintJob).where(
@@ -418,6 +426,7 @@ def _reconcile(session: Session, counts: dict, client: Redis | None = None) -> N
             PrintJob.created_at < upload_cutoff,
         )
     ).all():
+        touched.add(stuck.printer_id)
         stuck.state = PrintJobState.FAILED
         stuck.printer_error = stuck.printer_error or "upload interrupted (worker lost)"
         stuck.finished_at = datetime.now(UTC)
@@ -429,6 +438,7 @@ def _reconcile(session: Session, counts: dict, client: Redis | None = None) -> N
             func.coalesce(PrintJob.starting_at, PrintJob.created_at) < start_cutoff,
         )
     ).all():
+        touched.add(unstarted.printer_id)
         state = read_state_sync(client, unstarted.printer_id) if client is not None else None
         gcode = (state or {}).get("gcode_state")
         if gcode in ("PREPARE", "RUNNING", "PAUSE"):
@@ -521,6 +531,8 @@ def _reconcile(session: Session, counts: dict, client: Redis | None = None) -> N
         item.slicing_started_at = None
 
     session.commit()
+    for pid in touched:  # FAILED / awaiting_plate_clear / failed_at show in the status
+        _wake_status(client, pid)
 
 
 def _busy_printer_ids(session: Session, client: Redis) -> set[int]:

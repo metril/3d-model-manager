@@ -504,3 +504,136 @@ async def test_session_without_printer_ids_gets_no_printer_events(live_client, f
     evs, pings = await _events(live_client, until=lambda e, p: p >= 2)
     await task
     assert evs == []
+
+
+async def test_snapshot_with_stored_doc_but_no_state_is_offline_not_bare(live_client, fast):  # noqa: F811
+    from app.printers.base import status_doc_key
+
+    pid = await _mk_printer(live_client, "SEROFF01")
+    doc = PrinterStatusOut(online=True, gcode_state="RUNNING", mc_percent=42).model_dump(
+        mode="json"
+    )
+    fast.set(status_doc_key(pid), json.dumps(doc))  # no state key: lease lapsed
+    key = await _mint(live_client)
+    evs, _ = await _events(live_client, {"X-API-Key": key}, until=lambda e, p: len(e) >= 1)
+    st = evs[0]["status"]
+    assert st["online"] is False and st["mc_percent"] == 42 and st["gcode_state"] == "RUNNING"
+
+
+async def test_first_build_publishes_full_status_not_silence(live_client, fast, publisher):  # noqa: F811
+    from app.printers.bambu import ECHO_HOLD_S
+
+    pid = await _mk_printer(live_client, "SERFIRST")
+    key = await _mint(live_client)
+
+    async def push():
+        await _wait_subscriber(fast)
+        await _push_state(fast, pid, gcode_state="IDLE", last_report_at="t0")
+
+    task = asyncio.create_task(push())
+    evs, _ = await _events(live_client, {"X-API-Key": key}, until=lambda e, p: len(e) >= 2)
+    await task
+    assert evs[0]["status"]["online"] is False  # bare snapshot, nothing built yet
+    assert evs[1]["type"] == "printer.status" and evs[1]["status"]["gcode_state"] == "IDLE"
+    assert evs[1]["echo_hold_s"] == ECHO_HOLD_S
+
+
+async def test_publisher_retries_a_failed_build_once(live_client, fast, publisher, monkeypatch):  # noqa: F811
+    from app.services import status_publisher as sp
+
+    pid = await _mk_printer(live_client, "SERRETRY")
+    monkeypatch.setattr(sp, "RESUBSCRIBE_BACKOFF_S", 0.1)
+    real = sp.build_status
+    calls = {"n": 0}
+
+    async def flaky(*a, **k):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise RuntimeError("db blip")
+        return await real(*a, **k)
+
+    monkeypatch.setattr(sp, "build_status", flaky)
+    await _push_state(fast, pid, lambda d: d["gcode_state"] == "IDLE", gcode_state="IDLE")
+    assert calls["n"] >= 2
+
+
+async def test_camera_expiry_pushes_without_any_event(live_client, fast, publisher):  # noqa: F811
+    """Time-based change (status key lapsing) is a one-shot deadline, not a poll."""
+    from app.services import camera_state as cs
+
+    pid = await _mk_printer(live_client, "SERDEAD1")
+    await _push_state(fast, pid, gcode_state="IDLE", last_report_at="t0")
+    fast.set(cs.status_key(pid), "connecting", px=400)
+    from app.services import printer_events
+
+    printer_events.notify(fast, pid)
+    await _settle(fast, pid, lambda d: d["camera_state"] == "warming")
+    assert pid in publisher._timers
+    await _settle(fast, pid, lambda d: d["camera_state"] == "off", timeout=5)  # no notify sent
+
+
+async def test_offline_watcher_marks_doc_offline_and_publishes_delta(
+    live_client,  # noqa: F811
+    fast,
+    redis_url,
+):  # noqa: F811
+    from app.printers.base import status_doc_key
+    from app.services import offline_watcher
+    from app.services.redis_pool import get_async_redis
+
+    pid = await _mk_printer(live_client, "SEROFF02")
+    doc = PrinterStatusOut(online=True, gcode_state="RUNNING").model_dump(mode="json")
+    fast.set(status_doc_key(pid), json.dumps(doc))
+    ps = fast.pubsub()
+    ps.subscribe(CHANNEL)
+    ps.get_message(timeout=1)
+    r = get_async_redis(redis_url)
+    try:
+        assert await offline_watcher.mark_offline(r, pid) is True  # state key absent
+    finally:
+        await r.aclose()
+    assert json.loads(fast.get(status_doc_key(pid)))["online"] is False
+    msgs = []
+    while (m := ps.get_message(ignore_subscribe_messages=True, timeout=0.5)) is not None:
+        msgs.append(json.loads(m["data"]))
+    assert {"type": "printer.delta", "printer_id": pid, "patch": {"online": False}} in msgs
+
+
+async def test_reconnect_sends_one_status_per_printer_before_any_delta(live_client, fast):  # noqa: F811
+    """HA has no /status fallback: every (re)connect gets exactly one
+    ``printer.status`` (with echo_hold_s) per configured printer, first."""
+    from app.printers.bambu import ECHO_HOLD_S
+    from app.printers.base import status_doc_key
+
+    live = await _mk_printer(live_client, "SERMIX01")  # doc + state key
+    lapsed = await _mk_printer(live_client, "SERMIX02")  # doc, state key expired
+    never = await _mk_printer(live_client, "SERMIX03")  # no doc, no state
+    doc = PrinterStatusOut(online=True, gcode_state="IDLE").model_dump(mode="json")
+    for p in (live, lapsed):
+        fast.set(status_doc_key(p), json.dumps(doc))
+    _set(fast, live, gcode_state="IDLE", last_report_at="t0")
+    key = await _mint(live_client)
+
+    async def publish_delta():  # a delta racing the snapshot must still come after it
+        await _wait_subscriber(fast)
+        fast.publish(
+            CHANNEL,
+            json.dumps({"type": "printer.delta", "printer_id": live, "patch": {"mc_percent": 1}}),
+        )
+
+    task = asyncio.create_task(publish_delta())
+    for _ in range(2):  # two reconnects behave identically
+        evs, _ = await _events(
+            live_client,
+            {"X-API-Key": key},
+            until=lambda e, p: len([x for x in e if x["type"] == "printer.status"]) >= 3,
+        )
+        first3 = evs[:3]
+        assert [e["type"] for e in first3] == ["printer.status"] * 3
+        assert sorted(e["printer_id"] for e in first3) == sorted([live, lapsed, never])
+        assert all(e["echo_hold_s"] == ECHO_HOLD_S for e in first3)
+        by = {e["printer_id"]: e["status"] for e in first3}
+        assert by[live]["online"] is True
+        assert by[lapsed]["online"] is False and by[lapsed]["gcode_state"] == "IDLE"
+        assert by[never]["online"] is False and by[never]["gcode_state"] is None
+    await task

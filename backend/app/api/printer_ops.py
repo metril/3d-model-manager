@@ -455,4 +455,5 @@ async def print_sd(
     await db.commit()
     if needs_ack:
         await plate_guard.fire_cleared(printer_id, ctx)
+    await printer_events.anotify_url(settings.redis_url, printer_id)  # new job shows in status
     return JSONResponse(status_code=resp.status_code, content={"ok": True, "job_id": job.id})

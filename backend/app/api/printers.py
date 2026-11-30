@@ -290,6 +290,7 @@ async def update_printer(
             printer.build_volume_mm = seeded
     await db.commit()
     await db.refresh(printer)
+    await printer_events.anotify_url(settings.redis_url, printer.id)
     return PrinterOut.from_model(printer)
 
 

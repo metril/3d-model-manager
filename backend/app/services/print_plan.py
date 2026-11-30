@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.services.redis_pool import get_async_redis
 
 if TYPE_CHECKING:
@@ -35,7 +35,7 @@ from app.models.processing import BlobMeta
 from app.schemas.library import PlateOut
 from app.schemas.print_flow import PlanFilament, PlanIn, PlanOut, PlanPrinter
 from app.schemas.printers import PrintRequest, SpoolBriefOut
-from app.services import derivatives, library, plate_guard
+from app.services import derivatives, library, plate_guard, printer_events
 from app.services import spool_inventory as sinv
 from app.services.ams_match import FilamentNeed, Match, TrayInfo, match, to_ams_mapping
 from app.services.app_config import get_app_config, get_app_config_sync
@@ -477,6 +477,7 @@ async def create_job(
         job.printer_error = str(exc)
         job.started_at = None
         await db.commit()
+        await printer_events.anotify_url(get_settings().redis_url, job.printer_id)
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE, "print queue unavailable; try again"
         ) from exc
@@ -545,5 +546,6 @@ def create_job_sync(
         job.printer_error = str(exc)
         job.started_at = None
         session.commit()
+        printer_events.notify_url(get_settings().redis_url, job.printer_id)
     session.refresh(job)
     return job

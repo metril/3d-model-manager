@@ -21,7 +21,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.config import Settings
 from app.models.printing import Printer
+from app.printers.bambu import ECHO_HOLD_S
 from app.printers.base import state_key, status_doc_key
+from app.services import camera_state
 from app.services.events import CHANNEL
 from app.services.printer_events import STATE_CHANGED
 from app.services.printer_status import build_status
@@ -43,18 +45,33 @@ class StatusPublisher:
         self._stop: asyncio.Event | None = None
         self._thread: threading.Thread | None = None
         self._ready = threading.Event()
+        self._halt = threading.Event()
+        self._timers: dict[int, asyncio.TimerHandle] = {}  # one time-based deadline per printer
+        self._retrying: set[int] = set()
         self._sessions: async_sessionmaker | None = None
         self.builds = 0  # status builds (DB overlay queries) performed
 
     # -- lifecycle ------------------------------------------------------
     def start(self) -> None:
         self._thread = threading.Thread(
-            target=lambda: asyncio.run(self._main()), daemon=True, name="status-publisher"
+            target=self._supervise, daemon=True, name="status-publisher"
         )
         self._thread.start()
         self._ready.wait(5.0)
 
+    def _supervise(self) -> None:
+        """Run ``_main`` and restart it (with backoff) if it ever dies."""
+        while not self._halt.is_set():
+            try:
+                asyncio.run(self._main())
+            except Exception as exc:  # noqa: BLE001
+                log.error("status publisher crashed: %s; restarting", type(exc).__name__)
+            self._ready.set()
+            if self._halt.wait(RESUBSCRIBE_BACKOFF_S):
+                return
+
     def stop(self) -> None:
+        self._halt.set()
         loop, stop = self._loop, self._stop
         if loop is not None and stop is not None:
             with contextlib.suppress(RuntimeError):
@@ -67,6 +84,8 @@ class StatusPublisher:
         self._loop = asyncio.get_running_loop()
         self._wake = asyncio.Event()
         self._stop = asyncio.Event()
+        self._dirty.clear()
+        self._timers.clear()
         self._ready.set()
         # Own engine: asyncpg connections are bound to this loop, so the
         # process-wide cached engine (other loops) must not be shared.
@@ -94,6 +113,8 @@ class StatusPublisher:
                     with contextlib.suppress(TimeoutError):
                         await asyncio.wait_for(self._stop.wait(), RESUBSCRIBE_BACKOFF_S)
         finally:
+            for h in self._timers.values():
+                h.cancel()
             drain.cancel()
             with contextlib.suppress(Exception):
                 await r.aclose()
@@ -141,8 +162,26 @@ class StatusPublisher:
             for pid in sorted(batch):
                 try:
                     await self.refresh(r, pid)
+                    self._retrying.discard(pid)
                 except Exception as exc:  # noqa: BLE001
                     log.error("status build failed for %s: %s", pid, type(exc).__name__)
+                    if pid not in self._retrying:  # one retry, as a one-shot deadline
+                        self._retrying.add(pid)
+                        asyncio.get_running_loop().call_later(RESUBSCRIBE_BACKOFF_S, self.mark, pid)
+                    else:
+                        self._retrying.discard(pid)
+
+    async def _arm_deadline(self, r, printer_id: int) -> None:
+        """Re-arm the printer's single time-based wake (camera stalled / status
+        key or viewer lapse). One-shot, cancelled and replaced on every build."""
+        old = self._timers.pop(printer_id, None)
+        if old is not None:
+            old.cancel()
+        delay = await camera_state.anext_deadline_s(r, printer_id)
+        if delay is not None:
+            self._timers[printer_id] = asyncio.get_running_loop().call_later(
+                delay + 0.05, self.mark, printer_id
+            )
 
     async def refresh(self, r, printer_id: int) -> bool:
         """Build once, store, publish the delta when something changed.
@@ -160,6 +199,7 @@ class StatusPublisher:
                 return False
             out = await build_status(db, self.settings, printer, state, redis=r)
         self.builds += 1
+        await self._arm_deadline(r, printer_id)
         doc = out.model_dump(mode="json")
         cmp = comparable(doc)
         last = self._last.get(printer_id)
@@ -171,7 +211,23 @@ class StatusPublisher:
         # never misses a change (merge patches are idempotent when replayed).
         await r.set(status_doc_key(printer_id), json.dumps(doc))
         self._last[printer_id] = cmp
-        if last is None or cmp == last:
+        if last is None:
+            # Nothing stored before (first build / fresh Redis): clients holding a
+            # bare offline snapshot need the whole status, not a patch.
+            await r.publish(
+                CHANNEL,
+                json.dumps(
+                    {
+                        "type": "printer.status",
+                        "printer_id": printer_id,
+                        "status": doc,
+                        "echo_hold_s": ECHO_HOLD_S,
+                    },
+                    separators=(",", ":"),
+                ),
+            )
+            return True
+        if cmp == last:
             return False
         await r.publish(
             CHANNEL,

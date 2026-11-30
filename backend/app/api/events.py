@@ -65,9 +65,11 @@ async def _snapshot(client, ids: list[int]) -> list[dict]:
             doc = json.loads(raw_doc) if raw_doc else None
         except (TypeError, ValueError):
             state = doc = None
-        if state is None or doc is None:
-            # printerd gone / never reported: offline, nothing to overlay.
+        if doc is None:
+            # Never built (printerd has not published yet): bare offline status.
             doc = PrinterStatusOut(online=False).model_dump(mode="json")
+        elif state is None:
+            doc["online"] = False  # printerd gone / lease lapsed; keep the rest as-is
         else:
             doc["last_report_at"] = state.get("last_report_at", doc.get("last_report_at"))
         events.append(
@@ -92,6 +94,13 @@ async def _event_stream(
     client = get_async_redis(redis_url)
     pubsub = client.pubsub()
     await pubsub.subscribe(CHANNEL)
+    # Wait for the server's subscribe ack before reading the snapshot, so a delta
+    # published in between can't be lost (merge patches replay idempotently).
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        ack = await pubsub.get_message(timeout=1.0)
+        if ack is not None and ack.get("type") == "subscribe":
+            break
     ids = set(printer_ids or [])
     # Non-admin web sessions: print_job.*/printer.* always limited to the
     # caller's visible printers, even with no printer_ids param.
