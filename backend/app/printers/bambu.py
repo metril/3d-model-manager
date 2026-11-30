@@ -25,6 +25,7 @@ from typing import ClassVar
 
 from app.models.enums import PrinterKind, PrintJobState
 from app.printers import probe
+from app.printers.ams_types import describe, detect_type
 from app.printers.base import (
     CameraSource,
     PrinterAdapter,
@@ -921,7 +922,14 @@ def _firmware(dump: dict) -> dict | None:
         elif _AMS_MODULE.match(name):
             uid = _as_int(name.split("/", 1)[1])
             if uid is not None:
-                ams.append({"id": uid, "sw_ver": m.get("sw_ver")})
+                ams.append(
+                    {
+                        "id": uid,
+                        "sw_ver": m.get("sw_ver"),
+                        "name": name,
+                        "product_name": m.get("product_name"),
+                    }
+                )
     if ota is None and not ams:
         return None
     return {"ota": ota, "ams": ams}
@@ -932,24 +940,33 @@ def _ams_units(dump: dict, firmware: dict | None) -> list[dict]:
     units = section.get("ams") if isinstance(section, dict) else None
     if not isinstance(units, list):
         return []
-    fw = {m["id"]: m.get("sw_ver") for m in (firmware or {}).get("ams", [])}
+    mods = {m["id"]: m for m in (firmware or {}).get("ams", [])}
     out: list[dict] = []
     for pos, u in enumerate(units):
         if not isinstance(u, dict):
             continue
         uid = _as_int(u.get("id"))
         uid = pos if uid is None else uid
+        desc = describe(detect_type((mods.get(uid) or {}).get("name"), u.get("info"), uid))
         out.append(
             {
                 "id": uid,
+                **desc,
                 # humidity_raw is relative-humidity %; the 1-5 `humidity` is an
                 # inverted drop index and is deliberately never used.
                 "temp": _as_float(u.get("temp")),
                 "serial": u.get("sn") or None,
-                "fw": fw.get(uid),
+                "fw": (mods.get(uid) or {}).get("sw_ver"),
                 **_dry_fields(u),
             }
         )
+        # Sensorless units (AMS Lite) report 0.0; surface that as unknown.
+        feats = desc["features"]
+        if not feats["humidity"]:
+            out[-1]["humidity"] = None
+            out[-1]["humidity_index"] = None
+        if not feats["temperature"]:
+            out[-1]["temp"] = None
     return out
 
 
