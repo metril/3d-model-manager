@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import redis as redis_lib
 
 from app.printers import bambu
-from app.printers.bambu import ECHO_HOLD_S, BambuLanAdapter, apply_control_holds
+from app.printers.bambu import BambuLanAdapter
 from app.printers.base import cmd_reply_channel, state_key
 from tests.cassettes import bambu_snapshots as cass
 from tests.test_bambu_adapter import CONN, StubPrinter
@@ -124,50 +124,123 @@ def _light_adapter(monkeypatch):
     return BambuLanAdapter(CONN), stub
 
 
-def test_stale_off_report_after_light_on_keeps_it_on(monkeypatch):
+def _push(a, **print_fields):
+    """Deliver one push_status through the real tap."""
+    msg = SimpleNamespace(topic="device/x/report", payload=json.dumps({"print": print_fields}))
+    a._tap_message(None, None, None, msg)
+
+
+def _light_rep(mode):
+    return [{"node": "chamber_light", "mode": mode}]
+
+
+def test_light_prod_sequence_never_shows_stale_releases_at_report_3(monkeypatch):
     a, stub = _light_adapter(monkeypatch)
     a.set_light(True)
-    stub.light = "off"  # stale report still carrying the old value
     assert a._snapshot()["light_on"] is True
+    for n, mode in enumerate(("on", "off", "on"), start=1):  # match, stale, real
+        stub.light = mode
+        _push(a, lights_report=_light_rep(mode))
+        if n < 3:
+            assert "light_on" in a._ctl and a._snapshot()["light_on"] is True
+    assert "light_on" not in a._ctl
+    assert a._snapshot()["light_on"] is True  # real value, now matching
 
 
-def test_match_then_stale_then_real_keeps_commanded_value(monkeypatch):
+def test_rejected_command_reverts_after_five_reports(monkeypatch):
     a, stub = _light_adapter(monkeypatch)
     a.set_light(True)
-    for reported in ("on", "off", "on"):  # matching, stale, real
-        stub.light = reported
-        assert a._snapshot()["light_on"] is True
-        assert ("ctl", "light_on") in a._opt_holds  # a match never clears the hold
-
-
-def test_hold_expires_and_real_value_wins(monkeypatch):
-    a, stub = _light_adapter(monkeypatch)
-    a.set_light(True)
-    val, at = a._opt_holds[("ctl", "light_on")]
-    a._opt_holds[("ctl", "light_on")] = (val, at - ECHO_HOLD_S - 1)
     stub.light = "off"
+    for _ in range(bambu.HOLD_REPORTS - 1):
+        _push(a, lights_report=_light_rep("off"))
+        assert a._snapshot()["light_on"] is True
+    _push(a, lights_report=_light_rep("off"))
     assert a._snapshot()["light_on"] is False
 
 
-def test_apply_control_holds_covers_speed_fans_targets():
-    now = time.monotonic()
-    holds = {
-        ("ctl", "speed_level"): (4, now),
-        ("ctl", "fan_part_pct"): (100, now),
-        ("ctl", "bed_target"): (60.0, now),
+def test_reports_without_the_field_do_not_age_the_hold(monkeypatch):
+    a, _ = _light_adapter(monkeypatch)
+    a.set_light(True)
+    for _ in range(10):
+        _push(a, mc_percent=5)
+    assert a._ctl["light_on"][1] == bambu.HOLD_REPORTS
+
+
+def test_non_fan_match_is_exact_and_needs_two_reports(monkeypatch):
+    a, _ = _light_adapter(monkeypatch)
+    a._hold("bed_target", 60.0)
+    _push(a, bed_target_temper=60.0)  # match at report 1: too early
+    assert "bed_target" in a._ctl
+    _push(a, bed_target_temper=59.0)  # near is not a match
+    assert "bed_target" in a._ctl
+    _push(a, bed_target_temper=60.0)
+    assert "bed_target" not in a._ctl
+
+
+def _fan_adapter(monkeypatch, pct):
+    class _FanStub(StubPrinter):
+        def set_part_fan_speed(self, raw):
+            return True
+
+        set_aux_fan_speed = set_chamber_fan_speed = set_part_fan_speed
+
+        def __init__(self):
+            super().__init__()
+            self.dump = {}
+
+        def mqtt_dump(self):
+            return self.dump
+
+    stub = _FanStub()
+    monkeypatch.setattr(bambu, "_build_printer", lambda conn: stub)
+    a = BambuLanAdapter(CONN)
+    a.set_fan("part", pct)
+    return a
+
+
+def test_fan_off_prod_sequence_shows_zero_throughout(monkeypatch):
+    a = _fan_adapter(monkeypatch, 0)
+    for gear in (14, 7, 0):  # 93%, 47%, 0
+        snap = {"fan_part_pct": round(gear * 100 / 15)}
+        _push(a, cooling_fan_speed=str(gear))
+        assert a._apply_ctl(snap)["fan_part_pct"] == 0
+
+
+def test_fan_60_jitter_is_steady_after_release(monkeypatch):
+    a = _fan_adapter(monkeypatch, 60)
+    for gear in (9, 8, 9):
+        _push(a, cooling_fan_speed=str(gear))
+    assert "fan_part_pct" not in a._ctl  # released on the match at report 3
+    for gear in (9, 8, 9, 8):
+        assert a._apply_ctl({"fan_part_pct": round(gear * 100 / 15)})["fan_part_pct"] == 60
+
+
+def test_fan_external_change_beyond_one_gear_shows_real_value(monkeypatch):
+    a = _fan_adapter(monkeypatch, 60)
+    for gear in (9, 9):
+        _push(a, cooling_fan_speed=str(gear))
+    assert a._apply_ctl({"fan_part_pct": 20})["fan_part_pct"] == 20  # 3 gears
+    assert "fan_part_pct" not in a._fan_set
+    assert a._apply_ctl({"fan_part_pct": 53})["fan_part_pct"] == 53
+
+
+def test_disconnect_clears_holds_and_sticky(monkeypatch):
+    a = _fan_adapter(monkeypatch, 60)
+    a._on_link_down()
+    assert a._ctl == {} and a._fan_set == {}
+
+
+def test_actual_fan_fields_are_always_raw(monkeypatch):
+    a = _fan_adapter(monkeypatch, 100)
+    a._hold("fan_aux_pct", 100)
+    a._printer.dump = {
+        "print": {"cooling_fan_speed": "7", "big_fan1_speed": "3", "big_fan2_speed": "0"}
     }
-    snap = {"speed_level": 2, "fan_part_pct": 40, "bed_target": 0.0}
-    out = apply_control_holds(snap, holds, now)
-    assert out == {"speed_level": 4, "fan_part_pct": 100, "bed_target": 60.0}
-    out = apply_control_holds(
-        {"speed_level": 4, "fan_part_pct": 97, "bed_target": 60.0}, holds, now
-    )
-    assert out["fan_part_pct"] == 97  # a matching reading is kept, hold stays
-    assert len(holds) == 3
-    out = apply_control_holds({"speed_level": 2, "fan_part_pct": 40, "bed_target": 0.0}, holds, now)
-    assert out == {"speed_level": 4, "fan_part_pct": 100, "bed_target": 60.0}  # stale still masked
-    out = apply_control_holds({"speed_level": 2}, holds, now + ECHO_HOLD_S + 1)
-    assert holds == {} and out["speed_level"] == 2  # expiry reverts to the real value
+    monkeypatch.setattr(a, "_link_ready", lambda p: True)
+    snap = a._snapshot()
+    assert snap["fan_part_pct"] == 100 and snap["fan_aux_pct"] == 100  # held
+    assert (snap["fan_part_actual_pct"], snap["fan_aux_actual_pct"]) == (47, 20)
+    assert snap["fan_chamber_actual_pct"] == 0
 
 
 # -- stop_printer / lease / keyspace events -----------------------------------------
@@ -237,30 +310,6 @@ def test_expiry_events_enabled_and_refusal_is_logged(worker, caplog):  # noqa: F
     with caplog.at_level(logging.WARNING, logger="printerd"):
         daemon._enable_expiry_events()
     assert "cannot enable redis expiry notifications" in caplog.text
-
-
-# -- hold deadline -----------------------------------------------------------------
-
-
-def test_hold_deadline_reverts_a_silent_rejection_and_match_keeps_it_to_expiry(monkeypatch):
-    monkeypatch.setattr(bambu, "ECHO_HOLD_S", 0.1)
-    a, stub = _light_adapter(monkeypatch)
-    hits: list[int] = []
-    a.set_push_signal(lambda: hits.append(1))
-    a.set_light(True)
-    n = len(hits)
-    time.sleep(0.4)  # printer stays silent: the deadline itself wakes printerd
-    assert len(hits) > n
-    assert a._snapshot()["light_on"] is False  # expired: real value wins
-    assert a._hold_timers == {}
-    stub.light = "on"
-    a.set_light(True)
-    stub.light = "on"
-    a._snapshot()  # a matching report keeps the hold (a stale one may follow) ...
-    assert ("ctl", "light_on") in a._opt_holds and "light_on" in a._hold_timers
-    time.sleep(0.4)  # ... until its deadline expires it and the timer is cleaned up
-    a._snapshot()
-    assert a._opt_holds == {} and a._hold_timers == {}
 
 
 # -- no polling guard -------------------------------------------------------------

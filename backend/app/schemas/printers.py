@@ -384,6 +384,9 @@ class PrinterStatusOut(BaseModel):
     fan_part_pct: int | None = None
     fan_aux_pct: int | None = None
     fan_chamber_pct: int | None = None
+    fan_part_actual_pct: int | None = None  # raw measured (never held)
+    fan_aux_actual_pct: int | None = None
+    fan_chamber_actual_pct: int | None = None
     light_on: bool | None = None
     speed_level: int | None = None
     stage: str | None = None
