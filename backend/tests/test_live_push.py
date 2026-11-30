@@ -242,7 +242,7 @@ def test_expiry_events_enabled_and_refusal_is_logged(worker, caplog):  # noqa: F
 # -- hold deadline -----------------------------------------------------------------
 
 
-def test_hold_deadline_reverts_a_silent_rejection_and_match_cancels_it(monkeypatch):
+def test_hold_deadline_reverts_a_silent_rejection_and_match_keeps_it_to_expiry(monkeypatch):
     monkeypatch.setattr(bambu, "ECHO_HOLD_S", 0.1)
     a, stub = _light_adapter(monkeypatch)
     hits: list[int] = []
@@ -256,8 +256,11 @@ def test_hold_deadline_reverts_a_silent_rejection_and_match_cancels_it(monkeypat
     stub.light = "on"
     a.set_light(True)
     stub.light = "on"
-    a._snapshot()  # matching report clears the hold ...
-    assert a._hold_timers == {}  # ... and cancels its deadline
+    a._snapshot()  # a matching report keeps the hold (a stale one may follow) ...
+    assert ("ctl", "light_on") in a._opt_holds and "light_on" in a._hold_timers
+    time.sleep(0.4)  # ... until its deadline expires it and the timer is cleaned up
+    a._snapshot()
+    assert a._opt_holds == {} and a._hold_timers == {}
 
 
 # -- no polling guard -------------------------------------------------------------
