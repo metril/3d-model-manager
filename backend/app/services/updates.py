@@ -25,6 +25,23 @@ def is_newer(latest: str | None, current: str | None) -> bool:
     return a is not None and b is not None and a > b
 
 
+LOCK_KEY = "updates:check:lock"
+LOCK_TTL_S = 300
+
+
+def is_stale(cache: dict | None, current: str | None) -> bool:
+    """No cache, or it predates the running release (e.g. after an upgrade)."""
+    if not cache:
+        return True
+    latest, cur = _parse(cache.get("latest")), _parse(current)
+    return latest is not None and cur is not None and latest < cur
+
+
+def claim_check(client, ttl_s: int = LOCK_TTL_S) -> bool:
+    """Dedupe enqueues: True for the first caller within the TTL."""
+    return bool(client.set(LOCK_KEY, "1", nx=True, ex=ttl_s))
+
+
 def check(session: Session, settings: Settings, client: httpx.Client | None = None) -> dict:
     if not get_ops_config_sync(session, settings).update_check_enabled:
         return {"skipped": True}

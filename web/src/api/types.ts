@@ -2544,6 +2544,7 @@ export interface UpdateInfo {
   update_available: boolean;
   checked_at: string | null;
   error: string | null;
+  checking?: boolean;
 }
 
 // ---- T7 archive extras ----

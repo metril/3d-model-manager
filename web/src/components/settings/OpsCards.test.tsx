@@ -100,6 +100,14 @@ describe("UpdatesCard / UpdateBadge", () => {
     expect(screen.getByRole("link", { name: "Support bundle" })).toHaveAttribute("href", "/api/admin/support-bundle");
   });
 
+  it("Check now posts and shows the fresh result", async () => {
+    postMock.mockResolvedValue({ ...UPDATE, latest: "v0.6.0" });
+    wrap(<UpdatesCard />);
+    fireEvent.click(await screen.findByRole("button", { name: "Check now" }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/admin/updates/check"));
+    expect(await screen.findByText("v0.6.0")).toBeInTheDocument();
+  });
+
   it("badge appears only when update_available", async () => {
     const { unmount } = wrap(<UpdateBadge />);
     expect(await screen.findByText("Update v0.5.0")).toBeInTheDocument();

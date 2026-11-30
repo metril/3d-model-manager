@@ -172,3 +172,4 @@ class UpdateOut(BaseModel):
     update_available: bool
     checked_at: datetime | None
     error: str | None
+    checking: bool = False
