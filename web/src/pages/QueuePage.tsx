@@ -212,9 +212,11 @@ function QueueLanes({ highlightId }: { highlightId: number | null }) {
   const printers = usePrinters();
   const entries = queueQuery.data ?? [];
   const lanes = groupByLane(entries, printers.data ?? []);
-  useEffect(() => {
+  const [seenHighlight, setSeenHighlight] = useState(highlightId);
+  if (seenHighlight !== highlightId) {
+    setSeenHighlight(highlightId);
     if (highlightId != null) setIncludeDone(true);
-  }, [highlightId]);
+  }
   // Scroll to the deep-linked row once per highlightId (not on every refetch/remount).
   const scrolledFor = useRef<number | null>(null);
   const found = highlightId != null && entries.some((e) => e.id === highlightId);

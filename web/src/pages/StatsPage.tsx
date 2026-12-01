@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { LayoutMenu } from "@/components/dock/LayoutMenu";
 import { useTranslation } from "react-i18next";
 
@@ -24,7 +24,11 @@ export function StatsPage() {
   const { data: me } = useAuth();
   const userId = me?.id;
   const [prefs, setPrefs] = useState<StatsPrefs>(() => loadPrefs(userId));
-  useEffect(() => setPrefs(loadPrefs(userId)), [userId]);
+  const [prefsUserId, setPrefsUserId] = useState(userId);
+  if (prefsUserId !== userId) {
+    setPrefsUserId(userId);
+    setPrefs(loadPrefs(userId));
+  }
 
   function update(next: StatsPrefs) {
     setPrefs(next);

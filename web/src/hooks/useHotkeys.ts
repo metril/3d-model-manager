@@ -90,7 +90,9 @@ export function useHotkeys(
   opts?: { enabled?: boolean; doc?: Document },
 ) {
   const bindingsRef = useRef(bindings);
-  bindingsRef.current = bindings;
+  useEffect(() => {
+    bindingsRef.current = bindings;
+  });
   const enabled = opts?.enabled ?? true;
   // Listen on this document instead of the main one (a pop-out window's).
   const doc = opts?.doc;

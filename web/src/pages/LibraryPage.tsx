@@ -504,6 +504,7 @@ export function LibraryPage() {
     () => (viewMode === "list" ? estimateListRowHeight() : estimateRowHeight(containerWidth, columns)),
     [viewMode, containerWidth, columns],
   );
+  // oxlint-disable-next-line react/incompatible-library -- TanStack Virtual returns unmemoizable functions; compiler skips this component, which is intended
   const rowVirtualizer = useVirtualizer<Element, Element>({
     count: rows.length,
     estimateSize: () => rowHeightEstimate,

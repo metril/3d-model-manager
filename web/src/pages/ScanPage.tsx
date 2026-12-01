@@ -37,6 +37,7 @@ export function ScanPage() {
   const active = (locations.data ?? []).find((l) => l.id === activeId) ?? null;
   const [manual, setManual] = useState("");
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const shownCameraError = cameraError ?? (typeof navigator.mediaDevices?.getUserMedia === "function" ? null : t("scan.noCamera"));
   const [assigned, setAssigned] = useState<number[]>([]);
   const videoRef = useRef<HTMLVideoElement>(null);
   const lastRef = useRef<{ text: string; at: number }>({ text: "", at: 0 });
@@ -109,10 +110,7 @@ export function ScanPage() {
       }
       if (!stopped) timer = window.setTimeout(() => void tick(), 250);
     }
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setCameraError(t("scan.noCamera"));
-      return;
-    }
+    if (!navigator.mediaDevices?.getUserMedia) return;
     navigator.mediaDevices
       .getUserMedia({ video: { facingMode: "environment" } })
       .then((s) => {
@@ -174,9 +172,9 @@ export function ScanPage() {
           <span className="text-muted-foreground">{t("scan.noLocation")}</span>
         )}
       </div>
-      {cameraError ? (
+      {shownCameraError ? (
         <p role="alert" className="text-sm text-destructive">
-          {cameraError}
+          {shownCameraError}
         </p>
       ) : (
         <video ref={videoRef} muted playsInline className="aspect-video w-full rounded-lg bg-black object-cover" />

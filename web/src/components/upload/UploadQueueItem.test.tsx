@@ -18,11 +18,10 @@ function UploadHarness({ uploadFn }: { uploadFn: UploadFn }) {
     relPath: "model.stl",
     size: 5,
     progress: 0,
-    status: "pending",
+    status: "uploading",
   });
 
   useEffect(() => {
-    setItem((prev) => ({ ...prev, status: "uploading" }));
     uploadFn(
       { modelId: 1, revisionId: 1, relPath: "model.stl", file: item.file },
       { onProgress: (loaded, total) => setItem((prev) => ({ ...prev, progress: Math.round((loaded / total) * 100) })) },
