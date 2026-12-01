@@ -37,6 +37,6 @@ updates:
     directory: /slicer
     schedule: { interval: weekly }
     ignore:
-      # LTS only (26.04 allowed): skip interim releases 24.10, 25.04, 25.10, 26.10, ...
+      # LTS only (26.04 allowed): skip interim releases. Docker ignores need exact tags (no ranges); add new interim tags each cycle.
       - dependency-name: ubuntu
-        versions: [">24.04 <26.04", "26.10", "27.04", "27.10"]
+        versions: ["24.10", "25.04", "25.10", "26.10", "27.04", "27.10"]
