@@ -149,9 +149,8 @@ export function PrinterCard({
   useEffect(() => {
     if (expanded) rootRef.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
   }, [expanded]);
-  useEffect(() => {
-    if (size !== "S") setExpanded(false);
-  }, [size]);
+  // Leaving size S collapses the expansion (adjusted during render).
+  if (size !== "S" && expanded) setExpanded(false);
 
   if (size === "S" && !expanded) {
     return (

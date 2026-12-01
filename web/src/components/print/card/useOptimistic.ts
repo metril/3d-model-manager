@@ -5,9 +5,9 @@ export const REVERT_MS = 10_000;
 /** Optimistic value: shown until the reported value matches or 10 s pass. */
 export function useOptimistic(reported: number | null | undefined) {
   const [pending, setPending] = useState<number | null>(null);
-  useEffect(() => {
-    if (pending != null && reported != null && Math.round(reported) === pending) setPending(null);
-  }, [pending, reported]);
+  // Matched by the report: drop the optimistic value (adjusted during render).
+  const matched = pending != null && reported != null && Math.round(reported) === pending;
+  if (matched) setPending(null);
   // Keyed on `pending` alone: status polls changing `reported` must not
   // keep restarting the revert timer (it would then never fire).
   useEffect(() => {
@@ -15,5 +15,6 @@ export function useOptimistic(reported: number | null | undefined) {
     const t = setTimeout(() => setPending(null), REVERT_MS);
     return () => clearTimeout(t);
   }, [pending]);
-  return [pending ?? reported ?? null, setPending, pending != null] as const;
+  const shown = matched ? null : pending;
+  return [shown ?? reported ?? null, setPending, shown != null] as const;
 }

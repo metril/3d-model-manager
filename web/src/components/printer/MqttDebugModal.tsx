@@ -31,7 +31,9 @@ export function MqttDebugModal({
   const [onlyCmd, setOnlyCmd] = useState(false);
   const [openKey, setOpenKey] = useState<number | null>(null);
   const pausedRef = useRef(false);
-  pausedRef.current = paused;
+  useEffect(() => {
+    pausedRef.current = paused;
+  });
   const seqRef = useRef(0);
 
   useEffect(() => {
@@ -39,7 +41,6 @@ export function MqttDebugModal({
     let alive = true;
     let raf = 0;
     let pending: MqttDebugEntry[] = [];
-    setRows([]);
     void fetchMqttHistory(printerId, 50)
       .then((h) => {
         if (!alive) return;
@@ -67,6 +68,7 @@ export function MqttDebugModal({
     };
     return () => {
       alive = false;
+      setRows([]);
       if (raf) cancelAnimationFrame(raf);
       es.close();
     };

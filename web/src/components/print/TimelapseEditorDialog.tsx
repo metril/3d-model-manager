@@ -45,7 +45,6 @@ function Editor({ archive, onDone, onState }: { archive: ArchiveOut; onDone: () 
       onDone();
     } else if (state === "error" || job.isError) {
       toast.error(job.data?.error ?? t("archiveX.timelapse.failed"));
-      setJobId(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [state, job.isError]);

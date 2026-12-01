@@ -198,11 +198,9 @@ export function CameraTile({
   };
 
   // A printer going back online clears any stale error from a previous session.
+  if (!online && errored) setErrored(false);
   useEffect(() => {
-    if (!online) {
-      setErrored(false);
-      errorTries.current = 0;
-    }
+    if (!online) errorTries.current = 0;
   }, [online]);
 
   useEffect(() => {

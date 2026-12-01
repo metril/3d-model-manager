@@ -113,12 +113,8 @@ function FileExplorerInner({
   const allFiles = useMemo(() => currentRevision?.files ?? [], [currentRevision]);
   const realTree = useMemo(() => buildTree(allFiles), [allFiles]);
   const fullTree = useMemo(() => withEmptyFolders(buildTree(allFiles), extraFolders), [allFiles, extraFolders]);
-  useEffect(() => {
-    setExtraFolders((prev) => {
-      const next = pruneEmptyFolders(realTree, prev);
-      return next.length === prev.length ? prev : next;
-    });
-  }, [realTree]);
+  const prunedFolders = pruneEmptyFolders(realTree, extraFolders);
+  if (prunedFolders.length !== extraFolders.length) setExtraFolders(prunedFolders);
   // A folder that vanished (file deleted/moved) falls back to the root.
   const current = findNode(fullTree, folder) ? folder : "";
   const scope = findNode(fullTree, current) ?? fullTree;

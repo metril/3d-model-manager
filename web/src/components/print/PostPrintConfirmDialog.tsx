@@ -11,6 +11,7 @@ import { useFeatures } from "@/api/features";
 import type { ArchiveOut } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useNow } from "@/hooks/useNow";
 
 const SNOOZE_KEY = "archive-confirm-snooze";
 
@@ -35,7 +36,7 @@ export function PostPrintConfirmDialog() {
     enabled: !!features.data?.printer_enabled && me != null,
     refetchInterval: 30_000,
   });
-  const now = Date.now();
+  const now = useNow(30_000);
   const pending = (q.data ?? []).find(
     (a) =>
       a.confirm_requested &&
