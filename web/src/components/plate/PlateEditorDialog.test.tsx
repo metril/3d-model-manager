@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useState } from "react";
+import { StrictMode, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 
@@ -119,6 +119,33 @@ describe("PlateEditorDialog parts", () => {
     await waitFor(() => expect(screen.getAllByTestId("plate-item")).toHaveLength(8));
     expect(postMock.mock.calls.length).toBeLessThanOrEqual(7);
     expect(screen.getByLabelText("Copies of Obj A")).toHaveValue(7);
+  });
+});
+
+describe("PlateEditorDialog reopen", () => {
+  it("re-seeds the parts after close and reopen (remount, cached queries)", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const Wrap = ({ open }: { open: boolean }) => (
+      <QueryClientProvider client={qc}>
+        <PlateEditorDialog open={open} onOpenChange={() => {}} slug="multi" files={[FILE]} />
+      </QueryClientProvider>
+    );
+    getMock.mockImplementation((path: string) => {
+      if (path.startsWith("/profiles")) return Promise.resolve({ items: [], total: 0 });
+      if (path.endsWith("/objects"))
+        return Promise.resolve({ file_id: 1, objects: [{ ...obj(0, "A", 20), plate: 1 }, { ...obj(1, "B", 20), plate: 2 }, { ...obj(2, "C", 20), plate: 2 }] });
+      return Promise.resolve({});
+    });
+    postMock.mockResolvedValue({
+      fits: true,
+      parts: [0, 1, 2].map((i) => ({ file_id: 1, object_index: i, w_mm: 10, d_mm: 10, h_mm: 10 })),
+      poses: [0, 1, 2].map((i) => ({ file_id: 1, object_index: i, x_mm: 20 + i * 30, y_mm: 20, rot_z_deg: 0, scale: 1, copy_index: 0, orient: [0, 0, 0, 1] })),
+    });
+    const first = render(<StrictMode><Wrap open /></StrictMode>);
+    await waitFor(() => expect(screen.getAllByTestId("plate-item")).toHaveLength(3));
+    first.unmount();
+    render(<StrictMode><Wrap open /></StrictMode>);
+    await waitFor(() => expect(screen.getAllByTestId("plate-item")).toHaveLength(3));
   });
 });
 
