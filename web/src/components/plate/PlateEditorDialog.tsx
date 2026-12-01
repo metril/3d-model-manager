@@ -260,6 +260,10 @@ export function PlateEditorDialog({
     return first;
   };
   const started = useRef(false);
+  const openRef = useRef(open);
+  useEffect(() => {
+    openRef.current = open;
+  });
   const [retryNonce, setRetryNonce] = useState(0);
   useEffect(() => {
     if (!open || started.current || !bedValid || profiles.isLoading || usableFiles.length === 0 || !objects.settled) return;
@@ -300,9 +304,14 @@ export function PlateEditorDialog({
       finish(false, null);
       return;
     }
-    auto.mutate(req, {
-      onSuccess: (res) => finish(false, res),
-      onError: (e) => {
+    // A promise, not mutate() callbacks: StrictMode's simulated unmount detaches the
+    // mutation observer and would drop them, leaving the editor empty.
+    auto.mutateAsync(req).then(
+      (res) => {
+        if (openRef.current) finish(false, res);
+      },
+      (e) => {
+        if (!openRef.current) return;
         // Fall back to the remembered/seed layout so the editor opens, and
         // offer a retry of the server arrangement.
         finish(true, null);
@@ -316,7 +325,7 @@ export function PlateEditorDialog({
           },
         });
       },
-    });
+    );
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, bedValid, profiles.isLoading, usableFiles.length, objects.settled, retryNonce]);
 
@@ -421,10 +430,6 @@ export function PlateEditorDialog({
 
   // Fill the plate with the selected part: largest copy count whose arrangement fits (binary search).
   const [filling, setFilling] = useState(false);
-  const openRef = useRef(open);
-  useEffect(() => {
-    openRef.current = open;
-  });
   const fillTarget = selected
     ? { file_id: selected.file_id, object_index: selected.object_index ?? null }
     : (() => {
