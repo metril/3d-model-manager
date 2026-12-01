@@ -413,7 +413,16 @@ async def test_confirm_flow(client: httpx.AsyncClient, db_session, emitted, redi
     assert (await client.get(f"/api/archives/confirm/{token}/maybe")).status_code == 404
 
 
-async def test_confirm_expired_and_rate_limit(client, db_session, emitted, redis_client):
+async def test_confirm_expired_and_rate_limit(
+    client, db_session, emitted, redis_client, monkeypatch
+):
+    # The limiter is a fixed per-minute window; freeze its clock so the 31
+    # requests below can never straddle a minute boundary (flaky on slow CI).
+    from types import SimpleNamespace
+
+    from app.api import archives_extras
+
+    monkeypatch.setattr(archives_extras, "time", SimpleNamespace(time=lambda: 1_700_000_010.0))
     arc, token = await _pending_archive(db_session, emitted)
     arc.confirm_expires_at = datetime.now(UTC) - timedelta(minutes=1)
     await db_session.commit()

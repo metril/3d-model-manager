@@ -124,6 +124,13 @@ class S3StorageBackend:
                 # hash for the full object); only validate when boto3
                 # requires it for an operation (multipart, etc).
                 response_checksum_validation="when_required",
+                # botocore 1.44 made `standard` retries the default: 3 attempts
+                # with ~50 ms backoff, versus legacy's 5 attempts with
+                # multi-second backoff. S3-compatible servers (MinIO, Garage,
+                # ...) drop the odd connection under load, and the short
+                # schedule gave up before they recovered. Keep the old
+                # attempt budget.
+                retries={"mode": "standard", "max_attempts": 5},
             ),
         )
 
