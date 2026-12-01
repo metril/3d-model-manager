@@ -26,8 +26,7 @@ export function TotpSetupDialog({ open, onOpenChange }: { open: boolean; onOpenC
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  function start() {
-    setError(null);
+  function begin() {
     setup.mutate(undefined, {
       onSuccess: (d) => {
         setData(d);
@@ -35,6 +34,11 @@ export function TotpSetupDialog({ open, onOpenChange }: { open: boolean; onOpenC
       },
       onError: (e) => setError(e instanceof ApiError ? e.detail : t("twofa.error")),
     });
+  }
+
+  function start() {
+    setError(null);
+    begin();
   }
 
   // Secrets, setup token, code and backup codes must not outlive the dialog.
@@ -52,13 +56,7 @@ export function TotpSetupDialog({ open, onOpenChange }: { open: boolean; onOpenC
   useEffect(() => {
     if (open) {
       // `error` is already null here: it is cleared whenever the dialog closes.
-      setup.mutate(undefined, {
-        onSuccess: (d) => {
-          setData(d);
-          setup.reset();
-        },
-        onError: (e) => setError(e instanceof ApiError ? e.detail : t("twofa.error")),
-      });
+      begin();
     } else {
       setup.reset();
       enable.reset();
