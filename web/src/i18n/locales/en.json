@@ -1339,7 +1339,8 @@
       "colorName": "Colour name",
       "location": "Location",
       "costPerKg": "Cost / kg",
-      "lowStock": "Low-stock (g)"
+      "lowStock": "Low-stock (g)",
+      "lastDried": "Last dried"
     },
     "toolbar": {
       "capBulk": "Bulk actions are limited to {{max}} spools.",
