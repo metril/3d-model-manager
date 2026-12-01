@@ -527,7 +527,9 @@ def test_delete_printer_removes_discovery(mqtt_url, mqtt_probe, r, migrated_db, 
         _delete_printer(pid)
         removed = probe.wait_for(lambda m: m[1] == b"", timeout=20.0)
         assert removed is not None
-        assert not r.hexists("ha:published", str(pid))
+        # The bridge publishes the removal first and hdel's the hash entry
+        # right after, so the probe can see the message before the hdel.
+        assert _wait_until(lambda: not r.hexists("ha:published", str(pid)), timeout=5.0)
     finally:
         bridge.stop()
 
