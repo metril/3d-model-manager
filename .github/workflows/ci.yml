@@ -221,7 +221,12 @@ jobs:
           docker pull bluenviron/mediamtx:latest-ffmpeg
       - name: pytest
         working-directory: backend
+        # Hang cap: a stuck shard fails here at 15 min (green shards take ~5),
+        # before the 30-min job cap cancels it. Per-test pytest-timeout (see
+        # pyproject.toml) dumps thread stacks well before this fires.
+        timeout-minutes: 15
         env:
+          PYTHONUNBUFFERED: "1"
           # Q4: the mediamtx rtsps camera test must fail, not skip, without ffmpeg.
           TDMM_REQUIRE_FFMPEG_TESTS: "1"
         # `-m` is single-valued in pytest, so passing it here REPLACES
