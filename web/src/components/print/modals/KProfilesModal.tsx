@@ -140,7 +140,6 @@ function EditRow({
 function NoteCell({ profile, disabled, onCommit }: { profile: KProfile; disabled: boolean; onCommit: (note: string) => void }) {
   const { t } = useTranslation();
   const [v, setV] = useState(profile.note ?? "");
-  useEffect(() => setV(profile.note ?? ""), [profile.note]);
   return (
     <Input
       aria-label={t("kprofile.noteFor", { name: profile.name })}
@@ -341,7 +340,7 @@ export function KProfilesModal({
                       <td className="p-1 font-mono tabular-nums">{p.k_value.toFixed(6)}</td>
                       <td className="p-1 font-mono tabular-nums">{p.n_coef}</td>
                       <td className="p-1">
-                        <NoteCell profile={p} disabled={locked} onCommit={(note) => noteM.mutate({ settingId: p.setting_id, note })} />
+                        <NoteCell key={`${p.setting_id}:${p.note ?? ""}`} profile={p} disabled={locked} onCommit={(note) => noteM.mutate({ settingId: p.setting_id, note })} />
                       </td>
                       <td className="p-1 text-xs">{usedBy(p).map(trayLabel).join(", ")}</td>
                       <td className="p-1">

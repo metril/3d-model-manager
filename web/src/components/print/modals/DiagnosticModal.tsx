@@ -46,7 +46,9 @@ export function DiagnosticModal({
   const diag = useDiagnostic();
   const { mutate } = diag;
   const adhocRef = useRef(adhoc);
-  adhocRef.current = adhoc;
+  useEffect(() => {
+    adhocRef.current = adhoc;
+  });
 
   function run() {
     if (printerId != null) mutate({ printerId });

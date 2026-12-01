@@ -3,7 +3,7 @@
  * dialog (`sm:max-w-lg`), Dispatch / Ungroup / Delete row actions and a
  * detail drawer listing the batch's queue entries (`GET /queue?batch_id=`).
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -98,20 +98,24 @@ function BatchDialog({
   const [error, setError] = useState<string | null>(null);
   const search = useModelSearchQuery(useDebouncedValue(query, 300));
 
-  useEffect(() => {
-    if (!open) return;
-    setName(batch?.name ?? "");
-    setQuery("");
-    setModelId(batch?.model_id ?? null);
-    setModelName(batch?.model_id != null ? `#${batch.model_id}` : "");
-    setQuantity(String(batch?.quantity ?? 1));
-    setPrinterId(batch?.printer_id != null ? String(batch.printer_id) : "");
-    setDue(batch?.due_date ?? "");
-    setNotes(batch?.notes ?? "");
-    setPlates(Object.entries(batch?.plate_targets ?? {}).map(([plate, qty]) => ({ plate, qty: String(qty) })));
-    setSched(EMPTY_SCHEDULE);
-    setError(null);
-  }, [open, batch]);
+  const [seenOpen, setSeenOpen] = useState<{ open: boolean; batch: Batch | null } | null>(null);
+  if (seenOpen === null || seenOpen.open !== open || seenOpen.batch !== batch) {
+    setSeenOpen({ open, batch });
+    if (open) {
+      setName(batch?.name ?? "");
+      setQuery("");
+      setModelId(batch?.model_id ?? null);
+      setModelName(batch?.model_id != null ? `#${batch.model_id}` : "");
+      setQuantity(String(batch?.quantity ?? 1));
+      setPrinterId(batch?.printer_id != null ? String(batch.printer_id) : "");
+      setDue(batch?.due_date ?? "");
+      setNotes(batch?.notes ?? "");
+      setPlates(Object.entries(batch?.plate_targets ?? {}).map(([plate, qty]) => ({ plate, qty: String(qty) })));
+      setSched(EMPTY_SCHEDULE);
+      setError(null);
+    }
+  }
+
 
   const pending = create.isPending || patch.isPending;
   // Dirty = form state differs from what the effect above seeds on open.
@@ -376,7 +380,11 @@ export function BatchesPanel({ openBatchId = null }: { openBatchId?: number | nu
   const [confirm, setConfirm] = useState<{ kind: "delete" | "ungroup"; batch: Batch } | null>(null);
   const canReview = can("queue:review");
 
-  useEffect(() => setDetail(openBatchId), [openBatchId]);
+  const [seenOpenBatchId, setSeenOpenBatchId] = useState(openBatchId);
+  if (seenOpenBatchId !== openBatchId) {
+    setSeenOpenBatchId(openBatchId);
+    setDetail(openBatchId);
+  }
 
   function dispatchBatch(batch: Batch, force = false) {
     dispatch.mutate(

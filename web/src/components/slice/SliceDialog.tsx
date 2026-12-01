@@ -4,7 +4,7 @@
  * (`POST /files/{id}/slice`). Progress then follows in a toast
  * (`SliceJobsHost`); nothing is queued or sent to a printer.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { SourceMeta } from "@/api/types";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
@@ -62,9 +62,11 @@ function SliceDialogBody({
   const [recipeId, setRecipeId] = useState<number | null>(null);
   const [fileSettings, setFileSettings] = useState(false);
   const [plate, setPlate] = useState<number | null>(initialPlate ?? null);
-  useEffect(() => {
+  const [plateSeedSig, setPlateSeedSig] = useState(`${open}|${initialPlate ?? ""}`);
+  if (plateSeedSig !== `${open}|${initialPlate ?? ""}`) {
+    setPlateSeedSig(`${open}|${initialPlate ?? ""}`);
     if (open) setPlate(initialPlate ?? null);
-  }, [open, initialPlate]);
+  }
   const filePlatesQ = useFilePlates(file.id, open);
   const plates = selectablePlates(filePlatesQ.data?.plates);
   const [search, setSearch] = useState("");
@@ -80,18 +82,15 @@ function SliceDialogBody({
   const pickPrinter = useCallback((id: number) => setPrinterId(id), []);
 
   // Default the recipe from the chosen printer: its first compatible recipe.
-  useEffect(() => {
-    if (printerId == null || recipeId != null) return;
+  if (printerId != null && recipeId == null) {
     const first = sortPresets(allRecipes).find((r) => r.compatible === true);
     if (first) setRecipeId(first.id);
-  }, [printerId, recipeId, allRecipes]);
+  }
   // A printer change can make the chosen recipe incompatible: drop it so the
   // default above re-picks a compatible one.
-  useEffect(() => {
-    if (printerId == null || recipeId == null) return;
-    const cur = allRecipes.find((r) => r.id === recipeId);
-    if (cur && cur.compatible === false) setRecipeId(null);
-  }, [printerId, recipeId, allRecipes]);
+  if (printerId != null && recipeId != null && allRecipes.find((r) => r.id === recipeId)?.compatible === false) {
+    setRecipeId(null);
+  }
   const pipelineList = Array.isArray(pipelines.data) ? pipelines.data : [];
   const pipelineMode = mode === "pipeline" && pipelineList.length > 0;
   const fitRecipeId = pipelineMode

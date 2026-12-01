@@ -34,7 +34,17 @@
  * sliced file -- collapse to "Mapped after slicing" instead of calling
  * `/print/plan`.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+
+/** True on mount and on every render where `value` differs from the last one seen; also yields the previous value. Lets callers adjust state during render instead of in an effect. */
+function useChanged<T>(value: T): readonly [boolean, T] {
+  const [seen, setSeen] = useState<{ v: T } | null>(null);
+  if (seen === null || seen.v !== value) {
+    setSeen({ v: value });
+    return [true, seen === null ? value : seen.v] as const;
+  }
+  return [false, value] as const;
+}
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
@@ -266,57 +276,9 @@ function PrintDialogBody({
   // Set by direct user choices (plate/printer/options/...); auto-seeded defaults do not count.
   const [touched, setTouched] = useState(false);
 
-  // Reset everything when the dialog is relaunched for a different source
-  // (or reopened) -- a stale plate/printer/override set from a previous
-  // launch must not leak into this one.
-  useEffect(() => {
-    if (!open) return;
-    setStep(source.kind === "pick" ? SOURCE : source.kind === "model" ? SOURCE : PLATE);
-    setAutoAdvanced(false);
-    setPickedModelId(null);
-    setPickedFileId(null);
-    setPlate(plateForFile(initialPlate, initialFileId, effectiveFileId));
-    setPrinterId(printerIdProp ?? null);
-    setAllPlates(initialAllPlates);
-    setAnyPrinter(false);
-    setSliceOnly(sliceOnlyProp);
-    setOverrides({});
-    setOptionsSeeded(false);
-    setModelQuery("");
-    setProfileMode(sliceOnlyProp ? "recipe" : "as-sliced");
-    setSelectedRecipeId(null);
-    setFileSettings(false);
-    setCopies(1);
-    setCostCenterId(null);
-    setCostCenterSeeded(false);
-    setSchedOpen(false);
-    setSched(EMPTY_SCHEDULE);
-    setBatchChoice(NO_BATCH);
-    setTouched(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, printerIdProp, sliceOnlyProp, initialPlate, initialFileId, initialAllPlates, source.kind, source.kind === "file" ? source.fileId : null, source.kind === "model" ? source.modelId : null, source.kind === "archive" ? source.archiveId : null]);
 
-  // Once a file source's format is known it decides the mode: sliced ->
-  // as-sliced (never a recipe), anything else -> recipe. Runs after the
-  // reset effect above.
-  useEffect(() => {
-    if (!open || source.kind !== "file" || fileFormat == null) return;
-    const sliced = fileFormat === "gcode_3mf";
-    setSliceOnly(!sliced);
-    setProfileMode(sliced ? "as-sliced" : "recipe");
-    setSelectedRecipeId(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, source.kind, source.kind === "file" ? source.fileId : null, fileFormat]);
 
   const modelIdForFiles = source.kind === "model" ? source.modelId : pickedModelId;
-  // Picking a different model (pick mode) starts the mode decision over.
-  useEffect(() => {
-    if (source.kind !== "pick") return;
-    setSliceOnly(sliceOnlyProp);
-    setProfileMode("as-sliced");
-    setSelectedRecipeId(null);
-    setPickedFileId(null);
-  }, [pickedModelId, source.kind, sliceOnlyProp]);
 
   const features = useFeatures();
   const allPrintersQ = usePrinters();
@@ -327,49 +289,22 @@ function PrintDialogBody({
   const slicedFiles = profileMode === "recipe" ? sourceFiles : gcodeFiles;
   // A model with only unsliced sources (and a slicer to slice them) goes
   // straight to recipe mode instead of an empty "no files" list.
-  useEffect(() => {
-    if (source.kind === "file" || source.kind === "archive" || modelIdForFiles == null) return;
-    if (gcodeFiles.isLoading || sourceFiles.isLoading || sliceOnly) return;
-    if (slicerConfigured && gcodeFiles.files.length === 0 && sourceFiles.files.length > 0) {
-      setSliceOnly(true);
-      setProfileMode("recipe");
-    }
-  }, [source.kind, modelIdForFiles, gcodeFiles.isLoading, sourceFiles.isLoading, gcodeFiles.files.length, sourceFiles.files.length, slicerConfigured, sliceOnly]);
   const autoFileId = slicedFiles.files.length === 1 ? slicedFiles.files[0].id : null;
 
   const resolvedFileId =
     source.kind === "file" ? source.fileId : source.kind !== "archive" ? pickedFileId ?? autoFileId : null;
 
   const [archiveFileId, setArchiveFileId] = useState<number | null>(null);
+  const [forcedFor, setForcedFor] = useState<number | null>(null);
+  const [refusedFor, setRefusedFor] = useState<number | null>(null);
+  // The draft batch a refused dispatch left behind; a retry re-dispatches it.
+  const [draftBatchId, setDraftBatchId] = useState<number | null>(null);
   const reprint = useReprint(source.kind === "archive" ? source.archiveId : null);
 
-  useEffect(() => {
-    if (source.kind === "archive" && reprint.data && archiveFileId == null) {
-      setArchiveFileId(reprint.data.file_id);
-      setPlate(reprint.data.plate);
-      setPrinterId(reprint.data.printer_id);
-      const seeded: Record<number, number> = {};
-      for (const f of reprint.data.filaments) if (f.tray != null) seeded[f.filament_id] = f.tray;
-      setOverrides(seeded);
-    }
-  }, [source, reprint.data, archiveFileId]);
 
   const effectiveFileId = source.kind === "archive" ? archiveFileId : resolvedFileId;
   const usingReprintPlan = source.kind === "archive" && archiveFileId == null;
   // A different file (pick mode: new model/file) invalidates the chosen plate.
-  const prevFileId = useRef<number | null>(effectiveFileId);
-  useEffect(() => {
-    const prev = prevFileId.current;
-    prevFileId.current = effectiveFileId;
-    // First resolution included: a seed from another file must not stick.
-    if (initialPlate && initialFileId != null && effectiveFileId != null && effectiveFileId !== initialFileId) setPlate(null);
-    if (prev == null || prev === effectiveFileId || source.kind === "archive") return;
-    setPlate(null);
-    setAutoAdvanced(false);
-    // The option belongs to the previous file's embedded settings.
-    setFileSettings(false);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [effectiveFileId]);
   // Plates (and the blob hash for their thumbnails/GLBs) of the chosen file:
   // an unsliced project lists them too, so the plate is picked BEFORE slicing.
   const filePlatesQ = useFilePlates(effectiveFileId, open);
@@ -414,24 +349,108 @@ function PrintDialogBody({
     }),
   });
 
+  // State adjustments made during render (not in effects), in the order the
+  // former effects ran. Each `useChanged` fires on mount and whenever its value changes.
+  const fileSrcId = source.kind === "file" ? source.fileId : null;
+  const modelSrcId = source.kind === "model" ? source.modelId : null;
+  const archiveSrcId = source.kind === "archive" ? source.archiveId : null;
+  // Reset everything when the dialog is relaunched for a different source
+  // (or reopened) -- a stale plate/printer/override set from a previous
+  // launch must not leak into this one.
+  const [resetNow] = useChanged(
+    JSON.stringify([open, printerIdProp, sliceOnlyProp, initialPlate, initialFileId, initialAllPlates, source.kind, fileSrcId, modelSrcId, archiveSrcId]),
+  );
+  if (resetNow && open) {
+    setStep(source.kind === "pick" ? SOURCE : source.kind === "model" ? SOURCE : PLATE);
+    setAutoAdvanced(false);
+    setPickedModelId(null);
+    setPickedFileId(null);
+    setPlate(plateForFile(initialPlate, initialFileId, effectiveFileId));
+    setPrinterId(printerIdProp ?? null);
+    setAllPlates(initialAllPlates);
+    setAnyPrinter(false);
+    setSliceOnly(sliceOnlyProp);
+    setOverrides({});
+    setOptionsSeeded(false);
+    setModelQuery("");
+    setProfileMode(sliceOnlyProp ? "recipe" : "as-sliced");
+    setSelectedRecipeId(null);
+    setFileSettings(false);
+    setCopies(1);
+    setCostCenterId(null);
+    setCostCenterSeeded(false);
+    setSchedOpen(false);
+    setSched(EMPTY_SCHEDULE);
+    setBatchChoice(NO_BATCH);
+    setTouched(false);
+  }
+  // Once a file source's format is known it decides the mode: sliced ->
+  // as-sliced (never a recipe), anything else -> recipe.
+  const [formatNow] = useChanged(JSON.stringify([open, source.kind, fileSrcId, fileFormat ?? null]));
+  if (formatNow && open && source.kind === "file" && fileFormat != null) {
+    const sliced = fileFormat === "gcode_3mf";
+    setSliceOnly(!sliced);
+    setProfileMode(sliced ? "as-sliced" : "recipe");
+    setSelectedRecipeId(null);
+  }
+  // Picking a different model (pick mode) starts the mode decision over.
+  const [pickNow] = useChanged(JSON.stringify([pickedModelId, source.kind, sliceOnlyProp]));
+  if (pickNow && source.kind === "pick") {
+    setSliceOnly(sliceOnlyProp);
+    setProfileMode("as-sliced");
+    setSelectedRecipeId(null);
+    setPickedFileId(null);
+  }
+  // A model with only unsliced sources (and a slicer to slice them) goes
+  // straight to recipe mode instead of an empty "no files" list.
+  if (
+    source.kind !== "file" &&
+    source.kind !== "archive" &&
+    modelIdForFiles != null &&
+    !gcodeFiles.isLoading &&
+    !sourceFiles.isLoading &&
+    !sliceOnly &&
+    slicerConfigured &&
+    gcodeFiles.files.length === 0 &&
+    sourceFiles.files.length > 0
+  ) {
+    setSliceOnly(true);
+    setProfileMode("recipe");
+  }
+  if (source.kind === "archive" && reprint.data && archiveFileId == null) {
+    setArchiveFileId(reprint.data.file_id);
+    setPlate(reprint.data.plate);
+    setPrinterId(reprint.data.printer_id);
+    const seeded: Record<number, number> = {};
+    for (const f of reprint.data.filaments) if (f.tray != null) seeded[f.filament_id] = f.tray;
+    setOverrides(seeded);
+  }
+  // A different file (pick mode: new model/file) invalidates the chosen plate.
+  const [fileChanged, prevFileId] = useChanged(effectiveFileId);
+  if (fileChanged) {
+    // First resolution included: a seed from another file must not stick.
+    if (initialPlate && initialFileId != null && effectiveFileId != null && effectiveFileId !== initialFileId) setPlate(null);
+    if (prevFileId != null && prevFileId !== effectiveFileId && source.kind !== "archive") {
+      setPlate(null);
+      setAutoAdvanced(false);
+      // The option belongs to the previous file's embedded settings.
+      setFileSettings(false);
+    }
+  }
   // Seed the toggle defaults from the plan's own defaults exactly once, so
   // later refetches (an override, a plate change) never clobber what the
   // person already chose.
-  useEffect(() => {
-    if (!plan || optionsSeeded) return;
+  if (plan && !optionsSeeded) {
     setBedLevelling(plan.options.bed_levelling);
     setFlowCali(plan.options.flow_cali);
     setTimelapse(plan.options.timelapse);
     setOptionsSeeded(true);
-  }, [plan, optionsSeeded]);
-
+  }
   // Auto-advance past any step with nothing to decide, exactly once.
   // Recipe mode (an unsliced file) has no plan: it stops at Profile, where
   // the recipe is chosen.
   const recipeReady = profileMode === "recipe" && effectiveFileId != null;
-  useEffect(() => {
-    if ((!plan && !recipeReady) || autoAdvanced) return;
-    if (recipeReady && filePlatesQ.isLoading) return;
+  if ((plan || recipeReady) && !autoAdvanced && !(recipeReady && filePlatesQ.isLoading)) {
     let next = step;
     const sourceNeeded = source.kind === "pick" || (source.kind === "model" && slicedFiles.files.length > 1);
     if (next === SOURCE && !sourceNeeded) next = PLATE;
@@ -441,27 +460,23 @@ function PrintDialogBody({
     if (next === PROFILE && !recipeReady) next = FILAMENT;
     setStep(next);
     setAutoAdvanced(true);
-  }, [plan, recipeReady, autoAdvanced, step, source, initialPlate, initialFileId, plate, effectiveFileId, slicedFiles.files.length, filePlatesQ.isLoading, recipePlates.length]);
+  }
 
   const { t } = useTranslation();
-  const [forcedFor, setForcedFor] = useState<number | null>(null);
-  const [refusedFor, setRefusedFor] = useState<number | null>(null);
-  // The draft batch a refused dispatch left behind; a retry re-dispatches it.
-  const [draftBatchId, setDraftBatchId] = useState<number | null>(null);
-  // Reopen from a clean slate (the effect up top predates these states).
-  const archiveSourceId = source.kind === "archive" ? source.archiveId : null;
-  useEffect(() => {
-    if (!open) return;
+  // Reopen from a clean slate (the reset above predates these states).
+  const archiveSourceId = archiveSrcId;
+  const [archiveResetNow] = useChanged(JSON.stringify([open, source.kind, archiveSourceId]));
+  if (archiveResetNow && open) {
     setArchiveFileId(null);
     setDraftBatchId(null);
     setForcedFor(null);
     setRefusedFor(null);
     setRecipeSearch("");
-  }, [open, source.kind, archiveSourceId]);
+  }
   // A draft batch keeps the options it was created with; a changed choice needs a new one.
-  useEffect(() => {
-    setDraftBatchId(null);
-  }, [fileSettings]);
+  const [draftResetNow] = useChanged(fileSettings);
+  if (draftResetNow) setDraftBatchId(null);
+
   const enqueueRaw = useEnqueue();
   const enqueuePlates = useEnqueuePlates();
   const createBatch = useCreateBatch();
@@ -566,14 +581,12 @@ function PrintDialogBody({
   // center always exists in `?mine=true` (lazily created server-side) and
   // is the only one with no `owner_user_id`/`group_id` distinction worth
   // showing specially; it's simply the one owned by them.
-  useEffect(() => {
-    if (!billingOn || costCenterSeeded || costCenterId != null) return;
+  if (billingOn && !costCenterSeeded && costCenterId == null && (costCenters.data ?? []).length > 0) {
     const centers = costCenters.data ?? [];
-    if (centers.length === 0) return;
     const personal = centers.find((c) => c.owner_user_id === auth.data?.id) ?? centers[0];
     setCostCenterId(personal.id);
     setCostCenterSeeded(true);
-  }, [billingOn, costCenterSeeded, costCenterId, costCenters.data, auth.data?.id]);
+  }
   const printerStatus = usePrinterStatus(effectivePrinterId ?? -1, { enabled: effectivePrinterId != null });
   const trays = (printerStatus.data?.trays ?? []).map((tr) => ({
     slot: tr.slot,
@@ -649,9 +662,7 @@ function PrintDialogBody({
   const forced = tooLarge && forcedFor === selectedRecipeId;
   const fitBlocked = tooLarge && !forced;
   // The printer changed under a chosen recipe that no longer fits it.
-  useEffect(() => {
-    if (selectedRecipe?.compatible === false) setSelectedRecipeId(null);
-  }, [selectedRecipe]);
+  if (selectedRecipe?.compatible === false) setSelectedRecipeId(null);
 
   // A file known to be an already-sliced gcode_3mf is always "as sliced".
   const effectiveIsSliced =

@@ -118,7 +118,9 @@ function SliceWatcher({
   // The toast is rebuilt from the latest props on every change; callbacks
   // read them through a ref so a stale closure never survives in the toast.
   const latest = useRef({ job, cancel, navigate, onLog, onSend });
-  latest.current = { job, cancel, navigate, onLog, onSend };
+  useEffect(() => {
+    latest.current = { job, cancel, navigate, onLog, onSend };
+  });
 
   // The job can't be loaded (deleted with its file, no access): stop
   // following it instead of showing "waiting…" forever.

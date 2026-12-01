@@ -5,7 +5,7 @@
  * server's own dry-run plan, so it matches what gets written.
  */
 import { useTranslation } from "react-i18next";
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 
 import { bedFromProfile, useCombine, useCombinePlan, type CombineRequest } from "@/api/combine";
@@ -58,17 +58,17 @@ export function CombineDialog({
   const total = items.reduce((sum, i) => sum + i.copies, 0);
   const copiesValid = items.every((i) => Number.isInteger(i.copies) && i.copies >= 1) && total <= MAX_OBJECTS;
 
-  const request: CombineRequest | null = useMemo(() => {
-    if (!open || !bedValid || !spacingValid || !copiesValid) return null;
-    return {
-      items,
-      layout,
-      spacing_mm: spacingN,
-      printer_profile_id: selected ? selected.profile.id : null,
-      bed: selected ? null : bed,
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, bedValid, spacingValid, copiesValid, JSON.stringify(items), layout, spacingN, selected?.profile.id, bed.x_mm, bed.y_mm]);
+  // Not memoized: the plan query keys on the request's value, not its identity.
+  const request: CombineRequest | null =
+    !open || !bedValid || !spacingValid || !copiesValid
+      ? null
+      : {
+          items,
+          layout,
+          spacing_mm: spacingN,
+          printer_profile_id: selected ? selected.profile.id : null,
+          bed: selected ? null : bed,
+        };
 
   const plan = useCombinePlan(slug, request);
   const planData = plan.data;

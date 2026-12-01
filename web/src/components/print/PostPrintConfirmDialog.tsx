@@ -1,4 +1,5 @@
 /** "Was this print good?" prompt for the user's own finished jobs awaiting an outcome. */
+import { useNow } from "./useNow";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -35,7 +36,7 @@ export function PostPrintConfirmDialog() {
     enabled: !!features.data?.printer_enabled && me != null,
     refetchInterval: 30_000,
   });
-  const now = Date.now();
+  const now = useNow(30_000);
   const pending = (q.data ?? []).find(
     (a) =>
       a.confirm_requested &&
