@@ -18,6 +18,7 @@ import {
   usePatchSensor,
 } from "@/api/spoolAdmin";
 import type { LocationSensor, SensorKind, StorageLocation } from "@/api/types";
+import { useOnOpen } from "@/hooks/useOnOpen";
 import { LabelsDialog } from "@/components/inventory/LabelsDialog";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -49,11 +50,13 @@ function LocationDialog({ open, onOpenChange, location }: { open: boolean; onOpe
   const [baseline, setBaseline] = useState(() => snapL(location?.name ?? "", location?.identifier ?? ""));
   const dirty = snapL(name, identifier) !== baseline;
 
+  useOnOpen(open, () => {
+    setBaseline(snapL(location?.name ?? "", location?.identifier ?? ""));
+    setName(location?.name ?? "");
+    setIdentifier(location?.identifier ?? "");
+  });
   useEffect(() => {
     if (open) {
-      setBaseline(snapL(location?.name ?? "", location?.identifier ?? ""));
-      setName(location?.name ?? "");
-      setIdentifier(location?.identifier ?? "");
       create.reset();
       patch.reset();
     }
@@ -132,15 +135,17 @@ function SensorDialog({
   const [baseline, setBaseline] = useState(() => JSON.stringify(sensorInitial()));
   const dirty = JSON.stringify([entityId, name, above, below, notify, showOnCard]) !== baseline;
 
+  useOnOpen(open, () => {
+    setBaseline(JSON.stringify(sensorInitial()));
+    setEntityId(sensor?.entity_id ?? "");
+    setName(sensor?.name ?? "");
+    setAbove(sensor?.alert_above != null ? String(sensor.alert_above) : "");
+    setBelow(sensor?.alert_below != null ? String(sensor.alert_below) : "");
+    setNotify(sensor?.notify_on_alert ?? false);
+    setShowOnCard(sensor?.show_on_card ?? true);
+  });
   useEffect(() => {
     if (open) {
-      setBaseline(JSON.stringify(sensorInitial()));
-      setEntityId(sensor?.entity_id ?? "");
-      setName(sensor?.name ?? "");
-      setAbove(sensor?.alert_above != null ? String(sensor.alert_above) : "");
-      setBelow(sensor?.alert_below != null ? String(sensor.alert_below) : "");
-      setNotify(sensor?.notify_on_alert ?? false);
-      setShowOnCard(sensor?.show_on_card ?? true);
       create.reset();
       patch.reset();
     }

@@ -75,6 +75,7 @@ export function TagManager() {
   const selectedUses = selected.reduce((n, tag) => n + totalOf(tag), 0);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  // oxlint-disable-next-line react-hooks/incompatible-library -- TanStack Virtual returns unmemoizable functions; nothing here is memoized on it
   const virtualizer = useVirtualizer({
     count: visible.length,
     getScrollElement: () => scrollRef.current,

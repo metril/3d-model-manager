@@ -18,6 +18,7 @@ import { useMaterials } from "@/api/materials";
 import { usePutSpoolSuppliers } from "@/api/spoolAdmin";
 import { useCreateSpool, usePatchSpool } from "@/api/spools";
 import type { ColorCatalogEntry, MaterialKind, SpoolCreate, SpoolOut, SpoolSupplierLink, SpoolUpdate } from "@/api/types";
+import { useOnOpen } from "@/hooks/useOnOpen";
 import { LocationCombobox } from "@/components/inventory/LocationCombobox";
 import { SupplierListEditor } from "@/components/inventory/SupplierListEditor";
 import { useAuth } from "@/api/auth";
@@ -101,13 +102,15 @@ export function SpoolForm({
   const [baseline, setBaseline] = useState(() => snap(fieldsFor(spool, prefill), "", spool?.suppliers ?? []));
   const dirty = snap(fields, grossWeight, suppliers) !== baseline;
 
+  useOnOpen(open, () => {
+    setBaseline(snap(fieldsFor(spool, prefill), "", spool?.suppliers ?? []));
+    setFields(fieldsFor(spool, prefill));
+    setGrossWeight("");
+    setSuppliers(spool?.suppliers ?? []);
+    setCreated(null);
+  });
   useEffect(() => {
     if (open) {
-      setBaseline(snap(fieldsFor(spool, prefill), "", spool?.suppliers ?? []));
-      setFields(fieldsFor(spool, prefill));
-      setGrossWeight("");
-      setSuppliers(spool?.suppliers ?? []);
-      setCreated(null);
       createSpool.reset();
       patchSpool.reset();
     }

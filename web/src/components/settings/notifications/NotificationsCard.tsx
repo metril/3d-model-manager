@@ -1,5 +1,5 @@
 /** Notification channels list (Q6): kind icon, enabled switch, edit/delete/test. */
-import { Bell, Mail, Megaphone, MessageSquare, Pencil, Send, Trash2, Webhook, type LucideIcon } from "lucide-react";
+import { Bell, Mail, Megaphone, MessageSquare, Pencil, Send, Trash2, Webhook } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -23,13 +23,14 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 
-function kindIcon(kind: string): LucideIcon {
-  if (kind === "apprise") return Megaphone;
-  if (kind.includes("mail") || kind === "smtp") return Mail;
-  if (kind.includes("webhook")) return Webhook;
-  if (["telegram", "discord", "slack", "matrix"].includes(kind)) return MessageSquare;
-  if (kind.includes("push") || kind === "ntfy" || kind === "pushover") return Send;
-  return Bell;
+function KindIcon({ kind }: { kind: string }) {
+  const cls = "size-4 text-muted-foreground";
+  if (kind === "apprise") return <Megaphone className={cls} aria-hidden />;
+  if (kind.includes("mail") || kind === "smtp") return <Mail className={cls} aria-hidden />;
+  if (kind.includes("webhook")) return <Webhook className={cls} aria-hidden />;
+  if (["telegram", "discord", "slack", "matrix"].includes(kind)) return <MessageSquare className={cls} aria-hidden />;
+  if (kind.includes("push") || kind === "ntfy" || kind === "pushover") return <Send className={cls} aria-hidden />;
+  return <Bell className={cls} aria-hidden />;
 }
 
 function Row({ ch, kindLabel, onEdit }: { ch: NotificationChannel; kindLabel: string; onEdit: () => void }) {
@@ -38,7 +39,6 @@ function Row({ ch, kindLabel, onEdit }: { ch: NotificationChannel; kindLabel: st
   const test = useTestChannel();
   const { t } = useTranslation();
   const [confirming, setConfirming] = useState(false);
-  const Icon = kindIcon(ch.kind);
 
   function sendTest() {
     test.mutate(ch.id, {
@@ -50,7 +50,7 @@ function Row({ ch, kindLabel, onEdit }: { ch: NotificationChannel; kindLabel: st
 
   return (
     <li className="flex flex-wrap items-center gap-3 rounded-md border p-3">
-      <Icon className="size-4 text-muted-foreground" aria-hidden />
+      <KindIcon kind={ch.kind} />
       <div className="min-w-0">
         <div className="font-medium">{ch.name}</div>
         <div className="text-xs text-muted-foreground">

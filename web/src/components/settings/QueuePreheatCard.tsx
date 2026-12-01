@@ -3,7 +3,7 @@
  * heat the chamber (bed soak on printers without a chamber heater) before a
  * queued print starts, plus keep-warm between prints.
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiError } from "@/api/client";
@@ -100,9 +100,7 @@ export function QueuePreheatCard() {
   const [errors, setErrors] = useState<string[]>([]);
   const [saved, setSaved] = useState(false);
 
-  useEffect(() => {
-    if (settings.data && draft === null) setDraft(seed(settings.data));
-  }, [settings.data, draft]);
+  if (settings.data && draft === null) setDraft(seed(settings.data));
 
   if (settings.isLoading || (draft === null && !settings.isError)) return <Skeleton className="h-56 w-full rounded-xl" />;
   if (settings.isError || draft === null) {

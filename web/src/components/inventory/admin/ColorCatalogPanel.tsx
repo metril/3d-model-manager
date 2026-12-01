@@ -13,6 +13,7 @@ import {
   useResetColorCatalog,
 } from "@/api/spoolAdmin";
 import type { ColorCatalogEntry } from "@/api/types";
+import { useOnOpen } from "@/hooks/useOnOpen";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -45,10 +46,12 @@ function ColorDialog({ open, onOpenChange, entry }: { open: boolean; onOpenChang
   const [baseline, setBaseline] = useState(() => JSON.stringify(initial()));
   const dirty = JSON.stringify(f) !== baseline;
 
+  useOnOpen(open, () => {
+    setF(initial());
+    setBaseline(JSON.stringify(initial()));
+  });
   useEffect(() => {
     if (open) {
-      setF(initial());
-      setBaseline(JSON.stringify(initial()));
       create.reset();
       patch.reset();
     }

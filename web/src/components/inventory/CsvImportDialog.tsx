@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { ApiError } from "@/api/client";
 import { useImportCommit, useImportDryRun } from "@/api/spoolAdmin";
 import type { CsvImportPreview } from "@/api/types";
+import { useOnOpen } from "@/hooks/useOnOpen";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -25,11 +26,13 @@ export function CsvImportDialog({ open, onOpenChange }: { open: boolean; onOpenC
   const [preview, setPreview] = useState<CsvImportPreview | null>(null);
   const [expired, setExpired] = useState(false);
 
+  useOnOpen(open, () => {
+    setFile(null);
+    setPreview(null);
+    setExpired(false);
+  });
   useEffect(() => {
     if (open) {
-      setFile(null);
-      setPreview(null);
-      setExpired(false);
       dry.reset();
       commit.reset();
     }

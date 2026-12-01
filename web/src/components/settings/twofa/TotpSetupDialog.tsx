@@ -6,6 +6,7 @@ import { useTotpEnable, useTotpSetup, type TotpSetup } from "@/api/auth";
 import { toast } from "sonner";
 
 import { ApiError } from "@/api/client";
+import { useOnOpen } from "@/hooks/useOnOpen";
 import { BackupCodes } from "@/components/settings/twofa/BackupCodes";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -36,14 +37,29 @@ export function TotpSetupDialog({ open, onOpenChange }: { open: boolean; onOpenC
     });
   }
 
-  useEffect(() => {
-    if (open) start();
-    else {
-      // Secrets, setup token, code and backup codes must not outlive the dialog.
+  // Secrets, setup token, code and backup codes must not outlive the dialog.
+  useOnOpen(
+    open,
+    () => {},
+    () => {
       setData(null);
       setCode("");
       setCodes(null);
       setError(null);
+    },
+  );
+
+  useEffect(() => {
+    if (open) {
+      // `error` is already null here: it is cleared whenever the dialog closes.
+      setup.mutate(undefined, {
+        onSuccess: (d) => {
+          setData(d);
+          setup.reset();
+        },
+        onError: (e) => setError(e instanceof ApiError ? e.detail : t("twofa.error")),
+      });
+    } else {
       setup.reset();
       enable.reset();
     }

@@ -19,6 +19,7 @@ import { ApiError } from "@/api/client";
 import { usePrinters, usePrinterStatus } from "@/api/printers";
 import { useProfiles, useSaveRecipe } from "@/api/slicing";
 import type { Fanout, PlanOptions, PrintRecipe, PrintRecipeIn, SlicerProfile } from "@/api/types";
+import { useOnOpen } from "@/hooks/useOnOpen";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -133,12 +134,15 @@ export function RecipeForm({
   const [baseline, setBaseline] = useState(() => JSON.stringify(fieldsFor(recipe)));
   const [touchedN, setTouchedN] = useState(false);
 
+  const [showAll, setShowAll] = useState(false);
+  useOnOpen(open, () => {
+    setFields(fieldsFor(recipe));
+    setBaseline(JSON.stringify(fieldsFor(recipe)));
+    setTouchedN(false);
+    setShowAll(false);
+  });
   useEffect(() => {
     if (open) {
-      setFields(fieldsFor(recipe));
-      setBaseline(JSON.stringify(fieldsFor(recipe)));
-      setTouchedN(false);
-      setShowAll(false);
       saveRecipe.reset();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -153,26 +157,36 @@ export function RecipeForm({
   // 0.4), else the picked printer profile's own model/nozzle.
   const targetPrinter = (printers.data ?? []).find((p) => p.id === fields.targetPrinterId);
   const targetStatus = usePrinterStatus(targetPrinter?.id ?? 0, { enabled: targetPrinter != null });
-  const scopeKey = targetPrinter
-    ? modelKey(targetPrinter.model)
-    : (selectedPrinterProfile?.printer_model_key ?? modelKey(selectedPrinterProfile?.printer_model));
-  const scopeNozzle = targetPrinter
-    ? (targetStatus.data?.nozzle_mm ?? targetPrinter.nozzle_mm ?? DEFAULT_NOZZLE)
-    : (selectedPrinterProfile?.nozzle_mm ?? null);
-  const [showAll, setShowAll] = useState(false);
+  const targetNozzle = targetStatus.data?.nozzle_mm;
   const { printerProfileId, processProfileId, filamentProfileIds } = fields;
-  const scopedPrinter = useMemo(
-    () => scopedOptions(printerProfiles.data, targetPrinter ? scopeKey : null, scopeNozzle, showAll, [printerProfileId]),
-    [printerProfiles.data, targetPrinter, scopeKey, scopeNozzle, showAll, printerProfileId],
-  );
-  const scopedProcess = useMemo(
-    () => scopedOptions(processProfiles.data, scopeKey, scopeNozzle, showAll, [processProfileId]),
-    [processProfiles.data, scopeKey, scopeNozzle, showAll, processProfileId],
-  );
-  const scopedFilament = useMemo(
-    () => scopedOptions(filamentProfiles.data, scopeKey, scopeNozzle, showAll, filamentProfileIds),
-    [filamentProfiles.data, scopeKey, scopeNozzle, showAll, filamentProfileIds],
-  );
+  const printerProfileData = printerProfiles.data;
+  const processProfileData = processProfiles.data;
+  const filamentProfileData = filamentProfiles.data;
+  const { scopeNozzle, scopedPrinter, scopedProcess, scopedFilament } = useMemo(() => {
+    const key = targetPrinter
+      ? modelKey(targetPrinter.model)
+      : (selectedPrinterProfile?.printer_model_key ?? modelKey(selectedPrinterProfile?.printer_model));
+    const nozzle = targetPrinter
+      ? (targetNozzle ?? targetPrinter.nozzle_mm ?? DEFAULT_NOZZLE)
+      : (selectedPrinterProfile?.nozzle_mm ?? null);
+    return {
+      scopeNozzle: nozzle,
+      scopedPrinter: scopedOptions(printerProfileData, targetPrinter ? key : null, nozzle, showAll, [printerProfileId]),
+      scopedProcess: scopedOptions(processProfileData, key, nozzle, showAll, [processProfileId]),
+      scopedFilament: scopedOptions(filamentProfileData, key, nozzle, showAll, filamentProfileIds),
+    };
+  }, [
+    targetPrinter,
+    targetNozzle,
+    selectedPrinterProfile,
+    printerProfileData,
+    processProfileData,
+    filamentProfileData,
+    showAll,
+    printerProfileId,
+    processProfileId,
+    filamentProfileIds,
+  ]);
   const staleSelection = [scopedPrinter, scopedProcess, scopedFilament].some((o) => o.selectedOutOfScope);
   const bedTypes = bedTypesFor(selectedPrinterProfile);
 

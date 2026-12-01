@@ -17,7 +17,7 @@
  * the user doesn't have to hunt for it on the printer's screen.
  */
 import { useTranslation } from "react-i18next";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Trash2Icon } from "lucide-react";
 
 import { PlugConfig } from "@/components/settings/PlugConfig";
@@ -228,9 +228,11 @@ function PrinterEditor({ printer, fill }: { printer?: PrinterOut; fill?: Fill | 
   const [failures, setFailures] = useState<DiagnosticCheck[] | null>(null);
   const preflight = useDiagnostic();
 
-  useEffect(() => {
+  const [appliedFill, setAppliedFill] = useState<Fill | null | undefined>(null);
+  if (fill !== appliedFill) {
+    setAppliedFill(fill);
     if (fill) setDraft((prev) => ({ ...prev, ...fill.values }));
-  }, [fill]);
+  }
 
   const createPrinter = useCreatePrinter();
   const updatePrinter = useUpdatePrinter(printer?.id ?? -1);

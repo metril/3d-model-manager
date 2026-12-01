@@ -1,5 +1,5 @@
 /** Settings -> Printer "Queue behaviour" card (`GET/PUT /settings/queue`). */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiError } from "@/api/client";
@@ -21,13 +21,12 @@ export function QueueBehaviourCard() {
   const [error, setError] = useState(false);
   const [saved, setSaved] = useState(false);
 
-  useEffect(() => {
-    if (settings.data && !seeded) {
-      setPlateClear(settings.data.require_plate_clear);
-      setHeadsUp(String(settings.data.pause_heads_up_min));
-      setSeeded(true);
-    }
-  }, [settings.data, seeded]);
+  // Seed once from the first server snapshot (render-time, not an effect).
+  if (settings.data && !seeded) {
+    setPlateClear(settings.data.require_plate_clear);
+    setHeadsUp(String(settings.data.pause_heads_up_min));
+    setSeeded(true);
+  }
 
   if (settings.isLoading || (!seeded && !settings.isError)) return <Skeleton className="h-40 w-full rounded-xl" />;
   if (settings.isError) {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -30,9 +30,7 @@ function Form({ data }: { data: MqttRelay }) {
   const [commands, setCommands] = useState(data.commands_enabled);
   const [actor, setActor] = useState(data.actor_user_id != null ? String(data.actor_user_id) : "");
 
-  useEffect(() => {
-    if (!tls) setTlsVerify(true);
-  }, [tls]);
+  if (!tls && !tlsVerify) setTlsVerify(true);
 
   const portN = Number(port);
   const valid =

@@ -3,7 +3,7 @@
  * `app/api/ext_v2.py`): create (the secret is shown once), list, revoke, and
  * a docs panel with curl examples for every endpoint.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckIcon, CopyIcon, TerminalIcon } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 
@@ -255,7 +255,12 @@ function KeyRow({ apiKey }: { apiKey: ApiKeyOut }) {
   const revoke = useRevokeApiKey();
   const pending = revoke.isPending && revoke.variables === apiKey.id;
   const failed = revoke.isError && revoke.variables === apiKey.id;
-  const expired = apiKey.expires_at !== null && new Date(apiKey.expires_at) <= new Date();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
+  const expired = apiKey.expires_at !== null && new Date(apiKey.expires_at).getTime() <= now;
   return (
     <li className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
       <div>
