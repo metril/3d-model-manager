@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.28.0](https://github.com/metril/3d-model-manager/compare/v0.27.2...v0.28.0) (2026-12-01)
+
+
+### Features
+
+* **inventory:** bulk-edit last dried date ([#356](https://github.com/metril/3d-model-manager/issues/356)) ([8f5ead0](https://github.com/metril/3d-model-manager/commit/8f5ead06324d037887bfff2209d09259a8e146bd))
+
+
+### Bug Fixes
+
+* **deps:** dependabot docker ignore needs exact ubuntu tags ([#364](https://github.com/metril/3d-model-manager/issues/364)) ([d6f181e](https://github.com/metril/3d-model-manager/commit/d6f181e129b04e6b687a50e86cc1ec8b0dff5da4))
+* **files:** reap unverified files that never got a store job ([#354](https://github.com/metril/3d-model-manager/issues/354)) ([f065a31](https://github.com/metril/3d-model-manager/commit/f065a31d398cb060ccf08d3d781682f2ced969af))
+* **plate:** editor empty on reopen under StrictMode ([#362](https://github.com/metril/3d-model-manager/issues/362)) ([f717f02](https://github.com/metril/3d-model-manager/commit/f717f027dca3d7c94ab0e1e907ae4835fae7e2b1))
+* **printerd:** stop closing a pubsub from another thread; deflake printerd tests ([#371](https://github.com/metril/3d-model-manager/issues/371)) ([db6a97c](https://github.com/metril/3d-model-manager/commit/db6a97cf8996d3e739b044371ec1fd3c41dfc61f))
+* **status:** guard status_publisher thread join against unstarted thread ([#369](https://github.com/metril/3d-model-manager/issues/369)) ([7c0cdee](https://github.com/metril/3d-model-manager/commit/7c0cdee4336c99b34a59e71d337e59f98d9bc4f8))
+* **updates:** refresh stale release cache after upgrade + check-now ([#352](https://github.com/metril/3d-model-manager/issues/352)) ([a5cf213](https://github.com/metril/3d-model-manager/commit/a5cf213669c04a087f96d8c14746f758d15cd64e))
+* **web:** satisfy React Compiler lint rules (print/slice/printer/model-detail) ([#359](https://github.com/metril/3d-model-manager/issues/359)) ([4157935](https://github.com/metril/3d-model-manager/commit/415793528a21400e0b87ddfa6906fa5cea6f8d43))
+* **web:** satisfy React Compiler lint rules in core modules ([#360](https://github.com/metril/3d-model-manager/issues/360)) ([f173d32](https://github.com/metril/3d-model-manager/commit/f173d32d96290f56e6c131bfea854c8eb482499f))
+
 ## [0.27.2](https://github.com/metril/3d-model-manager/compare/v0.27.1...v0.27.2) (2026-11-30)
 
 
