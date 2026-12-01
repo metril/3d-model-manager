@@ -53,10 +53,11 @@ class StatusPublisher:
 
     # -- lifecycle ------------------------------------------------------
     def start(self) -> None:
-        self._thread = threading.Thread(
-            target=self._supervise, daemon=True, name="status-publisher"
-        )
-        self._thread.start()
+        thread = threading.Thread(target=self._supervise, daemon=True, name="status-publisher")
+        thread.start()
+        # Publish only once started: a concurrent stop() must never see (and
+        # join) a not-yet-started thread.
+        self._thread = thread
         self._ready.wait(5.0)
 
     def _supervise(self) -> None:
@@ -76,8 +77,9 @@ class StatusPublisher:
         if loop is not None and stop is not None:
             with contextlib.suppress(RuntimeError):
                 loop.call_soon_threadsafe(stop.set)
-        if self._thread is not None:
-            self._thread.join(timeout=3.0)
+        thread = self._thread
+        if thread is not None and thread.ident is not None:
+            thread.join(timeout=3.0)
 
     # -- internals ------------------------------------------------------
     async def _main(self) -> None:
