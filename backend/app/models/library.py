@@ -565,6 +565,7 @@ class File(Base):
     storage_path: Mapped[str] = mapped_column(Text, nullable=False, index=True)
     mtime: Mapped[datetime | None]
     verified_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     # Importer-supplied provenance (e.g. MakerWorld profile metadata).
     source_meta: Mapped[dict | None] = mapped_column(JSONB)
     # PRIMARY backend to read this file's bytes from (SPEC "Workstream C

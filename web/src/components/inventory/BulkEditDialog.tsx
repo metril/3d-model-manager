@@ -18,7 +18,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const MATERIAL_KINDS: MaterialKind[] = ["PLA", "PETG", "ABS", "ASA", "TPU", "Resin", "Other"];
-type Key = "material_type" | "brand" | "color_hex" | "color_name" | "location_id" | "cost_per_kg" | "low_stock_g";
+type Key = "material_type" | "brand" | "color_hex" | "color_name" | "location_id" | "cost_per_kg" | "low_stock_g" | "last_dried_at";
 const NO_LOCATION = "none";
 
 function buildBulkUpdate(on: Partial<Record<Key, boolean>>, vals: Record<Key, string>): BulkSpoolUpdate {
@@ -31,6 +31,7 @@ function buildBulkUpdate(on: Partial<Record<Key, boolean>>, vals: Record<Key, st
   if (on.location_id) out.location_id = vals.location_id === NO_LOCATION ? null : Number(vals.location_id);
   if (on.cost_per_kg) out.cost_per_kg = num(vals.cost_per_kg);
   if (on.low_stock_g) out.low_stock_g = Number(vals.low_stock_g) || 0;
+  if (on.last_dried_at) out.last_dried_at = vals.last_dried_at ? new Date(vals.last_dried_at).toISOString() : null;
   return out;
 }
 
@@ -42,6 +43,7 @@ const EMPTY: Record<Key, string> = {
   location_id: NO_LOCATION,
   cost_per_kg: "",
   low_stock_g: "100",
+  last_dried_at: "",
 };
 
 export function BulkEditDialog({
@@ -185,6 +187,16 @@ export function BulkEditDialog({
             "low_stock_g",
             t("spoolAdmin.f.lowStock"),
             <Input type="number" aria-label={t("spoolAdmin.f.lowStock")} value={vals.low_stock_g} onChange={set("low_stock_g")} />,
+          )}
+          {row(
+            "last_dried_at",
+            t("spoolAdmin.f.lastDried"),
+            <Input
+              type="datetime-local"
+              aria-label={t("spoolAdmin.f.lastDried")}
+              value={vals.last_dried_at}
+              onChange={set("last_dried_at")}
+            />,
           )}
 
           {bulk.isError ? (
