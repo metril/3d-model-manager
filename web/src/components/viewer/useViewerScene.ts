@@ -200,9 +200,8 @@ export function useViewerScene({
   const plateFilesRaw = useMemo(() => viewerPlates(files, checkedIds), [files, checkedIds]);
   // Toggling a part checkbox re-sorts "checked first" but usually yields the
   // same entries: keep the previous reference so nothing downstream recomputes.
-  const plateFilesRef = useRef(plateFilesRaw);
-  if (!samePlateFiles(plateFilesRef.current, plateFilesRaw)) plateFilesRef.current = plateFilesRaw;
-  const plateFiles = plateFilesRef.current;
+  const [plateFiles, setPlateFiles] = useState(plateFilesRaw);
+  if (plateFiles !== plateFilesRaw && !samePlateFiles(plateFiles, plateFilesRaw)) setPlateFiles(plateFilesRaw);
   // The selection is hook-local (so "All files" from another model can't leak
   // in); the module store is only the channel the profile cards share. Store
   // values already present at mount are stale and ignored.
@@ -236,13 +235,18 @@ export function useViewerScene({
   }, [target, plateFiles.length]);
   // Adopt a profile picked elsewhere (cards); an unknown one is overwritten
   // with the resolved selection so the cards never highlight a ghost.
+  const storeValid = (blob: string) => (blob === ALL_FILES ? hasAllFiles : plateFiles.some((p) => p.blobHash === blob));
+  const [seenStoreState, setSeenStoreState] = useState(storeBlob);
+  if (seenStoreState !== storeBlob) {
+    setSeenStoreState(storeBlob);
+    if (storeBlob && plateFiles.length > 0 && storeValid(storeBlob)) setPreferred(storeBlob);
+  }
   useEffect(() => {
     if (seenStore.current === storeBlob) return;
     seenStore.current = storeBlob;
     if (!storeBlob || plateFiles.length === 0) return;
     const valid = storeBlob === ALL_FILES ? hasAllFiles : plateFiles.some((p) => p.blobHash === storeBlob);
-    if (valid) setPreferred(storeBlob);
-    else setActiveViewerBlob(target);
+    if (!valid) setActiveViewerBlob(target);
   }, [storeBlob, plateFiles, hasAllFiles, target]);
   // Forget the blob's plate pick when the profile changes or the viewer goes away.
   // Profile change: clear the OLD blob in the effect body. On unmount, clear
@@ -254,7 +258,16 @@ export function useViewerScene({
     prevBlob.current = plateBlob;
   }, [plateBlob]);
   const shownBlob = useRef<string | null>(null);
-  shownBlob.current = plateBlob;
+  useEffect(() => {
+    shownBlob.current = plateBlob;
+  }, [plateBlob]);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   useEffect(() => {
     return () => {
       const blob = prevBlob.current;
@@ -262,13 +275,6 @@ export function useViewerScene({
       setTimeout(() => {
         if (shownBlob.current !== blob || !mounted.current) clearSelectedPlate(blob);
       }, 0);
-    };
-  }, []);
-  const mounted = useRef(false);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
     };
   }, []);
   useEffect(() => () => setActiveViewerBlob(null), []);

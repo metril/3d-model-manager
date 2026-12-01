@@ -223,16 +223,14 @@ export function PlateEditorDialog({
     [splitObjects],
   );
 
-  const withBed = (profiles.data ?? []).map((p) => ({ profile: p, bed: bedFromProfile(p.data) }));
-  const usable = withBed.filter((p) => p.bed !== null);
-  const selectedProfile = usable.find((p) => String(p.profile.id) === profileId) ?? null;
+  const withBed = useMemo(() => (profiles.data ?? []).map((p) => ({ profile: p, bed: bedFromProfile(p.data) })), [profiles.data]);
+  const usable = useMemo(() => withBed.filter((p) => p.bed !== null), [withBed]);
+  const selectedProfile = useMemo(() => usable.find((p) => String(p.profile.id) === profileId) ?? null, [usable, profileId]);
   const customX = Number(bedX);
   const customY = Number(bedY);
-  const bedSize = useMemo(
-    () => selectedProfile?.bed ?? { x_mm: customX, y_mm: customY },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [selectedProfile?.profile.id, selectedProfile?.bed?.x_mm, selectedProfile?.bed?.y_mm, customX, customY],
-  );
+  const bedX_mm = selectedProfile?.bed?.x_mm ?? customX;
+  const bedY_mm = selectedProfile?.bed?.y_mm ?? customY;
+  const bedSize = useMemo(() => ({ x_mm: bedX_mm, y_mm: bedY_mm }), [bedX_mm, bedY_mm]);
   const bedValid = bedSize.x_mm > 0 && bedSize.y_mm > 0;
   const height = selectedProfile ? profileHeight(selectedProfile.profile.data) : null;
   const bed = useMemo(
@@ -322,12 +320,17 @@ export function PlateEditorDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, bedValid, profiles.isLoading, usableFiles.length, objects.settled, retryNonce]);
 
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (!open) {
+      setReady(false);
+      setFaceMode(false);
+      dispatch({ type: "init", items: [] });
+    }
+  }
   useEffect(() => {
-    if (open) return;
-    started.current = false;
-    setReady(false);
-    setFaceMode(false);
-    dispatch({ type: "init", items: [] });
+    if (!open) started.current = false;
   }, [open]);
 
   // Debounced layout persistence (300ms); a pending write is flushed when the
@@ -419,7 +422,9 @@ export function PlateEditorDialog({
   // Fill the plate with the selected part: largest copy count whose arrangement fits (binary search).
   const [filling, setFilling] = useState(false);
   const openRef = useRef(open);
-  openRef.current = open;
+  useEffect(() => {
+    openRef.current = open;
+  });
   const fillTarget = selected
     ? { file_id: selected.file_id, object_index: selected.object_index ?? null }
     : (() => {

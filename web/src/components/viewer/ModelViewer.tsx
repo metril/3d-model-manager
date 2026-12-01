@@ -324,13 +324,13 @@ function GltfPart({
 // every `exposure` change (and nudging `invalidate` since the canvas is
 // `frameloop="demand"`) is the only way a preset switch actually shows up.
 function Exposure({ exposure }: { exposure: number }) {
-  const gl = useThree((state) => state.gl);
-  const invalidate = useThree((state) => state.invalidate);
+  const get = useThree((state) => state.get);
 
   useEffect(() => {
+    const { gl, invalidate } = get();
     gl.toneMappingExposure = exposure;
     invalidate();
-  }, [gl, exposure, invalidate]);
+  }, [get, exposure]);
 
   return null;
 }
@@ -456,13 +456,15 @@ function BoundsRefitter({
 
   // Always-latest closure so the scheduler/effects below don't depend on
   // `api` (re-created whenever `invalidate`/camera/controls change).
-  const runRef = useRef<(kind: "now" | "debounced") => void>(() => {});
+  const [runner] = useState(() => {
+    let latest = (_kind: "now" | "debounced"): void => {};
+    return { set: (fn: typeof latest) => void (latest = fn), run: (kind: "now" | "debounced") => latest(kind) };
+  });
   // Once the user orbits/zooms, a plain resize keeps their pose (r3f updates
   // the aspect itself); only load / selection / explicit Fit refit.
   const viewState = useRef(createViewState());
   const presetRef = useRef(cameraPreset);
-  presetRef.current = cameraPreset;
-  runRef.current = (kind) => {
+  const run = (kind: "now" | "debounced") => {
     const { size: sz, camera, controls: ctl, invalidate } = get();
     if (kind === "debounced" && viewState.current.interacted) {
       invalidate();
@@ -535,12 +537,16 @@ function BoundsRefitter({
       orbit.update();
     }
   };
+  useLayoutEffect(() => {
+    presetRef.current = cameraPreset;
+    runner.set(run);
+  });
 
   const [scheduler] = useState(() =>
     createRefitScheduler({
       delay: 150,
       isGestureActive: () => bus.active,
-      run: (kind) => runRef.current(kind),
+      run: (kind) => runner.run(kind),
     }),
   );
   useEffect(() => {
@@ -940,18 +946,15 @@ export default function ModelViewer({
     for (const id of seenIds.current) {
       if (!ids.has(id)) seenIds.current.delete(id);
     }
-    setLoadedParts((prev) => {
-      let changed = false;
-      const next = new Map(prev);
-      for (const id of next.keys()) {
-        if (!ids.has(id)) {
-          next.delete(id);
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
   }, [parts]);
+  const [prunedFor, setPrunedFor] = useState(parts);
+  if (prunedFor !== parts) {
+    setPrunedFor(parts);
+    const ids = new Set(parts.map((part) => part.id));
+    if (Array.from(loadedParts.keys()).some((id) => !ids.has(id))) {
+      setLoadedParts(new Map(Array.from(loadedParts).filter(([id]) => ids.has(id))));
+    }
+  }
 
   const loadedCount = loadedParts.size;
   const geometryKey = useMemo(() => boxesKey(Array.from(loadedParts, ([id, p]) => [id, p.box] as const)), [loadedParts]);
@@ -993,9 +996,13 @@ export default function ModelViewer({
   }, [scaleBox]);
   // `Resize` scales about the origin and the layout isn't recentred, so the
   // world-space frame is just the native box times `s`.
-  layoutWorldBox.current = layoutBox
-    ? new THREE.Box3(layoutBox.min.clone().multiplyScalar(s), layoutBox.max.clone().multiplyScalar(s))
-    : null;
+  const layoutWorld = useMemo(
+    () => (layoutBox ? new THREE.Box3(layoutBox.min.clone().multiplyScalar(s), layoutBox.max.clone().multiplyScalar(s)) : null),
+    [layoutBox, s],
+  );
+  useLayoutEffect(() => {
+    layoutWorldBox.current = layoutWorld;
+  }, [layoutWorld]);
   const layoutKey = layout ? layout.beds.map((b) => `${b.index}@${b.offset.join(",")}`).join("|") : "";
 
   // Task 5 cross-section: the world-space (normalized-scene) clipping plane
