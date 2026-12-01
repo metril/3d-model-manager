@@ -2,6 +2,8 @@
 
 * ``verified_at IS NULL`` whose latest ``store_to_backend`` job failed/died
   more than an hour ago will never be settled by anything;
+* ``verified_at IS NULL`` with no ``store_to_backend`` job at all, older than
+  an hour;
 * ``*.replaced-<hex>`` tombstones left by an upload-replace that crashed
   between enqueue and deleting the old row, once the replacing file's job has
   finished and is an hour old (or restored to its original name when the
@@ -103,6 +105,21 @@ def reap_unverified_files_sync(
                 latest.c.state.in_((jobs_service.STATE_FAILED, jobs_service.STATE_DEAD)),
             )
         ).all()
+    ]
+
+    # 1b. Unverified files that never got a store job at all.
+    has_job = select(Job.id).where(
+        Job.subject_type == "file", Job.type == "store_to_backend", Job.subject_id == File.id
+    )
+    targets += [
+        (f, None)
+        for f in session.execute(
+            select(File).where(
+                File.verified_at.is_(None),
+                File.created_at < cutoff,
+                ~has_job.exists(),
+            )
+        ).scalars()
     ]
 
     # 2. Tombstones whose replacing file's job finished long ago.
