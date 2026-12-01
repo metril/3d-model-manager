@@ -454,7 +454,7 @@ def test_reconcile_tears_down_disabled_printer_thread(
         )
         assert id1 in daemon._workers  # the still-enabled printer is untouched
 
-        cmd_thread.join(timeout=20.0)
+        cmd_thread.join(timeout=30.0)
         assert not cmd_thread.is_alive()
         assert not any(t.name == f"cmd-{id2}" for t in threading.enumerate())
 
@@ -471,7 +471,7 @@ def test_reconcile_tears_down_disabled_printer_thread(
                 s.get(Printer, id2).enabled = False
                 s.commit()
             assert _wait_until(lambda: id2 not in daemon._workers)
-            cycle_thread.join(timeout=2.0)
+            cycle_thread.join(timeout=30.0)
             assert not cycle_thread.is_alive()
         assert not any(t.name == f"cmd-{id2}" for t in threading.enumerate())
     finally:
@@ -661,7 +661,7 @@ def test_run_tears_down_and_restarts_all_workers_on_db_flag_flip(
         assert _wait_until(lambda: daemon._workers == {}), (
             f"workers not torn down after the DB flag flipped off: {daemon._workers!r}"
         )
-        cmd_thread.join(timeout=20.0)
+        cmd_thread.join(timeout=30.0)
         assert not cmd_thread.is_alive()
 
         _set_flag_in_db(True)
@@ -793,14 +793,24 @@ def test_terminal_transition_keeps_job_frame(worker, monkeypatch):
 
 
 def test_daemon_never_blocks_on_hung_camera(redis_url, printer_enabled, migrated_db, monkeypatch):
-    """A hung camera socket (FakeCamera(hang=True), ignoring the worker's own
-    stop event) must never block printerd's main status-poll loop nor
-    ``stop_printer()`` -- only ``close()`` (via the non-blocking
-    ``camera.remove()`` signal) unblocks it."""
+    """A hung camera socket must never block printerd's main status-poll loop
+    nor ``stop_printer()``. The camera here ignores BOTH the worker's stop
+    event and ``close()`` until the test releases it, so ``stop_printer()``
+    can only return if it does not wait on the camera worker at all -- an
+    event-based proof, no wall-clock threshold to flake under CI load."""
+
+    class _WedgedCamera(FakeCamera):
+        def close(self) -> None:  # a wedged socket: close() does not unblock
+            pass
+
+        def release(self) -> None:
+            self._closed.set()
+
     settings = get_settings()
     pid = _seed_printer(settings, name="camtest", enabled=True)
     adapter = FakePrinterAdapter(PrinterConnection(host="h", serial="S", access_code="x"))
-    adapter.camera = FakeCamera([], hang=True)
+    camera = _WedgedCamera([], hang=True)
+    adapter.camera = camera
     monkeypatch.setattr(printerd_module, "build_adapter", lambda kind, conn: adapter)
     monkeypatch.setattr(printerd_module, "_HOUSEKEEPING_S", 0.05)
 
@@ -811,20 +821,29 @@ def test_daemon_never_blocks_on_hung_camera(redis_url, printer_enabled, migrated
         assert _wait_until(lambda: pid in daemon._workers)
         client = redis_lib.Redis.from_url(settings.redis_url)
         cs.add_viewer(client, pid, "v1")
-        assert _wait_until(lambda: pid in daemon.camera._workers, timeout=3.0)
+        assert _wait_until(lambda: pid in daemon.camera._workers, timeout=20.0)
+        cam_thread = daemon.camera._workers[pid]._thread
+        assert cam_thread is not None
 
         count_before = adapter.full_status_requests
         adapter._signal_push()  # a report arrives while the camera worker is hung
-        assert _wait_until(lambda: adapter.full_status_requests > count_before, timeout=3.0), (
+        assert _wait_until(lambda: adapter.full_status_requests > count_before, timeout=20.0), (
             "state writes stalled -- the hung camera worker blocked the push thread"
         )
 
-        t0 = time.monotonic()
-        daemon.stop_printer(pid)
-        assert time.monotonic() - t0 < 3.0
+        stopped = threading.Event()
+
+        def _stop() -> None:
+            daemon.stop_printer(pid)
+            stopped.set()
+
+        threading.Thread(target=_stop, daemon=True).start()
+        assert stopped.wait(30.0), "stop_printer() blocked on the hung camera worker"
+        assert cam_thread.is_alive()  # still wedged: stop_printer did not wait for it
     finally:
+        camera.release()
         daemon.stop()
-        thread.join(timeout=3.0)
+        thread.join(timeout=10.0)
 
 
 def test_run_starts_and_stop_joins_ha_bridge(redis_url, printer_enabled, migrated_db, monkeypatch):

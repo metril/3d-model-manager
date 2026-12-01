@@ -1241,6 +1241,8 @@ class PrinterDaemon:
                 try:
                     ps = self.redis.pubsub()
                     ps.subscribe(command_channel(printer_id))
+                    if stop.is_set():  # stop_printer ran while we were resubscribing
+                        break
                     self._pubsubs[printer_id] = ps
                 except Exception:
                     log.error("printerd: command resubscribe failed for printer %s", printer_id)
@@ -1262,9 +1264,17 @@ class PrinterDaemon:
             stop.set()
         pubsub = self._pubsubs.pop(printer_id, None)
         if pubsub is not None:
-            with contextlib.suppress(Exception):
+            # Wake the cmd thread with an UNSUBSCRIBE (its listen() loop then
+            # ends on its own) and let THAT thread close the pubsub. Closing
+            # from here races its blocked read: redis-py's reset() releases the
+            # connection to the shared pool while the cmd thread may still
+            # reconnect/read on it, which stalls other pool users (the redis
+            # calls below) and can leave the thread parked forever.
+            try:
                 pubsub.unsubscribe()
-                pubsub.close()  # unblocks the listen() loop
+            except Exception:
+                with contextlib.suppress(Exception):
+                    pubsub.close()  # dead connection: nothing is reading it
         worker = self._workers.pop(printer_id, None)
         if worker is not None:
             worker.stop_push()
