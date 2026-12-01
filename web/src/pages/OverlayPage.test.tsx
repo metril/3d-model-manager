@@ -49,7 +49,8 @@ describe("OverlayView", () => {
       "src",
       "/api/printers/3/camera/stream?token=ov_x",
     );
-    expect(document.body.style.background).toBe("transparent");
+    // jsdom >=31 serialises the `background` shorthand as "none"; assert the colour longhand.
+    expect(document.body.style.backgroundColor).toBe("transparent");
   });
 
   it("reports a missing token without fetching", () => {

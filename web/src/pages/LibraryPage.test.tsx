@@ -750,7 +750,8 @@ describe("LibraryPage -- virtualized grid (R9-A item 2)", () => {
     await waitFor(() => {
       const row = document.querySelector('[data-index="0"]') as HTMLElement | null;
       expect(row).not.toBeNull();
-      expect(row!.style.gridTemplateColumns).toBe("repeat(5, minmax(0, 1fr))");
+      // jsdom >=31 normalises the unitless `0` to `0px` when serialising.
+      expect(row!.style.gridTemplateColumns).toMatch(/^repeat\(5, minmax\(0(px)?, 1fr\)\)$/);
     });
   });
 
