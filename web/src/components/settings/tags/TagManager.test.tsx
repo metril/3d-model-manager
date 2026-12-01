@@ -59,6 +59,9 @@ beforeAll(() => {
   // jsdom has no layout: give the scroll container a size so react-virtual renders rows.
   Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, value: 600 });
   Object.defineProperty(HTMLElement.prototype, "offsetWidth", { configurable: true, value: 1000 });
+  // virtual-core >= 3.14.2x measures clientWidth/clientHeight instead of offset*.
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, value: 600 });
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, value: 1000 });
 });
 
 beforeEach(() => {
