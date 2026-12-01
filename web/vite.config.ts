@@ -68,5 +68,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.ts'],
+    // Node >=25 ships a global Web Storage that shadows jsdom's localStorage
+    // (undefined without --localstorage-file). Turn it off so jsdom's wins.
+    execArgv: ['--no-experimental-webstorage'],
   },
 })
