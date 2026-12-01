@@ -35,16 +35,6 @@
  * `/print/plan`.
  */
 import { useCallback, useMemo, useState } from "react";
-
-/** True on mount and on every render where `value` differs from the last one seen; also yields the previous value. Lets callers adjust state during render instead of in an effect. */
-function useChanged<T>(value: T): readonly [boolean, T] {
-  const [seen, setSeen] = useState<{ v: T } | null>(null);
-  if (seen === null || seen.v !== value) {
-    setSeen({ v: value });
-    return [true, seen === null ? value : seen.v] as const;
-  }
-  return [false, value] as const;
-}
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
@@ -84,6 +74,7 @@ import { SpecRow } from "@/components/ui/spec-row";
 import { draftToFields, EMPTY_SCHEDULE, isScheduleSet, NO_BATCH, type BatchChoice, type ScheduleDraft } from "@/lib/schedule";
 import { filterByName, isLoadedTray, sortPresets } from "@/lib/presetList";
 import { cn } from "@/lib/utils";
+import { useChanged } from "@/hooks/useChanged";
 import { formatCost, humanizeDuration, useDebouncedValue } from "@/lib/format";
 
 export type PrintSource =

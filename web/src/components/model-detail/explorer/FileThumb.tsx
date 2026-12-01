@@ -1,6 +1,6 @@
-import { createElement, useState } from "react";
+import { useState } from "react";
 
-import { formatIcon } from "@/lib/formatMeta";
+import { FormatIcon } from "@/components/FormatIcon";
 import { cn } from "@/lib/utils";
 import type { FileOut } from "@/api/types";
 
@@ -21,7 +21,7 @@ export function FileThumb({ file, className }: { file: FileOut; className?: stri
 
   return (
     <div className={cn("flex size-10 items-center justify-center rounded bg-muted text-muted-foreground", className)}>
-      {createElement(formatIcon(file.format), { className: "size-5" })}
+      <FormatIcon format={file.format} className="size-5" />
     </div>
   );
 }

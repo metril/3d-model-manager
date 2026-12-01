@@ -1,5 +1,4 @@
 /** T1: start/stop/schedule AMS drying for one unit. */
-import { useNow } from "../useNow";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -15,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SwitchRow } from "@/components/ui/switch-row";
+import { useNow } from "@/hooks/useNow";
 
 type Mode = "now" | "at" | "after";
 const POWER = new Set([1, 8]);
@@ -103,7 +103,7 @@ export function DryingDialog({
   }
   const finalTemp = clamp(Number(tempVal) || TEMP_RANGE[0], TEMP_RANGE);
   const finalHours = clamp(Math.round(Number(hoursVal)) || HOURS_RANGE[0], HOURS_RANGE);
-  const now = useNow(5_000);
+  const now = useNow(mode === "at" ? 5_000 : null);
   const startAfter = mode === "at" ? startAfterIso(atTime) : null;
   const startDisabled =
     disabled || (mode === "now" && (blocked || nowBlockedByPrint)) || (mode === "at" && (!startAfter || new Date(startAfter).getTime() <= now));

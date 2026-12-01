@@ -1,5 +1,4 @@
 /** "Was this print good?" prompt for the user's own finished jobs awaiting an outcome. */
-import { useNow } from "./useNow";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -12,6 +11,7 @@ import { useFeatures } from "@/api/features";
 import type { ArchiveOut } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useNow } from "@/hooks/useNow";
 
 const SNOOZE_KEY = "archive-confirm-snooze";
 
