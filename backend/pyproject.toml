@@ -63,6 +63,7 @@ dev = [
     "pytest",
     "pytest-asyncio",
     "pytest-split",
+    "pytest-timeout>=2.4.0",
     "pytest-xdist",
     "respx>=0.23.1",
     "ruff",
@@ -108,6 +109,11 @@ markers = [
 # this rather than combining with it -- the live-stack e2e run picks up
 # `e2e` but stays off `live_importer` too, since it never sets that marker.
 addopts = "-m 'not e2e and not live_importer'"
+# Hang diagnosis: slowest legit test is ~20s, so 300s only ever fires on a
+# real hang. `thread` dumps every thread's stack, then os._exit()s the worker.
+timeout = 300
+timeout_method = "thread"
+faulthandler_timeout = 240
 filterwarnings = [
     # testcontainers' own redis module trips this library-internal
     # deprecation at import time (Task 6 adds the Redis container) --
