@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.1](https://github.com/metril/3d-model-manager/compare/v0.28.0...v0.28.1) (2026-12-01)
+
+
+### Miscellaneous Chores
+
+* release 0.28.1 ([eb0bd1a](https://github.com/metril/3d-model-manager/commit/eb0bd1aaad73c1d778adf7f2dc27f2651dd6515f))
+
 ## [0.28.0](https://github.com/metril/3d-model-manager/compare/v0.27.2...v0.28.0) (2026-12-01)
 
 
