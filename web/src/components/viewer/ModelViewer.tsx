@@ -436,11 +436,14 @@ function BoundsRefitter({
   bus,
   viewKey,
   cameraPreset,
+  layoutWorld,
 }: {
   /** Active camera preset: its direction is the user's choice, never rescued. */
   cameraPreset: CameraPreset;
   /** Changes when the plate / layout selection changes: the next fit resets to iso. */
   viewKey: string;
+  /** World-space plate-layout box; a change refits once the parent has published it to `getVisibleBox`'s ref. */
+  layoutWorld: THREE.Box3 | null;
   loadedCount: number;
   /** `boxesKey` of the loaded parts: refit when geometry is swapped in place. */
   geometryKey: number;
@@ -564,7 +567,7 @@ function BoundsRefitter({
   useLayoutEffect(() => {
     void controls;
     scheduler.request("now");
-  }, [loadedCount, geometryKey, fitSignal, controls, sizeOk, scheduler]);
+  }, [loadedCount, geometryKey, fitSignal, controls, sizeOk, scheduler, layoutWorld]);
   // Resize: debounced + instant.
   const firstSize = useRef(true);
   useEffect(() => {
@@ -1238,6 +1241,7 @@ export default function ModelViewer({
           fitSignal={fitSignal + presetFitBump}
           viewKey={`${layout ? "L" : "S"}:${parts.map((p) => p.id).join(",")}`}
           cameraPreset={tools.cameraPreset}
+          layoutWorld={layoutWorld}
           getVisibleBox={getVisibleBox}
           bus={gestureBus}
         />
