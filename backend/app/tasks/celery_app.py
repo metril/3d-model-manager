@@ -317,11 +317,24 @@ def _on_worker_process_init(**_: object) -> None:
     _apply_log_level_now()
 
 
+def _enqueue_update_check() -> None:
+    """Refresh the release cache once per deploy (Redis lock), never raises."""
+    try:
+        from app.services import updates
+        from app.services.redis_pool import get_sync_redis
+
+        if updates.claim_check(get_sync_redis(get_settings().redis_url), ttl_s=600):
+            celery_app.send_task("app.tasks.updates.check")
+    except Exception:
+        pass
+
+
 @worker_ready.connect
 def _on_worker_ready(**_: object) -> None:
     from app.tasks.startup_backfills import enqueue_startup_backfills
 
     enqueue_startup_backfills()
+    _enqueue_update_check()
 
 
 @beat_init.connect

@@ -194,3 +194,11 @@ export function useUpdateInfo(enabled = true) {
     staleTime: 10 * 60_000,
   });
 }
+
+export function useCheckUpdateNow() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<UpdateInfo>("/admin/updates/check"),
+    onSuccess: (data) => qc.setQueryData(["system", "update"], data),
+  });
+}

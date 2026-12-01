@@ -1,6 +1,6 @@
 import { Trans, useTranslation } from "react-i18next";
 import { useAuth } from "@/api/auth";
-import { useOpsSettings, useSaveOpsSettings, useUpdateInfo } from "@/api/ops";
+import { useCheckUpdateNow, useOpsSettings, useSaveOpsSettings, useUpdateInfo } from "@/api/ops";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { SwitchRow } from "@/components/ui/switch-row";
@@ -12,6 +12,7 @@ export function UpdatesCard() {
   const info = useUpdateInfo();
   const ops = useOpsSettings();
   const save = useSaveOpsSettings();
+  const checkNow = useCheckUpdateNow();
   const u = info.data;
 
   return (
@@ -30,7 +31,9 @@ export function UpdatesCard() {
                 values={{ cur: u.current, latest: u.latest ?? t("settingsUpdates.unknown") }}
               />
             </p>
-            {u.update_available ? (
+            {u.checking ? (
+              <p className="text-sm text-muted-foreground">{t("settingsUpdates.checking")}</p>
+            ) : u.update_available ? (
               <p className="text-sm font-medium text-primary">
                 {t("settingsUpdates.available")}{" "}
                 {u.url ? (
@@ -60,6 +63,11 @@ export function UpdatesCard() {
             checked={ops.data.update_check_enabled}
             onCheckedChange={(v) => save.mutate({ update_check_enabled: v })}
           />
+        ) : null}
+        {isAdmin ? (
+          <Button variant="outline" size="sm" disabled={checkNow.isPending} onClick={() => checkNow.mutate()}>
+            {t("settingsUpdates.checkNow")}
+          </Button>
         ) : null}
         {isAdmin ? (
           <Button asChild variant="outline" size="sm">

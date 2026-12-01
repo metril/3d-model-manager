@@ -3562,6 +3562,8 @@
     "upToDate": "You're up to date.",
     "checkError": "Couldn't check for updates.",
     "checkLabel": "Check for updates",
+    "checking": "Checking for updates…",
+    "checkNow": "Check now",
     "supportBundle": "Support bundle"
   },
   "settingsTrash": {

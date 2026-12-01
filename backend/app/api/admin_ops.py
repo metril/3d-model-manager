@@ -36,7 +36,7 @@ from app.services.ops_settings import get_ops_config, get_update_cache, set_ops_
 from app.services.redis_pool import get_async_redis
 from app.services.service_status import AdminStatusOut
 from app.tasks import base
-from app.tasks.ops import backup_run
+from app.tasks.ops import backup_run, updates_check
 
 router = APIRouter(
     prefix="/admin", tags=["admin-ops"], dependencies=[Depends(require_perm("admin"))]
@@ -226,18 +226,55 @@ async def put_ops_settings(
 async def get_update(
     db: AsyncSession = Depends(get_db), settings: Settings = Depends(get_settings)
 ) -> UpdateOut:
-    cache = await get_update_cache(db) or {}
+    cache = await get_update_cache(db)
+    if updates.is_stale(cache, settings.app_version):
+        # Cache is empty or predates the running release: refresh once (deduped)
+        # instead of showing a "latest" older than current until the daily beat.
+        enabled = (await get_ops_config(db, settings)).update_check_enabled
+        if enabled:
+            r = get_async_redis(settings.redis_url)
+            try:
+                if await r.set(updates.LOCK_KEY, "1", nx=True, ex=updates.LOCK_TTL_S):
+                    updates_check.delay()
+            finally:
+                await r.aclose()
+        if cache and updates._parse(cache.get("latest")):
+            return UpdateOut(
+                latest=None,
+                current=settings.app_version,
+                url=None,
+                notes=None,
+                update_available=False,
+                checked_at=None,
+                error=None,
+                checking=enabled,
+            )
+    cache = cache or {}
     return UpdateOut(
         latest=cache.get("latest"),
         current=settings.app_version,
         url=cache.get("url"),
         notes=cache.get("notes"),
-        # Recompute vs the running version: the cache was written by an older
-        # release, so its stored flag goes stale after an upgrade.
+        # Recompute vs the running version: the stored flag goes stale after an upgrade.
         update_available=updates.is_newer(cache.get("latest"), settings.app_version),
         checked_at=cache.get("checked_at"),
         error=cache.get("error"),
     )
+
+
+@router.post("/updates/check", response_model=UpdateOut)
+async def check_update_now(
+    db: AsyncSession = Depends(get_db), settings: Settings = Depends(get_settings)
+) -> UpdateOut:
+    """Admin "Check now": fetch the latest release immediately."""
+
+    def _run() -> dict:
+        with base.sync_session() as s:
+            return updates.check(s, settings)
+
+    await run_in_threadpool(_run)
+    db.expire_all()
+    return await get_update(db=db, settings=settings)
 
 
 @router.get("/status", response_model=AdminStatusOut)
