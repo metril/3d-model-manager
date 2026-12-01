@@ -2856,6 +2856,7 @@ export interface BulkSpoolUpdate {
   cost_per_kg?: number | null;
   low_stock_g?: number;
   label_weight_g?: number;
+  last_dried_at?: string | null;
 }
 export interface BulkResult {
   results: Array<{ id: number; ok: boolean; error?: string | null }>;
