@@ -3,7 +3,7 @@
  * ticked are sent in `update`; per-id failures from the response are listed
  * after submit and the dialog stays open so the user can see them.
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -46,33 +46,31 @@ const EMPTY: Record<Key, string> = {
   last_dried_at: "",
 };
 
-export function BulkEditDialog({
-  ids,
-  open,
-  onOpenChange,
-  onDone,
-}: {
+type Props = {
   ids: number[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onDone?: () => void;
-}) {
+};
+
+/** Remounts the form on every open so fields/result/mutation state start fresh. */
+export function BulkEditDialog(props: Props) {
+  const [epoch, setEpoch] = useState(0);
+  const [wasOpen, setWasOpen] = useState(props.open);
+  if (props.open !== wasOpen) {
+    setWasOpen(props.open);
+    if (props.open) setEpoch((e) => e + 1);
+  }
+  return <BulkEditForm key={epoch} {...props} />;
+}
+
+function BulkEditForm({ ids, open, onOpenChange, onDone }: Props) {
   const { t } = useTranslation();
   const locations = useLocations();
   const bulk = useBulkUpdateSpools();
   const [on, setOn] = useState<Partial<Record<Key, boolean>>>({});
   const [vals, setVals] = useState(EMPTY);
   const [result, setResult] = useState<BulkResult | null>(null);
-
-  useEffect(() => {
-    if (open) {
-      setOn({});
-      setVals(EMPTY);
-      setResult(null);
-      bulk.reset();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
 
   const update = buildBulkUpdate(on, vals);
   const nothing = Object.keys(update).length === 0;
