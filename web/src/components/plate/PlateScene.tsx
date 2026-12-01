@@ -7,7 +7,7 @@
  * item's orient quaternion (applied to the mesh first, so the footprint and
  * bottom are measured on the rotated mesh).
  */
-import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useThree, type ThreeEvent } from "@react-three/fiber";
 import { OrbitControls, TransformControls, useGLTF } from "@react-three/drei";
 import * as THREE from "three";
@@ -163,13 +163,14 @@ function PartMesh({
 }
 
 function FaceCursor({ active }: { active: boolean }) {
-  const el = useThree((s) => s.gl.domElement);
+  const get = useThree((s) => s.get);
   useEffect(() => {
+    const el = get().gl.domElement;
     el.style.cursor = active ? "crosshair" : "";
     return () => {
       el.style.cursor = "";
     };
-  }, [el, active]);
+  }, [get, active]);
   return null;
 }
 
@@ -202,13 +203,18 @@ const PlatePart = memo(function PlatePart({
   onChange: (uid: string, fields: { x_mm: number; y_mm: number; rot_z_deg: number; scale: number }) => void;
   onOrbitLock: (locked: boolean) => void;
 }) {
-  const ref = useRef<THREE.Group>(null);
+  const [obj, setObj] = useState<THREE.Group | null>(null);
+  const groupRef = useRef<THREE.Group | null>(null);
+  const setGroup = useCallback((g: THREE.Group | null) => {
+    groupRef.current = g;
+    setObj(g);
+  }, []);
   const tint = fits ? (selected ? part.color : null) : "#ef4444";
 
   return (
     <>
       <group
-        ref={ref}
+        ref={setGroup}
         position={[item.x_mm, item.y_mm, 0]}
         rotation={[0, 0, (item.rot_z_deg * Math.PI) / 180]}
         scale={item.scale}
@@ -228,9 +234,9 @@ const PlatePart = memo(function PlatePart({
           />
         </Suspense>
       </group>
-      {selected && !faceMode && ref.current ? (
+      {selected && !faceMode && obj ? (
         <TransformControls
-          object={ref.current}
+          object={obj}
           mode={mode}
           size={0.8}
           showX={mode !== "rotate"}
@@ -246,7 +252,7 @@ const PlatePart = memo(function PlatePart({
           }}
           onMouseUp={() => onOrbitLock(false)}
           onObjectChange={() => {
-            const g = ref.current;
+            const g = groupRef.current;
             if (!g) return;
             // Z locked to the bed; rotation about Z only; scale uniform.
             g.position.z = 0;
@@ -344,7 +350,9 @@ export default function PlateScene({
   // three.js scene in the app).
   const urls = useMemo(() => [...parts.values()].map((p) => p.url), [parts]);
   const urlsRef = useRef(urls);
-  urlsRef.current = urls;
+  useEffect(() => {
+    urlsRef.current = urls;
+  });
   // Drop the cached GLTFs when the editor closes.
   useEffect(
     () => () => {

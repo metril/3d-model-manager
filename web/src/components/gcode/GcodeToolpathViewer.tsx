@@ -95,28 +95,35 @@ export default function GcodeToolpathViewer({ gcodeUrl, className = "", initialC
   const [hiddenKeys, setHiddenKeys] = useState<ReadonlySet<string>>(new Set());
   const [showTravel, setShowTravel] = useState(false);
   const [sceneReady, setSceneReady] = useState(false);
-  const [generation, setGeneration] = useState(0);
+  const [segData, setSegData] = useState<ReturnType<typeof buildSegmentData> | null>(null);
 
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const controlsRef = useRef<OrbitControls | null>(null);
   const handleRef = useRef<ReturnType<typeof makeToolpath> | null>(null);
-  const dataRef = useRef<ReturnType<typeof buildSegmentData> | null>(null);
   const framedRef = useRef(false);
   const invalidateRef = useRef<(() => void) | null>(null);
   const rangeRef = useRef(range);
   const travelRef = useRef(showTravel);
   const onLoadedRef = useRef(onLoaded);
-  rangeRef.current = range;
-  travelRef.current = showTravel;
-  onLoadedRef.current = onLoaded;
+  useEffect(() => {
+    rangeRef.current = range;
+    travelRef.current = showTravel;
+    onLoadedRef.current = onLoaded;
+  });
 
   // --- fetch + parse ---
-  useEffect(() => {
-    const ctrl = new AbortController();
+  // A new URL or retry restarts the load: reset derived state during render.
+  const requestKey = `${gcodeUrl}#${attempt}`;
+  const [prevRequestKey, setPrevRequestKey] = useState(requestKey);
+  if (prevRequestKey !== requestKey) {
+    setPrevRequestKey(requestKey);
     setState("loading");
     setProgress(null);
     setParsed(null);
+  }
+  useEffect(() => {
+    const ctrl = new AbortController();
     (async () => {
       try {
         const res = await fetch(gcodeUrl, { credentials: "include", signal: ctrl.signal });
@@ -251,7 +258,6 @@ export default function GcodeToolpathViewer({ gcodeUrl, className = "", initialC
     const layers = keyedMode ? rekeyLayers(filtered, keyedMode, parsed.stats.speedRange) : filtered;
     const data = buildSegmentData(layers, parsed.defaultWidth);
     const handle = makeToolpath(THREE, data);
-    dataRef.current = data;
     handleRef.current = handle;
     const group = new THREE.Group();
     group.rotation.x = -Math.PI / 2;
@@ -259,7 +265,7 @@ export default function GcodeToolpathViewer({ gcodeUrl, className = "", initialC
     scene.add(group);
     handle.setTravelVisible(travelRef.current);
     handle.setLayerRange(rangeRef.current[0], rangeRef.current[1]);
-    setGeneration((n) => n + 1);
+    setSegData(data);
 
     if (!framedRef.current) {
       framedRef.current = true;
@@ -286,7 +292,6 @@ export default function GcodeToolpathViewer({ gcodeUrl, className = "", initialC
       handle.dispose();
       invalidateRef.current?.();
       handleRef.current = null;
-      dataRef.current = null;
     };
     // hiddenSig stands in for the Set identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -303,7 +308,7 @@ export default function GcodeToolpathViewer({ gcodeUrl, className = "", initialC
 
   // --- colours ---
   const colorInfo = useMemo(() => {
-    const data = dataRef.current;
+    const data = segData;
     if (!data || !parsed) return null;
     if (mode === "feature") return { color: computeColors(data, "feature", {}).color };
     const colors = new Float32Array(data.nV * 4);
@@ -313,7 +318,7 @@ export default function GcodeToolpathViewer({ gcodeUrl, className = "", initialC
     }
     return { color: colors };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, parsed, generation, hiddenSig]);
+  }, [mode, parsed, segData, hiddenSig]);
   useEffect(() => {
     if (colorInfo) handleRef.current?.setColors(colorInfo.color);
     invalidateRef.current?.();

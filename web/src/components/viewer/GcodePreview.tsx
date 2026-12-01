@@ -56,8 +56,7 @@ export function GcodePreview({
   const [status, setStatus] = useState<"loading" | "ready" | "error" | "too-large">("loading");
   const [layerCount, setLayerCount] = useState(0);
   const [layer, setLayer] = useState(1);
-  const sliceLayersRef = useRef(0);
-  const layerZRef = useRef<(number | null)[]>([]);
+  const [sliceMeta, setSliceMeta] = useState<{ sliceLayers: number; layerZ: (number | null)[] }>({ sliceLayers: 0, layerZ: [] });
 
   const printers = usePrinters();
   const firstPrinterId = printers.data?.[0]?.id;
@@ -72,9 +71,11 @@ export function GcodePreview({
   // Latest colour/volume are read at init time via refs so a tray colour
   // change never re-fetches or re-parses the file.
   const colorRef = useRef(resolvedExtrusionColor);
-  colorRef.current = resolvedExtrusionColor;
   const volumeRef = useRef(resolvedBuildVolume);
-  volumeRef.current = resolvedBuildVolume;
+  useEffect(() => {
+    colorRef.current = resolvedExtrusionColor;
+    volumeRef.current = resolvedBuildVolume;
+  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -112,8 +113,7 @@ export function GcodePreview({
         preview.processGCode(text);
         preview.render();
         previewRef.current = preview;
-        layerZRef.current = layerZHeights(preview.layers);
-        sliceLayersRef.current = countSliceLayers(text);
+        setSliceMeta({ sliceLayers: countSliceLayers(text), layerZ: layerZHeights(preview.layers) });
 
         const total = preview.maxLayerIndex + 1;
         setLayerCount(total);
@@ -173,9 +173,9 @@ export function GcodePreview({
     };
   }, []);
 
-  const currentHeight = layerZRef.current[layer - 1] ?? null;
+  const currentHeight = sliceMeta.layerZ[layer - 1] ?? null;
 
-  const shown = sliceLayerLabel(layer, layerCount, sliceLayersRef.current);
+  const shown = sliceLayerLabel(layer, layerCount, sliceMeta.sliceLayers);
 
   if (status === "error") {
     return <p className="py-8 text-center text-sm text-muted-foreground">{t("viewer.gcode.error")}</p>;
