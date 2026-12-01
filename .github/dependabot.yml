@@ -17,6 +17,10 @@ updates:
     open-pull-requests-limit: 5
     groups:
       uv-minor-patch: { update-types: [minor, patch] }
+    ignore:
+      # f3d 4.x wheel needs OPENSSL_3.2; CI (ubuntu-24.04) ships OpenSSL 3.0.
+      - dependency-name: f3d
+        versions: [">=4"]
   - package-ecosystem: uv
     directory: /slicer
     schedule: { interval: weekly }
@@ -25,6 +29,14 @@ updates:
   - package-ecosystem: docker
     directory: /docker
     schedule: { interval: weekly }
+    ignore:
+      # No cp315 wheels for cadquery-ocp: stay on python 3.12.x patches.
+      - dependency-name: python
+        versions: [">=3.13"]
   - package-ecosystem: docker
     directory: /slicer
     schedule: { interval: weekly }
+    ignore:
+      # LTS only (26.04 allowed): skip interim releases 24.10, 25.04, 25.10, 26.10, ...
+      - dependency-name: ubuntu
+        versions: [">24.04 <26.04", "26.10", "27.04", "27.10"]
