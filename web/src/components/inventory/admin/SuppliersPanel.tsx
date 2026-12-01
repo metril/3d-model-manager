@@ -7,6 +7,7 @@ import { useAuth } from "@/api/auth";
 import { ApiError } from "@/api/client";
 import { useCreateSupplier, useDeleteSupplier, usePatchSupplier, useSuppliers } from "@/api/spoolAdmin";
 import type { Supplier } from "@/api/types";
+import { useOnOpen } from "@/hooks/useOnOpen";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -33,10 +34,12 @@ function SupplierDialog({ open, onOpenChange, supplier }: { open: boolean; onOpe
   const [baseline, setBaseline] = useState(() => JSON.stringify(initial()));
   const dirty = JSON.stringify(f) !== baseline;
 
+  useOnOpen(open, () => {
+    setF(initial());
+    setBaseline(JSON.stringify(initial()));
+  });
   useEffect(() => {
     if (open) {
-      setF(initial());
-      setBaseline(JSON.stringify(initial()));
       create.reset();
       patch.reset();
     }

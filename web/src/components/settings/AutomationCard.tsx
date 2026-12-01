@@ -9,7 +9,7 @@
  * included in every `PUT` body below -- the endpoint is a full replace of
  * all five `AppSettings` fields, not a per-field patch.
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useAppSettings, useUpdateAppSettings } from "@/api/appSettings";
@@ -74,9 +74,7 @@ export function AutomationCard() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [errors, setErrors] = useState<DraftErrors>({});
 
-  useEffect(() => {
-    if (settings.data && draft === null) setDraft(seedDraft(settings.data));
-  }, [settings.data, draft]);
+  if (settings.data && draft === null) setDraft(seedDraft(settings.data));
 
   if (settings.isLoading || draft === null) return <Skeleton className="h-80 w-full rounded-xl" />;
 

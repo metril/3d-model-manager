@@ -9,7 +9,7 @@
  * whether one is stored, but the input never prefills with anything; a
  * blank field on save means "keep the current secret".
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 
@@ -442,10 +442,8 @@ export function HomeAssistantCard() {
   const [mqttDraft, setMqttDraft] = useState<MqttDraft | null>(null);
   const [restDraft, setRestDraft] = useState<RestDraft | null>(null);
 
-  useEffect(() => {
-    if (settings.data && mqttDraft === null) setMqttDraft(seedMqtt(settings.data));
-    if (settings.data && restDraft === null) setRestDraft(seedRest(settings.data));
-  }, [settings.data, mqttDraft, restDraft]);
+  if (settings.data && mqttDraft === null) setMqttDraft(seedMqtt(settings.data));
+  if (settings.data && restDraft === null) setRestDraft(seedRest(settings.data));
 
   if (settings.isLoading || mqttDraft === null || restDraft === null) {
     return <Skeleton className="h-96 w-full rounded-xl" />;

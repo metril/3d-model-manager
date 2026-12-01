@@ -11,7 +11,7 @@
  */
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { toast } from "sonner";
 
@@ -69,14 +69,12 @@ export function PrintCostCard() {
   const reprice = useRepriceRuns();
   const [repriceCount, setRepriceCount] = useState<number | null>(null);
 
-  useEffect(() => {
-    if (settings.data && draft === null) {
-      setDraft(seedDraft(settings.data));
-      setPriceSource(settings.data.energy_price_source);
-      setPriceEntity(settings.data.energy_price_ha_entity);
-      setCurrencyDraft(settings.data.currency ?? "");
-    }
-  }, [settings.data, draft]);
+  if (settings.data && draft === null) {
+    setDraft(seedDraft(settings.data));
+    setPriceSource(settings.data.energy_price_source);
+    setPriceEntity(settings.data.energy_price_ha_entity);
+    setCurrencyDraft(settings.data.currency ?? "");
+  }
 
   if (settings.isLoading || draft === null) return <Skeleton className="h-56 w-full rounded-xl" />;
 

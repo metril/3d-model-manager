@@ -1,5 +1,5 @@
 /** Label sheet generator (T5): template/page/format controls, live preview, Download. */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiError } from "@/api/client";
@@ -12,6 +12,19 @@ import { DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogTitle
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+/** Blob <img>: the object URL is attached to the DOM node and revoked on change/unmount. */
+function BlobImage({ blob, alt, className }: { blob: Blob; alt: string; className?: string }) {
+  const ref = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const img = ref.current;
+    if (!img) return;
+    const url = URL.createObjectURL(blob);
+    img.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [blob]);
+  return <img ref={ref} alt={alt} className={className} />;
+}
 
 export function LabelsDialog({
   ids,
@@ -36,16 +49,6 @@ export function LabelsDialog({
   const req = { ids, template, page, ...(isSpool ? { fields } : {}), offset: sheet ? offset : 0 };
   const preview = useLabelPreview(open && isSpool ? req : null);
   const download = useDownloadLabels(kind);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  useEffect(() => {
-    if (!preview.data) {
-      setPreviewUrl(null);
-      return;
-    }
-    const url = URL.createObjectURL(preview.data);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [preview.data]);
 
   const sel = (id: string, label: string, value: string, set: (v: string) => void, options: string[]) => (
     <div className="flex flex-col gap-1.5">
@@ -118,8 +121,8 @@ export function LabelsDialog({
               <span role="alert" className="text-sm text-destructive">
                 {preview.error instanceof ApiError ? preview.error.detail : t("spoolAdmin.labels.previewFailed")}
               </span>
-            ) : previewUrl ? (
-              <img src={previewUrl} alt={t("spoolAdmin.labels.previewAlt")} className="max-h-96 max-w-full object-contain" />
+            ) : preview.data ? (
+              <BlobImage blob={preview.data} alt={t("spoolAdmin.labels.previewAlt")} className="max-h-96 max-w-full object-contain" />
             ) : null}
           </div>
         </div>

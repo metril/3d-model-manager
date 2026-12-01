@@ -112,9 +112,9 @@ export function SlicerIntegrationCard() {
 
 function ScriptDownloadLink() {
   const { t } = useTranslation();
-  // Recomputed every render (not memoized) so each fresh page load/render
-  // mints a new cache-busting query value -- see the module docstring.
-  const href = `/slicer_postprocess.py?v=${Date.now()}`;
+  // Minted once per mount so each fresh page load gets a new cache-busting
+  // query value -- see the module docstring.
+  const [href] = useState(() => `/slicer_postprocess.py?v=${Date.now()}`);
 
   return (
     <a

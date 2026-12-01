@@ -11,6 +11,7 @@ import { ApiError } from "@/api/client";
 import { useSavePipeline, type PipelineStep, type SlicerPipeline } from "@/api/pipelines";
 import { usePrinters } from "@/api/printers";
 import { useRecipes } from "@/api/slicing";
+import { useOnOpen } from "@/hooks/useOnOpen";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -65,10 +66,12 @@ export function PipelineForm({
   const [f, setF] = useState(() => fieldsFor(pipeline));
   const [baseline, setBaseline] = useState(() => JSON.stringify(fieldsFor(pipeline)));
 
+  useOnOpen(open, () => {
+    setF(fieldsFor(pipeline));
+    setBaseline(JSON.stringify(fieldsFor(pipeline)));
+  });
   useEffect(() => {
     if (open) {
-      setF(fieldsFor(pipeline));
-      setBaseline(JSON.stringify(fieldsFor(pipeline)));
       save.reset();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only when (re)opened

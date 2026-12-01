@@ -46,18 +46,19 @@ export function LogsCard() {
   // newest request (filter change or later poll supersedes it).
   const token = useRef(0);
   const load = useCallback(
-    async (reset: boolean) => {
+    (reset: boolean): Promise<void> => {
       const mine = ++token.current;
-      try {
-        const out = await fetchLogs({ service, level, q: debouncedQ }, reset ? { limit: 300 } : { after: lastId.current, limit: 300 });
-        if (mine !== token.current) return;
-        setError(false);
-        lastId.current = reset ? out.last_id : Math.max(lastId.current, out.last_id);
-        if (reset) setEntries(out.entries);
-        else if (out.entries.length) setEntries((prev) => [...prev, ...out.entries].slice(-MAX_LINES));
-      } catch {
-        if (mine === token.current) setError(true);
-      }
+      return fetchLogs({ service, level, q: debouncedQ }, reset ? { limit: 300 } : { after: lastId.current, limit: 300 })
+        .then((out) => {
+          if (mine !== token.current) return;
+          setError(false);
+          lastId.current = reset ? out.last_id : Math.max(lastId.current, out.last_id);
+          if (reset) setEntries(out.entries);
+          else if (out.entries.length) setEntries((prev) => [...prev, ...out.entries].slice(-MAX_LINES));
+        })
+        .catch(() => {
+          if (mine === token.current) setError(true);
+        });
     },
     [service, level, debouncedQ],
   );

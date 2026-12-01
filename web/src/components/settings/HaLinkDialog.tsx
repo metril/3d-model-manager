@@ -17,6 +17,7 @@ import { useSaveHaLink } from "@/api/homeAssistant";
 import { usePlugs } from "@/api/ops";
 import { usePrinters } from "@/api/printers";
 import type { HaCondition, HaConditionOp, HaLink, HaRole } from "@/api/types";
+import { useOnOpen } from "@/hooks/useOnOpen";
 import { Button } from "@/components/ui/button";
 import { EntityCombobox } from "@/components/ui/entity-combobox";
 import { FormDialog } from "@/components/ui/form-dialog";
@@ -86,8 +87,7 @@ export function HaLinkDialog({
 
   // Reset the form whenever the dialog (re)opens -- for a fresh "Add" or
   // for a different row's "Edit".
-  useEffect(() => {
-    if (!open) return;
+  useOnOpen(open, () => {
     setEntityId(link?.entity_id ?? "");
     setPrinterId(link?.printer_id != null ? String(link.printer_id) : ALL_PRINTERS);
     setRole(link?.role ?? "door");
@@ -97,6 +97,9 @@ export function HaLinkDialog({
     setHoldQueue(link?.hold_queue ?? false);
     setPausePrint(link?.pause_print ?? false);
     setLocalError(null);
+  });
+  useEffect(() => {
+    if (!open) return;
     save.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, link]);

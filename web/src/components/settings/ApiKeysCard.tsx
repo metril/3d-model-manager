@@ -3,7 +3,7 @@
  * `app/api/ext_v2.py`): create (the secret is shown once), list, revoke, and
  * a docs panel with curl examples for every endpoint.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { CheckIcon, CopyIcon, TerminalIcon } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 
@@ -255,7 +255,20 @@ function KeyRow({ apiKey }: { apiKey: ApiKeyOut }) {
   const revoke = useRevokeApiKey();
   const pending = revoke.isPending && revoke.variables === apiKey.id;
   const failed = revoke.isError && revoke.variables === apiKey.id;
-  const expired = apiKey.expires_at !== null && new Date(apiKey.expires_at) <= new Date();
+  // Expired already at mount, or flipped by a single timer firing at expires_at.
+  const [mountedAt] = useState(() => Date.now());
+  const [firedFor, setFiredFor] = useState<string | null>(null);
+  const expiresAt = apiKey.expires_at;
+  useEffect(() => {
+    if (expiresAt === null) return;
+    const delay = Math.min(Math.max(new Date(expiresAt).getTime() - Date.now(), 0), 2 ** 31 - 1);
+    const id = setTimeout(() => {
+      // A clamped (far-future) delay fires early; only mark expired once it truly is.
+      if (new Date(expiresAt).getTime() <= Date.now()) setFiredFor(expiresAt);
+    }, delay);
+    return () => clearTimeout(id);
+  }, [expiresAt]);
+  const expired = expiresAt !== null && (firedFor === expiresAt || new Date(expiresAt).getTime() <= mountedAt);
   return (
     <li className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
       <div>

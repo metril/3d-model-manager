@@ -1,9 +1,10 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { toast } from "sonner";
 
 import { ApiError } from "@/api/client";
+import { useOnOpen } from "@/hooks/useOnOpen";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormDialog } from "@/components/ui/form-dialog";
@@ -40,12 +41,14 @@ export function CodePromptDialog({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    if (!open) {
+  useOnOpen(
+    open,
+    () => {},
+    () => {
       setValue("");
       setError(null);
-    }
-  }, [open]);
+    },
+  );
 
   async function submit() {
     setBusy(true);

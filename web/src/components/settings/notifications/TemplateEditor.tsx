@@ -47,10 +47,13 @@ export function TemplateEditor() {
   const savedBody = saved?.body_tpl;
   const defTitle = def?.title_tpl;
   const defBody = def?.body_tpl;
-  useEffect(() => {
+  const sourceKey = JSON.stringify([current, savedTitle, savedBody, defTitle, defBody]);
+  const [seededKey, setSeededKey] = useState<string | null>(null);
+  if (seededKey !== sourceKey) {
+    setSeededKey(sourceKey);
     setTitle(savedTitle ?? defTitle ?? "");
     setBody(savedBody ?? defBody ?? "");
-  }, [current, savedTitle, savedBody, defTitle, defBody]);
+  }
 
   // Debounced live preview.
   useEffect(() => {

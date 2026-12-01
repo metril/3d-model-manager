@@ -3,7 +3,7 @@
  * authoritative), Test connection and Sync now.
  */
 import { useTranslation } from "react-i18next";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { ApiError } from "@/api/client";
 import {
@@ -34,13 +34,11 @@ export function SpoolmanCard() {
   const [mode, setMode] = useState<SpoolmanMode>("off");
   const [seeded, setSeeded] = useState(false);
 
-  useEffect(() => {
-    if (settings.data && !seeded) {
-      setUrl(settings.data.url ?? "");
-      setMode(settings.data.mode);
-      setSeeded(true);
-    }
-  }, [settings.data, seeded]);
+  if (settings.data && !seeded) {
+    setUrl(settings.data.url ?? "");
+    setMode(settings.data.mode);
+    setSeeded(true);
+  }
 
   if (settings.isLoading) return <Skeleton className="h-48 w-full rounded-xl" />;
   if (settings.isError || !settings.data) {
