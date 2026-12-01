@@ -147,7 +147,10 @@ def s3_backend(minio_container: DockerContainer) -> Iterator[object]:
         endpoint_url=endpoint,
         aws_access_key_id=conn["access_key"],
         aws_secret_access_key=conn["secret_key"],
-        config=BotoConfig(s3={"addressing_style": "path"}),
+        config=BotoConfig(
+            s3={"addressing_style": "path"},
+            retries={"mode": "standard", "max_attempts": 5},
+        ),
     )
     client.create_bucket(Bucket=bucket)
     config = S3Config(
