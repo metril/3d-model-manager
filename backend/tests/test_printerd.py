@@ -303,8 +303,14 @@ def test_run_logs_start_failure_type_only(caplog, monkeypatch, redis_url):
     monkeypatch.setattr(daemon, "start_printer", _boom)
     daemon._stop.set()  # skip the (real, multi-second-interval) poll loop below
 
-    with caplog.at_level(logging.ERROR, logger="printerd"):
-        daemon.run()
+    # run() starts camera/obico/ha/relay/publisher threads; stop() must reap
+    # them or they outlive the test and keep DB sessions open, blocking the
+    # next test's TRUNCATE (the CI hang).
+    try:
+        with caplog.at_level(logging.ERROR, logger="printerd"):
+            daemon.run()
+    finally:
+        daemon.stop()
 
     assert "failed to start printer" in caplog.text
     assert "12345678" not in caplog.text
@@ -334,8 +340,14 @@ def test_run_survives_transient_reconcile_failure(caplog, monkeypatch, redis_url
 
     monkeypatch.setattr(daemon, "reconcile", _flaky_reconcile)
 
-    with caplog.at_level(logging.ERROR, logger="printerd"):
-        daemon.run()
+    # run() starts camera/obico/ha/relay/publisher threads; stop() must reap
+    # them or they outlive the test and keep DB sessions open, blocking the
+    # next test's TRUNCATE (the CI hang).
+    try:
+        with caplog.at_level(logging.ERROR, logger="printerd"):
+            daemon.run()
+    finally:
+        daemon.stop()
 
     assert calls["n"] == 3  # initial start (1) + failing tick (2) + recovered tick (3)
     assert "reconcile failed" in caplog.text
