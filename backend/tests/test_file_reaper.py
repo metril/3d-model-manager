@@ -90,3 +90,27 @@ async def test_reaps_only_old_failed_unverified_files(
     assert not backend.exists(key)
     assert not spool_file.exists()
     assert backend.exists((await db_session.get(File, replacer)).storage_path)
+
+
+async def test_reaps_unjobbed_unverified_files(
+    authenticated_client: httpx.AsyncClient, db_session: AsyncSession
+) -> None:
+    m = (await authenticated_client.post("/api/models", json={"name": "No Job"})).json()
+    old = await _upload(authenticated_client, m, "a.stl")
+    fresh = await _upload(authenticated_client, m, "b.stl")
+    for fid in (old, fresh):
+        await db_session.execute(text("delete from jobs where subject_id = :i"), {"i": fid})
+        await db_session.execute(
+            text("update files set verified_at = null where id = :i"), {"i": fid}
+        )
+    await db_session.execute(
+        text("update files set created_at = :t where id = :i"),
+        {"t": datetime.now(UTC) - timedelta(hours=2), "i": old},
+    )
+    await db_session.commit()
+
+    with base.sync_session() as s:
+        assert file_reaper.reap_unverified_files_sync(s, get_settings()) == 1
+
+    db_session.expire_all()
+    assert set((await db_session.execute(select(File.id))).scalars()) == {fresh}
