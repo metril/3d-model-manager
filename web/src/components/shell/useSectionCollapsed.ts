@@ -46,7 +46,9 @@ export function useAutoExpand(
   locationKey: string,
 ) {
   const latest = useRef({ collapsed, setCollapsed, active });
-  latest.current = { collapsed, setCollapsed, active };
+  useEffect(() => {
+    latest.current = { collapsed, setCollapsed, active };
+  });
   const mounted = useRef(false);
   useEffect(() => {
     // Skip the mount run: a section the user collapsed before a reload stays

@@ -14,7 +14,8 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { SpecRow, type SpecItem } from "@/components/ui/spec-row";
-import { FORMAT_LABELS, formatIcon } from "@/lib/formatMeta";
+import { FormatIcon } from "@/components/FormatIcon";
+import { FORMAT_LABELS } from "@/lib/formatMeta";
 import { formatDate, humanizeDuration } from "@/lib/format";
 import { tagColorClass } from "@/lib/tagColors";
 import { siteLabel } from "@/lib/importSites";
@@ -77,7 +78,6 @@ export function ModelCard({
   const visibleFormats = uniqueFormats.slice(0, VISIBLE_FORMATS);
   const formatOverflowCount = uniqueFormats.length - visibleFormats.length;
   const primaryFormat = model.formats[0];
-  const Icon = formatIcon(primaryFormat);
   const dimsLabel = formatDims(model.dims_mm);
   const hasQuickActions = model.best_slicer_file !== null || model.printable_file !== null;
   const showCover = model.cover !== null && !coverErrored;
@@ -153,7 +153,7 @@ export function ModelCard({
               className="flex h-full w-full flex-col items-center justify-center gap-2 text-muted-foreground"
               data-testid="format-thumb"
             >
-              <Icon className="size-10" />
+              <FormatIcon format={primaryFormat} className="size-10" />
               <span className="text-xs font-semibold tracking-wide">
                 {primaryFormat ? FORMAT_LABELS[primaryFormat] : "—"}
               </span>
@@ -275,15 +275,12 @@ export function ModelCard({
           )}
 
           <div className="flex flex-wrap gap-1" data-testid="format-badges">
-            {visibleFormats.map((format) => {
-              const ChipIcon = formatIcon(format);
-              return (
-                <Badge key={format} variant="outline" className="gap-1">
-                  <ChipIcon className="size-3" />
-                  {FORMAT_LABELS[format]}
-                </Badge>
-              );
-            })}
+            {visibleFormats.map((format) => (
+              <Badge key={format} variant="outline" className="gap-1">
+                <FormatIcon format={format} className="size-3" />
+                {FORMAT_LABELS[format]}
+              </Badge>
+            ))}
             {formatOverflowCount > 0 && <Badge variant="outline">+{formatOverflowCount}</Badge>}
           </div>
 

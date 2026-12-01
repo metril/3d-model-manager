@@ -17,6 +17,7 @@ export function useDockLock(api: DockviewApi | null): boolean {
     if (!api) return;
     api.updateOptions({ disableDnd: locked });
     const apply = () => {
+      // oxlint-disable-next-line react-hooks/immutability -- dockview group API is mutated by design (imperative external system)
       for (const g of api.groups) g.locked = locked ? "no-drop-target" : false;
     };
     apply();

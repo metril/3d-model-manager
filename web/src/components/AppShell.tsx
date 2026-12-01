@@ -35,11 +35,9 @@ export function AppShell() {
   const queryClient = useQueryClient();
   const [sticky, setSticky] = useState(false);
   const mustEnroll = me?.must_enroll_2fa === true;
-  useEffect(() => {
-    if (mustEnroll) setSticky(true);
-    // Admin turned require_2fa off mid-session: nothing left to enrol in.
-    else if (me && !me.two_factor_enabled) setSticky(false);
-  }, [mustEnroll, me]);
+  if (mustEnroll && !sticky) setSticky(true);
+  // Admin turned require_2fa off mid-session: nothing left to enrol in.
+  else if (!mustEnroll && me && !me.two_factor_enabled && sticky) setSticky(false);
   // A 403 `2fa_enrollment_required` from any call means our cached `me` is stale: refetch once
   // (no-op when the gate is already showing, so it can't loop).
   useEffect(() => {
@@ -56,9 +54,7 @@ export function AppShell() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteLoaded, setPaletteLoaded] = useState(false);
-  useEffect(() => {
-    if (paletteOpen) setPaletteLoaded(true);
-  }, [paletteOpen]);
+  if (paletteOpen && !paletteLoaded) setPaletteLoaded(true);
   // Below `lg` the sidebar is an off-canvas drawer (see `AppSidebar`) --
   // this is the only state it needs from outside itself, opened by the
   // topbar's hamburger button.

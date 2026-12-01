@@ -176,6 +176,7 @@ export function useFileObjects(slug: string, files: Pick<FileOut, "id" | "format
   // A failed/unreadable 3MF falls back to the whole file.
   const settled = queries.every((q) => !enabled || q.isSuccess || q.isError);
   const stamp = queries.map((q) => `${q.dataUpdatedAt}`).join(",");
+  const idsKey = threeMf.map((f) => f.id).join(",");
   const byFile = useMemo(() => {
     const m = new Map<number, FileObject[]>();
     queries.forEach((q, i) => {
@@ -183,6 +184,6 @@ export function useFileObjects(slug: string, files: Pick<FileOut, "id" | "format
     });
     return m;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stamp, threeMf.map((f) => f.id).join(",")]);
+  }, [stamp, idsKey]);
   return { byFile, settled: enabled && settled };
 }

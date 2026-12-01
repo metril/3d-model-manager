@@ -18,7 +18,7 @@ import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/ca
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { humanizeBytes } from "@/lib/format";
-import { formatIcon } from "@/lib/formatMeta";
+import { FormatIcon } from "@/components/FormatIcon";
 import { tagColorClass } from "@/lib/tagColors";
 import { cn } from "@/lib/utils";
 import type { ModelSummary, StorageTreeFile } from "@/api/types";
@@ -36,13 +36,12 @@ function joinPath(segments: string[]): string {
 
 function FileRow({ file }: { file: StorageTreeFile }) {
   const { t } = useTranslation();
-  const Icon = formatIcon(file.format);
   const [preview, setPreview] = useState(false);
   return (
     <div>
     <div className="flex items-center gap-3 rounded-lg border border-transparent px-2 py-2 hover:border-border hover:bg-muted/50">
       <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
-        <Icon className="size-4" />
+        <FormatIcon format={file.format} className="size-4" />
       </div>
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium" title={file.rel_path}>

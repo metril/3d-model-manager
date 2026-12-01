@@ -126,7 +126,9 @@ export function UploadDropzone({
   // The batch loop reads the queue through this ref, so items added or
   // edited while it runs are seen instead of a stale snapshot.
   const queueRef = useRef(queue);
-  queueRef.current = queue;
+  useEffect(() => {
+    queueRef.current = queue;
+  });
   const dragDepth = useRef(0);
   const [dragActive, setDragActive] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -156,7 +158,9 @@ export function UploadDropzone({
   const activeRuns = useRef(0);
   const mounted = useRef(true);
   const callbacks = useRef({ onUploadComplete, onUploadingChange });
-  callbacks.current = { onUploadComplete, onUploadingChange };
+  useEffect(() => {
+    callbacks.current = { onUploadComplete, onUploadingChange };
+  });
 
   // Warn before the tab closes mid-upload.
   useEffect(() => {

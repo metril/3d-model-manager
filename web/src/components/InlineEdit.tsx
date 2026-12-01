@@ -37,7 +37,9 @@ export function InlineEdit({
 }: InlineEditProps) {
   const { t } = useTranslation();
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(value);
+  // `null` = not editing; otherwise the in-progress text (seeded from `value` on open).
+  const [draft, setDraft] = useState<string | null>(null);
+  const text = draft ?? value;
   const triggerRef = useRef<HTMLButtonElement>(null);
   // Set when the editor closes via Save/Cancel/Escape so the effect below
   // returns focus to the pencil trigger (instead of dropping it on <body>).
@@ -47,10 +49,6 @@ export function InlineEdit({
   const restoreFocus = useRef(false);
 
   useEffect(() => {
-    if (!editing) setDraft(value);
-  }, [value, editing]);
-
-  useEffect(() => {
     if (!editing && restoreFocus.current) {
       restoreFocus.current = false;
       triggerRef.current?.focus();
@@ -58,14 +56,15 @@ export function InlineEdit({
   }, [editing]);
 
   function commit() {
-    const trimmed = draft.trim();
+    const trimmed = text.trim();
     restoreFocus.current = true;
+    setDraft(null);
     setEditing(false);
     if (trimmed !== value) onSave(trimmed);
   }
 
   function cancel() {
-    setDraft(value);
+    setDraft(null);
     restoreFocus.current = true;
     setEditing(false);
   }
@@ -76,7 +75,7 @@ export function InlineEdit({
       <span className="block space-y-1.5">
         <Field
           autoFocus
-          value={draft}
+          value={text}
           placeholder={placeholder}
           aria-label={ariaLabel}
           onChange={(event) => setDraft(event.target.value)}
@@ -121,7 +120,10 @@ export function InlineEdit({
         variant="ghost"
         size="icon-xs"
         aria-label={ariaLabel ? t("inlineEdit.editNamed", { label: ariaLabel }) : t("inlineEdit.edit")}
-        onClick={() => setEditing(true)}
+        onClick={() => {
+          setDraft(value);
+          setEditing(true);
+        }}
         className="mt-0.5 shrink-0 opacity-60 hover:opacity-100"
       >
         <PencilIcon />

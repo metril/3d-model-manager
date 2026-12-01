@@ -55,12 +55,14 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
 
   // Clear stale input/results once the dialog closes so reopening it starts
   // fresh instead of showing the last search.
-  useEffect(() => {
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
     if (!open) {
       setQuery("");
       setDebounced("");
     }
-  }, [open]);
+  }
 
   const trimmed = debounced.trim();
   const search = useModelSearchQuery(trimmed);

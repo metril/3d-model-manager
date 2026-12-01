@@ -10,7 +10,7 @@ import { OpenInSlicerButton } from "@/components/model-detail/OpenInSlicerButton
 import { SendToPrinterButton } from "@/components/model-detail/SendToPrinterButton";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import { formatIcon } from "@/lib/formatMeta";
+import { FormatIcon } from "@/components/FormatIcon";
 import { formatDate } from "@/lib/format";
 import { tagColorClass } from "@/lib/tagColors";
 import { LIST_ROW_HEIGHT_PX } from "@/lib/grid";
@@ -54,7 +54,6 @@ export function ModelRow({
   const overflowCount = tagRefs.length - visibleTags.length;
   const uniqueFormats = Array.from(new Set(model.formats));
   const primaryFormat = model.formats[0];
-  const Icon = formatIcon(primaryFormat);
   const showCover = model.cover !== null && !coverErrored;
   const hasQuickActions = model.best_slicer_file !== null || model.printable_file !== null;
 
@@ -106,7 +105,7 @@ export function ModelRow({
           />
         ) : (
           <div className="flex size-full items-center justify-center text-muted-foreground" data-testid="format-thumb">
-            <Icon className="size-6" />
+            <FormatIcon format={primaryFormat} className="size-6" />
           </div>
         )}
       </div>

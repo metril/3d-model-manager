@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { getRouteApi } from "@tanstack/react-router";
 
 import { usePendingImports } from "@/api/collections";
@@ -44,10 +44,9 @@ export function CollectionsPage() {
   const pendingCount = pending.data?.length ?? 0;
 
   const [pinnedDefaultTab, setPinnedDefaultTab] = useState<CollectionsTab | null>(null);
-  useEffect(() => {
-    if (pinnedDefaultTab !== null || pending.isLoading) return;
+  if (pinnedDefaultTab === null && !pending.isLoading) {
     setPinnedDefaultTab(pendingCount > 0 ? "review" : "collections");
-  }, [pinnedDefaultTab, pending.isLoading, pendingCount]);
+  }
 
   const activeTab = search.tab ?? pinnedDefaultTab ?? "collections";
 

@@ -2,10 +2,16 @@ import { XIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { tagIconFor } from "@/components/tags/tagIcons";
+import { createElement } from "react";
 import { Badge } from "@/components/ui/badge";
 import { tagChipStyle } from "@/lib/tagColors";
 import { cn } from "@/lib/utils";
 import type { TagRef } from "@/api/types";
+
+function TagIcon({ name }: { name: string | null | undefined }) {
+  const icon = tagIconFor(name);
+  return icon ? createElement(icon, { "aria-hidden": true }) : null;
+}
 
 /** A tag as a pill: tinted by its hex color, optional lucide icon, optional
  * remove button. Uncolored tags fall back to the neutral secondary badge. */
@@ -19,7 +25,6 @@ export function TagChip({
   className?: string;
 }) {
   const { t } = useTranslation();
-  const Icon = tagIconFor(tag.icon);
   return (
     <Badge
       variant="secondary"
@@ -28,7 +33,7 @@ export function TagChip({
       className={cn("max-w-full", tag.color && "border", className)}
       data-testid="tag-chip"
     >
-      {Icon && <Icon aria-hidden />}
+      <TagIcon name={tag.icon} />
       <span className="truncate">{tag.name}</span>
       {onRemove && (
         <button
