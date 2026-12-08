@@ -246,6 +246,9 @@ export interface SourceMeta {
   description?: string | null;
   author?: string | null;
   origin?: string | null;
+  /** Settings the slice actually used (read back from the output). */
+  effective?: Record<string, unknown> | null;
+  override_mismatch?: Record<string, unknown> | string[] | null;
   compat?: { model: string | null; product: string | null; nozzle: number | null }[];
   plates?: {
     index: number | null;
@@ -1784,6 +1787,12 @@ export interface QueueEntry {
   filaments?: QueueFilament[];
   colour_mismatch?: boolean;
   estimated_cost?: number | null;
+  /** How the slice was configured (null for an as-sliced entry). */
+  slice_options?: { base?: SettingsBaseKind | null; overrides?: SettingOverrides | null } | null;
+  /** Settings read back from the sliced output's project_settings. */
+  effective?: Record<string, unknown> | null;
+  /** Override keys whose effective value differs from what was intended. */
+  override_mismatch?: string[];
 }
 
 export interface QueueFilament {
@@ -1805,6 +1814,25 @@ export interface RepriceResult {
   dry_run: boolean;
 }
 
+export type SettingsBaseKind = "file" | "recipe";
+
+/** Curated per-setting overrides (backend allowlist); absent key = not overridden. */
+export interface SettingOverrides {
+  layer_height?: number;
+  /** "40%" */
+  sparse_infill_density?: string;
+  sparse_infill_pattern?: string;
+  wall_loops?: number;
+  top_shell_layers?: number;
+  bottom_shell_layers?: number;
+  enable_support?: boolean;
+  support_type?: string;
+  brim_type?: string;
+  /** file filament slot -> slicer filament profile id. */
+  filament_profile_ids?: Record<string, number>;
+}
+
+
 export interface QueueEnqueueBody extends QueueSchedulingFields {
   model_id?: number | null;
   file_id?: number | null;
@@ -1818,8 +1846,10 @@ export interface QueueEnqueueBody extends QueueSchedulingFields {
   cost_center_id?: number | null;
   /** Queue a recipe slice even when the part does not fit the printer bed. */
   force?: boolean;
-  /** Slice with the file's own process settings, not the recipe's process profile. */
-  file_settings?: boolean;
+  /** What the slice starts from: the file's own settings, or the recipe's. */
+  base?: SettingsBaseKind;
+  /** Per-setting overrides on top of the base. */
+  overrides?: SettingOverrides | null;
 }
 
 // -- review gate (backend/app/models/enums.py `ReviewState`, P7 review/
@@ -2666,7 +2696,8 @@ export interface QueueEnqueuePlatesBody extends Omit<QueueSchedulingFields, "bat
   options?: PlanOptions | null;
   cost_center_id?: number | null;
   force?: boolean;
-  file_settings?: boolean;
+  base?: SettingsBaseKind;
+  overrides?: SettingOverrides | null;
   name?: string;
   /** Add the plate entries to this existing batch. */
   batch_id?: number | null;
@@ -2710,8 +2741,8 @@ export interface BatchIn extends Omit<QueueSchedulingFields, "batch_id"> {
   model_id?: number | null;
   file_id?: number | null;
   recipe_id?: number | null;
-  /** Slice with the file's own process settings, not the recipe's process profile. */
-  file_settings?: boolean;
+  base?: SettingsBaseKind;
+  overrides?: SettingOverrides | null;
   printer_id?: number | null;
   quantity: number;
   due_date?: string | null;

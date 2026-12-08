@@ -583,43 +583,65 @@ describe("PrintDialog", () => {
     expect(screen.queryByRole("button", { name: "Send now" })).not.toBeInTheDocument();
   });
 
-  it("shows the recipe's process + the file's own layer height and can keep the file's settings", async () => {
-    recipesBox.current = [
-      { ...(RECIPE as object), process_profile_name: "0.28mm Extra Draft", process_layer_height_mm: 0.28 },
-    ];
+  const EMBEDDED = {
+    layer_height: 0.2,
+    nozzle_mm: 0.4,
+    print_settings_id: "0.20mm Standard @BBL X1C",
+    printer_settings_id: null,
+    settings: { layer_height: 0.2, sparse_infill_density: "15%", wall_loops: 2 },
+    filaments: [{ slot: 0, settings_id: "SUNLU PLA+ 2.0", type: "PLA", colour: "#f97316" }],
+  };
+
+  function mockEmbeddedFile() {
     const base = getMock.getMockImplementation()!;
     getMock.mockImplementation((path: string) =>
       path === "/files/10"
-        ? Promise.resolve({
-            id: 10,
-            rel_path: "a.3mf",
-            format: "3mf",
-            embedded: { layer_height: 0.2, print_settings_id: "0.20mm Standard @BBL X1C", printer_settings_id: null },
-          })
+        ? Promise.resolve({ id: 10, rel_path: "cover_L.3mf", format: "3mf", embedded: EMBEDDED })
         : base(path),
     );
+  }
+
+  it("defaults to the file's settings: Slice and send needs no recipe and sends base=file", async () => {
+    mockEmbeddedFile();
     renderDialog({ kind: "file", fileId: 10, format: "3mf" });
+    expect(await screen.findByTestId("print-settings-banner")).toHaveTextContent("cover_L.3mf settings · no overrides");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Slice and send" }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/queue", expect.objectContaining({ file_id: 10, base: "file" })));
+    const body = postMock.mock.calls.find((c) => c[0] === "/queue")![1] as Record<string, unknown>;
+    expect(body.recipe_id).toBeUndefined();
+    expect(body.file_settings).toBeUndefined();
+    expect(body.overrides).toBeUndefined();
+  });
+
+  it("sends an override and the explicit recipe choice", async () => {
+    recipesBox.current = [
+      { ...(RECIPE as object), process_profile_name: "0.28mm Extra Draft", process_layer_height_mm: 0.28 },
+    ];
+    mockEmbeddedFile();
+    renderDialog({ kind: "file", fileId: 10, format: "3mf" });
+    fireEvent.click(await screen.findByRole("button", { name: "Override Infill density" }));
+    fireEvent.change(screen.getByLabelText("Infill density"), { target: { value: "40" } });
+    expect(screen.getByTestId("print-settings-banner")).toHaveTextContent("1 override");
+    fireEvent.click(screen.getByRole("radio", { name: "Recipe" }));
     const line = await screen.findByTestId("recipe-process-9");
-    expect(line).toHaveTextContent("Process: 0.28mm Extra Draft · 0.28 mm");
     expect(line).toHaveTextContent("file uses 0.2 mm");
     fireEvent.click(await screen.findByLabelText(/^PLA fast/));
-    fireEvent.click(await screen.findByLabelText(/Keep this file's own process settings/));
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     fireEvent.click(await screen.findByRole("button", { name: "Slice and send" }));
     await waitFor(() =>
       expect(postMock).toHaveBeenCalledWith(
         "/queue",
-        expect.objectContaining({ recipe_id: 9, file_settings: true }),
+        expect.objectContaining({ recipe_id: 9, base: "recipe", overrides: { sparse_infill_density: "40%" } }),
       ),
     );
   });
 
-  it("drops a ticked 'keep file settings' when the file changes to one without embedded settings", async () => {
+  it("drops the file base and overrides when the file changes to one without embedded settings", async () => {
     recipesBox.current = [{ ...(RECIPE as object), process_profile_name: "P", process_layer_height_mm: 0.28 }];
     const base = getMock.getMockImplementation()!;
     getMock.mockImplementation((path: string) => {
-      if (path === "/files/10")
-        return Promise.resolve({ id: 10, rel_path: "a.3mf", format: "3mf", embedded: { layer_height: 0.2, print_settings_id: "x", printer_settings_id: null } });
+      if (path === "/files/10") return Promise.resolve({ id: 10, rel_path: "a.3mf", format: "3mf", embedded: EMBEDDED });
       if (path === "/files/11") return Promise.resolve({ id: 11, rel_path: "b.stl", format: "stl", embedded: null });
       return base(path);
     });
@@ -630,16 +652,15 @@ describe("PrintDialog", () => {
       </QueryClientProvider>
     );
     const { rerender } = render(ui(10, "3mf"));
-    fireEvent.click(await screen.findByLabelText(/^PLA fast/));
-    fireEvent.click(await screen.findByLabelText(/Keep this file's own process settings/));
+    fireEvent.click(await screen.findByRole("button", { name: "Override Infill density" }));
     rerender(ui(11, "stl"));
-    expect(screen.queryByLabelText(/Keep this file's own process settings/)).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId("print-settings-panel")).not.toBeInTheDocument());
     fireEvent.click(await screen.findByLabelText(/^PLA fast/));
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     fireEvent.click(await screen.findByRole("button", { name: "Slice and send" }));
-    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/queue", expect.objectContaining({ file_id: 11, recipe_id: 9 })));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/queue", expect.objectContaining({ file_id: 11, recipe_id: 9, base: "recipe" })));
     const body = postMock.mock.calls.find((c) => c[0] === "/queue")![1] as Record<string, unknown>;
-    expect(body.file_settings).toBeUndefined();
+    expect(body.overrides).toBeUndefined();
   });
 
   it("Slice and send posts the recipe with front:true and toasts the printer name", async () => {

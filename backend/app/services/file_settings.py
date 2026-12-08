@@ -9,11 +9,13 @@ from collections import OrderedDict
 
 import anyio
 from fastapi import HTTPException, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.models import Blob, File
-from app.models.enums import BlobFormat
+from app.models.enums import BlobFormat, ProfileKind
 from app.models.slicing import SlicerProfile
 from app.pipeline import plates3mf
 
@@ -21,11 +23,18 @@ _CACHE_MAX = 512
 # blob hash -> embedded summary (``None`` = none). Blobs are content-addressed,
 # so an entry never goes stale.
 _cache: OrderedDict[str, dict | None] = OrderedDict()
+# Bump when the summary's shape changes.
+SUMMARY_VERSION = 2
+
+
+def _cache_key(blob_hash: str) -> str:
+    return f"v{SUMMARY_VERSION}:{blob_hash}"
 
 
 def _remember(blob_hash: str, value: dict | None) -> None:
-    _cache[blob_hash] = value
-    _cache.move_to_end(blob_hash)
+    key = _cache_key(blob_hash)
+    _cache[key] = value
+    _cache.move_to_end(key)
     while len(_cache) > _CACHE_MAX:
         _cache.popitem(last=False)
 
@@ -48,9 +57,10 @@ async def embedded_for_file(
     a 3MF without usable project settings. Cached by blob hash."""
     if blob.format != BlobFormat.THREEMF:
         return None
-    if blob.hash in _cache:
-        _cache.move_to_end(blob.hash)
-        return _cache[blob.hash]
+    key = _cache_key(blob.hash)
+    if key in _cache:
+        _cache.move_to_end(key)
+        return _cache[key]
     from app.services.storage_backends import resolve_backend_for_file
 
     try:
@@ -83,16 +93,64 @@ def unusable_reason(embedded: dict | None, printer_profile: SlicerProfile | None
     return None
 
 
+def resolve_printer_profile(
+    session: Session, printer, embedded: dict | None
+) -> SlicerProfile | None:
+    """The printer profile to slice a file with when no recipe names one: a
+    profile for the target/assigned printer's model + nozzle (the one named like
+    the file's ``printer_settings_id`` first), else the profile named exactly
+    like the file's ``printer_settings_id``. ``None`` when neither exists."""
+    from app.services import slicer_profiles
+
+    wanted = (embedded or {}).get("printer_settings_id")
+    if printer is not None and printer.model:
+        key = slicer_profiles.model_key(printer.model)
+        nozzle = printer.nozzle_mm or (embedded or {}).get("nozzle_mm")
+        rows = session.scalars(
+            select(SlicerProfile).where(SlicerProfile.kind == ProfileKind.PRINTER)
+        ).all()
+        cands = [
+            p
+            for p in rows
+            if key is not None
+            and (p.printer_model_key == key or slicer_profiles.model_key(p.printer_model) == key)
+            and slicer_profiles.nozzle_fits(p.nozzle_mm, nozzle)
+        ]
+        if cands:
+            return next((p for p in cands if p.name == wanted), min(cands, key=lambda p: p.name))
+    if wanted:
+        return session.scalars(
+            select(SlicerProfile).where(
+                SlicerProfile.kind == ProfileKind.PRINTER, SlicerProfile.name == wanted
+            )
+        ).first()
+    return None
+
+
 async def require_usable(
     db: AsyncSession,
     settings: Settings,
     file: File,
-    printer_profile_id: int,
+    printer_profile_id: int | None,
+    printer_id: int | None = None,
 ) -> None:
     """422 unless ``file`` is a 3MF with project settings whose nozzle matches
-    the recipe's printer profile."""
+    the printer profile (the recipe's, or -- with no recipe -- the one resolved
+    for ``printer_id`` / the file's own ``printer_settings_id``)."""
+    from app.models import Printer
+
     blob = await db.get(Blob, file.blob_hash)
     embedded = await embedded_for_file(db, settings, file, blob) if blob is not None else None
-    reason = unusable_reason(embedded, await db.get(SlicerProfile, printer_profile_id))
+    profile = await db.get(SlicerProfile, printer_profile_id) if printer_profile_id else None
+    if profile is None and printer_profile_id is None and embedded is not None:
+        printer = await db.get(Printer, printer_id) if printer_id is not None else None
+        profile = await db.run_sync(lambda s: resolve_printer_profile(s, printer, embedded))
+        if profile is None and printer is not None:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "file_settings_printer_profile_unresolved: no synced printer profile matches "
+                f"{printer.name} or the file's printer {embedded.get('printer_settings_id')!r}",
+            )
+    reason = unusable_reason(embedded, profile)
     if reason is not None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, reason)

@@ -32,7 +32,7 @@ from app.importers.download import stage_local_file
 from app.models.enums import BlobFormat, BlobKind
 from app.models.library import File, Model, Revision
 from app.services import events, library
-from app.services.layout import infer_blob_kind_format
+from app.services.layout import classify_blob
 from app.services.orcaslicer_sessions import ACTIVE_KEY, SESSION_TTL_S, session_key
 from app.services.redis_pool import get_sync_redis
 from app.services.server_config import current_sync
@@ -86,7 +86,7 @@ def _import_one_orcaslicer(settings: Settings, entry: Path, rec: dict) -> dict |
     """Attach ``entry`` to the session's revision. Returns the event payload,
     or ``None`` when identical bytes are already on that revision."""
     name = _safe_basename(entry.name)
-    kind, format_ = infer_blob_kind_format(name)
+    kind, format_ = classify_blob(name, entry)
     if (kind is BlobKind.OTHER and format_ is BlobFormat.OTHER) or kind is BlobKind.DOC:
         raise ValueError(f"unsupported file {name!r}")
     staged = stage_local_file(settings, entry, rel_path=name)
@@ -112,7 +112,7 @@ def _import_one_orcaslicer(settings: Settings, entry: Path, rec: dict) -> dict |
                 "model_id": model.id,
                 "file_id": file.id,
                 "name": staged.rel_path,
-                "sliced": name.lower().endswith(".gcode.3mf"),
+                "sliced": format_ is BlobFormat.GCODE_3MF,
             }
     except Exception:
         staged.spool_path.unlink(missing_ok=True)

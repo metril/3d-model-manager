@@ -5,7 +5,7 @@
  * (`SliceJobsHost`); nothing is queued or sent to a printer.
  */
 import { useCallback, useMemo, useState } from "react";
-import type { SourceMeta } from "@/api/types";
+import type { SettingOverrides, SourceMeta } from "@/api/types";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -13,12 +13,15 @@ import { toast } from "sonner";
 import { ApiError } from "@/api/client";
 import { usePipelines, useRunPipeline } from "@/api/pipelines";
 import { usePrinters } from "@/api/printers";
-import { useBedFit, useFilePlates, useRecipes, useSlicerHealth, useStartSlice } from "@/api/slicing";
+import { useBedFit, useFilePlates, useProfiles, useRecipes, useSlicerHealth, useStartSlice } from "@/api/slicing";
 import { PlatePicker } from "@/components/print/PlatePicker";
 import { selectablePlates } from "@/components/viewer/plates";
 import { BedFitChip } from "@/components/slice/BedFitChip";
 import { PrinterPicker } from "@/components/slice/PrinterPicker";
-import { FileSettingsOption, RecipeProcessLine } from "@/components/slice/RecipeProcess";
+import { PrintSettingsPanel } from "@/components/print/PrintSettingsPanel";
+import { printerBlock, sliceFields, type SettingsBase } from "@/components/print/printSettings";
+import { useFilamentOptions } from "@/components/print/useFilamentOptions";
+import { RecipeProcessLine } from "@/components/slice/RecipeProcess";
 import { trackSlice } from "@/components/slice/sliceTracker";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -60,7 +63,8 @@ function SliceDialogBody({
   const [mode, setMode] = useState<"recipe" | "pipeline">("recipe");
   const [pipelineId, setPipelineId] = useState<number | null>(null);
   const [recipeId, setRecipeId] = useState<number | null>(null);
-  const [fileSettings, setFileSettings] = useState(false);
+  const [baseChoice, setBaseChoice] = useState<"file" | "recipe" | null>(null);
+  const [settingOverrides, setSettingOverrides] = useState<SettingOverrides>({});
   const [plate, setPlate] = useState<number | null>(initialPlate ?? null);
   const [plateSeedSig, setPlateSeedSig] = useState(`${open}|${initialPlate ?? ""}`);
   if (plateSeedSig !== `${open}|${initialPlate ?? ""}`) {
@@ -69,6 +73,8 @@ function SliceDialogBody({
   }
   const filePlatesQ = useFilePlates(file.id, open);
   const plates = selectablePlates(filePlatesQ.data?.plates);
+  const embedded = filePlatesQ.data?.embedded ?? null;
+  const settingsBase: SettingsBase = embedded && baseChoice !== "recipe" ? "file" : "recipe";
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebouncedValue(search, 250);
 
@@ -80,6 +86,9 @@ function SliceDialogBody({
     [printersQ.data],
   );
   const pickPrinter = useCallback((id: number) => setPrinterId(id), []);
+  const printerOut = (Array.isArray(printersQ.data) ? printersQ.data : []).find((p) => p.id === printerId) ?? null;
+  const filamentOptions = useFilamentOptions(printerId);
+  const filamentProfiles = useProfiles("filament", printerId != null ? { printerId } : undefined);
 
   // Default the recipe from the chosen printer: its first compatible recipe.
   if (printerId != null && recipeId == null) {
@@ -96,13 +105,21 @@ function SliceDialogBody({
   const fitRecipeId = pipelineMode
     ? (pipelineList.find((p) => p.id === pipelineId)?.recipe_id ?? null)
     : recipeId;
-  const bedFit = useBedFit(modelSlug, file.id, { printerId, recipeId: fitRecipeId, plate });
+  const sliceRecipeId = settingsBase === "recipe" ? recipeId : null;
+  const bedFit = useBedFit(modelSlug, file.id, { printerId, recipeId: pipelineMode ? fitRecipeId : sliceRecipeId, plate });
   const selectionKey = `${pipelineMode ? "p" : "r"}${pipelineMode ? pipelineId : recipeId}`;
   const tooLarge = bedFit.data?.status === "too_large" || serverRefused === selectionKey;
   const blocked = tooLarge && !force;
   const plateN = plate;
   const slicerDown = health.data != null && health.data.ok !== true;
   const name = file.rel_path.split("/").pop() ?? file.rel_path;
+
+  const sliceReady = settingsBase === "file" || recipeId != null;
+  const fileBlock = !pipelineMode && settingsBase === "file" ? printerBlock(embedded, printerOut) : null;
+  const selectedRecipe = allRecipes.find((r) => r.id === recipeId) ?? null;
+  const recipeFilaments = (selectedRecipe?.filament_profile_ids ?? []).map(
+    (id) => (id != null ? filamentProfiles.data?.find((p) => p.id === id)?.name ?? null : null),
+  );
 
   function submitPipeline() {
     if (pipelineId == null) return;
@@ -127,9 +144,10 @@ function SliceDialogBody({
 
   function submit() {
     if (pipelineMode) return submitPipeline();
-    if (recipeId == null) return;
+    if (!sliceReady || fileBlock) return;
+    const { recipe_id, ...fields } = sliceFields(settingsBase, recipeId, settingOverrides);
     start.mutate(
-      { fileId: file.id, recipeId, plate: plateN, force: force && tooLarge, fileSettings: fileSettings && !!filePlatesQ.data?.embedded },
+      { fileId: file.id, recipeId: recipe_id, plate: plateN, force: force && tooLarge, ...fields },
       {
         onSuccess: (job) => {
           trackSlice({ id: job.id, fileName: name });
@@ -143,6 +161,47 @@ function SliceDialogBody({
     );
   }
 
+  const recipeNode =
+    recipes.isLoading && allRecipes.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{t("sliceDialog.loading")}</p>
+      ) : allRecipes.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {t("sliceDialog.noRecipes")}{" "}
+          <Link to="/inventory/profiles" className="underline">
+            {t("sliceDialog.createRecipe")}
+          </Link>
+          .
+        </p>
+      ) : (
+        <div className="grid gap-2">
+          <Input
+            type="search"
+            aria-label={t("sliceDialog.search")}
+            placeholder={t("sliceDialog.search")}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+          {list.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{t("sliceDialog.noMatch", { query: debouncedSearch.trim() })}</p>
+          ) : (
+            <RadioGroup value={recipeId != null ? String(recipeId) : ""} onValueChange={(v) => setRecipeId(Number(v))}>
+              {list.map((r) => (
+                <div key={r.id} className="flex items-center gap-2">
+                  <RadioGroupItem value={String(r.id)} id={`slice-recipe-${r.id}`} disabled={r.compatible === false} />
+                  <Label htmlFor={`slice-recipe-${r.id}`} className="font-normal">
+                    {r.name}
+                    {r.compatible === false && r.incompatible_reason ? (
+                      <span className="ml-1 text-xs text-muted-foreground">({r.incompatible_reason})</span>
+                    ) : null}
+                    <RecipeProcessLine recipe={r} embedded={embedded} />
+                  </Label>
+                </div>
+              ))}
+            </RadioGroup>
+          )}
+        </div>
+      );
+
   return (
     <FormDialog
       open={open}
@@ -152,7 +211,8 @@ function SliceDialogBody({
           setMode("recipe");
           setPipelineId(null);
           setRecipeId(null);
-          setFileSettings(false);
+          setBaseChoice(null);
+          setSettingOverrides({});
           setPlate(null);
           setSearch("");
           setPrinterId(null);
@@ -160,7 +220,7 @@ function SliceDialogBody({
           setServerRefused(null);
         }
       }}
-      dirty={mode !== "recipe" || pipelineId !== null || recipeId !== null || plate !== null || printerId !== null}
+      dirty={mode !== "recipe" || pipelineId !== null || recipeId !== null || plate !== null || printerId !== null || baseChoice !== null || Object.keys(settingOverrides).length > 0}
       busy={start.isPending || runPipeline.isPending}
     >
       <DialogHeader>
@@ -209,53 +269,24 @@ function SliceDialogBody({
             </div>
           ))}
         </RadioGroup>
-      ) : recipes.isLoading && allRecipes.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{t("sliceDialog.loading")}</p>
-      ) : allRecipes.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          {t("sliceDialog.noRecipes")}{" "}
-          <Link to="/inventory/profiles" className="underline">
-            {t("sliceDialog.createRecipe")}
-          </Link>
-          .
-        </p>
-      ) : (
-        <div className="grid gap-2">
-          <Input
-            type="search"
-            aria-label={t("sliceDialog.search")}
-            placeholder={t("sliceDialog.search")}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          {list.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{t("sliceDialog.noMatch", { query: debouncedSearch.trim() })}</p>
-          ) : (
-            <RadioGroup value={recipeId != null ? String(recipeId) : ""} onValueChange={(v) => setRecipeId(Number(v))}>
-              {list.map((r) => (
-                <div key={r.id} className="flex items-center gap-2">
-                  <RadioGroupItem value={String(r.id)} id={`slice-recipe-${r.id}`} disabled={r.compatible === false} />
-                  <Label htmlFor={`slice-recipe-${r.id}`} className="font-normal">
-                    {r.name}
-                    {r.compatible === false && r.incompatible_reason ? (
-                      <span className="ml-1 text-xs text-muted-foreground">({r.incompatible_reason})</span>
-                    ) : null}
-                    <RecipeProcessLine recipe={r} embedded={filePlatesQ.data?.embedded} ignored={fileSettings} />
-                  </Label>
-                </div>
-              ))}
-            </RadioGroup>
-          )}
-        </div>
-      )}
-      {pipelineMode ? null : (
-        <FileSettingsOption
-          id="slice-file-settings"
-          embedded={filePlatesQ.data?.embedded}
-          recipe={allRecipes.find((r) => r.id === recipeId)}
-          checked={fileSettings}
-          onChange={setFileSettings}
+      ) : embedded ? (
+        <PrintSettingsPanel
+          fileName={name}
+          base={settingsBase}
+          available={{ file: true, recipe: true, sliced: false }}
+          onBase={(b) => setBaseChoice(b === "recipe" ? "recipe" : "file")}
+          embedded={embedded}
+          recipe={selectedRecipe}
+          recipeFilaments={recipeFilaments}
+          overrides={settingOverrides}
+          onOverrides={setSettingOverrides}
+          printerName={printerOut?.name ?? null}
+          printerBlock={fileBlock}
+          filamentOptions={filamentOptions}
+          recipePicker={recipeNode}
         />
+      ) : (
+        recipeNode
       )}
       {printerOptions.length > 0 ? (
         <div className="grid gap-1.5">
@@ -295,7 +326,7 @@ function SliceDialogBody({
         <Button
           type="button"
           disabled={
-            (pipelineMode ? pipelineId == null : recipeId == null) ||
+            (pipelineMode ? pipelineId == null : !sliceReady || !!fileBlock) ||
             start.isPending ||
             runPipeline.isPending ||
             slicerDown ||

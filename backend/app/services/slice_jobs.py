@@ -18,11 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.models import Blob, File, Model, PrintRecipe, Revision, SliceJob
+from app.schemas.slice_overrides import require_base, slice_options_for
 from app.schemas.slicing import SliceJobIn, SliceJobOut
 from app.services import file_settings as file_settings_service
 from app.services import library
 from app.services.bed_fit import guard_plate_index, guard_recipe_fit
-from app.services.dispatcher import FILE_SETTINGS_KEY
 from app.services.queue import SLICEABLE_FORMATS
 from app.services.server_config import get_server_config
 from app.services.slicer_client import client_from_config
@@ -58,8 +58,9 @@ async def create_job(
     file = await library.get_live_file(db, file_id)
     if file is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"file {file_id} not found")
-    recipe = await db.get(PrintRecipe, payload.recipe_id)
-    if recipe is None:
+    base = require_base(payload.base, payload.recipe_id, payload.file_settings)
+    recipe = await db.get(PrintRecipe, payload.recipe_id) if payload.recipe_id is not None else None
+    if payload.recipe_id is not None and recipe is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"recipe {payload.recipe_id} not found")
     blob = await db.get(Blob, file.blob_hash)
     if blob is None or blob.format not in SLICEABLE_FORMATS:
@@ -67,11 +68,13 @@ async def create_job(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "file is not in a format the slicer can accept"
         )
     await guard_plate_index(db, file, payload.plate)
-    if not payload.force:
+    options = slice_options_for(base, payload.overrides, options)
+    if recipe is not None and not payload.force:
         await guard_recipe_fit(db, recipe, file, options, settings, payload.plate)
-    if payload.file_settings:
-        await file_settings_service.require_usable(db, settings, file, recipe.printer_profile_id)
-        options = {**(options or {}), FILE_SETTINGS_KEY: True}
+    if base == "file":
+        await file_settings_service.require_usable(
+            db, settings, file, recipe.printer_profile_id if recipe is not None else None
+        )
     job_id = uuid.uuid4()
     job = SliceJob(
         id=job_id,

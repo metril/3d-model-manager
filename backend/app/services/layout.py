@@ -11,6 +11,7 @@ callers, per ``app.storage.base``'s threading rule).
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 from slugify import slugify
 
@@ -77,6 +78,18 @@ def write_sidecar(backend: StorageBackend, model_id: int, slug: str, name: str) 
     """
     payload = json.dumps(sidecar_content(model_id, slug, name)).encode()
     backend.write(sidecar_key(slug), [payload])
+
+
+def classify_blob(rel_path: str, path: Path | str) -> tuple[BlobKind, BlobFormat]:
+    """``infer_blob_kind_format`` plus a content sniff: a ``.3mf`` that holds
+    ``Metadata/plate_N.gcode`` is a sliced file whatever its name says."""
+    kind, format_ = infer_blob_kind_format(rel_path)
+    if format_ is BlobFormat.THREEMF:
+        from app.printers.gcode3mf import sniff_gcode_3mf
+
+        if sniff_gcode_3mf(path):
+            return BlobKind.SLICED, BlobFormat.GCODE_3MF
+    return kind, format_
 
 
 def infer_blob_kind_format(rel_path: str) -> tuple[BlobKind, BlobFormat]:

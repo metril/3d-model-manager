@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.models.enums import QueueState, ReviewState
 from app.schemas.library import FileOut, ModelSummary
+from app.schemas.slice_overrides import SliceBase, SliceOverrides
 
 
 class CreatedByOut(BaseModel):
@@ -65,8 +66,12 @@ class QueueEnqueueIn(BaseModel):
     batch_id: int | None = None
     # Queue a recipe slice even when the part does not fit the printer bed.
     force: bool = False
-    # Slice with the file's own process settings, not the recipe's process profile.
+    # Deprecated alias for ``base="file"``.
     file_settings: bool = False
+    # What the slice starts from: the 3MF's own settings or the recipe. Omitted =
+    # "file" when ``file_settings``, else "recipe" when ``recipe_id`` is set.
+    base: SliceBase | None = None
+    overrides: SliceOverrides | None = None
 
 
 class QueueEnqueuePlatesIn(BaseModel):
@@ -92,6 +97,8 @@ class QueueEnqueuePlatesIn(BaseModel):
     preheat_chamber_target: int | None = Field(default=None, ge=0, le=65)
     force: bool = False
     file_settings: bool = False
+    base: SliceBase | None = None
+    overrides: SliceOverrides | None = None
     name: str | None = Field(default=None, max_length=200)
     # Add the plate entries to this existing batch instead of creating one.
     batch_id: int | None = None
@@ -243,6 +250,12 @@ class QueueEntryOut(BaseModel):
     waiting_reason: str | None = None
     batch_id: int | None = None
     batch: BatchRefOut | None = None
+    # ``{base, overrides}`` this entry slices with (None = as-sliced / no re-slice).
+    slice_options: dict | None = None
+    # What the sliced file actually carries (``source_meta.effective``) plus any
+    # ``override_mismatch`` keys.
+    effective: dict | None = None
+    override_mismatch: list[str] = []
     # Queue-card details (computed on read from the sliced plate + mapping).
     filaments: list[QueueFilamentOut] = []
     colour_mismatch: bool = False

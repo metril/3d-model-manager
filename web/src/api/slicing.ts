@@ -13,6 +13,8 @@ import type {
   ProfileImportResult,
   ProfileKind,
   ProfileListOut,
+  SettingOverrides,
+  SettingsBaseKind,
   SliceJob,
   SlicerHealth,
   SlicerProfile,
@@ -161,20 +163,23 @@ export function useStartSlice() {
       recipeId,
       plate,
       force,
-      fileSettings,
+      base,
+      overrides,
     }: {
       fileId: number;
-      recipeId: number;
+      /** Only sent for base=recipe (base=file needs no recipe). */
+      recipeId?: number | null;
       plate?: number | null;
       force?: boolean;
-      /** Keep the file's own process settings instead of the recipe's process profile. */
-      fileSettings?: boolean;
+      base?: SettingsBaseKind;
+      overrides?: SettingOverrides | null;
     }) =>
       api.post<SliceJob>(`/files/${fileId}/slice`, {
-        recipe_id: recipeId,
+        ...(recipeId != null ? { recipe_id: recipeId } : {}),
         plate: plate ?? null,
         ...(force ? { force: true } : {}),
-        ...(fileSettings ? { file_settings: true } : {}),
+        ...(base ? { base } : {}),
+        ...(overrides && Object.keys(overrides).length > 0 ? { overrides } : {}),
       }),
   });
 }
@@ -258,16 +263,39 @@ export function useFileBedFit(
 /** `GET /files/{id}` -- format, blob hash and plates (sliced or unsliced), for the plate pickers. */
 export interface FilePlates {
   format: string;
+  rel_path?: string;
   blob_hash?: string;
   plates?: PlateOut[] | null;
   /** A raw 3MF's own process settings (what a recipe's process profile replaces). */
   embedded?: EmbeddedSettings | null;
+}
+export interface EmbeddedFilament {
+  slot: number;
+  settings_id: string | null;
+  type: string | null;
+  /** "#RRGGBB" */
+  colour: string | null;
+}
+export interface EmbeddedValues {
+  layer_height: number | null;
+  /** "15%" */
+  sparse_infill_density: string | null;
+  sparse_infill_pattern: string | null;
+  wall_loops: number | null;
+  top_shell_layers: number | null;
+  bottom_shell_layers: number | null;
+  enable_support: boolean | null;
+  support_type: string | null;
+  brim_type: string | null;
 }
 export interface EmbeddedSettings {
   layer_height: number | null;
   nozzle_mm?: number | null;
   print_settings_id: string | null;
   printer_settings_id: string | null;
+  has_gcode?: boolean;
+  filaments?: EmbeddedFilament[];
+  settings?: EmbeddedValues | null;
 }
 export function useFilePlates(fileId: number | null, enabled = true) {
   return useQuery({

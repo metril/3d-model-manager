@@ -56,11 +56,33 @@ router = APIRouter(prefix="/files", tags=["files"])
 public_router = APIRouter(prefix="/files", tags=["files"])
 
 
+class EmbeddedFilamentOut(BaseModel):
+    slot: int
+    settings_id: str | None = None
+    type: str | None = None
+    colour: str | None = None
+
+
+class EmbeddedProcessOut(BaseModel):
+    layer_height: float | None = None
+    sparse_infill_density: str | None = None
+    sparse_infill_pattern: str | None = None
+    wall_loops: int | None = None
+    top_shell_layers: int | None = None
+    bottom_shell_layers: int | None = None
+    enable_support: bool | None = None
+    support_type: str | None = None
+    brim_type: str | None = None
+
+
 class EmbeddedSettingsOut(BaseModel):
     layer_height: float | None = None
     nozzle_mm: float | None = None
     print_settings_id: str | None = None
     printer_settings_id: str | None = None
+    has_gcode: bool = False
+    filaments: list[EmbeddedFilamentOut] = []
+    settings: EmbeddedProcessOut = EmbeddedProcessOut()
 
 
 class FileFormatOut(BaseModel):

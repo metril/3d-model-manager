@@ -146,7 +146,7 @@ describe("SliceDialog bed fit", () => {
     postMock.mockResolvedValue({ ...JOB, state: "queued" });
     fireEvent.click(screen.getByRole("button", { name: "Slice" }));
     await waitFor(() =>
-      expect(postMock).toHaveBeenLastCalledWith("/files/5/slice", { recipe_id: 4, plate: null, force: true }),
+      expect(postMock).toHaveBeenLastCalledWith("/files/5/slice", { recipe_id: 4, plate: null, force: true, base: "recipe" }),
     );
     untrackSlice("job-1");
   });
@@ -168,7 +168,7 @@ describe("SliceDialog bed fit", () => {
     fireEvent.click(screen.getByLabelText("Slice anyway"));
     fireEvent.click(screen.getByRole("button", { name: "Slice" }));
     await waitFor(() =>
-      expect(postMock).toHaveBeenCalledWith("/files/5/slice", { recipe_id: 4, plate: null, force: true }),
+      expect(postMock).toHaveBeenCalledWith("/files/5/slice", { recipe_id: 4, plate: null, force: true, base: "recipe" }),
     );
     untrackSlice("job-1");
   });
@@ -195,7 +195,7 @@ describe("SliceDialog", () => {
     fireEvent.click(await screen.findByLabelText("A1 PETG"));
     fireEvent.click(await screen.findByRole("radio", { name: /Plate 2/ }));
     fireEvent.click(screen.getByRole("button", { name: "Slice" }));
-    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/files/5/slice", { recipe_id: 4, plate: 2 }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/files/5/slice", { recipe_id: 4, plate: 2, base: "recipe" }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     untrackSlice("job-1");
   });
@@ -220,7 +220,7 @@ describe("SliceDialog", () => {
     fireEvent.click(await screen.findByRole("radio", { name: /Plate 2/ }));
     fireEvent.click(screen.getByRole("radio", { name: /All plates/ }));
     fireEvent.click(screen.getByRole("button", { name: "Slice" }));
-    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/files/5/slice", { recipe_id: 4, plate: null }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/files/5/slice", { recipe_id: 4, plate: null, base: "recipe" }));
     untrackSlice("job-1");
   });
 

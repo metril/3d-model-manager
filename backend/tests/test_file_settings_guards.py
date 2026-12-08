@@ -238,12 +238,13 @@ def test_crafted_embedded_values_are_dropped_not_raised():
             )
         )
     )
-    assert plates3mf.read_embedded_process(zf) == {
+    got = plates3mf.read_embedded_process(zf)
+    assert {k: got[k] for k in ("layer_height", "nozzle_mm")} == {
         "layer_height": None,
         "nozzle_mm": None,
-        "print_settings_id": None,
-        "printer_settings_id": None,
     }
+    assert got["print_settings_id"] is None and got["printer_settings_id"] is None
+    assert got["has_gcode"] is False and got["filaments"] == []
 
 
 def test_oversized_project_settings_member_is_refused():

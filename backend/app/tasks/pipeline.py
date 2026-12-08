@@ -35,6 +35,7 @@ what the caller (a human clicking retry) needs to see.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import re
@@ -57,7 +58,7 @@ from sqlalchemy.orm import Session as SyncSession
 
 from app.config import Settings, get_settings
 from app.models import Blob, BlobMeta, Derivative, File, Job
-from app.models.enums import BlobFormat, DerivativeKind, DerivativeStatus
+from app.models.enums import BlobFormat, BlobKind, DerivativeKind, DerivativeStatus
 from app.pipeline import (
     convert,
     gcode_meta,
@@ -69,6 +70,7 @@ from app.pipeline import (
     thumbs,
 )
 from app.services import derivatives, jobs
+from app.services.redis_pool import get_sync_redis
 from app.services.storage_config import resolve_backend_sync
 from app.storage.base import StorageBackend
 from app.tasks import base
@@ -1212,6 +1214,82 @@ def backfill_plates(after: str = "") -> int:
         full_batch = len(rows) >= BACKFILL_BATCH
     if full_batch:  # more may remain: chain instead of waiting
         backfill_plates.apply_async(kwargs={"after": last}, countdown=5)
+    return done
+
+
+SNIFF_DONE_KEY = "tdmm:backfill-done:sniff-gcode-3mf"
+SNIFF_DONE_TTL_S = 30 * 24 * 3600
+
+
+def _blob_has_plate_gcode(session: SyncSession, settings: Settings, blob_hash: str) -> bool | None:
+    """Whether the stored 3MF holds plate gcode; ``None`` when no verified copy
+    can be read right now (retry on a later drain)."""
+    import io
+
+    from app.printers.gcode3mf import _PLATE_RE
+    from app.services.derivatives import _RangedReader, _verified_copy
+
+    try:
+        file, backend = _verified_copy(session, settings, blob_hash)
+        reader = io.BufferedReader(_RangedReader(backend, file.storage_path), buffer_size=1 << 16)
+        try:
+            with zipfile.ZipFile(reader) as zf:
+                return any(_PLATE_RE.match(n) for n in zf.namelist())
+        finally:
+            reader.close()
+    except zipfile.BadZipFile:
+        return False
+    except Exception:
+        logger.warning("sliced sniff could not read %s", blob_hash, exc_info=True)
+        return None
+
+
+@celery_app.task(name="app.tasks.pipeline.backfill_sliced_sniff")
+def backfill_sliced_sniff(after: str = "") -> int:
+    """Self-draining, idempotent: reclassify ``threemf`` blobs that actually hold
+    ``Metadata/plate_N.gcode`` (a sliced export that lost its ``.gcode.3mf``
+    suffix) as ``sliced``/``gcode_3mf`` and start the gcode_3mf metadata parse."""
+    settings = get_settings()
+    redis = None
+    try:
+        redis = get_sync_redis(settings.redis_url)
+        if redis.exists(SNIFF_DONE_KEY):
+            return 0
+    except Exception:
+        redis = None  # no marker: just scan
+    done = 0
+    last = after
+    with base.sync_session() as session:
+        rows = (
+            session.execute(
+                select(Blob.hash)
+                .where(Blob.format == BlobFormat.THREEMF, Blob.hash > after)
+                .order_by(Blob.hash)
+                .limit(BACKFILL_BATCH * 4)
+            )
+            .scalars()
+            .all()
+        )
+        for blob_hash in rows:
+            last = blob_hash
+            if _blob_has_plate_gcode(session, settings, blob_hash) is not True:
+                continue
+            blob = session.get(Blob, blob_hash)
+            blob.kind = BlobKind.SLICED
+            blob.format = BlobFormat.GCODE_3MF
+            file_id = session.execute(
+                select(File.id).where(File.blob_hash == blob_hash).order_by(File.id).limit(1)
+            ).scalar_one_or_none()
+            session.commit()
+            if file_id is not None:
+                start_pipeline_sync(session, blob_hash=blob_hash, file_id=file_id)
+            done += 1
+        full = len(rows) >= BACKFILL_BATCH * 4
+    if full:
+        backfill_sliced_sniff.apply_async(kwargs={"after": last}, countdown=2)
+    elif redis is not None:
+        with contextlib.suppress(Exception):
+            redis.set(SNIFF_DONE_KEY, "1", ex=SNIFF_DONE_TTL_S)
     return done
 
 

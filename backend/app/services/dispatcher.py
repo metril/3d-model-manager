@@ -81,6 +81,17 @@ ALL_PLATES_KEY = "all_plates"
 FILE_SETTINGS_KEY = "file_settings"
 
 
+def slices_from_file(item: PrintQueueEntry) -> bool:
+    """Whether the entry slices the 3MF's own settings (``base="file"``) -- which
+    needs no recipe."""
+    opts = item.slice_options or {}
+    return bool(opts.get(FILE_SETTINGS_KEY)) or opts.get("base") == "file"
+
+
+def needs_slice(item: PrintQueueEntry) -> bool:
+    return item.recipe_id is not None or slices_from_file(item)
+
+
 def slice_siblings(session: Session, item: PrintQueueEntry) -> list[PrintQueueEntry]:
     """Other entries sharing this all-plates entry's one slice (same batch,
     source file and recipe); empty for any ordinary entry."""
@@ -94,12 +105,14 @@ def slice_siblings(session: Session, item: PrintQueueEntry) -> list[PrintQueueEn
             PrintQueueEntry.id != item.id,
         )
     ).all()
-    mine = bool((item.slice_options or {}).get(FILE_SETTINGS_KEY))
+    mine = slices_from_file(item)
+    my_overrides = (item.slice_options or {}).get("overrides")
     return [
         r
         for r in rows
         if (r.slice_options or {}).get(ALL_PLATES_KEY)
-        and bool((r.slice_options or {}).get(FILE_SETTINGS_KEY)) == mine
+        and slices_from_file(r) == mine
+        and (r.slice_options or {}).get("overrides") == my_overrides
     ]
 
 
@@ -990,7 +1003,7 @@ def dispatch_once(
         )
         if item.state == QueueState.WAITING and not plate_held:
             if (
-                item.recipe_id is not None
+                needs_slice(item)
                 and item.sliced_file_id is None
                 and counts["sliced"] < SLICES_PER_TICK
                 # A sibling plate is already slicing the shared project: wait

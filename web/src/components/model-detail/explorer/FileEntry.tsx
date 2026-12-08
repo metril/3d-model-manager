@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { EntityTags } from "@/components/tags/EntityTags";
 import { CopyableHash } from "@/components/model-detail/CopyableHash";
 import { useFileActionItems } from "@/components/model-detail/useFileActionItems";
+import { EmbeddedSettingsSummary } from "@/components/model-detail/EmbeddedSettingsSummary";
 import { FileRow } from "@/components/model-detail/FileRow";
 import { FileThumb } from "@/components/model-detail/explorer/FileThumb";
 import { fileMetaLine, isPreviewable } from "@/components/model-detail/explorer/fileMeta";
@@ -143,6 +144,7 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           <FileFacts file={file} model={model} />
         </div>
+        {file.format === "3mf" ? <EmbeddedSettingsSummary fileId={file.id} /> : null}
         <div className="flex flex-wrap items-center gap-1">{actions}</div>
       </li>
     );
@@ -158,6 +160,7 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
       meta={fileMetaLine(file)}
       facts={<FileFacts file={file} model={model} />}
       actions={actions}
+      below={file.format === "3mf" ? <EmbeddedSettingsSummary fileId={file.id} /> : undefined}
     />
   );
 });

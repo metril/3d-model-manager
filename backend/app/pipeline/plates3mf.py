@@ -224,21 +224,162 @@ def _str_id(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+_GCODE_MEMBER_RE = re.compile(r"^Metadata/plate_\d+\.gcode$")
+_HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}")
+
+
+def _first(value: object) -> object:
+    return value[0] if isinstance(value, list) and value else value
+
+
+def _opt_str(value: object) -> str | None:
+    value = _first(value)
+    return value if isinstance(value, str) and value else None
+
+
+def _opt_int(value: object) -> int | None:
+    n = _finite(_first(value))
+    return int(n) if n is not None else None
+
+
+def _opt_bool(value: object) -> bool | None:
+    value = _first(value)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str) and value.strip().lower() in ("0", "1", "true", "false"):
+        return value.strip().lower() in ("1", "true")
+    return None
+
+
+def _str_list(value: object) -> list[str | None]:
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        return []
+    return [_str_id(v) for v in value]
+
+
+def _colour(value: object) -> str | None:
+    if isinstance(value, str) and _HEX_RE.match(value):
+        return value[:7].upper()
+    return None
+
+
+def process_settings_summary(cfg: dict) -> dict:
+    """The allowlisted process keys of a ``project_settings.config`` dict, each
+    ``None`` when absent or of the wrong type."""
+    density = _opt_str(cfg.get("sparse_infill_density"))
+    return {
+        "layer_height": _finite(cfg.get("layer_height")),
+        "sparse_infill_density": density,
+        "sparse_infill_pattern": _opt_str(cfg.get("sparse_infill_pattern")),
+        "wall_loops": _opt_int(cfg.get("wall_loops")),
+        "top_shell_layers": _opt_int(cfg.get("top_shell_layers")),
+        "bottom_shell_layers": _opt_int(cfg.get("bottom_shell_layers")),
+        "enable_support": _opt_bool(cfg.get("enable_support")),
+        "support_type": _opt_str(cfg.get("support_type")),
+        "brim_type": _opt_str(cfg.get("brim_type")),
+    }
+
+
+def filament_summary(cfg: dict) -> list[dict]:
+    """Per-slot ``{slot, settings_id, type, colour}`` of the project's filaments."""
+    ids = _str_list(cfg.get("filament_settings_id"))
+    types = _str_list(cfg.get("filament_type"))
+    colours = cfg.get("filament_colour")
+    colours = colours if isinstance(colours, list) else []
+    n = max(len(ids), len(types), len(colours))
+    return [
+        {
+            "slot": i,
+            "settings_id": ids[i] if i < len(ids) else None,
+            "type": types[i] if i < len(types) else None,
+            "colour": _colour(colours[i]) if i < len(colours) else None,
+        }
+        for i in range(n)
+    ]
+
+
 def read_embedded_process(zf: zipfile.ZipFile) -> dict | None:
-    """The 3MF's own process settings summary from ``project_settings.config``:
-    ``{layer_height, nozzle_mm, print_settings_id, printer_settings_id}``.
-    ``None`` when the file has no (parsable, sanely sized) project settings.
-    Values of the wrong type come back as ``None``."""
+    """The 3MF's own settings summary from ``project_settings.config``:
+    ``{layer_height, nozzle_mm, print_settings_id, printer_settings_id,
+    has_gcode, filaments, settings}``. ``None`` when the file has no (parsable,
+    sanely sized) project settings. Values of the wrong type come back as
+    ``None``."""
     cfg = _read_project_settings(zf)
     if cfg is None:
         return None
     nozzle = cfg.get("nozzle_diameter")
+    settings = process_settings_summary(cfg)
     return {
-        "layer_height": _finite(cfg.get("layer_height")),
+        "layer_height": settings["layer_height"],
         "nozzle_mm": _finite(nozzle[0] if isinstance(nozzle, list) and nozzle else nozzle),
         "print_settings_id": _str_id(cfg.get("print_settings_id")),
         "printer_settings_id": _str_id(cfg.get("printer_settings_id")),
+        "has_gcode": any(_GCODE_MEMBER_RE.match(n) for n in zf.namelist()),
+        "filaments": filament_summary(cfg),
+        "settings": settings,
     }
+
+
+def read_project_config(path: Path) -> dict | None:
+    """The raw ``project_settings.config`` dict of the 3MF at ``path``."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            return _read_project_settings(zf)
+    except (zipfile.BadZipFile, OSError):
+        return None
+
+
+def embedded_filament_profile(cfg: dict, slot: int) -> dict:
+    """A one-filament profile cut from the project's per-filament vectors, so a
+    slot with no synced profile keeps its embedded values."""
+    ids = cfg.get("filament_settings_id")
+    n = len(ids) if isinstance(ids, list) else 1
+    out = {
+        k: ([v[slot]] if n > 1 else v)
+        for k, v in cfg.items()
+        if isinstance(v, list) and len(v) == n and slot < len(v) and k.startswith("filament_")
+    }
+    name = _str_id(_first(ids)) if n == 1 else (_str_id(ids[slot]) if slot < n else None)
+    out["name"] = name or f"filament {slot + 1}"
+    out["type"] = "filament"
+    return out
+
+
+def read_effective(path: Path) -> dict | None:
+    """What a (sliced) 3MF actually carries: ids, filament ids/colours and the
+    allowlisted process keys. ``None`` when unreadable."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            cfg = _read_project_settings(zf)
+    except (zipfile.BadZipFile, OSError):
+        return None
+    if cfg is None:
+        return None
+    fils = filament_summary(cfg)
+    return {
+        "printer_settings_id": _str_id(cfg.get("printer_settings_id")),
+        "print_settings_id": _str_id(cfg.get("print_settings_id")),
+        "filament_settings_id": [f["settings_id"] for f in fils],
+        "filament_colour": [f["colour"] for f in fils],
+        **process_settings_summary(cfg),
+    }
+
+
+def _write_project_settings(path: Path, zf: zipfile.ZipFile, cfg: dict) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as out:
+        for item in zf.infolist():
+            data = (
+                json.dumps(cfg).encode()
+                if item.filename == PROJECT_SETTINGS
+                else zf.read(item.filename)
+            )
+            out.writestr(item, data)
+    tmp.replace(path)
 
 
 def clamp_project_settings(path: Path, ranges: dict[str, tuple[float, float]]) -> list[str]:
@@ -253,16 +394,24 @@ def clamp_project_settings(path: Path, ranges: dict[str, tuple[float, float]]) -
         changed = [k for k, (lo, hi) in ranges.items() if clamp_key(cfg, k, lo, hi)]
         if not changed:
             return []
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as out:
-            for item in zf.infolist():
-                data = (
-                    json.dumps(cfg).encode()
-                    if item.filename == PROJECT_SETTINGS
-                    else zf.read(item.filename)
-                )
-                out.writestr(item, data)
-    tmp.replace(path)
+        _write_project_settings(path, zf, cfg)
+    return changed
+
+
+def patch_project_settings(path: Path, patch: dict[str, object]) -> list[str]:
+    """Set ``patch`` keys inside ``path``'s ``project_settings.config`` (rewrites
+    the zip in place). Returns the keys whose value changed."""
+    if not patch:
+        return []
+    with zipfile.ZipFile(path) as zf:
+        cfg = _read_project_settings(zf)
+        if cfg is None:
+            return []
+        changed = [k for k, v in patch.items() if cfg.get(k) != v]
+        if not changed:
+            return []
+        cfg.update(patch)
+        _write_project_settings(path, zf, cfg)
     return changed
 
 

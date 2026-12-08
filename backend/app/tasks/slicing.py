@@ -36,9 +36,11 @@ from sqlalchemy.orm import Session
 from app.config import get_settings
 from app.importers.download import StagedFile
 from app.models import PrintRecipe, SliceJob, SlicerProfile
-from app.models.enums import BlobFormat, BlobKind, QueueState
+from app.models.enums import BlobFormat, BlobKind, ProfileKind, QueueState
 from app.models.library import Blob, File, Model, PrintQueueEntry, Revision
+from app.models.printing import Printer
 from app.pipeline import plates3mf, slicedmeta
+from app.schemas.slice_overrides import filament_overrides, process_patch
 from app.services import billing, derivatives, events, library, spool
 from app.services import file_settings as file_settings_service
 from app.services.app_config import get_app_config_sync
@@ -439,6 +441,7 @@ def _slice(
         job_id=queue_job_id(entry.id),
         keep=keep,
         option_overrides=entry.slice_options,
+        printer_id=entry.printer_id or entry.assigned_printer_id,
     )
 
 
@@ -542,6 +545,7 @@ def slice_source(
     job_id: str | None = None,
     keep: Callable[[], bool] | None = None,
     option_overrides: dict | None = None,
+    printer_id: int | None = None,
 ) -> SliceOutcome:
     """The shared core of every slice (queue entry or standalone slice job):
     slices ``file_id`` with ``recipe_id`` through ``client`` and stores the
@@ -561,26 +565,40 @@ def slice_source(
         raise ValueError("source file's model is missing")
 
     recipe = session.get(PrintRecipe, recipe_id) if recipe_id else None
-    if recipe is None:
+    merged_options = {**((recipe.options if recipe else None) or {}), **(option_overrides or {})}
+    # Slice with the file's own settings (``base="file"``): send no process
+    # profile (the slicer keeps the 3MF's embedded one); the printer profile is
+    # the recipe's, else resolved from the printer / the file's own printer id.
+    file_settings = bool(merged_options.get(FILE_SETTINGS_KEY)) or (
+        merged_options.get("base") == "file"
+    )
+    overrides = merged_options.get("overrides") or {}
+    if recipe is None and not file_settings:
         raise ValueError("queue entry has no recipe")
-
-    printer_profile = session.get(SlicerProfile, recipe.printer_profile_id)
-    process_profile = session.get(SlicerProfile, recipe.process_profile_id)
-    merged_options = {**(recipe.options or {}), **(option_overrides or {})}
-    # Slice with the file's own process settings: send no process profile (the
-    # slicer keeps the 3MF's embedded one); printer + filament still come
-    # from the recipe.
-    file_settings = bool(merged_options.get(FILE_SETTINGS_KEY))
-    if printer_profile is None or (process_profile is None and not file_settings):
+    process_profile = session.get(SlicerProfile, recipe.process_profile_id) if recipe else None
+    printer_profile = session.get(SlicerProfile, recipe.printer_profile_id) if recipe else None
+    if recipe is not None and (
+        printer_profile is None or (process_profile is None and not file_settings)
+    ):
         raise ValueError("recipe's printer/process profile is missing")
 
+    recipe_filament_ids = list(recipe.filament_profile_ids or []) if recipe else []
+    ov_filaments = filament_overrides(overrides)
+    if not file_settings:
+        for slot, pid in ov_filaments.items():
+            while len(recipe_filament_ids) <= slot:
+                recipe_filament_ids.append(None)
+            recipe_filament_ids[slot] = pid
     filament_profiles = []
-    for filament_id in recipe.filament_profile_ids or []:
+    for filament_id in recipe_filament_ids:
         if filament_id is None:
             continue
         filament_profile = session.get(SlicerProfile, filament_id)
         if filament_profile is not None:
             filament_profiles.append(filament_profile.data)
+
+    patch = process_patch(overrides)
+    expected: dict = {}
 
     with tempfile.TemporaryDirectory() as tmp:
         tmp_path = Path(tmp)
@@ -592,17 +610,42 @@ def slice_source(
         except LookupError as exc:
             raise ValueError(str(exc)) from exc
 
+        bed_type = recipe.bed_type if recipe else "textured_plate"
         if file_settings:
             embedded = None
+            cfg = None
             if suffix.lower() == ".3mf":
                 try:
                     with zipfile.ZipFile(src_path) as zf:
                         embedded = plates3mf.read_embedded_process(zf)
                 except (zipfile.BadZipFile, OSError):
                     embedded = None
+                cfg = plates3mf.read_project_config(src_path) if embedded else None
+            if printer_profile is None:
+                printer = session.get(Printer, printer_id) if printer_id is not None else None
+                printer_profile = file_settings_service.resolve_printer_profile(
+                    session, printer, embedded
+                )
+                if printer_profile is None:
+                    raise ValueError(
+                        "file_settings_printer_profile_unresolved: no synced printer profile "
+                        "matches the target printer or the file's printer "
+                        f"{(embedded or {}).get('printer_settings_id')!r}"
+                    )
             reason = file_settings_service.unusable_reason(embedded, printer_profile)
             if reason is not None:
                 raise ValueError(reason)  # permanent: the choice can never work
+            if recipe is None and cfg is not None:
+                bed = cfg.get("curr_bed_type")
+                bed_type = bed if isinstance(bed, str) and bed else bed_type
+            if patch:
+                plates3mf.patch_project_settings(src_path, patch)
+            filament_profiles = _file_filament_profiles(session, embedded, cfg or {}, ov_filaments)
+            process_data = None
+        else:
+            process_data = dict(process_profile.data)
+            process_data.update(patch)
+        expected = plates3mf.process_settings_summary(patch)
         options = SliceOptions(
             auto_orient=bool(merged_options.get("auto_orient", False)),
             arrange=bool(merged_options.get("arrange", False)),
@@ -613,9 +656,9 @@ def slice_source(
             model=src_path,
             filename=file.rel_path,
             printer_profile=printer_profile.data,
-            process_profile=None if file_settings else process_profile.data,
+            process_profile=process_data,
             filament_profiles=filament_profiles,
-            bed_type=recipe.bed_type,
+            bed_type=bed_type,
             options=options,
             job_id=job_id,
             sanitize_model=src_path if file_settings else None,
@@ -648,12 +691,18 @@ def slice_source(
         if keep is not None and not keep():
             raise SlicerCancelled("slice cancelled before the result was stored")
 
-        new_rel_path = _sliced_rel_path(
-            file.rel_path,
-            f"{recipe.name}, file settings" if file_settings else recipe.name,
-            tag,
-            expected_plate,
+        n_overrides = len(patch) + len(ov_filaments)
+        label = ", ".join(
+            part
+            for part in (
+                recipe.name if recipe else None,
+                "file settings" if file_settings else None,
+                f"{n_overrides} override{'s' if n_overrides != 1 else ''}" if n_overrides else None,
+            )
+            if part
         )
+        new_rel_path = _sliced_rel_path(file.rel_path, label, tag, expected_plate)
+        truth = _effective_meta(out_path, expected, ov_filaments, session, overrides)
         digest = blake3(out_bytes).hexdigest()
 
         # C1: never delete an existing sliced File -- a PrintJob (or
@@ -669,6 +718,8 @@ def slice_source(
             .first()
         )
         if existing is not None:
+            existing.source_meta = {**(existing.source_meta or {}), **truth}
+            session.commit()
             return SliceOutcome(existing.id, _meta_summary(meta), log_tail=run_log)
 
         # A retried entry re-slices to the same name; that earlier File must
@@ -691,9 +742,82 @@ def slice_source(
             format_=BlobFormat.GCODE_3MF,
         )
         new_file = library.store_imported_file_sync(
-            session, model=model, revision=revision, staged=staged
+            session, model=model, revision=revision, staged=staged, source_meta=truth or None
         )
         return SliceOutcome(new_file.id, _meta_summary(meta), created=True, log_tail=run_log)
+
+
+def _file_filament_profiles(
+    session: Session, embedded: dict | None, cfg: dict, ov_filaments: dict[int, int]
+) -> list[dict]:
+    """Filament profiles to send with a file-settings slice, one per file slot:
+    the override, else the synced profile named like the slot's embedded
+    ``filament_settings_id``, else the slot's own embedded values. Empty when
+    nothing resolves (the slicer then keeps every embedded filament)."""
+    slots = (embedded or {}).get("filaments") or []
+    picked: list[dict | None] = []
+    for f in slots:
+        profile = None
+        if f["slot"] in ov_filaments:
+            profile = session.get(SlicerProfile, ov_filaments[f["slot"]])
+            if profile is None or profile.kind != ProfileKind.FILAMENT:
+                raise ValueError(f"filament profile {ov_filaments[f['slot']]} not found")
+        elif f.get("settings_id"):
+            profile = session.scalars(
+                select(SlicerProfile).where(
+                    SlicerProfile.kind == ProfileKind.FILAMENT,
+                    SlicerProfile.name == f["settings_id"],
+                )
+            ).first()
+        picked.append(profile.data if profile is not None else None)
+    if not any(p is not None for p in picked):
+        return []
+    return [
+        p if p is not None else plates3mf.embedded_filament_profile(cfg, i)
+        for i, p in enumerate(picked)
+    ]
+
+
+_FLOAT_KEYS = ("layer_height",)
+
+
+def _effective_meta(
+    out_path: Path,
+    expected: dict,
+    ov_filaments: dict[int, int],
+    session: Session,
+    overrides: dict,
+) -> dict:
+    """``source_meta`` for the sliced file: what its ``project_settings.config``
+    actually carries, the overrides asked for, and the keys where the two
+    disagree (``override_mismatch``)."""
+    eff = plates3mf.read_effective(out_path)
+    meta: dict = {}
+    if eff is not None:
+        meta["effective"] = eff
+    if overrides:
+        meta["overrides"] = overrides
+    if eff is None:
+        return meta
+    mismatch = []
+    for key, want in expected.items():
+        if want is None:
+            continue
+        got = eff.get(key)
+        if key in _FLOAT_KEYS:
+            if got is None or abs(float(got) - float(want)) > 1e-6:
+                mismatch.append(key)
+        elif got != want:
+            mismatch.append(key)
+    ids = eff.get("filament_settings_id") or []
+    for slot, pid in ov_filaments.items():
+        profile = session.get(SlicerProfile, pid)
+        if profile is not None and slot < len(ids) and ids[slot] != profile.name:
+            mismatch.append("filament_settings_id")
+            break
+    if mismatch:
+        meta["override_mismatch"] = mismatch
+    return meta
 
 
 def _unique_rel_path(session, revision_id: int, rel_path: str) -> str:

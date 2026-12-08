@@ -70,6 +70,10 @@ export function OrcaSlicerSplitButton({
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={() => open("tab")}>{t("orcaslicer.tab")}</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => open("window")}>{t("orcaslicer.window")}</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground whitespace-normal">
+            {t("orcaslicer.saveHint")}
+          </DropdownMenuLabel>
           {session ? (
             <>
               <DropdownMenuSeparator />
