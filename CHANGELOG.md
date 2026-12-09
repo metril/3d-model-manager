@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.0](https://github.com/metril/3d-model-manager/compare/v0.28.1...v0.29.0) (2026-12-09)
+
+
+### Features
+
+* **print:** print with the file's own settings; explicit per-setting overrides ([#383](https://github.com/metril/3d-model-manager/issues/383)) ([0d12517](https://github.com/metril/3d-model-manager/commit/0d12517b083b603b07eb0bd9e48ba3e45f52c02d))
+
 ## [0.28.1](https://github.com/metril/3d-model-manager/compare/v0.28.0...v0.28.1) (2026-12-01)
 
 
