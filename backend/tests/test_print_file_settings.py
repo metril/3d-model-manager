@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import io
 import json
-import uuid
 import zipfile
 from pathlib import Path
 
@@ -480,11 +479,10 @@ async def test_slice_without_a_resolvable_printer_profile_fails_clearly(
     await db_session.commit()
     await set_server(slicer_enabled=True, slicer_url="http://s:1")
     monkeypatch.setattr(slicing, "client_from_config", lambda cfg: _MirrorClient(sliced_3mf_bytes))
+    # Rejected up front: nothing resolves, so the job is never queued.
     r = await authenticated_client.post(f"/api/files/{f.id}/slice", json={"base": "file"})
-    assert r.status_code == 201, r.text
-    body = (await authenticated_client.get(f"/api/slice-jobs/{r.json()['id']}")).json()
-    assert body["state"] == "failed" and "printer_profile_unresolved" in (body["error"] or "")
-    assert uuid.UUID(body["id"])
+    assert r.status_code == 422, r.text
+    assert "printer_profile_unresolved" in r.text
 
 
 # --- review fixes: DB-free ---------------------------------------------------
@@ -595,7 +593,7 @@ async def test_printer_given_never_falls_back_to_the_files_profile(
     # A printer of another model: the file-named A1 mini profile must NOT be used.
     p = Printer(
         name="x1", kind=PrinterKind.BAMBU_LAN, host="h", serial="s-x1", model="X1C",
-        access_code_enc=b"", enabled=True,
+        access_code_enc="x", enabled=True,
     )  # fmt: skip
     db_session.add(p)
     await db_session.commit()
@@ -650,7 +648,7 @@ async def test_slice_job_printer_id_resolves_the_printer_profile(
     )
     p = Printer(
         name="a1m", kind=PrinterKind.BAMBU_LAN, host="h", serial="s-a1m", model="A1 mini",
-        access_code_enc=b"", enabled=True, nozzle_mm=0.4,
+        access_code_enc="x", enabled=True, nozzle_mm=0.4,
     )  # fmt: skip
     db_session.add_all([other, p])
     await db_session.commit()
@@ -802,7 +800,7 @@ async def test_revision_files_carry_embedded_and_printers_carry_model_key(
 
     p = Printer(
         name="a1m-key", kind=PrinterKind.BAMBU_LAN, host="h", serial="s-key",
-        model="Bambu Lab A1 mini", access_code_enc=b"", enabled=True,
+        model="Bambu Lab A1 mini", access_code_enc="x", enabled=True,
     )  # fmt: skip
     db_session.add(p)
     await db_session.commit()
