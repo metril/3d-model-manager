@@ -126,7 +126,7 @@ def stream_remote_to_spool(
     if size == 0:
         path.unlink(missing_ok=True)
         raise ValueError(f"remote file {rel_path!r} was empty")
-    kind, format_ = layout.infer_blob_kind_format(rel_path)
+    kind, format_ = layout.classify_blob(rel_path, path)
     return StagedFile(
         token=token,
         spool_path=path,
@@ -169,7 +169,7 @@ def stage_local_file(settings: Settings, source: Path, *, rel_path: str) -> Stag
     if size == 0:
         path.unlink(missing_ok=True)
         raise ValueError(f"local file {rel_path!r} was empty")
-    kind, format_ = layout.infer_blob_kind_format(rel_path)
+    kind, format_ = layout.classify_blob(rel_path, path)
     return StagedFile(
         token=token,
         spool_path=path,
@@ -211,7 +211,7 @@ def stage_zip_member(
     except BaseException:
         path.unlink(missing_ok=True)  # never orphan a spool file on a failed stream
         raise
-    kind, format_ = layout.infer_blob_kind_format(rel_path)
+    kind, format_ = layout.classify_blob(rel_path, path)
     return StagedFile(
         token=token,
         spool_path=path,

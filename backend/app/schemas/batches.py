@@ -8,6 +8,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from app.schemas.queue import PlanOptions
+from app.schemas.slice_overrides import SliceBase, SliceOverrides
 
 
 class _SchedulingIn(BaseModel):
@@ -51,8 +52,10 @@ class BatchIn(_SchedulingIn):
     # Print every plate of one file: a recipe slices the whole project ONCE and
     # each plate entry reuses that sliced file.
     all_plates: bool = False
-    # Slice with the file's own process settings, not the recipe's process profile.
+    # Deprecated alias for ``base="file"``.
     file_settings: bool = False
+    base: SliceBase | None = None
+    overrides: SliceOverrides | None = None
 
     _plates = field_validator("plate_targets")(_check_plates)
 

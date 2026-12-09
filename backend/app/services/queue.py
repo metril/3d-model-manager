@@ -41,11 +41,12 @@ from app.schemas.queue import (
     SlicedMetaOut,
     SlicedPlateOut,
 )
+from app.schemas.slice_overrides import resolve_base, slice_options_for
 from app.services import billing, ha_state, library, review
 from app.services import file_settings as file_settings_service
 from app.services.app_config import get_app_config
 from app.services.bed_fit import guard_plate_index, guard_recipe_fit
-from app.services.dispatcher import FILE_SETTINGS_KEY
+from app.services.dispatcher import needs_slice
 from app.services.print_plan import estimate_item_sync
 from app.services.queue_filaments import details_for_entries
 from app.services.queue_position import QUEUE_POSITION_LOCK
@@ -187,6 +188,17 @@ async def _to_out(
             for f in (await db.execute(select(File).where(File.id.in_(file_ids)))).scalars().all()
         }
 
+    sliced_ids = [e.sliced_file_id for e in entries if e.sliced_file_id is not None]
+    sliced_source_meta: dict[int, dict] = {}
+    if sliced_ids:
+        sliced_source_meta = {
+            fid: sm
+            for fid, sm in (
+                await db.execute(select(File.id, File.source_meta).where(File.id.in_(sliced_ids)))
+            ).all()
+            if isinstance(sm, dict)
+        }
+
     recipe_ids = [e.recipe_id for e in entries if e.recipe_id is not None]
     recipes_by_id: dict[int, PrintRecipe] = {}
     if recipe_ids:
@@ -266,6 +278,14 @@ async def _to_out(
             creators_by_id.get(e.created_by_user_id) if e.created_by_user_id is not None else None
         )
         target = e.printer_id or e.assigned_printer_id
+        sliced_sm = sliced_source_meta.get(e.sliced_file_id) or {}
+        opts = e.slice_options or {}
+        entry_slice_options = (
+            {"base": opts.get("base") or ("file" if opts.get("file_settings") else "recipe")}
+            | ({"overrides": opts["overrides"]} if opts.get("overrides") else {})
+            if (e.recipe_id is not None or opts.get("base") or opts.get("file_settings"))
+            else None
+        )
         printer_hold_reason = held_by_target.get(target) if target is not None else all_held_reason
         out.append(
             QueueEntryOut(
@@ -280,6 +300,9 @@ async def _to_out(
                 printer_id=e.printer_id,
                 recipe_id=e.recipe_id,
                 recipe_name=recipe_row.name if recipe_row is not None else None,
+                slice_options=entry_slice_options,
+                effective=sliced_sm.get("effective"),
+                override_mismatch=sliced_sm.get("override_mismatch") or [],
                 file_id=e.file_id,
                 sliced_file_id=e.sliced_file_id,
                 plate=e.plate,
@@ -512,25 +535,37 @@ async def enqueue_file(
     blob = await db.get(Blob, file.blob_hash)
 
     sliced_file_id: int | None = None
-    if payload.recipe_id is not None and payload.file_settings:
-        slice_options = {**(slice_options or {}), FILE_SETTINGS_KEY: True}
-    if payload.recipe_id is not None:
+    base = resolve_base(payload.base, payload.recipe_id, payload.file_settings)
+    if base == "recipe" and payload.recipe_id is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "base=recipe needs recipe_id")
+    if base is not None:
+        slice_options = slice_options_for(base, payload.overrides, slice_options)
+    if base is not None:
         if not (await get_server_config(db, settings)).slicer_enabled:
             raise HTTPException(status.HTTP_409_CONFLICT, "slicer_disabled")
-        recipe = await db.get(PrintRecipe, payload.recipe_id)
-        if recipe is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, f"recipe {payload.recipe_id} not found")
+        recipe = None
+        if payload.recipe_id is not None:
+            recipe = await db.get(PrintRecipe, payload.recipe_id)
+            if recipe is None:
+                raise HTTPException(
+                    status.HTTP_404_NOT_FOUND, f"recipe {payload.recipe_id} not found"
+                )
         if blob is None or blob.format not in SLICEABLE_FORMATS:
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 "file is not in a format the slicer can accept",
             )
         await guard_plate_index(db, file, payload.plate)
-        if payload.file_settings:
+        if base == "file":
             await file_settings_service.require_usable(
-                db, settings, file, recipe.printer_profile_id
+                db,
+                settings,
+                file,
+                recipe.printer_profile_id if recipe is not None else None,
+                payload.printer_id,
+                payload.overrides.explicit() if payload.overrides is not None else None,
             )
-        if not payload.force:
+        if recipe is not None and not payload.force:
             await guard_recipe_fit(db, recipe, file, slice_options, settings, payload.plate)
         state = QueueState.WAITING
     else:
@@ -676,7 +711,7 @@ async def retry_entry(db: AsyncSession, settings: Settings, entry_id: int) -> Qu
     # Clone into a fresh queue row (new id -> fresh reservation keys) and
     # retire the old one instead of resetting it in place.
     already_charged = await db.run_sync(lambda s: billing.charged(s, entry.id))
-    reslice = entry.recipe_id is not None
+    reslice = needs_slice(entry)
     if already_charged:
         new_state = QueueState.WAITING if reslice else QueueState.READY
         position = await _append_position(db, front=False)

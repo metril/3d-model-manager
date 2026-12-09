@@ -13,6 +13,7 @@ from pydantic import BaseModel, Field
 
 from app.models.enums import Fanout, ProfileKind, ProfileSource
 from app.schemas.library import NonEmptyStr
+from app.schemas.slice_overrides import SliceBase, SliceOverrides
 
 
 class ProfileIn(BaseModel):
@@ -145,13 +146,17 @@ class SlicerHealthOut(BaseModel):
 
 
 class SliceJobIn(BaseModel):
-    recipe_id: int
+    recipe_id: int | None = None
     plate: int | None = Field(None, ge=1)
     # Slice even when the part doesn't fit the recipe's printer bed.
     force: bool = False
-    # Keep the file's own process settings; only the recipe's printer and
-    # filament profiles apply.
+    # Deprecated alias for ``base="file"``.
     file_settings: bool = False
+    base: SliceBase | None = None
+    overrides: SliceOverrides | None = None
+    # The printer the slice targets (resolves the printer profile for a
+    # recipe-less file-settings slice).
+    printer_id: int | None = None
 
 
 class SliceJobOut(BaseModel):

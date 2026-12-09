@@ -149,6 +149,12 @@ class CapabilitiesOut(BaseModel):
     verified: bool = False
 
 
+def _model_key(model: str | None) -> str | None:
+    from app.services.slicer_profiles import model_key
+
+    return model_key(model)
+
+
 class PrinterOut(BaseModel):
     id: int
     name: str
@@ -156,6 +162,8 @@ class PrinterOut(BaseModel):
     host: str
     serial: str
     model: str | None
+    # Canonical model key (``slicer_profiles.model_key``) of ``model``.
+    model_key: str | None = None
     # Last nozzle diameter printerd saw (persisted); live value is on the status.
     nozzle_mm: float | None = None
     enabled: bool
@@ -182,6 +190,7 @@ class PrinterOut(BaseModel):
             host=p.host,
             serial=p.serial,
             model=p.model,
+            model_key=_model_key(p.model),
             nozzle_mm=getattr(p, "nozzle_mm", None),
             enabled=p.enabled,
             power_off_when_drained=bool(getattr(p, "power_off_when_drained", False)),

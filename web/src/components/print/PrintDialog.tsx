@@ -52,15 +52,18 @@ import { asPrintHold, holdOfError } from "@/lib/printHold";
 import { useMountedWhileOpen } from "@/lib/useMountedWhileOpen";
 import { usePrintPlan, useReprint, useSendPrint } from "@/api/printFlow";
 import { usePrinterStatus, usePrinters } from "@/api/printers";
-import { useFileBedFit, useFilePlates, useRecipes, useSlicerHealth } from "@/api/slicing";
+import { useFileBedFit, useFilePlates, useProfiles, useRecipes, useSlicerHealth } from "@/api/slicing";
 import { PauseWarning } from "@/components/print/PauseWarning";
 import { PlatePicker } from "@/components/print/PlatePicker";
 import { plateForFile, selectablePlates } from "@/components/viewer/plates";
-import type { BlobFormat, PlanFilament, PlanOut, QueueEnqueueBody, QueueEnqueuePlatesBody, PlanFilamentStatus, RevisionDetail, RevisionSummary } from "@/api/types";
+import type { BlobFormat, PlanFilament, PlanOut, QueueEnqueueBody, QueueEnqueuePlatesBody, PlanFilamentStatus, RevisionDetail, RevisionSummary, SettingOverrides } from "@/api/types";
 import { SchedulingSection } from "@/components/print/SchedulingSection";
 import { TrayPicker, type TrayChoice } from "@/components/print/TrayPicker";
 import { PrinterPicker } from "@/components/slice/PrinterPicker";
-import { FileSettingsOption, RecipeProcessLine } from "@/components/slice/RecipeProcess";
+import { PrintSettingsPanel } from "@/components/print/PrintSettingsPanel";
+import { printerBlock, sliceFields, type SettingsBase } from "@/components/print/printSettings";
+import { useFilamentOptions } from "@/components/print/useFilamentOptions";
+import { RecipeProcessLine } from "@/components/slice/RecipeProcess";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -253,8 +256,9 @@ function PrintDialogBody({
   const [modelQuery, setModelQuery] = useState("");
   const [profileMode, setProfileMode] = useState<"as-sliced" | "recipe">("as-sliced");
   const [selectedRecipeId, setSelectedRecipeId] = useState<number | null>(null);
-  // Slice with the file's own process settings instead of the recipe's process profile.
-  const [fileSettings, setFileSettings] = useState(false);
+  // Explicit "Recipe" choice over the file's own settings (null = the default).
+  const [baseChoice, setBaseChoice] = useState<"file" | "recipe" | null>(null);
+  const [settingOverrides, setSettingOverrides] = useState<SettingOverrides>({});
   const [recipeSearch, setRecipeSearch] = useState("");
   const debouncedRecipeSearch = useDebouncedValue(recipeSearch, 250);
   const [copies, setCopies] = useState(1);
@@ -300,8 +304,18 @@ function PrintDialogBody({
   // an unsliced project lists them too, so the plate is picked BEFORE slicing.
   const filePlatesQ = useFilePlates(effectiveFileId, open);
   const blobHash = filePlatesQ.data?.blob_hash ?? null;
-  // Only a file that embeds process settings can keep them (never send a stale tick).
-  const fileSettingsOn = fileSettings && !!filePlatesQ.data?.embedded;
+  const embedded = filePlatesQ.data?.embedded ?? null;
+  // A file known to be an already-sliced gcode_3mf is always "as sliced".
+  const effectiveIsSliced =
+    source.kind === "file"
+      ? fileFormat === "gcode_3mf"
+      : effectiveFileId != null && gcodeFiles.files.some((f) => f.id === effectiveFileId);
+
+  const formatUnknown = source.kind === "file" && fileFormat == null;
+  // What the settings come from: an already-sliced file prints as is; a file
+  // with embedded settings keeps them unless "Recipe" is explicitly chosen.
+  const settingsBase: SettingsBase =
+    effectiveIsSliced || profileMode !== "recipe" ? "sliced" : embedded && baseChoice !== "recipe" ? "file" : "recipe";
   const recipePlates = selectablePlates(filePlatesQ.data?.plates);
 
   // `plate`/`printerId` state only holds an EXPLICIT choice -- omitted from
@@ -366,7 +380,8 @@ function PrintDialogBody({
     setModelQuery("");
     setProfileMode(sliceOnlyProp ? "recipe" : "as-sliced");
     setSelectedRecipeId(null);
-    setFileSettings(false);
+    setBaseChoice(null);
+    setSettingOverrides({});
     setCopies(1);
     setCostCenterId(null);
     setCostCenterSeeded(false);
@@ -424,8 +439,9 @@ function PrintDialogBody({
     if (prevFileId != null && prevFileId !== effectiveFileId && source.kind !== "archive") {
       setPlate(null);
       setAutoAdvanced(false);
-      // The option belongs to the previous file's embedded settings.
-      setFileSettings(false);
+      // The choice and overrides belong to the previous file's embedded settings.
+      setBaseChoice(null);
+      setSettingOverrides({});
     }
   }
   // Seed the toggle defaults from the plan's own defaults exactly once, so
@@ -465,7 +481,7 @@ function PrintDialogBody({
     setRecipeSearch("");
   }
   // A draft batch keeps the options it was created with; a changed choice needs a new one.
-  const [draftResetNow] = useChanged(fileSettings);
+  const [draftResetNow] = useChanged(JSON.stringify([baseChoice, settingOverrides]));
   if (draftResetNow) setDraftBatchId(null);
 
   const enqueueRaw = useEnqueue();
@@ -499,7 +515,8 @@ function PrintDialogBody({
           quantity: batchChoice.quantity,
           file_id: body.file_id ?? null,
           recipe_id: body.recipe_id ?? null,
-          ...(body.file_settings ? { file_settings: true } : {}),
+          ...(body.base ? { base: body.base } : {}),
+          ...(body.overrides ? { overrides: body.overrides } : {}),
           printer_id: body.printer_id ?? null,
           plate_targets: body.plate != null ? { [String(body.plate)]: batchChoice.quantity } : {},
           cost_center_id: body.cost_center_id ?? null,
@@ -644,10 +661,10 @@ function PrintDialogBody({
   const bedFit = useFileBedFit(
     effectiveFileId,
     { printerId: effectivePrinterId, recipeId: selectedRecipeId, plate: effectivePlate },
-    profileMode === "recipe" && selectedRecipeId != null,
+    settingsBase === "recipe" && selectedRecipeId != null,
   );
   const tooLarge =
-    profileMode === "recipe" &&
+    settingsBase === "recipe" &&
     selectedRecipeId != null &&
     (bedFit.data?.status === "too_large" || refusedFor === selectedRecipeId);
   const forced = tooLarge && forcedFor === selectedRecipeId;
@@ -655,13 +672,6 @@ function PrintDialogBody({
   // The printer changed under a chosen recipe that no longer fits it.
   if (selectedRecipe?.compatible === false) setSelectedRecipeId(null);
 
-  // A file known to be an already-sliced gcode_3mf is always "as sliced".
-  const effectiveIsSliced =
-    source.kind === "file"
-      ? fileFormat === "gcode_3mf"
-      : effectiveFileId != null && gcodeFiles.files.some((f) => f.id === effectiveFileId);
-
-  const formatUnknown = source.kind === "file" && fileFormat == null;
 
   const redIn = (p?: PlanOut) => (p?.filaments ?? []).some((f) => f.status === "none" || f.status === "type");
   const hasRed = anyPrinter ? false : allMode ? perPlatePlans.some((q) => redIn(q.data)) : redIn(plan);
@@ -675,6 +685,15 @@ function PrintDialogBody({
   const selectedPrinter = planPrinters.find((pp) => pp.id === effectivePrinterId) ?? null;
   const selectedPrinterOut = (allPrintersQ.data ?? []).find((pp) => pp.id === effectivePrinterId) ?? null;
   const printerNotReady = selectedPrinter != null && !(selectedPrinter.idle && selectedPrinter.compatible);
+  // Slicing needs a recipe only when the recipe is the base; the file's settings stand alone.
+  const sliceReady = settingsBase === "file" || selectedRecipeId != null;
+  const fileBlock = settingsBase === "file" ? printerBlock(embedded, selectedPrinterOut) : null;
+  const sliceBody = sliceFields(settingsBase, selectedRecipeId, settingOverrides);
+  const filamentOptions = useFilamentOptions(effectivePrinterId);
+  const filamentProfiles = useProfiles("filament", effectivePrinterId != null ? { printerId: effectivePrinterId } : undefined);
+  const recipeFilaments = (selectedRecipe?.filament_profile_ids ?? []).map(
+    (id) => (id != null ? filamentProfiles.data?.find((p) => p.id === id)?.name ?? null : null),
+  );
 
   // P7 review/billing plan Task 9: once review or billing applies, the
   // server answers `POST /print/send` with 409 `queue_required` instead of
@@ -808,10 +827,10 @@ function PrintDialogBody({
   }
 
   function handleSliceAndSend() {
-    if (effectiveFileId == null || selectedRecipeId == null) return;
+    if (effectiveFileId == null || !sliceReady || fileBlock) return;
     if (allMode) {
       submitPlates(
-        { recipe_id: selectedRecipeId, copies, ...(forced ? { force: true } : {}), ...(fileSettingsOn ? { file_settings: true } : {}) },
+        { ...sliceBody, copies, ...(forced ? { force: true } : {}) },
         queuedPlatesDone,
       );
       return;
@@ -819,13 +838,12 @@ function PrintDialogBody({
     submitQueue(
       {
         file_id: effectiveFileId,
-        recipe_id: selectedRecipeId,
+        ...sliceBody,
         plate: effectivePlate ?? undefined,
         printer_id: effectivePrinterId ?? undefined,
         copies,
         front: true,
         ...(forced ? { force: true } : {}),
-        ...(fileSettingsOn ? { file_settings: true } : {}),
       },
       () => {
         close();
@@ -836,10 +854,10 @@ function PrintDialogBody({
 
   // Recipe "Add to queue": appended at the end (`front: false`).
   function handleQueueRecipe() {
-    if (effectiveFileId == null || selectedRecipeId == null) return;
+    if (effectiveFileId == null || !sliceReady || fileBlock) return;
     if (allMode) {
       submitPlates(
-        { recipe_id: selectedRecipeId, copies, ...(forced ? { force: true } : {}), ...(fileSettingsOn ? { file_settings: true } : {}) },
+        { ...sliceBody, copies, ...(forced ? { force: true } : {}) },
         queuedPlatesDone,
       );
       return;
@@ -847,13 +865,12 @@ function PrintDialogBody({
     submitQueue(
       {
         file_id: effectiveFileId,
-        recipe_id: selectedRecipeId,
+        ...sliceBody,
         plate: effectivePlate ?? undefined,
         printer_id: effectivePrinterId ?? undefined,
         copies,
         front: false,
         ...(forced ? { force: true } : {}),
-        ...(fileSettingsOn ? { file_settings: true } : {}),
       },
       () => {
         close();
@@ -861,6 +878,65 @@ function PrintDialogBody({
       },
     );
   }
+
+  const filePath = filePlatesQ.data?.rel_path ?? slicedFiles.files.find((f) => f.id === effectiveFileId)?.rel_path ?? "";
+  const fileBaseName = filePath.split("/").pop() || t("printSettings.thisFile");
+
+  // The recipe list (shared by the panel's Recipe segment and the plain picker
+  // a file without embedded settings gets).
+  const recipePickerItems = (
+    <>
+      {!effectiveIsSliced && !formatUnknown && recipeList.length > 1 ? (
+        <Input
+          type="search"
+          aria-label={t("printDialog.searchRecipes")}
+          placeholder={t("printDialog.searchRecipes")}
+          value={recipeSearch}
+          onChange={(e) => setRecipeSearch(e.target.value)}
+        />
+      ) : null}
+      {!effectiveIsSliced && !formatUnknown && shownRecipes.map((r) => (
+        <div key={r.id} className="flex items-center gap-2">
+          <RadioGroupItem
+            value={String(r.id)}
+            id={`print-dialog-profile-recipe-${r.id}`}
+            disabled={r.compatible === false}
+          />
+          <Label htmlFor={`print-dialog-profile-recipe-${r.id}`} className="font-normal">
+            {r.name}
+            <RecipeProcessLine recipe={r} embedded={embedded} />
+          </Label>
+          {r.compatible === false && r.incompatible_reason ? (
+            <span className="text-xs text-muted-foreground">{r.incompatible_reason}</span>
+          ) : null}
+        </div>
+      ))}
+      {profileMode === "recipe" && !effectiveIsSliced && !formatUnknown && (recipeList.length === 0 || allRecipesIncompatible) && !recipes.isLoading ? (
+        <p className="text-sm text-muted-foreground">
+          {recipeList.length === 0
+            ? t("printDialog.noRecipes")
+            : t("printDialog.noRecipesFit", { printer: selectedPrinterModel ?? t("printDialog.thisPrinter") })}{" "}
+          <Link to="/inventory/profiles" className="underline">
+            {t("printDialog.createRecipe")}
+          </Link>
+          .
+        </p>
+      ) : null}
+    </>
+  );
+  const forceBox = (
+    <div className="flex items-center gap-2">
+      <input
+        id="print-dialog-force"
+        type="checkbox"
+        checked={forced}
+        onChange={(e) => setForcedFor(e.target.checked ? selectedRecipeId : null)}
+      />
+      <Label htmlFor="print-dialog-force" className="text-xs font-normal">
+        {t("bedFit.slicePart")}
+      </Label>
+    </div>
+  );
 
   const pauseSourcePlates = (profileMode === "recipe" ? filePlatesQ.data?.plates : plan?.plates) ?? [];
 
@@ -976,90 +1052,76 @@ function PrintDialogBody({
             ) : null}
 
             {step === PROFILE ? (
-              <RadioGroup
-                value={profileMode === "recipe" && selectedRecipeId != null ? String(selectedRecipeId) : "as-sliced"}
-                onValueChange={(v) => {
-                  if (v === "as-sliced") {
-                    setProfileMode("as-sliced");
-                    setSelectedRecipeId(null);
-                  } else {
-                    setProfileMode("recipe");
-                    setSelectedRecipeId(Number(v));
-                  }
-                }}
-              >
-                {sliceOnly ? (
-                  <p className="text-sm text-muted-foreground">
-                    {t("printDialog.notSlicedYet")}
-                  </p>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <RadioGroupItem value="as-sliced" id="print-dialog-profile-as-sliced" />
-                    <Label htmlFor="print-dialog-profile-as-sliced" className="font-normal">
-                      {t("printDialog.asSliced")}
-                    </Label>
-                  </div>
-                )}
-                {!effectiveIsSliced && !formatUnknown && recipeList.length > 1 ? (
-                  <Input
-                    type="search"
-                    aria-label={t("printDialog.searchRecipes")}
-                    placeholder={t("printDialog.searchRecipes")}
-                    value={recipeSearch}
-                    onChange={(e) => setRecipeSearch(e.target.value)}
-                  />
-                ) : null}
-                {!effectiveIsSliced && !formatUnknown && shownRecipes.map((r) => (
-                  <div key={r.id} className="flex items-center gap-2">
-                    <RadioGroupItem
-                      value={String(r.id)}
-                      id={`print-dialog-profile-recipe-${r.id}`}
-                      disabled={r.compatible === false}
-                    />
-                    <Label htmlFor={`print-dialog-profile-recipe-${r.id}`} className="font-normal">
-                      {r.name}
-                      <RecipeProcessLine recipe={r} embedded={filePlatesQ.data?.embedded} ignored={fileSettings} />
-                    </Label>
-                    {r.compatible === false && r.incompatible_reason ? (
-                      <span className="text-xs text-muted-foreground">{r.incompatible_reason}</span>
-                    ) : null}
-                  </div>
-                ))}
-                {profileMode === "recipe" && !effectiveIsSliced && !formatUnknown && (recipeList.length === 0 || allRecipesIncompatible) && !recipes.isLoading ? (
-                  <p className="text-sm text-muted-foreground">
-                    {recipeList.length === 0
-                      ? t("printDialog.noRecipes")
-                      : t("printDialog.noRecipesFit", { printer: selectedPrinterModel ?? t("printDialog.thisPrinter") })}{" "}
-                    <Link to="/inventory/profiles" className="underline">
-                      {t("printDialog.createRecipe")}
-                    </Link>
-                    .
-                  </p>
-                ) : null}
-                {profileMode === "recipe" && !effectiveIsSliced ? (
-                  <FileSettingsOption
-                    id="print-dialog-file-settings"
-                    embedded={filePlatesQ.data?.embedded}
+              embedded ? (
+                <div className="space-y-4">
+                  <PrintSettingsPanel
+                    fileName={fileBaseName}
+                    base={settingsBase}
+                    available={{
+                      file: !effectiveIsSliced,
+                      recipe: !effectiveIsSliced || (source.kind !== "file" && source.kind !== "archive" && slicerConfigured && sourceFiles.files.length > 0),
+                      sliced: effectiveIsSliced || (source.kind !== "file" && source.kind !== "archive" && !sliceOnly && gcodeFiles.files.length > 0),
+                    }}
+                    onBase={(b) => {
+                      setTouched(true);
+                      if (b === "sliced") {
+                        setProfileMode("as-sliced");
+                        setSelectedRecipeId(null);
+                      } else {
+                        setProfileMode("recipe");
+                        setBaseChoice(b);
+                      }
+                    }}
+                    embedded={embedded}
                     recipe={selectedRecipe}
-                    checked={fileSettings}
-                    onChange={setFileSettings}
+                    recipeFilaments={recipeFilaments}
+                    overrides={settingOverrides}
+                    onOverrides={(next) => { setTouched(true); setSettingOverrides(next); }}
+                    printerName={selectedPrinterOut?.name ?? null}
+                    printerBlock={fileBlock}
+                    filamentOptions={filamentOptions}
+                    recipePicker={
+                      <RadioGroup
+                        value={selectedRecipeId != null ? String(selectedRecipeId) : ""}
+                        onValueChange={(v) => setSelectedRecipeId(Number(v))}
+                      >
+                        {recipePickerItems}
+                      </RadioGroup>
+                    }
                   />
-                ) : null}
-                {profileMode === "recipe" && !effectiveIsSliced ? <BedFitChip fit={bedFit.data} /> : null}
-                {tooLarge ? (
-                  <div className="flex items-center gap-2">
-                    <input
-                      id="print-dialog-force"
-                      type="checkbox"
-                      checked={forced}
-                      onChange={(e) => setForcedFor(e.target.checked ? selectedRecipeId : null)}
-                    />
-                    <Label htmlFor="print-dialog-force" className="text-xs font-normal">
-                      {t("bedFit.slicePart")}
-                    </Label>
-                  </div>
-                ) : null}
-              </RadioGroup>
+                  {settingsBase === "recipe" ? <BedFitChip fit={bedFit.data} /> : null}
+                  {tooLarge ? forceBox : null}
+                </div>
+              ) : (
+                <RadioGroup
+                  value={profileMode === "recipe" && selectedRecipeId != null ? String(selectedRecipeId) : "as-sliced"}
+                  onValueChange={(v) => {
+                    if (v === "as-sliced") {
+                      setProfileMode("as-sliced");
+                      setSelectedRecipeId(null);
+                    } else {
+                      setProfileMode("recipe");
+                      setSelectedRecipeId(Number(v));
+                    }
+                  }}
+                >
+                  {sliceOnly ? (
+                    <p className="text-sm text-muted-foreground">
+                      {t("printDialog.notSlicedYet")}
+                    </p>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <RadioGroupItem value="as-sliced" id="print-dialog-profile-as-sliced" />
+                      <Label htmlFor="print-dialog-profile-as-sliced" className="font-normal">
+                        {t("printDialog.asSliced")}
+                      </Label>
+                    </div>
+                  )}
+                  {recipePickerItems}
+                  {profileMode === "recipe" && !effectiveIsSliced ? <BedFitChip fit={bedFit.data} /> : null}
+                  {tooLarge ? forceBox : null}
+                </RadioGroup>
+              )
             ) : null}
 
             {step === FILAMENT && profileMode === "recipe" ? (
@@ -1223,11 +1285,11 @@ function PrintDialogBody({
                       <Button
                         type="button"
                         onClick={handleSliceAndSend}
-                        disabled={recipeActionsDisabled || fitBlocked || selectedRecipeId == null || effectiveFileId == null || enqueue.isPending}
+                        disabled={recipeActionsDisabled || fitBlocked || !sliceReady || !!fileBlock || effectiveFileId == null || enqueue.isPending}
                         title={
                           recipeActionsDisabled
                             ? t("printDialog.sidecarUnavailable")
-                            : selectedRecipeId == null
+                            : !sliceReady
                               ? t("printDialog.chooseRecipeHint")
                               : undefined
                         }
@@ -1241,7 +1303,7 @@ function PrintDialogBody({
                         type="button"
                         variant="outline"
                         onClick={handleQueueRecipe}
-                        disabled={fitBlocked || selectedRecipeId == null || effectiveFileId == null || enqueue.isPending}
+                        disabled={fitBlocked || !sliceReady || !!fileBlock || effectiveFileId == null || enqueue.isPending}
                       >
                         {t("printDialog.addToQueue")}
                       </Button>
@@ -1296,7 +1358,9 @@ function PrintDialogBody({
         </div>
         <div className="flex items-center justify-between border-t border-border px-5 py-3">
           {profileMode === "recipe" ? (
-            <p className="truncate rounded-md bg-muted px-2 py-1 text-sm text-foreground/80">{selectedRecipe?.name ?? t("printDialog.recipe")}</p>
+            <p className="truncate rounded-md bg-muted px-2 py-1 text-sm text-foreground/80">
+              {settingsBase === "file" ? t("printSettings.base.file") : selectedRecipe?.name ?? t("printDialog.recipe")}
+            </p>
           ) : (
             <SpecRow
               items={[
@@ -1311,7 +1375,7 @@ function PrintDialogBody({
               {t("printDialog.back")}
             </Button>
             {step < SEND ? (
-              <Button type="button" disabled={step === PROFILE && fitBlocked} onClick={() => setStep((s) => Math.min(SEND, s + 1))}>
+              <Button type="button" disabled={step === PROFILE && (fitBlocked || !!fileBlock)} onClick={() => setStep((s) => Math.min(SEND, s + 1))}>
                 {t("printDialog.next")}
               </Button>
             ) : null}

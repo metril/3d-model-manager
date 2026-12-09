@@ -79,8 +79,10 @@ async def _release_queue_entries(db: AsyncSession, model_ids: list[int]) -> None
         )
     ).scalars()
     for e in rows:
-        needs_slice = e.file_id is None or (e.recipe_id is not None and e.sliced_file_id is None)
-        e.state = QueueState.WAITING if needs_slice else QueueState.READY
+        from app.services.dispatcher import needs_slice
+
+        resolice = e.file_id is None or (needs_slice(e) and e.sliced_file_id is None)
+        e.state = QueueState.WAITING if resolice else QueueState.READY
         e.last_error = None
         if e.hold_reason in (TRASH_HOLD, MODEL_IN_TRASH):
             e.hold_reason = None

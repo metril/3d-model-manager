@@ -92,7 +92,7 @@ async def test_slice_job_file_settings_sends_no_process_profile(
     body = (await authenticated_client.get(f"/api/slice-jobs/{job_id}")).json()
     assert body["state"] == "done", body
     job = await db_session.get(SliceJob, uuid.UUID(job_id))
-    assert job.options == {"file_settings": True}
+    assert job.options == {"base": "file", "file_settings": True}
     new_file = await db_session.get(File, body["sliced_file_id"])
     assert ", file settings (" in new_file.rel_path
 
@@ -139,4 +139,4 @@ async def test_queue_enqueue_file_settings_sets_slice_options(
     )
     assert r.status_code in (200, 201), r.text
     entry = await db_session.get(PrintQueueEntry, r.json()["id"])
-    assert entry.slice_options == {"file_settings": True}
+    assert entry.slice_options == {"base": "file", "file_settings": True}

@@ -16,6 +16,7 @@ from app.models.library import File, Model, PrintBatch, PrintQueueEntry, Revisio
 from app.models.slicing import PrintRecipe
 from app.schemas.batches import BatchIn, BatchOut, BatchPatch, BatchProgress
 from app.schemas.queue import QueueEnqueueIn, QueueEnqueuePlatesIn, QueueEntryOut
+from app.schemas.slice_overrides import resolve_base
 from app.services import library
 from app.services import queue as queue_service
 from app.services.bed_fit import guard_files_fit
@@ -165,6 +166,8 @@ async def create_batch(
             "plate_ams_mappings": payload.plate_ams_mappings,
             "all_plates": payload.all_plates,
             "file_settings": payload.file_settings,
+            "base": payload.base,
+            "overrides": payload.overrides.explicit() if payload.overrides else None,
         },
         created_by_user_id=ctx.user.id,
     )
@@ -268,11 +271,20 @@ async def dispatch_batch(
                     batch_id=batch.id,
                     force=force,
                     file_settings=bool(opts.get("file_settings")),
+                    base=opts.get("base"),
+                    overrides=opts.get("overrides"),
                     **{k: opts[k] for k in _SCHEDULING if opts.get(k) is not None},
                 ),
                 ctx,
                 slice_options=(
-                    {ALL_PLATES_KEY: True} if opts.get("all_plates") and batch.recipe_id else None
+                    {ALL_PLATES_KEY: True}
+                    if opts.get("all_plates")
+                    and (
+                        batch.recipe_id
+                        or resolve_base(opts.get("base"), None, bool(opts.get("file_settings")))
+                        == "file"
+                    )
+                    else None
                 ),
             )
             created.append(entry.id)
@@ -375,6 +387,8 @@ async def enqueue_plates(
             copies_per_entry=payload.copies,
             all_plates=True,
             file_settings=payload.file_settings,
+            base=payload.base,
+            overrides=payload.overrides,
             **{k: getattr(payload, k) for k in _SCHEDULING},
         ),
         ctx,
@@ -421,10 +435,14 @@ async def _enqueue_plates_into(
                     batch_id=batch.id,
                     force=payload.force,
                     file_settings=payload.file_settings,
+                    base=payload.base,
+                    overrides=payload.overrides,
                     **{k: getattr(payload, k) for k in _SCHEDULING if getattr(payload, k)},
                 ),
                 ctx,
-                slice_options={ALL_PLATES_KEY: True} if payload.recipe_id else None,
+                slice_options={ALL_PLATES_KEY: True}
+                if resolve_base(payload.base, payload.recipe_id, payload.file_settings)
+                else None,
             )
             created.append(entry.id)
     except HTTPException:

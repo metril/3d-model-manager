@@ -1654,7 +1654,8 @@
     "errFormat": "OrcaSlicer cannot open this file format",
     "errGeneric": "Could not open the file in OrcaSlicer",
     "openFile": "Open {{path}} in OrcaSlicer",
-    "options": "OrcaSlicer options"
+    "options": "OrcaSlicer options",
+    "saveHint": "Save project keeps settings (re-sliced on print). Export plate sliced file prints exactly this slice."
   },
   "smtp": {
     "title": "Outgoing email (SMTP)",
@@ -4186,7 +4187,10 @@
     "extracting": "Sliced file details are still being extracted.",
     "notSliced": "Not sliced yet.",
     "viewLog": "View log",
-    "cancelSlicing": "Cancel slicing"
+    "cancelSlicing": "Cancel slicing",
+    "settingsFile": "File settings · {{overrides}}",
+    "settingsRecipe": "Recipe: {{name}}",
+    "mismatch": "Slice differs from the requested overrides: {{keys}}"
   },
   "upNext": {
     "print": "Print…",
@@ -5001,5 +5005,65 @@
     "reset": "Reset layout",
     "done": "Done",
     "doneHint": "Done (Esc)"
+  },
+  "printSettings": {
+    "comesFrom": "Settings come from",
+    "base": {
+      "file": "File settings",
+      "recipe": "Recipe",
+      "sliced": "As sliced"
+    },
+    "hint": {
+      "file": "Exactly what you saved in OrcaSlicer.",
+      "recipe": "Replaces the file's settings.",
+      "sliced": "Sends the exported slice unchanged."
+    },
+    "headlineFile": "{{name}} settings · {{overrides}}",
+    "headlineRecipe": "Recipe: {{name}}",
+    "headlineSliced": "As sliced in OrcaSlicer",
+    "noRecipe": "none chosen",
+    "overrideCount_zero": "no overrides",
+    "overrideCount_one": "{{count}} override",
+    "overrideCount_other": "{{count}} overrides",
+    "subFile": "Re-sliced with these values.",
+    "subRecipe_one": "{{count}} setting differs from the file.",
+    "subRecipe_other": "{{count}} settings differ from the file.",
+    "subSliced": "No re-slice. Settings are locked.",
+    "table": "Print settings",
+    "colSetting": "Setting",
+    "colValue": "Value",
+    "colSource": "Source",
+    "colAction": "Action",
+    "source": {
+      "file": "File",
+      "recipe": "Recipe",
+      "override": "Override"
+    },
+    "override": "Override",
+    "reset": "Reset",
+    "locked": "Locked",
+    "overrideRow": "Override {{name}}",
+    "resetRow": "Reset {{name}}",
+    "file": "File:",
+    "printer": "Printer",
+    "process": "Process preset",
+    "filament": "Filament (spool)",
+    "filamentN": "Filament {{n}} (spool)",
+    "layer": "Layer height",
+    "infill": "Infill density",
+    "pattern": "Infill pattern",
+    "walls": "Wall loops",
+    "shells": "Top/Bottom shells",
+    "top": "Top layers",
+    "bottom": "Bottom layers",
+    "supports": "Supports",
+    "supportType": "Support type",
+    "brim": "Brim",
+    "matchesPrinter": "Matches printer",
+    "reslices": "re-slices",
+    "pickFilament": "Choose a spool",
+    "embeddedTitle": "Embedded settings",
+    "thisFile": "This file",
+    "infillShort": "infill"
   }
 }

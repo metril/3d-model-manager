@@ -31,9 +31,11 @@ function host() {
   );
 }
 
+let printers: unknown[] = [];
+
 function mockApi(embedded: unknown) {
   getMock.mockImplementation((path: string) => {
-    if (path === "/printers") return Promise.resolve([]);
+    if (path === "/printers") return Promise.resolve(printers);
     if (path.startsWith("/recipes")) {
       return Promise.resolve([
         { id: 3, name: "Draft", process_profile_name: "0.28mm Extra Draft", process_layer_height_mm: 0.28 },
@@ -48,68 +50,71 @@ function mockApi(embedded: unknown) {
 }
 
 beforeEach(() => {
+  printers = [];
   getMock.mockReset();
   postMock.mockReset();
 });
 
-describe("SliceDialog recipe process info", () => {
-  it("shows each recipe's process + layer height, flags a mismatch with the file, and notes the replacement", async () => {
-    mockApi({ layer_height: 0.2, print_settings_id: "0.20mm Standard @BBL X1C", printer_settings_id: "P1S" });
-    render(host());
-    const draft = await screen.findByTestId("recipe-process-3");
-    expect(draft).toHaveTextContent("Process: 0.28mm Extra Draft · 0.28 mm");
-    expect(draft).toHaveTextContent("file uses 0.2 mm");
-    expect(screen.getByTestId("recipe-process-4")).not.toHaveTextContent("file uses");
-    expect(await screen.findByText(/replace the ones saved in this file/)).toBeInTheDocument();
-    expect(screen.getByText(/0\.20mm Standard @BBL X1C/)).toBeInTheDocument();
-  });
+const FILE_SETTINGS = {
+  layer_height: 0.2,
+  nozzle_mm: 0.4,
+  print_settings_id: "0.20mm Standard @BBL X1C",
+  printer_settings_id: "Bambu Lab P1S 0.4 nozzle",
+  settings: { layer_height: 0.2, sparse_infill_density: "15%", wall_loops: 2 },
+  filaments: [{ slot: 0, settings_id: "SUNLU PLA+ 2.0", type: "PLA", colour: "#f97316" }],
+};
 
-  it("slices with the file's own settings when the option is ticked", async () => {
-    mockApi({ layer_height: 0.2, print_settings_id: "x", printer_settings_id: null });
+describe("SliceDialog settings panel", () => {
+  it("defaults to the file's settings and slices without a recipe", async () => {
+    mockApi(FILE_SETTINGS);
     render(host());
-    fireEvent.click(await screen.findByLabelText(/Draft/));
-    fireEvent.click(await screen.findByLabelText(/Keep this file's own process settings/));
+    expect(await screen.findByTestId("print-settings-banner")).toHaveTextContent("case.3mf settings · no overrides");
     fireEvent.click(screen.getByRole("button", { name: /^slice$/i }));
     await waitFor(() => expect(postMock).toHaveBeenCalled());
     expect(postMock.mock.calls[0][0]).toBe("/files/5/slice");
-    expect(postMock.mock.calls[0][1]).toMatchObject({ recipe_id: 3, file_settings: true });
+    const body = postMock.mock.calls[0][1] as Record<string, unknown>;
+    expect(body).toMatchObject({ base: "file" });
+    expect(body.recipe_id).toBeUndefined();
+    expect(body.file_settings).toBeUndefined();
   });
 
-  it("warns when the file was made for another printer or nozzle", async () => {
-    getMock.mockImplementation((path: string) => {
-      if (path === "/printers") return Promise.resolve([]);
-      if (path.startsWith("/recipes"))
-        return Promise.resolve([
-          {
-            id: 3,
-            name: "Draft",
-            process_profile_name: "0.28mm",
-            process_layer_height_mm: 0.28,
-            printer_profile_name: "Bambu Lab A1 mini 0.8 nozzle",
-            printer_nozzle_mm: 0.8,
-          },
-        ]);
-      if (path === "/slicer/health") return Promise.resolve({ configured: true, ok: true });
-      if (path === "/files/5")
-        return Promise.resolve({
-          format: "3mf",
-          embedded: { layer_height: 0.2, nozzle_mm: 0.4, print_settings_id: "x", printer_settings_id: "Bambu Lab P1S 0.4 nozzle" },
-        });
-      return Promise.resolve(null);
-    });
+  it("sends an override with the file base", async () => {
+    mockApi(FILE_SETTINGS);
     render(host());
-    fireEvent.click(await screen.findByLabelText(/Draft/));
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    fireEvent.click(await screen.findByLabelText(/Keep this file's own process settings/));
-    const alerts = await screen.findAllByRole("alert");
-    expect(alerts.map((a) => a.textContent).join(" ")).toMatch(/0\.4 mm nozzle but the recipe's printer uses 0\.8 mm/);
-    expect(alerts.map((a) => a.textContent).join(" ")).toMatch(/made for Bambu Lab P1S 0\.4 nozzle/);
+    fireEvent.click(await screen.findByRole("button", { name: "Override Infill density" }));
+    fireEvent.change(screen.getByLabelText("Infill density"), { target: { value: "40" } });
+    fireEvent.click(screen.getByRole("button", { name: /^slice$/i }));
+    await waitFor(() => expect(postMock).toHaveBeenCalled());
+    expect(postMock.mock.calls[0][1]).toMatchObject({ base: "file", overrides: { sparse_infill_density: "40%" } });
   });
 
-  it("hides the option for a file with no embedded settings", async () => {
+  it("uses a recipe only after it is chosen explicitly, and flags a layer mismatch", async () => {
+    mockApi(FILE_SETTINGS);
+    render(host());
+    fireEvent.click(await screen.findByRole("radio", { name: "Recipe" }));
+    const draft = await screen.findByTestId("recipe-process-3");
+    expect(draft).toHaveTextContent("Process: 0.28mm Extra Draft · 0.28 mm");
+    expect(draft).toHaveTextContent("file uses 0.2 mm");
+    expect(screen.getByRole("button", { name: /^slice$/i })).toBeDisabled();
+    fireEvent.click(await screen.findByLabelText(/Draft/));
+    fireEvent.click(screen.getByRole("button", { name: /^slice$/i }));
+    await waitFor(() => expect(postMock).toHaveBeenCalled());
+    expect(postMock.mock.calls[0][1]).toMatchObject({ recipe_id: 3, base: "recipe" });
+  });
+
+  it("blocks slicing when the file was set up for another nozzle", async () => {
+    printers = [{ id: 1, name: "Mini", model: "P1S", nozzle_mm: 0.8 }];
+    mockApi(FILE_SETTINGS);
+    render(host());
+    fireEvent.click(await screen.findByLabelText("Mini"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/0\.4 mm nozzle, the printer has 0\.8 mm/);
+    expect(screen.getByRole("button", { name: /^slice$/i })).toBeDisabled();
+  });
+
+  it("shows the plain recipe list for a file with no embedded settings", async () => {
     mockApi(null);
     render(host());
     await screen.findByTestId("recipe-process-3");
-    expect(screen.queryByTestId("file-settings-option")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("print-settings-panel")).not.toBeInTheDocument();
   });
 });

@@ -9,6 +9,7 @@ import { useCancelQueueSlice } from "@/api/queue";
 import type { QueueEntry } from "@/api/types";
 import { SliceLogDialog } from "@/components/slice/SliceLogDialog";
 import { Button } from "@/components/ui/button";
+import { describeOverrides, overrideCount } from "@/components/print/printSettings";
 import { humanizeDuration } from "@/lib/format";
 import { useTranslation } from "react-i18next";
 
@@ -18,6 +19,10 @@ export function QueueEntryDetail({ entry }: { entry: QueueEntry }) {
   const [logOpen, setLogOpen] = useState(false);
   const meta = entry.sliced_meta;
   const slicing = entry.state === "slicing";
+  const opts = entry.slice_options;
+  const mismatchKeys = entry.override_mismatch ?? [];
+  const nOv = opts?.overrides ? overrideCount(opts.overrides) : 0;
+  const overrideList = opts?.overrides ? describeOverrides(opts.overrides) : [];
 
   return (
     <div className="mt-2 space-y-2 rounded-md bg-muted/50 p-3 text-xs" data-testid="queue-entry-detail">
@@ -48,6 +53,27 @@ export function QueueEntryDetail({ entry }: { entry: QueueEntry }) {
           {entry.sliced_file_id != null ? t("queueDetail.extracting") : t("queueDetail.notSliced")}
         </p>
       )}
+      {opts?.base ? (
+        <div className="space-y-1" data-testid="queue-settings">
+          <p className="font-medium">
+            {opts.base === "recipe"
+              ? t("queueDetail.settingsRecipe", { name: entry.recipe_name ?? t("printDialog.recipe") })
+              : t("queueDetail.settingsFile", { overrides: t("printSettings.overrideCount", { count: nOv }) })}
+          </p>
+          {overrideList.length > 0 ? (
+            <ul className="text-muted-foreground">
+              {overrideList.map((o) => (
+                <li key={o}>{o}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+      {mismatchKeys.length > 0 ? (
+        <p role="alert" className="font-medium text-warning" data-testid="queue-override-mismatch">
+          {t("queueDetail.mismatch", { keys: mismatchKeys.join(", ") })}
+        </p>
+      ) : null}
       {entry.last_error ? (
         <p className="text-destructive">
           {entry.last_error}

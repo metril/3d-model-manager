@@ -57,4 +57,27 @@ describe("QueueEntryDetail", () => {
     render(<QueueEntryDetail entry={{ ...base, state: "waiting" }} />);
     expect(screen.queryByRole("button", { name: "Cancel slicing" })).not.toBeInTheDocument();
   });
+
+  it("names the file settings, lists overrides and warns on a mismatch", () => {
+    render(
+      <QueueEntryDetail
+        entry={{
+          ...base,
+          state: "ready",
+          slice_options: { base: "file", overrides: { sparse_infill_density: "40%", layer_height: 0.12 } },
+          override_mismatch: ["sparse_infill_density"],
+        }}
+      />,
+    );
+    expect(screen.getByTestId("queue-settings")).toHaveTextContent("File settings · 2 overrides");
+    expect(screen.getByText("Infill density 40%")).toBeInTheDocument();
+    expect(screen.getByText("Layer height 0.12 mm")).toBeInTheDocument();
+    expect(screen.getByTestId("queue-override-mismatch")).toHaveTextContent("sparse_infill_density");
+  });
+
+  it("names the recipe for a recipe base", () => {
+    render(<QueueEntryDetail entry={{ ...base, state: "ready", recipe_name: "A1 PLA", slice_options: { base: "recipe" } }} />);
+    expect(screen.getByTestId("queue-settings")).toHaveTextContent("Recipe: A1 PLA");
+    expect(screen.queryByTestId("queue-override-mismatch")).not.toBeInTheDocument();
+  });
 });

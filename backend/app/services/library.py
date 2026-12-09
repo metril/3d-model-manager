@@ -1388,10 +1388,14 @@ async def build_revision_detail(
         settings, (f.blob for f in sorted_files), await _cost_rates(db, settings)
     )
     file_refs = await tags_svc.file_refs_for(db, revision.model_id)
+    from app.services.file_settings import embedded_for_files
+
+    embedded = await embedded_for_files(db, settings, sorted_files)
     files = []
     for f in sorted_files:
         out = FileOut.from_model(f, enrichments.get(f.blob_hash))
         out.tag_refs = file_refs.get(f.rel_path, [])
+        out.embedded = embedded.get(f.id)
         files.append(out)
     return RevisionDetail(
         id=revision.id,

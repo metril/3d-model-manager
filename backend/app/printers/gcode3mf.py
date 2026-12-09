@@ -8,6 +8,16 @@ from pathlib import Path
 _PLATE_RE = re.compile(r"^Metadata/plate_(\d+)\.gcode$")
 
 
+def sniff_gcode_3mf(path: str | Path) -> bool:
+    """Whether the file at ``path`` is a zip holding at least one
+    ``Metadata/plate_N.gcode`` (never raises)."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            return any(_PLATE_RE.match(n) for n in zf.namelist())
+    except (zipfile.BadZipFile, OSError):
+        return False
+
+
 class NotSendableError(ValueError):
     """Not a startable sliced .gcode.3mf (bare .gcode, corrupt zip, or no plate gcode)."""
 

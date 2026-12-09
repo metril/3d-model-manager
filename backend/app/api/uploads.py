@@ -21,7 +21,7 @@ from app.schemas.uploads import DuplicateUploadOut, ExistingUploadModel, UploadR
 from app.services import jobs as jobs_service
 from app.services import library, spool
 from app.services.import_dedup import find_model_by_blob_hash
-from app.services.layout import infer_blob_kind_format
+from app.services.layout import classify_blob
 from app.services.server_config import get_server_config
 from app.tasks.ingest import store_to_backend
 
@@ -85,7 +85,7 @@ async def upload_file(
                     )
                 )
 
-        kind, format_ = infer_blob_kind_format(rel_path)
+        kind, format_ = await anyio.to_thread.run_sync(classify_blob, rel_path, path)
 
         file = await library.finalize_upload(
             db,

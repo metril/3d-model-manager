@@ -102,7 +102,7 @@ def _rename_as_3mf(sf: StagedFile) -> StagedFile:
     nested member's own ``<zip-stem>/...`` path -- survives untouched.
     """
     new_rel_path = sf.rel_path[:-_ZIP_SUFFIX_LEN] + ".3mf"
-    kind, format_ = layout.infer_blob_kind_format(new_rel_path)
+    kind, format_ = layout.classify_blob(new_rel_path, sf.spool_path)
     return dataclasses.replace(sf, rel_path=new_rel_path, kind=kind, format_=format_)
 
 
