@@ -80,6 +80,7 @@ class EmbeddedSettingsOut(BaseModel):
     nozzle_mm: float | None = None
     print_settings_id: str | None = None
     printer_settings_id: str | None = None
+    printer_model_key: str | None = None
     has_gcode: bool = False
     filaments: list[EmbeddedFilamentOut] = []
     settings: EmbeddedProcessOut = EmbeddedProcessOut()

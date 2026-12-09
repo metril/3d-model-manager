@@ -311,13 +311,17 @@ def read_embedded_process(zf: zipfile.ZipFile) -> dict | None:
     cfg = _read_project_settings(zf)
     if cfg is None:
         return None
+    from app.services.slicer_profiles import model_key
+
     nozzle = cfg.get("nozzle_diameter")
     settings = process_settings_summary(cfg)
+    printer_id = _str_id(cfg.get("printer_settings_id"))
     return {
         "layer_height": settings["layer_height"],
         "nozzle_mm": _finite(nozzle[0] if isinstance(nozzle, list) and nozzle else nozzle),
         "print_settings_id": _str_id(cfg.get("print_settings_id")),
-        "printer_settings_id": _str_id(cfg.get("printer_settings_id")),
+        "printer_settings_id": printer_id,
+        "printer_model_key": model_key(_NOZZLE_SUFFIX_RE.sub("", printer_id or "")),
         "has_gcode": any(_GCODE_MEMBER_RE.match(n) for n in zf.namelist()),
         "filaments": filament_summary(cfg),
         "settings": settings,
@@ -333,6 +337,37 @@ def read_project_config(path: Path) -> dict | None:
         return None
 
 
+# Per-filament keys that don't start with ``filament_`` (temperatures, plate
+# temps, fans, cooling, pressure advance, ...).
+_NOZZLE_SUFFIX_RE = re.compile(
+    r"\s*\d+(\.\d+)?\s*mm?\s*nozzle\s*$|\s*\d+(\.\d+)?\s*nozzle\s*$", re.I
+)
+_FILAMENT_KEY_RE = re.compile(
+    r"^(nozzle_temperature.*|(cool|eng|hot|textured|supertack|textured_cool)_plate_temp.*"
+    r"|.*_fan_.*|fan_.*|.*_fan|close_fan_the_first_x_layers|full_fan_speed_layer"
+    r"|slow_down_.*|reduce_fan_stop_start_freq|enable_pressure_advance|pressure_advance"
+    r"|overhang_fan_.*|required_nozzle_HRC|temperature_vitrification|chamber_temperature"
+    r"|activate_air_filtration|dont_slow_down_outer_wall|default_filament_colour"
+    r"|adaptive_pressure_advance.*|cooling_.*|support_material_interface_fan_speed)$"
+)
+# Printer-side vectors that can coincide in length with the filament count (a
+# multi-extruder printer) and must never leak into a filament stub.
+_PRINTER_KEY_PREFIXES = (
+    "printer_", "extruder_", "nozzle_diameter", "nozzle_volume", "nozzle_type", "retract",
+    "deretract", "z_hop", "wipe", "travel_", "machine_", "long_retraction", "retraction_",
+    "bed_exclude", "head_wrap", "thumbnail", "physical_extruder", "hotend_", "default_nozzle",
+)  # fmt: skip
+
+
+def _is_filament_key(key: str, n: int) -> bool:
+    if key.startswith("filament_"):
+        return True
+    if _FILAMENT_KEY_RE.match(key):
+        return True
+    # Any other per-slot vector (length n) on a multi-filament project.
+    return n > 1 and not key.startswith(_PRINTER_KEY_PREFIXES)
+
+
 def embedded_filament_profile(cfg: dict, slot: int) -> dict:
     """A one-filament profile cut from the project's per-filament vectors, so a
     slot with no synced profile keeps its embedded values."""
@@ -341,7 +376,7 @@ def embedded_filament_profile(cfg: dict, slot: int) -> dict:
     out = {
         k: ([v[slot]] if n > 1 else v)
         for k, v in cfg.items()
-        if isinstance(v, list) and len(v) == n and slot < len(v) and k.startswith("filament_")
+        if isinstance(v, list) and len(v) == n and slot < len(v) and _is_filament_key(k, n)
     }
     name = _str_id(_first(ids)) if n == 1 else (_str_id(ids[slot]) if slot < n else None)
     out["name"] = name or f"filament {slot + 1}"

@@ -60,22 +60,20 @@ export function supportLabel(enabled: boolean | null | undefined, type: string |
   return typeLabel ? `On · ${typeLabel}` : "On";
 }
 
-const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
-
 /** A reason the file cannot be sliced for `printer`, or null. Blocking: the
  * server refuses the same cases, so surface it before the click. */
 export function printerBlock(
   embedded: EmbeddedSettings | null | undefined,
-  printer: { model?: string | null; nozzle_mm?: number | null } | null | undefined,
+  printer: { model_key?: string | null; nozzle_mm?: number | null } | null | undefined,
 ): string | null {
   if (!embedded || !printer) return null;
   if (embedded.nozzle_mm != null && printer.nozzle_mm != null && Math.abs(embedded.nozzle_mm - printer.nozzle_mm) > 0.001) {
     return `File is set up for a ${embedded.nozzle_mm} mm nozzle, the printer has ${printer.nozzle_mm} mm.`;
   }
-  const file = embedded.printer_settings_id ? norm(embedded.printer_settings_id) : "";
-  const model = printer.model ? norm(printer.model) : "";
-  if (file && model && !file.includes(model) && !model.includes(file)) {
-    return `File was made for ${embedded.printer_settings_id}, not ${printer.model}.`;
+  const file = embedded.printer_model_key;
+  const model = printer.model_key;
+  if (file && model && file !== model) {
+    return `File was made for ${embedded.printer_settings_id ?? file}, not this printer's model.`;
   }
   return null;
 }

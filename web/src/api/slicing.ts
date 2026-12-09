@@ -165,8 +165,10 @@ export function useStartSlice() {
       force,
       base,
       overrides,
+      printerId,
     }: {
       fileId: number;
+      printerId?: number | null;
       /** Only sent for base=recipe (base=file needs no recipe). */
       recipeId?: number | null;
       plate?: number | null;
@@ -178,6 +180,7 @@ export function useStartSlice() {
         ...(recipeId != null ? { recipe_id: recipeId } : {}),
         plate: plate ?? null,
         ...(force ? { force: true } : {}),
+        ...(printerId != null ? { printer_id: printerId } : {}),
         ...(base ? { base } : {}),
         ...(overrides && Object.keys(overrides).length > 0 ? { overrides } : {}),
       }),
@@ -293,6 +296,8 @@ export interface EmbeddedSettings {
   nozzle_mm?: number | null;
   print_settings_id: string | null;
   printer_settings_id: string | null;
+  /** Canonical model key of printer_settings_id, null when unknown. */
+  printer_model_key?: string | null;
   has_gcode?: boolean;
   filaments?: EmbeddedFilament[];
   settings?: EmbeddedValues | null;

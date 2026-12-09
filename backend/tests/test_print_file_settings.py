@@ -485,3 +485,346 @@ async def test_slice_without_a_resolvable_printer_profile_fails_clearly(
     body = (await authenticated_client.get(f"/api/slice-jobs/{r.json()['id']}")).json()
     assert body["state"] == "failed" and "printer_profile_unresolved" in (body["error"] or "")
     assert uuid.UUID(body["id"])
+
+
+# --- review fixes: DB-free ---------------------------------------------------
+
+
+def test_filament_stub_carries_every_per_filament_vector():
+    cfg = {
+        **FULL_CFG,
+        "nozzle_temperature": ["210", "250"],
+        "hot_plate_temp": ["55", "80"],
+        "fan_max_speed": ["100", "90"],
+        "cool_plate_temp_initial_layer": ["35", "70"],
+        "pressure_advance": ["0.02", "0.04"],
+        "close_fan_the_first_x_layers": ["1", "3"],
+        "nozzle_diameter": ["0.4", "0.4"],  # printer-side: never a filament key
+        "printer_extruder_id": ["1", "2"],
+        "wall_loops": "3",
+    }
+    fp = plates3mf.embedded_filament_profile(cfg, 1)
+    assert fp["nozzle_temperature"] == ["250"] and fp["hot_plate_temp"] == ["80"]
+    assert fp["fan_max_speed"] == ["90"] and fp["pressure_advance"] == ["0.04"]
+    assert fp["cool_plate_temp_initial_layer"] == ["70"]
+    assert fp["close_fan_the_first_x_layers"] == ["3"]
+    assert "nozzle_diameter" not in fp and "printer_extruder_id" not in fp
+    assert "wall_loops" not in fp
+
+
+def test_summary_has_printer_model_key():
+    got = plates3mf.read_embedded_process(zipfile.ZipFile(io.BytesIO(_project())))
+    assert got["printer_model_key"] == "a1mini"
+
+
+def test_enum_overrides_are_literals_and_layer_is_capped_by_nozzle():
+    from app.schemas.slice_overrides import layer_height_problem
+
+    SliceOverrides(sparse_infill_pattern="gyroid", support_type="tree(auto)", brim_type="no_brim")
+    for bad in (
+        {"sparse_infill_pattern": "swirly"},
+        {"support_type": "banana"},
+        {"brim_type": "huge"},
+    ):
+        with pytest.raises(ValidationError):
+            SliceOverrides(**bad)
+    assert layer_height_problem({"layer_height": 0.3}, 0.4) is None
+    assert layer_height_problem({"layer_height": 0.31}, 0.4).startswith("layer_height_too_tall")
+    assert layer_height_problem({"layer_height": 0.6}, None) is None
+    assert layer_height_problem({}, 0.4) is None
+
+
+def test_slice_job_in_takes_printer_id():
+    from app.schemas.slicing import SliceJobIn
+
+    assert SliceJobIn(base="file", printer_id=3).printer_id == 3
+    assert SliceJobIn(base="file").printer_id is None
+
+
+async def test_backfill_sniff_does_not_mark_done_when_a_read_failed(monkeypatch):
+    from app.tasks import pipeline
+
+    class _R:
+        marked = False
+
+        def exists(self, key):
+            return False
+
+        def set(self, *a, **k):
+            _R.marked = True
+
+    class _Sess:
+        def execute(self, *_a, **_k):
+            class _Res:
+                def scalars(self):
+                    return self
+
+                def all(self):
+                    return ["h1"]
+
+            return _Res()
+
+    class _Ctx:
+        def __enter__(self):
+            return _Sess()
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(pipeline.base, "sync_session", lambda: _Ctx())
+    monkeypatch.setattr(pipeline, "get_sync_redis", lambda url: _R())
+    monkeypatch.setattr(pipeline, "_blob_has_plate_gcode", lambda *a: None)
+    pipeline.backfill_sliced_sniff()
+    assert _R.marked is False
+    monkeypatch.setattr(pipeline, "_blob_has_plate_gcode", lambda *a: False)
+    pipeline.backfill_sliced_sniff()
+    assert _R.marked is True
+
+
+# --- review fixes: DB-backed -------------------------------------------------
+
+
+@pytest.mark.usefixtures("library_root", "_project_fetch")
+async def test_printer_given_never_falls_back_to_the_files_profile(
+    authenticated_client: httpx.AsyncClient, db_session, seed_file
+) -> None:
+    from app.models import Printer
+    from app.models.enums import PrinterKind
+
+    f, _ = await _file_3mf(db_session, seed_file, "pfs-pnomatch")
+    # A printer of another model: the file-named A1 mini profile must NOT be used.
+    p = Printer(
+        name="x1", kind=PrinterKind.BAMBU_LAN, host="h", serial="s-x1", model="X1C",
+        access_code_enc=b"", enabled=True,
+    )  # fmt: skip
+    db_session.add(p)
+    await db_session.commit()
+    await set_server(slicer_enabled=True, slicer_url="http://s:1")
+    r = await authenticated_client.post(
+        f"/api/files/{f.id}/slice", json={"base": "file", "printer_id": p.id}
+    )
+    assert r.status_code == 422 and "printer_profile_unresolved" in r.text
+    r = await authenticated_client.post(
+        f"/api/files/{f.id}/slice", json={"base": "file", "printer_id": 999999}
+    )
+    assert r.status_code == 404
+    # No printer: the name match on the file's printer_settings_id still works.
+    r = await authenticated_client.post(f"/api/files/{f.id}/slice", json={"base": "file"})
+    assert r.status_code == 201, r.text
+
+
+@pytest.mark.usefixtures("library_root", "_project_fetch")
+async def test_no_printer_and_no_name_match_is_422(
+    authenticated_client: httpx.AsyncClient, db_session, seed_file
+) -> None:
+    from sqlalchemy import delete
+
+    f, _ = await _file_3mf(db_session, seed_file, "pfs-nomatch")
+    await db_session.execute(
+        delete(SlicerProfile).where(SlicerProfile.name == FULL_CFG["printer_settings_id"])
+    )
+    await db_session.commit()
+    await set_server(slicer_enabled=True, slicer_url="http://s:1")
+    r = await authenticated_client.post(f"/api/files/{f.id}/slice", json={"base": "file"})
+    assert r.status_code == 422 and "printer_profile_unresolved" in r.text
+
+
+@pytest.mark.usefixtures("library_root", "_project_fetch")
+async def test_slice_job_printer_id_resolves_the_printer_profile(
+    authenticated_client: httpx.AsyncClient,
+    db_session,
+    seed_file,
+    monkeypatch: pytest.MonkeyPatch,
+    sliced_3mf_bytes: bytes,
+) -> None:
+    from app.models import Printer
+    from app.models.enums import PrinterKind
+
+    f, _ = await _file_3mf(db_session, seed_file, "pfs-pid")
+    other = SlicerProfile(
+        name="Other A1M 0.4",
+        kind=ProfileKind.PRINTER,
+        printer_model="Bambu Lab A1 mini",
+        nozzle_mm=0.4,
+        data={"name": "other-printer"},
+    )
+    p = Printer(
+        name="a1m", kind=PrinterKind.BAMBU_LAN, host="h", serial="s-a1m", model="A1 mini",
+        access_code_enc=b"", enabled=True, nozzle_mm=0.4,
+    )  # fmt: skip
+    db_session.add_all([other, p])
+    await db_session.commit()
+    await set_server(slicer_enabled=True, slicer_url="http://s:1")
+    spy = _MirrorClient(sliced_3mf_bytes)
+    monkeypatch.setattr(slicing, "client_from_config", lambda cfg: spy)
+    r = await authenticated_client.post(
+        f"/api/files/{f.id}/slice", json={"base": "file", "printer_id": p.id}
+    )
+    assert r.status_code == 201, r.text
+    body = (await authenticated_client.get(f"/api/slice-jobs/{r.json()['id']}")).json()
+    assert body["state"] == "done", body
+    # The file-named profile wins among the printer's candidates.
+    assert spy.kwargs["printer_profile"] == {"name": "printer"}
+
+
+@pytest.mark.usefixtures("library_root", "_project_fetch")
+async def test_layer_height_over_the_nozzle_cap_is_422(
+    authenticated_client: httpx.AsyncClient, db_session, seed_file
+) -> None:
+    f, _ = await _file_3mf(db_session, seed_file, "pfs-layer")
+    await set_server(slicer_enabled=True, slicer_url="http://s:1")
+    r = await authenticated_client.post(
+        f"/api/files/{f.id}/slice", json={"base": "file", "overrides": {"layer_height": 0.4}}
+    )
+    assert r.status_code == 422 and "layer_height_too_tall" in r.text
+
+
+@pytest.mark.usefixtures("library_root", "_project_fetch")
+async def test_recipe_filament_override_is_validated_and_never_extends(
+    authenticated_client: httpx.AsyncClient,
+    db_session,
+    seed_file,
+    monkeypatch: pytest.MonkeyPatch,
+    sliced_3mf_bytes: bytes,
+) -> None:
+    f, recipe = await _file_3mf(db_session, seed_file, "pfs-rfil")
+    fil = SlicerProfile(name="rf", kind=ProfileKind.FILAMENT, data={"name": "rf"})
+    proc = SlicerProfile(name="rproc", kind=ProfileKind.PROCESS, data={})
+    db_session.add_all([fil, proc])
+    await db_session.commit()
+    await db_session.refresh(fil)
+    await db_session.refresh(proc)
+    await set_server(slicer_enabled=True, slicer_url="http://s:1")
+    monkeypatch.setattr(slicing, "client_from_config", lambda cfg: FakeClient(sliced_3mf_bytes))
+
+    async def _run(ov: dict) -> dict:
+        r = await authenticated_client.post(
+            f"/api/files/{f.id}/slice", json={"recipe_id": recipe.id, "overrides": ov}
+        )
+        assert r.status_code == 201, r.text
+        return (await authenticated_client.get(f"/api/slice-jobs/{r.json()['id']}")).json()
+
+    beyond = await _run({"filament_profile_ids": {"1": fil.id}})
+    assert beyond["state"] == "failed" and "beyond the recipe" in beyond["error"]
+    wrong_kind = await _run({"filament_profile_ids": {"0": proc.id}})
+    assert wrong_kind["state"] == "failed" and "not found" in wrong_kind["error"]
+    missing = await _run({"filament_profile_ids": {"0": 999999}})
+    assert missing["state"] == "failed" and "not found" in missing["error"]
+    ok = await _run({"filament_profile_ids": {"0": fil.id}})
+    assert ok["state"] == "done", ok
+
+
+@pytest.mark.usefixtures("library_root", "_project_fetch")
+async def test_legacy_file_settings_with_recipe_uses_the_files_filaments(
+    authenticated_client: httpx.AsyncClient,
+    db_session,
+    seed_file,
+    monkeypatch: pytest.MonkeyPatch,
+    sliced_3mf_bytes: bytes,
+) -> None:
+    """Deliberate change: ``file_settings=true`` + ``recipe_id`` keeps the FILE's
+    filaments; the recipe only supplies the printer profile."""
+    f, recipe = await _file_3mf(db_session, seed_file, "pfs-legacy")
+    recipe_fil = SlicerProfile(
+        name="Recipe PLA", kind=ProfileKind.FILAMENT, data={"name": "recipe-fil"}
+    )
+    db_session.add(recipe_fil)
+    await db_session.commit()
+    await db_session.refresh(recipe_fil)
+    recipe.filament_profile_ids = [recipe_fil.id]
+    await db_session.commit()
+    await set_server(slicer_enabled=True, slicer_url="http://s:1")
+    spy = _MirrorClient(sliced_3mf_bytes)
+    monkeypatch.setattr(slicing, "client_from_config", lambda cfg: spy)
+    r = await authenticated_client.post(
+        f"/api/files/{f.id}/slice", json={"file_settings": True, "recipe_id": recipe.id}
+    )
+    assert r.status_code == 201, r.text
+    body = (await authenticated_client.get(f"/api/slice-jobs/{r.json()['id']}")).json()
+    assert body["state"] == "done", body
+    names = [p["name"] for p in spy.kwargs["filament_profiles"]]
+    assert "recipe-fil" not in names and names[0] == "sunlu"
+    assert spy.kwargs["process_profile"] is None
+
+
+@pytest.mark.usefixtures("library_root", "_project_fetch")
+async def test_identical_reslice_drops_stale_override_meta(
+    authenticated_client: httpx.AsyncClient,
+    db_session,
+    seed_file,
+    monkeypatch: pytest.MonkeyPatch,
+    sliced_3mf_bytes: bytes,
+) -> None:
+    f, _ = await _file_3mf(db_session, seed_file, "pfs-reuse")
+    await set_server(slicer_enabled=True, slicer_url="http://s:1")
+    monkeypatch.setattr(slicing, "client_from_config", lambda cfg: FakeClient(sliced_3mf_bytes))
+
+    async def _run(payload: dict) -> int:
+        r = await authenticated_client.post(f"/api/files/{f.id}/slice", json=payload)
+        assert r.status_code == 201, r.text
+        body = (await authenticated_client.get(f"/api/slice-jobs/{r.json()['id']}")).json()
+        assert body["state"] == "done", body
+        return body["sliced_file_id"]
+
+    first = await _run({"base": "file", "overrides": {"wall_loops": 5}})
+    sliced = await db_session.get(File, first)
+    assert sliced.source_meta["overrides"] == {"wall_loops": 5}
+    second = await _run({"base": "file"})
+    assert second == first
+    await db_session.refresh(sliced)
+    assert "overrides" not in (sliced.source_meta or {})
+    assert "override_mismatch" not in (sliced.source_meta or {})
+
+
+@pytest.mark.usefixtures("library_root", "_project_fetch")
+async def test_revision_files_carry_embedded_and_printers_carry_model_key(
+    authenticated_client: httpx.AsyncClient, db_session, seed_file
+) -> None:
+    from app.models import Printer
+    from app.models.enums import PrinterKind
+    from app.services import file_settings
+
+    f, _ = await _file_3mf(db_session, seed_file, "pfs-explorer")
+    r = await authenticated_client.get(f"/api/revisions/{f.revision_id}")
+    assert r.status_code == 200, r.text
+    files = {x["rel_path"]: x for x in r.json()["files"]}
+    emb = files["part.3mf"]["embedded"]
+    assert emb["printer_model_key"] == "a1mini" and emb["nozzle_mm"] == 0.4
+    # Cached by blob hash: a second request never re-reads the zip.
+    calls = []
+    orig = file_settings._read_ranged
+    file_settings._read_ranged = lambda *a: calls.append(a) or orig(*a)
+    try:
+        r2 = await authenticated_client.get(f"/api/revisions/{f.revision_id}")
+    finally:
+        file_settings._read_ranged = orig
+    assert r2.status_code == 200 and calls == []
+
+    p = Printer(
+        name="a1m-key", kind=PrinterKind.BAMBU_LAN, host="h", serial="s-key",
+        model="Bambu Lab A1 mini", access_code_enc=b"", enabled=True,
+    )  # fmt: skip
+    db_session.add(p)
+    await db_session.commit()
+    pr = await authenticated_client.get(f"/api/printers/{p.id}")
+    assert pr.status_code == 200, pr.text
+    assert pr.json()["model_key"] == "a1mini"
+
+
+async def test_embedded_storage_failure_is_cached_briefly(monkeypatch: pytest.MonkeyPatch):
+    from types import SimpleNamespace
+
+    from app.services import file_settings, storage_backends
+
+    calls = []
+
+    async def _boom(*a):
+        calls.append(1)
+        raise OSError("down")
+
+    monkeypatch.setattr(storage_backends, "resolve_backend_for_file", _boom)
+    blob = SimpleNamespace(format=BlobFormat.THREEMF, hash="failhash-1")
+    file_settings._failed.clear()
+    for _ in range(3):
+        assert await file_settings.embedded_for_file(None, None, SimpleNamespace(), blob) is None
+    assert len(calls) == 1

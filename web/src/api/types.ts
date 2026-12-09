@@ -4,6 +4,8 @@
  * codegen per Task 8 decisions).
  */
 
+import type { EmbeddedSettings } from "@/api/slicing";
+
 // -- enums (backend/app/models/enums.py) -----------------------------------
 
 export const BLOB_FORMATS = [
@@ -234,6 +236,8 @@ export interface FileOut {
   tag_refs?: TagRef[];
   /** Import provenance (MakerWorld print-profile printers/plates). */
   source_meta?: SourceMeta | null;
+  /** Embedded print settings; 3MFs only. */
+  embedded?: EmbeddedSettings | null;
 }
 
 export interface SourceMeta {
@@ -756,6 +760,8 @@ export interface PrinterOut {
   maintenance_mode?: boolean;
   /** Last nozzle diameter (mm) seen from the printer. */
   nozzle_mm?: number | null;
+  /** Canonical model key (aliases resolved), null when unknown. */
+  model_key?: string | null;
 }
 
 export interface PrinterCapabilities {

@@ -10,6 +10,21 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 SliceBase = Literal["file", "recipe"]
 
+# OrcaSlicer's enum values for these process keys.
+InfillPattern = Literal[
+    "concentric", "zig-zag", "grid", "line", "cubic", "triangles", "tri-hexagon", "gyroid",
+    "honeycomb", "adaptivecubic", "alignedrectilinear", "3dhoneycomb", "hilbertcurve",
+    "archimedeanchords", "octagramspiral", "supportcubic", "lightning", "crosshatch",
+    "monotonic", "monotonicline", "quartercubic", "lockedzag", "zigzag", "tpmsfk", "rectilinear",
+]  # fmt: skip
+SupportType = Literal["normal(auto)", "tree(auto)", "normal(manual)", "tree(manual)"]
+BrimType = Literal[
+    "auto_brim", "brim_ears", "outer_only", "inner_only", "outer_and_inner", "no_brim", "painted"
+]
+
+# Orca rejects a layer taller than this share of the nozzle diameter.
+MAX_LAYER_NOZZLE_RATIO = 0.75
+
 # Process keys an override may set (name -> project_settings.config key).
 PROCESS_KEYS = (
     "layer_height",
@@ -32,13 +47,13 @@ class SliceOverrides(BaseModel):
 
     layer_height: float | None = Field(None, ge=0.04, le=0.6)
     sparse_infill_density: str | None = Field(None, pattern=r"^\d{1,3}%$")
-    sparse_infill_pattern: str | None = Field(None, min_length=1, max_length=64)
+    sparse_infill_pattern: InfillPattern | None = None
     wall_loops: int | None = Field(None, ge=0, le=20)
     top_shell_layers: int | None = Field(None, ge=0, le=50)
     bottom_shell_layers: int | None = Field(None, ge=0, le=50)
     enable_support: bool | None = None
-    support_type: str | None = Field(None, min_length=1, max_length=64)
-    brim_type: str | None = Field(None, min_length=1, max_length=64)
+    support_type: SupportType | None = None
+    brim_type: BrimType | None = None
     # file filament slot (0-based) -> slicer filament profile id
     filament_profile_ids: dict[int, int] | None = None
 
@@ -78,6 +93,19 @@ def process_patch(overrides: dict | None) -> dict[str, str]:
     return {
         k: _cfg_value(k, overrides[k]) for k in PROCESS_KEYS if (overrides or {}).get(k) is not None
     }
+
+
+def layer_height_problem(overrides: dict | None, nozzle_mm: float | None) -> str | None:
+    """Why the layer-height override can't work on this nozzle, or ``None``."""
+    layer = (overrides or {}).get("layer_height")
+    if layer is None or not nozzle_mm:
+        return None
+    if float(layer) > MAX_LAYER_NOZZLE_RATIO * nozzle_mm + 1e-9:
+        return (
+            f"layer_height_too_tall: {float(layer):g} mm exceeds "
+            f"{MAX_LAYER_NOZZLE_RATIO:g} x the {nozzle_mm:g} mm nozzle"
+        )
+    return None
 
 
 def filament_overrides(overrides: dict | None) -> dict[int, int]:

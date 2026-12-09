@@ -3,14 +3,12 @@
  * without embedded settings. */
 import { useTranslation } from "react-i18next";
 
-import { useFilePlates } from "@/api/slicing";
+import type { EmbeddedSettings } from "@/api/slicing";
 import { layerLabel } from "@/components/print/printSettings";
 import { safeColour } from "@/components/viewer/plates";
 
-export function EmbeddedSettingsSummary({ fileId }: { fileId: number }) {
+export function EmbeddedSettingsSummary({ embedded }: { embedded: EmbeddedSettings }) {
   const { t } = useTranslation();
-  const embedded = useFilePlates(fileId).data?.embedded;
-  if (!embedded) return null;
   const s = embedded.settings;
   const layer = s?.layer_height ?? embedded.layer_height;
   const parts = [

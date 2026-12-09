@@ -147,7 +147,7 @@ function SliceDialogBody({
     if (!sliceReady || fileBlock) return;
     const { recipe_id, ...fields } = sliceFields(settingsBase, recipeId, settingOverrides);
     start.mutate(
-      { fileId: file.id, recipeId: recipe_id, plate: plateN, force: force && tooLarge, ...fields },
+      { fileId: file.id, recipeId: recipe_id, printerId, plate: plateN, force: force && tooLarge, ...fields },
       {
         onSuccess: (job) => {
           trackSlice({ id: job.id, fileName: name });

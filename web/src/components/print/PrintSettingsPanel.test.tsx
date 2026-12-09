@@ -12,6 +12,7 @@ const EMBEDDED: EmbeddedSettings = {
   nozzle_mm: 0.4,
   print_settings_id: "0.20mm Standard @BBL A1M",
   printer_settings_id: "Bambu Lab A1 mini 0.4 nozzle",
+  printer_model_key: "a1_mini",
   settings: {
     layer_height: 0.2,
     sparse_infill_density: "15%",
@@ -157,9 +158,14 @@ describe("request fields", () => {
     expect(cleanOverrides({ filament_profile_ids: {} })).toBeUndefined();
   });
   it("flags a nozzle or model mismatch only when both sides are known", () => {
-    expect(printerBlock(EMBEDDED, { model: "A1 mini", nozzle_mm: 0.4 })).toBeNull();
-    expect(printerBlock(EMBEDDED, { model: "A1 mini", nozzle_mm: 0.6 })).toMatch(/0\.4 mm nozzle/);
-    expect(printerBlock(EMBEDDED, { model: "P1S", nozzle_mm: 0.4 })).toMatch(/not P1S/);
-    expect(printerBlock(EMBEDDED, { model: null, nozzle_mm: null })).toBeNull();
+    expect(printerBlock(EMBEDDED, { model_key: "a1_mini", nozzle_mm: 0.4 })).toBeNull();
+    expect(printerBlock(EMBEDDED, { model_key: "a1_mini", nozzle_mm: 0.6 })).toMatch(/0\.4 mm nozzle/);
+    expect(printerBlock(EMBEDDED, { model_key: "p1s", nozzle_mm: 0.4 })).toMatch(/not this printer/);
+    expect(printerBlock(EMBEDDED, { model_key: null, nozzle_mm: null })).toBeNull();
+    expect(printerBlock({ ...EMBEDDED, printer_model_key: null }, { model_key: "p1s", nozzle_mm: 0.4 })).toBeNull();
+  });
+  it("an alias-resolved key (X1C) matches and does not block", () => {
+    const x1c = { ...EMBEDDED, printer_settings_id: "Bambu Lab X1 Carbon 0.4 nozzle", printer_model_key: "x1c" };
+    expect(printerBlock(x1c, { model_key: "x1c", nozzle_mm: 0.4 })).toBeNull();
   });
 });

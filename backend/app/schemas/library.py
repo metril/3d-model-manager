@@ -361,6 +361,9 @@ class FileOut(BaseModel):
     glb_preview_ready: bool = False
     tag_refs: list[TagRef] = []
     source_meta: dict | None = None
+    # A raw 3MF's embedded process summary (THREEMF format only; see
+    # ``services.file_settings``); filled by the revision-detail builder.
+    embedded: dict | None = None
 
     @classmethod
     def from_model(cls, file: File, enrichment: FileEnrichment | None = None) -> FileOut:

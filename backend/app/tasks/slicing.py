@@ -40,7 +40,7 @@ from app.models.enums import BlobFormat, BlobKind, ProfileKind, QueueState
 from app.models.library import Blob, File, Model, PrintQueueEntry, Revision
 from app.models.printing import Printer
 from app.pipeline import plates3mf, slicedmeta
-from app.schemas.slice_overrides import filament_overrides, process_patch
+from app.schemas.slice_overrides import filament_overrides, layer_height_problem, process_patch
 from app.services import billing, derivatives, events, library, spool
 from app.services import file_settings as file_settings_service
 from app.services.app_config import get_app_config_sync
@@ -585,9 +585,17 @@ def slice_source(
     recipe_filament_ids = list(recipe.filament_profile_ids or []) if recipe else []
     ov_filaments = filament_overrides(overrides)
     if not file_settings:
+        # Recipe base: a filament override replaces a slot the recipe has; it
+        # never extends or shifts the recipe's slots.
         for slot, pid in ov_filaments.items():
-            while len(recipe_filament_ids) <= slot:
-                recipe_filament_ids.append(None)
+            if slot >= len(recipe_filament_ids):
+                raise ValueError(
+                    f"filament override slot {slot} is beyond the recipe's "
+                    f"{len(recipe_filament_ids)} filament slot(s)"
+                )
+            override = session.get(SlicerProfile, pid)
+            if override is None or override.kind != ProfileKind.FILAMENT:
+                raise ValueError(f"filament profile {pid} not found")
             recipe_filament_ids[slot] = pid
     filament_profiles = []
     for filament_id in recipe_filament_ids:
@@ -645,6 +653,9 @@ def slice_source(
         else:
             process_data = dict(process_profile.data)
             process_data.update(patch)
+        problem = layer_height_problem(overrides, printer_profile.nozzle_mm)
+        if problem is not None:
+            raise ValueError(problem)
         expected = plates3mf.process_settings_summary(patch)
         options = SliceOptions(
             auto_orient=bool(merged_options.get("auto_orient", False)),
@@ -718,7 +729,12 @@ def slice_source(
             .first()
         )
         if existing is not None:
-            existing.source_meta = {**(existing.source_meta or {}), **truth}
+            old_meta = {
+                k: v
+                for k, v in (existing.source_meta or {}).items()
+                if k not in ("overrides", "override_mismatch", "effective")
+            }
+            existing.source_meta = {**old_meta, **truth}
             session.commit()
             return SliceOutcome(existing.id, _meta_summary(meta), log_tail=run_log)
 
@@ -928,6 +944,7 @@ def slice_job(self, job_id: str) -> None:
         job.celery_id = getattr(self.request, "id", None) or job.celery_id
         file_id, recipe_id, plate = job.file_id, job.recipe_id, job.plate
         option_overrides = job.options
+        printer_id = (job.options or {}).get("printer_id")
         session.commit()
 
     def _active() -> bool:
@@ -962,6 +979,7 @@ def slice_job(self, job_id: str) -> None:
                 job_id=slice_job_sidecar_id(jid),
                 keep=_active,
                 option_overrides=option_overrides,
+                printer_id=printer_id,
             )
         except SlicerCancelled:
             return  # the API already marked it cancelled

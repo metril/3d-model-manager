@@ -146,7 +146,7 @@ describe("SliceDialog bed fit", () => {
     postMock.mockResolvedValue({ ...JOB, state: "queued" });
     fireEvent.click(screen.getByRole("button", { name: "Slice" }));
     await waitFor(() =>
-      expect(postMock).toHaveBeenLastCalledWith("/files/5/slice", { recipe_id: 4, plate: null, force: true, base: "recipe" }),
+      expect(postMock).toHaveBeenLastCalledWith("/files/5/slice", { recipe_id: 4, printer_id: 1, plate: null, force: true, base: "recipe" }),
     );
     untrackSlice("job-1");
   });
@@ -168,7 +168,7 @@ describe("SliceDialog bed fit", () => {
     fireEvent.click(screen.getByLabelText("Slice anyway"));
     fireEvent.click(screen.getByRole("button", { name: "Slice" }));
     await waitFor(() =>
-      expect(postMock).toHaveBeenCalledWith("/files/5/slice", { recipe_id: 4, plate: null, force: true, base: "recipe" }),
+      expect(postMock).toHaveBeenCalledWith("/files/5/slice", { recipe_id: 4, printer_id: 1, plate: null, force: true, base: "recipe" }),
     );
     untrackSlice("job-1");
   });

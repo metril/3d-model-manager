@@ -154,6 +154,9 @@ class SliceJobIn(BaseModel):
     file_settings: bool = False
     base: SliceBase | None = None
     overrides: SliceOverrides | None = None
+    # The printer the slice targets (resolves the printer profile for a
+    # recipe-less file-settings slice).
+    printer_id: int | None = None
 
 
 class SliceJobOut(BaseModel):

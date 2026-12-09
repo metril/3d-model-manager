@@ -144,7 +144,7 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           <FileFacts file={file} model={model} />
         </div>
-        {file.format === "3mf" ? <EmbeddedSettingsSummary fileId={file.id} /> : null}
+        {file.embedded ? <EmbeddedSettingsSummary embedded={file.embedded} /> : null}
         <div className="flex flex-wrap items-center gap-1">{actions}</div>
       </li>
     );
@@ -160,7 +160,7 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
       meta={fileMetaLine(file)}
       facts={<FileFacts file={file} model={model} />}
       actions={actions}
-      below={file.format === "3mf" ? <EmbeddedSettingsSummary fileId={file.id} /> : undefined}
+      below={file.embedded ? <EmbeddedSettingsSummary embedded={file.embedded} /> : undefined}
     />
   );
 });

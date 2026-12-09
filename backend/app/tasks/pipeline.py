@@ -1258,6 +1258,7 @@ def backfill_sliced_sniff(after: str = "") -> int:
     except Exception:
         redis = None  # no marker: just scan
     done = 0
+    unread = False
     last = after
     with base.sync_session() as session:
         rows = (
@@ -1272,7 +1273,10 @@ def backfill_sliced_sniff(after: str = "") -> int:
         )
         for blob_hash in rows:
             last = blob_hash
-            if _blob_has_plate_gcode(session, settings, blob_hash) is not True:
+            sniffed = _blob_has_plate_gcode(session, settings, blob_hash)
+            if sniffed is None:
+                unread = True  # retry on a later drain: don't mark the backfill done
+            if sniffed is not True:
                 continue
             blob = session.get(Blob, blob_hash)
             blob.kind = BlobKind.SLICED
@@ -1287,7 +1291,7 @@ def backfill_sliced_sniff(after: str = "") -> int:
         full = len(rows) >= BACKFILL_BATCH * 4
     if full:
         backfill_sliced_sniff.apply_async(kwargs={"after": last}, countdown=2)
-    elif redis is not None:
+    elif redis is not None and not unread:
         with contextlib.suppress(Exception):
             redis.set(SNIFF_DONE_KEY, "1", ex=SNIFF_DONE_TTL_S)
     return done

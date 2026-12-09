@@ -69,11 +69,18 @@ async def create_job(
         )
     await guard_plate_index(db, file, payload.plate)
     options = slice_options_for(base, payload.overrides, options)
+    if payload.printer_id is not None:
+        options = {**(options or {}), "printer_id": payload.printer_id}
     if recipe is not None and not payload.force:
         await guard_recipe_fit(db, recipe, file, options, settings, payload.plate)
     if base == "file":
         await file_settings_service.require_usable(
-            db, settings, file, recipe.printer_profile_id if recipe is not None else None
+            db,
+            settings,
+            file,
+            recipe.printer_profile_id if recipe is not None else None,
+            payload.printer_id,
+            payload.overrides.explicit() if payload.overrides is not None else None,
         )
     job_id = uuid.uuid4()
     job = SliceJob(

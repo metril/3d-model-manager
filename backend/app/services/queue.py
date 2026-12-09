@@ -563,6 +563,7 @@ async def enqueue_file(
                 file,
                 recipe.printer_profile_id if recipe is not None else None,
                 payload.printer_id,
+                payload.overrides.explicit() if payload.overrides is not None else None,
             )
         if recipe is not None and not payload.force:
             await guard_recipe_fit(db, recipe, file, slice_options, settings, payload.plate)
