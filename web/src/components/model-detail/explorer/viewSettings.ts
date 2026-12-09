@@ -4,14 +4,17 @@ import type { SortDir, SortKey } from "@/components/model-detail/explorer/tree";
 
 export type ExplorerLayout = "list" | "grid";
 
+export type ExplorerGrouping = "grouped" | "flat";
+
 export interface ViewSettings {
   layout: ExplorerLayout;
+  grouping: ExplorerGrouping;
   sort: SortKey;
   dir: SortDir;
 }
 
 export const VIEW_STORAGE_KEY = "tdmm.fileExplorer.view";
-const DEFAULTS: ViewSettings = { layout: "list", sort: "name", dir: "asc" };
+const DEFAULTS: ViewSettings = { layout: "list", grouping: "grouped", sort: "name", dir: "asc" };
 const SORTS: SortKey[] = ["name", "size", "mtime", "type"];
 
 export function loadViewSettings(): ViewSettings {
@@ -19,6 +22,7 @@ export function loadViewSettings(): ViewSettings {
     const raw = JSON.parse(localStorage.getItem(VIEW_STORAGE_KEY) ?? "null") as Partial<ViewSettings> | null;
     return {
       layout: raw?.layout === "grid" ? "grid" : "list",
+      grouping: raw?.grouping === "flat" ? "flat" : "grouped",
       sort: SORTS.includes(raw?.sort as SortKey) ? (raw?.sort as SortKey) : DEFAULTS.sort,
       dir: raw?.dir === "desc" ? "desc" : "asc",
     };
