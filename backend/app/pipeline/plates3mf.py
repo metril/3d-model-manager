@@ -212,6 +212,11 @@ def _read_project_settings(zf: zipfile.ZipFile) -> dict | None:
     return cfg if isinstance(cfg, dict) else None
 
 
+def read_project_settings(zf: zipfile.ZipFile) -> dict | None:
+    """The raw ``project_settings.config`` dict of an open 3MF."""
+    return _read_project_settings(zf)
+
+
 def _finite(value: object) -> float | None:
     try:
         out = float(str(value).strip())

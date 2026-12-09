@@ -95,6 +95,21 @@ def process_patch(overrides: dict | None) -> dict[str, str]:
     }
 
 
+def effective_process_settings(
+    embedded_settings: dict | None, overrides: dict | None
+) -> dict[str, str]:
+    """The file's embedded process keys (``read_embedded_process()["settings"]``)
+    with the overrides applied on top, as the config's string values. The one
+    place that says what "the file's settings + overrides" means for a profile
+    built from a file; the slice patches the same keys via ``process_patch``."""
+    base = {
+        k: _cfg_value(k, v)
+        for k, v in (embedded_settings or {}).items()
+        if k in PROCESS_KEYS and v is not None
+    }
+    return {**base, **process_patch(overrides)}
+
+
 def layer_height_problem(overrides: dict | None, nozzle_mm: float | None) -> str | None:
     """Why the layer-height override can't work on this nozzle, or ``None``."""
     layer = (overrides or {}).get("layer_height")

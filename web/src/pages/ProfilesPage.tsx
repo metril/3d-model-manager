@@ -179,7 +179,7 @@ function ProfilesTab({
   );
 }
 
-function RecipesTab({ scope, onAll }: { scope: ProfileScope; onAll: (all: boolean) => void }) {
+function RecipesTab({ scope, onAll, editId }: { scope: ProfileScope; onAll: (all: boolean) => void; editId?: number }) {
   const { t } = useTranslation();
   const { can } = useAuth();
   const canWrite = can("inventory:write");
@@ -188,6 +188,14 @@ function RecipesTab({ scope, onAll }: { scope: ProfileScope; onAll: (all: boolea
   const deleteRecipe = useDeleteRecipe();
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<PrintRecipe | undefined>(undefined);
+  // `?edit=<id>` (the print dialog's "Edit recipe" link): open that recipe once.
+  const [openedEdit, setOpenedEdit] = useState<number | null>(null);
+  const target = editId != null && openedEdit !== editId ? (recipes.data ?? []).find((r) => r.id === editId) : undefined;
+  if (target) {
+    setOpenedEdit(editId ?? null);
+    setEditing(target);
+    setFormOpen(true);
+  }
 
   function openCreate() {
     setEditing(undefined);
@@ -446,7 +454,7 @@ export function ProfilesPage() {
           <ProfilesTab scope={scope} kindFilter={kindFilter} setKindFilter={setKindFilter} onAll={onAll} />
         </TabsContent>
         <TabsContent value="recipes">
-          <RecipesTab scope={scope} onAll={onAll} />
+          <RecipesTab scope={scope} onAll={onAll} editId={search.edit} />
         </TabsContent>
         <TabsContent value="pipelines">
           <PipelinesTab scope={scope} />

@@ -36,6 +36,7 @@ from app.models.enums import BlobFormat
 from app.pipeline import slicedmeta
 from app.schemas.jobs import JobOut
 from app.schemas.library import FileMoveIn, PlateOut
+from app.schemas.slicing import RecipeFromSettingsIn, RecipeOut
 from app.services import library, signed_urls
 from app.services.bed_fit import fit_for_selection
 from app.services.file_settings import embedded_for_file
@@ -155,6 +156,28 @@ async def file_bed_fit(
     result = await fit_for_selection(db, file, printer_id, recipe_id, settings, plate)
     await db.commit()  # persist a freshly computed plate_count
     return result.model_dump()
+
+
+@router.post(
+    "/{file_id}/recipe-from-settings",
+    status_code=status.HTTP_201_CREATED,
+    response_model=RecipeOut,
+    dependencies=[Depends(require_perm("inventory:write"))],
+)
+async def recipe_from_settings(
+    file_id: int,
+    payload: RecipeFromSettingsIn,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+) -> RecipeOut:
+    """Save a 3MF's own settings (plus overrides) as a reusable recipe."""
+    from app.api.profiles import create_recipe_from_file_settings
+
+    file = await db.get(File, file_id)
+    if file is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "file not found")
+    return await create_recipe_from_file_settings(db, settings, ctx, file, payload)
 
 
 @router.delete(

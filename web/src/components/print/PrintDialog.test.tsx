@@ -170,6 +170,9 @@ function mockApi({
     if (path.startsWith("/files/")) {
       return Promise.resolve({ id: 10, rel_path: "a.gcode.3mf", format: "gcode_3mf" });
     }
+    if (/^\/recipes\/\d+\/settings$/.test(path)) {
+      return Promise.resolve({ settings: { layer_height: 0.28 }, filaments: [], printer_settings_id: null, print_settings_id: null });
+    }
     if (path.startsWith("/recipes")) {
       return Promise.resolve(recipesBox.current);
     }
@@ -620,13 +623,12 @@ describe("PrintDialog", () => {
     ];
     mockEmbeddedFile();
     renderDialog({ kind: "file", fileId: 10, format: "3mf" });
-    fireEvent.click(await screen.findByRole("button", { name: "Override Infill density" }));
-    fireEvent.change(screen.getByLabelText("Infill density"), { target: { value: "40" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Override Density" }));
+    fireEvent.change(screen.getByLabelText("Density"), { target: { value: "40" } });
     expect(screen.getByTestId("print-settings-banner")).toHaveTextContent("1 override");
     fireEvent.click(screen.getByRole("radio", { name: "Recipe" }));
-    const line = await screen.findByTestId("recipe-process-9");
-    expect(line).toHaveTextContent("file uses 0.2 mm");
-    fireEvent.click(await screen.findByLabelText(/^PLA fast/));
+    fireEvent.change(await screen.findByRole("combobox", { name: "Recipe" }), { target: { value: "9" } });
+    await waitFor(() => expect(screen.getByTestId("setting-row-layer_height").querySelector("s")).toHaveTextContent("0.2 mm"));
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     fireEvent.click(await screen.findByRole("button", { name: "Slice and send" }));
     await waitFor(() =>
@@ -652,7 +654,7 @@ describe("PrintDialog", () => {
       </QueryClientProvider>
     );
     const { rerender } = render(ui(10, "3mf"));
-    fireEvent.click(await screen.findByRole("button", { name: "Override Infill density" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Override Density" }));
     rerender(ui(11, "stl"));
     await waitFor(() => expect(screen.queryByTestId("print-settings-panel")).not.toBeInTheDocument());
     fireEvent.click(await screen.findByLabelText(/^PLA fast/));

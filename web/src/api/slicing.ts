@@ -122,6 +122,22 @@ export function useRecipes(arg?: number | RecipeScope) {
   });
 }
 
+/** What a recipe prints with: its resolved process + filament profiles. */
+export interface RecipeSettings {
+  settings: EmbeddedValues;
+  filaments: EmbeddedFilament[];
+  printer_settings_id: string | null;
+  print_settings_id: string | null;
+}
+
+export function useRecipeSettings(recipeId: number | null | undefined) {
+  return useQuery({
+    queryKey: [...RECIPES_KEY, "settings", recipeId ?? null] as const,
+    queryFn: () => api.get<RecipeSettings>(`/recipes/${recipeId}/settings`),
+    enabled: recipeId != null,
+  });
+}
+
 export function useSaveRecipe() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -129,6 +145,23 @@ export function useSaveRecipe() {
       id != null
         ? api.patch<PrintRecipe>(`/recipes/${id}`, payload)
         : api.post<PrintRecipe>("/recipes", payload),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: RECIPES_KEY }),
+  });
+}
+
+export interface RecipeFromSettingsIn {
+  name: string;
+  overrides?: SettingOverrides;
+  printer_id?: number;
+}
+
+/** Saves a file's own settings (plus optional overrides) as a recipe. Errors:
+ * 409 `recipe_name_taken`, 422 `file_settings_unavailable` /
+ * `file_settings_printer_profile_unresolved`, 404. */
+export function useSaveRecipeFromSettings(fileId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: RecipeFromSettingsIn) => api.post<PrintRecipe>(`/files/${fileId}/recipe-from-settings`, body),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: RECIPES_KEY }),
   });
 }

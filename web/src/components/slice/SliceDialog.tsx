@@ -13,7 +13,7 @@ import { toast } from "sonner";
 import { ApiError } from "@/api/client";
 import { usePipelines, useRunPipeline } from "@/api/pipelines";
 import { usePrinters } from "@/api/printers";
-import { useBedFit, useFilePlates, useProfiles, useRecipes, useSlicerHealth, useStartSlice } from "@/api/slicing";
+import { useBedFit, useFilePlates, useRecipes, useSlicerHealth, useStartSlice } from "@/api/slicing";
 import { PlatePicker } from "@/components/print/PlatePicker";
 import { selectablePlates } from "@/components/viewer/plates";
 import { BedFitChip } from "@/components/slice/BedFitChip";
@@ -88,7 +88,6 @@ function SliceDialogBody({
   const pickPrinter = useCallback((id: number) => setPrinterId(id), []);
   const printerOut = (Array.isArray(printersQ.data) ? printersQ.data : []).find((p) => p.id === printerId) ?? null;
   const filamentOptions = useFilamentOptions(printerId);
-  const filamentProfiles = useProfiles("filament", printerId != null ? { printerId } : undefined);
 
   // Default the recipe from the chosen printer: its first compatible recipe.
   if (printerId != null && recipeId == null) {
@@ -117,9 +116,6 @@ function SliceDialogBody({
   const sliceReady = settingsBase === "file" || recipeId != null;
   const fileBlock = !pipelineMode && settingsBase === "file" ? printerBlock(embedded, printerOut) : null;
   const selectedRecipe = allRecipes.find((r) => r.id === recipeId) ?? null;
-  const recipeFilaments = (selectedRecipe?.filament_profile_ids ?? []).map(
-    (id) => (id != null ? filamentProfiles.data?.find((p) => p.id === id)?.name ?? null : null),
-  );
 
   function submitPipeline() {
     if (pipelineId == null) return;
@@ -272,18 +268,25 @@ function SliceDialogBody({
       ) : embedded ? (
         <PrintSettingsPanel
           fileName={name}
+          fileId={file.id}
           base={settingsBase}
           available={{ file: true, recipe: true, sliced: false }}
           onBase={(b) => setBaseChoice(b === "recipe" ? "recipe" : "file")}
           embedded={embedded}
           recipe={selectedRecipe}
-          recipeFilaments={recipeFilaments}
           overrides={settingOverrides}
           onOverrides={setSettingOverrides}
           printerName={printerOut?.name ?? null}
           printerBlock={fileBlock}
           filamentOptions={filamentOptions}
-          recipePicker={recipeNode}
+          printerId={printerId}
+          recipes={sortPresets(allRecipes).map((r) => ({
+            id: r.id,
+            label: r.compatible === false && r.incompatible_reason ? `${r.name} (${r.incompatible_reason})` : r.name,
+            disabled: r.compatible === false,
+          }))}
+          recipeId={recipeId}
+          onRecipe={setRecipeId}
         />
       ) : (
         recipeNode

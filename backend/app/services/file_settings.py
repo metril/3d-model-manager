@@ -4,6 +4,7 @@ embeds, a per-blob cache of that, and the checks that make the option safe."""
 from __future__ import annotations
 
 import io
+import re
 import time
 import zipfile
 from collections import OrderedDict
@@ -54,6 +55,29 @@ def _read_ranged(backend, storage_path: str) -> dict | None:
             return plates3mf.read_embedded_process(zf)
     finally:
         reader.close()
+
+
+def _read_ranged_config(backend, storage_path: str) -> dict | None:
+    from app.services.derivatives import _RangedReader
+
+    reader = io.BufferedReader(_RangedReader(backend, storage_path), buffer_size=1 << 16)
+    try:
+        with zipfile.ZipFile(reader) as zf:
+            return plates3mf.read_project_settings(zf)
+    finally:
+        reader.close()
+
+
+async def project_config_for_file(db: AsyncSession, settings: Settings, file: File) -> dict:
+    """The raw ``project_settings.config`` of a 3MF file (``{}`` when unreadable)."""
+    from app.services.storage_backends import resolve_backend_for_file
+
+    try:
+        backend = await resolve_backend_for_file(db, settings, file)
+        cfg = await anyio.to_thread.run_sync(_read_ranged_config, backend, file.storage_path)
+    except Exception:
+        return {}
+    return cfg or {}
 
 
 async def embedded_for_file(
@@ -201,3 +225,74 @@ async def require_usable(
         reason = layer_height_problem(overrides, nozzle)
     if reason is not None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, reason)
+
+
+_META_KEY_RE = re.compile(
+    r"^(name|from|inherits|include|version|type|instantiation|setting_id|description"
+    r"|renamed_from|compatible_.*|.*_settings_id)$"
+)
+_NON_PROCESS_KEY_RE = re.compile(
+    r"^(filament_.*|nozzle_.*|machine_.*|printer_.*|.*_plate_temp.*|curr_bed_type)$"
+)
+
+
+def process_key_set(
+    cfg: dict,
+    process_profiles: dict[str, dict],
+    print_settings_id: str | None,
+    other_keys: Iterable[str] = (),
+) -> set[str]:
+    """Which ``project_settings`` keys are process settings: the keys of the
+    (inherit-resolved) process profile named like the file's
+    ``print_settings_id``; else the union over all synced process profiles;
+    else every key that isn't printer/filament/metadata (``other_keys`` are the
+    keys of any synced printer/filament profile)."""
+    from app.services import slicer_profiles
+
+    keys: set[str] = set()
+    if print_settings_id and print_settings_id in process_profiles:
+        try:
+            keys = set(slicer_profiles.resolve(print_settings_id, process_profiles))
+        except slicer_profiles.ProfileImportError:
+            keys = set(process_profiles[print_settings_id])
+    if not keys:
+        for data in process_profiles.values():
+            keys |= set(data)
+    if not keys:
+        excluded = set(other_keys)
+        keys = {k for k in cfg if k not in excluded and not _NON_PROCESS_KEY_RE.match(k)}
+    return {k for k in keys if not _META_KEY_RE.match(k) and k in cfg}
+
+
+def build_process_data(cfg: dict, keys: Iterable[str], overrides: dict | None) -> dict:
+    """The file's values for every process key, then the overrides on top."""
+    from app.schemas.slice_overrides import process_patch
+
+    return {**{k: cfg[k] for k in keys if k in cfg}, **process_patch(overrides)}
+
+
+def recipe_settings_summary(
+    process: dict,
+    filaments: list[tuple[str | None, dict | None]],
+    printer_name: str | None,
+    process_name: str | None,
+) -> dict:
+    """The embedded-summary shape for a recipe: ``process`` is the resolved
+    process profile, ``filaments`` one ``(profile name, resolved profile)`` per
+    slot. Missing or mistyped values are ``None``."""
+    first = plates3mf._first
+    colours = []
+    for _name, data in filaments:
+        d = data or {}
+        colours.append(first(d.get("default_filament_colour")) or first(d.get("filament_colour")))
+    cfg = {
+        "filament_settings_id": [n for n, _d in filaments],
+        "filament_type": [first((d or {}).get("filament_type")) for _n, d in filaments],
+        "filament_colour": colours,
+    }
+    return {
+        "settings": plates3mf.process_settings_summary(process),
+        "filaments": plates3mf.filament_summary(cfg),
+        "printer_settings_id": printer_name,
+        "print_settings_id": process_name,
+    }
