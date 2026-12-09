@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.0](https://github.com/metril/3d-model-manager/compare/v0.30.0...v0.31.0) (2026-12-09)
+
+
+### Features
+
+* **web:** grouped file view with format chips and checkbox column ([#388](https://github.com/metril/3d-model-manager/issues/388)) ([5e5859a](https://github.com/metril/3d-model-manager/commit/5e5859ad263b63292ae455bfc9fe322791572bf1))
+
 ## [0.30.0](https://github.com/metril/3d-model-manager/compare/v0.29.0...v0.30.0) (2026-12-09)
 
 
