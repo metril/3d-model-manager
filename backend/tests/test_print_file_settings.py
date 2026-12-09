@@ -776,7 +776,7 @@ async def test_identical_reslice_drops_stale_override_meta(
 
 @pytest.mark.usefixtures("library_root", "_project_fetch")
 async def test_revision_files_carry_embedded_and_printers_carry_model_key(
-    authenticated_client: httpx.AsyncClient, db_session, seed_file
+    authenticated_client: httpx.AsyncClient, db_session, seed_file, printer_enabled
 ) -> None:
     from app.models import Printer
     from app.models.enums import PrinterKind
