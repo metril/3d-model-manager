@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.0](https://github.com/metril/3d-model-manager/compare/v0.29.0...v0.30.0) (2026-12-09)
+
+
+### Features
+
+* **print:** clearer print settings panel and save file settings as a recipe ([#386](https://github.com/metril/3d-model-manager/issues/386)) ([15a13fc](https://github.com/metril/3d-model-manager/commit/15a13fc04fc3ba298d0df36938bc6240b6c93a41))
+
 ## [0.29.0](https://github.com/metril/3d-model-manager/compare/v0.28.1...v0.29.0) (2026-12-09)
 
 
