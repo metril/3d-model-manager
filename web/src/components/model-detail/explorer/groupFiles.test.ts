@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { groupFiles, stemOf } from "@/components/model-detail/explorer/groupFiles";
+import { groupFiles, pickGroupThumb, stemOf } from "@/components/model-detail/explorer/groupFiles";
 import { checkState } from "@/components/model-detail/explorer/selection";
 import type { FileOut } from "@/api/types";
 
@@ -31,8 +31,24 @@ describe("groupFiles", () => {
     const items = groupFiles([f("a/x.stl", "stl"), f("b/x.3mf", "3mf"), f("y.stl", "stl")]);
     expect(items.every((item) => item.type === "file")).toBe(true);
   });
-  it("never groups docs or images", () => {
-    const items = groupFiles([f("r.md", "md", "doc"), f("r.pdf", "pdf", "doc")]);
+  it("never groups docs", () => {
+    const items = groupFiles([f("r.md", "md", "doc"), f("r.pdf", "pdf", "doc"), f("r.stl", "stl")]);
+    expect(items.every((item) => item.type === "file")).toBe(true);
+    const withModel = groupFiles([f("r.stl", "stl"), f("r.pdf", "pdf", "doc")]);
+    expect(withModel).toHaveLength(2);
+  });
+  it("model + image form a 2-member group, image last", () => {
+    const items = groupFiles([f("x.JPG", "jpg", "image"), f("x.stl", "stl"), f("x.gcode.3mf", "gcode_3mf", "sliced")]);
+    expect(items).toHaveLength(1);
+    const item = items[0];
+    if (item.type !== "group") throw new Error("expected group");
+    expect(item.group.files.map((file) => file.format)).toEqual(["stl", "gcode_3mf", "jpg"]);
+    const pair = groupFiles([f("y.stl", "stl"), f("y.png", "png", "image")]);
+    expect(pair[0].type).toBe("group");
+  });
+  it("image-only stem collisions stay plain rows, in order", () => {
+    const items = groupFiles([f("p.jpg", "jpg", "image"), f("p.png", "png", "image"), f("q.stl", "stl")]);
+    expect(items).toHaveLength(3);
     expect(items.every((item) => item.type === "file")).toBe(true);
   });
   it("groups stems case-insensitively, labelled by the first-ranked file", () => {
@@ -54,5 +70,15 @@ describe("checkState", () => {
     expect(checkState(sel, ["a", "c"])).toBe("indeterminate");
     expect(checkState(sel, ["c"])).toBe(false);
     expect(checkState(sel, [])).toBe(false);
+  });
+});
+
+describe("pickGroupThumb", () => {
+  it("prefers a ready image, else the model file", () => {
+    const stl = f("x.stl", "stl");
+    const img = { ...f("x.jpg", "jpg", "image"), thumb_ready: true } as FileOut;
+    expect(pickGroupThumb([stl, img])).toBe(img);
+    const pending = { ...img, thumb_ready: false } as FileOut;
+    expect(pickGroupThumb([stl, pending])).toBe(stl);
   });
 });

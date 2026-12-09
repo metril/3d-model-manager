@@ -6,7 +6,7 @@ import { FileRow } from "@/components/model-detail/FileRow";
 import { FileEntry, SELECT_CHECKBOX_CLASS, type FileEntryProps } from "@/components/model-detail/explorer/FileEntry";
 import { FileThumb } from "@/components/model-detail/explorer/FileThumb";
 import { fileMetaLine } from "@/components/model-detail/explorer/fileMeta";
-import type { FileGroup } from "@/components/model-detail/explorer/groupFiles";
+import { pickGroupThumb, type FileGroup } from "@/components/model-detail/explorer/groupFiles";
 import { checkState, fileKey } from "@/components/model-detail/explorer/selection";
 import { SendToPrinterButton } from "@/components/model-detail/SendToPrinterButton";
 import { SliceFileButton } from "@/components/slice/SliceFileButton";
@@ -59,7 +59,7 @@ export const FileGroupEntry = memo(function FileGroupEntry({
   const sliceSource = pickSliceableFile(files);
   const total = files.reduce((sum, file) => sum + file.size, 0);
   const meta = groupMeta(files);
-  const thumbFile = files.find((file) => file.kind === "mesh" || file.kind === "cad") ?? files[0];
+  const thumbFile = pickGroupThumb(files);
 
   const checkbox =
     selectable && onGroupSelectedChange ? (
