@@ -35,12 +35,18 @@ def test_reads_layer_height_and_ids():
             }
         )
     )
-    assert out == {
+    assert {
+        k: out[k] for k in ("layer_height", "nozzle_mm", "print_settings_id", "printer_settings_id")
+    } == {
         "layer_height": 0.2,
         "nozzle_mm": None,
         "print_settings_id": "0.20mm Standard @BBL X1C",
         "printer_settings_id": "Bambu Lab P1S 0.4 nozzle",
     }
+    assert out["has_gcode"] is False
+    assert out["filaments"] == []
+    assert out["settings"]["layer_height"] == 0.2
+    assert "printer_model_key" in out
 
 
 def test_missing_or_bad_config_is_none_or_partial():
