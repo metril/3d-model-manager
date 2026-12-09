@@ -105,6 +105,24 @@ def test_process_data_carries_every_process_key_and_no_printer_or_filament_keys(
     assert keys == {"layer_height", "outer_wall_speed", "wall_loops"}
     # Union fallback when the named profile is absent.
     assert process_key_set(cfg, profiles, "nope") == keys
+    # A user-changed Orca-only key absent from the named preset but present in
+    # another synced process profile is kept.
+    cfg2 = {**cfg, "orca_only_key": "1"}
+    profiles2 = {**profiles, "other": {"orca_only_key": "0"}}
+    assert "orca_only_key" in process_key_set(cfg2, profiles2, "my print")
+    # Heuristic tier drops Orca bookkeeping keys.
+    cfg3 = {
+        **cfg,
+        "different_settings_to_system": ["x"],
+        "filament_ids": ["a"],
+        "inherits": "z",
+        "print_compatible_printers": [],
+        "upward_compatible_machine": [],
+    }
+    got3 = process_key_set(cfg3, {}, None)
+    for bad in ("different_settings_to_system", "filament_ids", "inherits",
+                "print_compatible_printers", "upward_compatible_machine"):  # fmt: skip
+        assert bad not in got3
 
 
 # --- endpoint --------------------------------------------------------------
@@ -224,3 +242,72 @@ async def test_recipe_from_settings_errors(
     )
     assert r.status_code == 422 and "file_settings_printer_profile_unresolved" in r.text
     await _cleanup(db_session, "rfs-x")
+
+
+@pytest.mark.usefixtures("library_root", "data_dir")
+async def test_recipe_from_settings_unreadable_config_is_422_and_creates_nothing(
+    authenticated_client: httpx.AsyncClient, db_session, seed_file, monkeypatch
+) -> None:
+    from sqlalchemy import select
+
+    from app.models import PrintRecipe
+    from app.services import file_settings as fs
+
+    async def boom(*_a, **_k):
+        raise ValueError("project settings empty")
+
+    f, _ = await _seed(db_session, seed_file, "rfs-unread")
+    monkeypatch.setattr(fs, "project_config_for_file", boom)
+    r = await authenticated_client.post(
+        f"/api/files/{f.id}/recipe-from-settings", json={"name": "rfs-unread-r"}
+    )
+    assert r.status_code == 422 and "file_settings_unavailable" in r.text
+    assert (
+        await db_session.scalar(select(PrintRecipe).where(PrintRecipe.name == "rfs-unread-r"))
+        is None
+    )
+    await _cleanup(db_session, "rfs-unread-r")
+
+
+@pytest.mark.usefixtures("library_root", "data_dir")
+async def test_delete_recipe_removes_generated_profiles_and_allows_resave(
+    authenticated_client: httpx.AsyncClient, db_session, seed_file
+) -> None:
+    from sqlalchemy import select
+
+    f, _ = await _seed(db_session, seed_file, "rfs-del")
+    url = f"/api/files/{f.id}/recipe-from-settings"
+    r = await authenticated_client.post(url, json={"name": "rfs-del-a"})
+    assert r.status_code == 201, r.text
+    a = r.json()
+    custom_id = a["filament_profile_ids"][1]
+    # A second recipe reuses the first one's generated filament profile.
+    r = await authenticated_client.post(
+        url,
+        json={"name": "rfs-del-b", "overrides": {"filament_profile_ids": {"1": custom_id}}},
+    )
+    assert r.status_code == 201, r.text
+    b = r.json()
+
+    assert (await authenticated_client.delete(f"/api/recipes/{a['id']}")).status_code == 204
+    db_session.expire_all()
+    # Its process profile is gone; the shared filament profile survives.
+    assert await db_session.get(SlicerProfile, a["process_profile_id"]) is None
+    assert await db_session.get(SlicerProfile, custom_id) is not None
+    # Same name again succeeds; a taken profile name is a distinct 409.
+    r = await authenticated_client.post(url, json={"name": "rfs-del-a"})
+    assert r.status_code == 201, r.text
+    taken = SlicerProfile(name="rfs-del-c", kind=ProfileKind.PROCESS, data={"name": "x"})
+    db_session.add(taken)
+    await db_session.commit()
+    r = await authenticated_client.post(url, json={"name": "rfs-del-c"})
+    assert r.status_code == 409 and r.json()["detail"].startswith("profile_name_taken")
+    assert "rfs-del-c" in r.json()["detail"]
+
+    # Last reference gone: the filament profile is removed too.
+    assert (await authenticated_client.delete(f"/api/recipes/{b['id']}")).status_code == 204
+    db_session.expire_all()
+    assert await db_session.get(SlicerProfile, custom_id) is None
+    left = await db_session.scalars(select(SlicerProfile).where(SlicerProfile.name == "rfs-del-b"))
+    assert left.first() is None
+    await _cleanup(db_session, "rfs-del-a", "rfs-del-b", "rfs-del-c")

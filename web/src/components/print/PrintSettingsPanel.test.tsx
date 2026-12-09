@@ -88,7 +88,9 @@ function Harness({
   onChange,
   overrides: seed = {},
   gcode = false,
+  fileId = 5,
 }: {
+  fileId?: number | null;
   initial?: SettingsBase;
   onChange?: (o: SettingOverrides) => void;
   overrides?: SettingOverrides;
@@ -100,7 +102,7 @@ function Harness({
   return wrap(
     <PrintSettingsPanel
       fileName="cover_L.3mf"
-      fileId={5}
+      fileId={fileId}
       printerId={2}
       base={base}
       available={{ file: !gcode, recipe: !gcode, sliced: gcode }}
@@ -238,6 +240,49 @@ describe("PrintSettingsPanel", () => {
     expect(await within(pop).findByRole("alert")).toHaveTextContent("A recipe with this name already exists.");
     expect(postMock.mock.calls[0][1]).toEqual({ name: "cover_L · A1 mini 0.20mm", printer_id: 2 });
     expect(screen.getByTestId("save-recipe-popover")).toBeInTheDocument();
+  });
+
+  it("keeps the same rows before and after the recipe settings resolve", async () => {
+    render(<Harness initial="recipe" />);
+    fireEvent.change(screen.getByRole("combobox", { name: "Recipe" }), { target: { value: "9" } });
+    expect(screen.getByTestId("skeleton-wall_loops")).toBeInTheDocument();
+    const before = screen.getAllByRole("row").map((r) => r.getAttribute("data-testid"));
+    await screen.findByText("4");
+    expect(screen.queryByTestId("skeleton-wall_loops")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("row").map((r) => r.getAttribute("data-testid"))).toEqual(before);
+  });
+
+  it("hides Save as recipe without a file but keeps the 48px context row", () => {
+    render(<Harness fileId={null} />);
+    const ctx = screen.getByTestId("settings-context");
+    expect(ctx).toHaveClass("h-12");
+    expect(within(ctx).queryByRole("button", { name: "Save as recipe" })).not.toBeInTheDocument();
+  });
+
+  it("shows a taken profile name distinctly from a taken recipe name", async () => {
+    postMock.mockImplementation(() =>
+      Promise.reject(new ApiError(409, "profile_name_taken: a process profile named 'x' already exists")),
+    );
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Save as recipe" }));
+    const pop = await screen.findByTestId("save-recipe-popover");
+    fireEvent.click(within(pop).getByRole("button", { name: "Save" }));
+    const alert = await within(pop).findByRole("alert");
+    expect(alert).toHaveTextContent("A profile with this name already exists");
+    expect(alert).not.toHaveTextContent("A recipe with this name");
+  });
+
+  it("resets the saved hint, preselected recipe and popover when the file changes", async () => {
+    postMock.mockResolvedValue({ id: 12, name: "Saved A" });
+    const { rerender } = render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "Save as recipe" }));
+    const pop = await screen.findByTestId("save-recipe-popover");
+    fireEvent.click(within(pop).getByRole("button", { name: "Save" }));
+    expect(await screen.findByText('Saved as recipe "Saved A".')).toBeInTheDocument();
+    rerender(<Harness fileId={6} />);
+    expect(screen.queryByText('Saved as recipe "Saved A".')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Recipe" }));
+    expect(screen.getByRole("combobox", { name: "Recipe" })).toHaveValue("");
   });
 
   it("locks everything for an already-sliced file", () => {

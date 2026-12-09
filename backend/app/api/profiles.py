@@ -655,6 +655,9 @@ async def get_recipe(recipe_id: int, db: AsyncSession = Depends(get_db)) -> Reci
     return (await _recipe_outs(db, [recipe]))[0]
 
 
+GENERATED_KEY = "tdmm_generated_by"  # in ``SlicerProfile.data``: made by recipe-from-file
+
+
 @router.get("/recipes/{recipe_id}/settings")
 async def get_recipe_settings(recipe_id: int, db: AsyncSession = Depends(get_db)) -> dict:
     """The values a recipe prints with: its process profile and each filament
@@ -669,30 +672,39 @@ async def get_recipe_settings(recipe_id: int, db: AsyncSession = Depends(get_db)
         r.id: r
         for r in (await db.scalars(select(SlicerProfile).where(SlicerProfile.id.in_(wanted))))
     }
-    by_kind: dict[ProfileKind, dict[str, dict]] = {}
-    for kind in (ProfileKind.PROCESS, ProfileKind.FILAMENT):
-        names = (
-            await db.execute(
-                select(SlicerProfile.name, SlicerProfile.data).where(SlicerProfile.kind == kind)
-            )
-        ).all()
-        by_kind[kind] = {n: d or {} for n, d in names}
 
-    def _resolved(row: SlicerProfile) -> dict:
-        by_name = {**by_kind[row.kind], row.name: row.data or {}}
+    async def _resolved(row: SlicerProfile) -> dict:
+        data = row.data or {}
+        if not data.get("inherits"):
+            return data
+        # Fetch the inherits chain by name, one level per query.
+        by_name = {row.name: data}
+        pending = {str(data["inherits"])}
+        while pending - by_name.keys():
+            found = await db.execute(
+                select(SlicerProfile.name, SlicerProfile.data).where(
+                    SlicerProfile.kind == row.kind,
+                    SlicerProfile.name.in_(pending - by_name.keys()),
+                )
+            )
+            got = {n: d or {} for n, d in found}
+            if not got:
+                break
+            by_name.update(got)
+            pending = {str(d["inherits"]) for d in got.values() if d.get("inherits")}
         try:
             return resolve(row.name, by_name)
         except ProfileImportError:
-            return row.data or {}
+            return data
 
     process = rows.get(recipe.process_profile_id)
     printer = rows.get(recipe.printer_profile_id)
     filaments: list[tuple[str | None, dict | None]] = []
     for fid in recipe.filament_profile_ids or []:
         row = rows.get(fid) if fid is not None else None
-        filaments.append((row.name, _resolved(row)) if row is not None else (None, None))
+        filaments.append((row.name, await _resolved(row)) if row is not None else (None, None))
     return recipe_settings_summary(
-        _resolved(process) if process is not None else {},
+        await _resolved(process) if process is not None else {},
         filaments,
         printer.name if printer is not None else None,
         process.name if process is not None else None,
@@ -774,7 +786,13 @@ async def create_recipe_from_file_settings(
     if await db.scalar(select(PrintRecipe.id).where(PrintRecipe.name == name)) is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "recipe_name_taken")
 
-    cfg = await fs.project_config_for_file(db, settings, file)
+    try:
+        cfg = await fs.project_config_for_file(db, settings, file)
+    except ValueError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "file_settings_unavailable: the file's project settings could not be read",
+        ) from None
     ov_filaments = filament_overrides(overrides)
 
     async def _new_profile(kind: ProfileKind, pname: str, data: dict) -> SlicerProfile:
@@ -782,7 +800,10 @@ async def create_recipe_from_file_settings(
             select(SlicerProfile.id).where(SlicerProfile.kind == kind, SlicerProfile.name == pname)
         )
         if taken is not None:
-            raise HTTPException(status.HTTP_409_CONFLICT, f"profile_name_taken: {pname!r}")
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"profile_name_taken: a {kind.value} profile named {pname!r} already exists",
+            )
         row = SlicerProfile(
             name=pname,
             kind=kind,
@@ -792,8 +813,10 @@ async def create_recipe_from_file_settings(
         )
         apply_meta(row, await _derive_meta(db, kind, pname, data, None, None))
         db.add(row)
+        generated.append(row)
         return row
 
+    generated: list[SlicerProfile] = []
     synced = (
         await db.execute(
             select(SlicerProfile.kind, SlicerProfile.name, SlicerProfile.data).where(
@@ -857,9 +880,17 @@ async def create_recipe_from_file_settings(
     )
     db.add(recipe)
     try:
+        await db.flush()
+        for row in generated:
+            row.data = {**row.data, GENERATED_KEY: {"recipe_from_file": recipe.id}}
         await db.commit()
-    except IntegrityError:
+    except IntegrityError as exc:
         await db.rollback()
+        if "uq_slicer_profiles_kind_name" in str(exc.orig):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"profile_name_taken: a profile named {name!r} already exists",
+            ) from None
         raise HTTPException(status.HTTP_409_CONFLICT, "recipe_name_taken") from None
     await db.refresh(recipe)
     return (await _recipe_outs(db, [recipe]))[0]
@@ -905,6 +936,16 @@ async def delete_recipe(
     if used_by is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, f"recipe is used by pipeline {used_by!r}")
     await db.delete(recipe)
+    await db.flush()
+    mine = {i for i in [recipe.process_profile_id, *(recipe.filament_profile_ids or [])] if i}
+    others = (await db.execute(select(PrintRecipe))).scalars().all()
+    still_used = {recipe.printer_profile_id}
+    for o in others:
+        still_used |= {o.printer_profile_id, o.process_profile_id}
+        still_used |= {i for i in o.filament_profile_ids or [] if i is not None}
+    for row in await db.scalars(select(SlicerProfile).where(SlicerProfile.id.in_(mine))):
+        if row.id not in still_used and GENERATED_KEY in (row.data or {}):
+            await db.delete(row)
     await db.commit()
 
 

@@ -132,6 +132,7 @@ export function useCloudSync(source: CloudSource) {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["cloud-presets", source] });
       void qc.invalidateQueries({ queryKey: ["profiles"] });
+      void qc.invalidateQueries({ queryKey: ["recipes", "settings"] });
     },
   });
 }

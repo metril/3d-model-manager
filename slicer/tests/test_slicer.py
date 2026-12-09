@@ -416,6 +416,15 @@ def test_flatten_strips_command_keys(bbl):
     assert flat == {"name": "x", "layer_height": "0.2"}
 
 
+def test_flatten_strips_app_bookkeeping_keys(bbl):
+    ix = ProfileIndex(bbl)
+    flat = ix.flatten_dict(
+        "process",
+        {"name": "x", "tdmm_generated_by": {"recipe_from_file": 3}, "layer_height": "0.2"},
+    )
+    assert flat == {"name": "x", "layer_height": "0.2"}
+
+
 def test_slice_negative_plate_400(api):
     req = _body()
     req["data"]["options"] = '{"plate": -1}'

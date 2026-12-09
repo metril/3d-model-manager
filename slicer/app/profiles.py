@@ -33,9 +33,19 @@ UNSAFE_KEYS = frozenset(
 )
 
 
+# App-side bookkeeping stored inside profile data (e.g. ``tdmm_generated_by``);
+# never meant for OrcaSlicer.
+APP_KEY_PREFIX = "tdmm_"
+
+
 def strip_unsafe(profile: dict) -> dict:
-    """Copy of `profile` without script/command/host keys (see UNSAFE_KEYS)."""
-    return {k: v for k, v in profile.items() if k not in UNSAFE_KEYS}
+    """Copy of `profile` without script/command/host keys (see UNSAFE_KEYS)
+    or the app's own ``tdmm_*`` bookkeeping keys."""
+    return {
+        k: v
+        for k, v in profile.items()
+        if k not in UNSAFE_KEYS and not str(k).startswith(APP_KEY_PREFIX)
+    }
 
 
 # Identity/metadata keys of an `include` template; never merged onto the leaf.

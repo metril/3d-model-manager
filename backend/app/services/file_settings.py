@@ -69,15 +69,18 @@ def _read_ranged_config(backend, storage_path: str) -> dict | None:
 
 
 async def project_config_for_file(db: AsyncSession, settings: Settings, file: File) -> dict:
-    """The raw ``project_settings.config`` of a 3MF file (``{}`` when unreadable)."""
+    """The raw ``project_settings.config`` of a 3MF file. Raises ``ValueError``
+    when it is missing, empty or unreadable."""
     from app.services.storage_backends import resolve_backend_for_file
 
     try:
         backend = await resolve_backend_for_file(db, settings, file)
         cfg = await anyio.to_thread.run_sync(_read_ranged_config, backend, file.storage_path)
-    except Exception:
-        return {}
-    return cfg or {}
+    except Exception as exc:
+        raise ValueError("project settings unreadable") from exc
+    if not cfg:
+        raise ValueError("project settings empty")
+    return cfg
 
 
 async def embedded_for_file(
@@ -232,7 +235,10 @@ _META_KEY_RE = re.compile(
     r"|renamed_from|compatible_.*|.*_settings_id)$"
 )
 _NON_PROCESS_KEY_RE = re.compile(
-    r"^(filament_.*|nozzle_.*|machine_.*|printer_.*|.*_plate_temp.*|curr_bed_type)$"
+    r"^(filament_.*|nozzle_.*|machine_.*|printer_.*|.*_plate_temp.*|curr_bed_type"
+    r"|different_settings_to_system|.*_settings_id|inherits|name|from|version"
+    r"|compatible_.*|print_compatible_printers|upward_compatible_machine"
+    r"|default_filament_.*|.*_vendor|.*_ids)$"
 )
 
 
@@ -244,9 +250,11 @@ def process_key_set(
 ) -> set[str]:
     """Which ``project_settings`` keys are process settings: the keys of the
     (inherit-resolved) process profile named like the file's
-    ``print_settings_id``; else the union over all synced process profiles;
-    else every key that isn't printer/filament/metadata (``other_keys`` are the
-    keys of any synced printer/filament profile)."""
+    ``print_settings_id`` UNION the keys of every synced process profile (a
+    user-changed Orca-only key may be absent from the named preset); with no
+    synced process profile at all, every key that isn't printer/filament/
+    bookkeeping (``other_keys`` are the keys of any synced printer/filament
+    profile)."""
     from app.services import slicer_profiles
 
     keys: set[str] = set()
@@ -255,10 +263,9 @@ def process_key_set(
             keys = set(slicer_profiles.resolve(print_settings_id, process_profiles))
         except slicer_profiles.ProfileImportError:
             keys = set(process_profiles[print_settings_id])
-    if not keys:
-        for data in process_profiles.values():
-            keys |= set(data)
-    if not keys:
+    for data in process_profiles.values():
+        keys |= set(data)
+    if not process_profiles:
         excluded = set(other_keys)
         keys = {k for k in cfg if k not in excluded and not _NON_PROCESS_KEY_RE.match(k)}
     return {k for k in keys if not _META_KEY_RE.match(k) and k in cfg}

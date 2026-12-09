@@ -76,8 +76,9 @@ export interface RecipeOption {
 
 export interface PrintSettingsPanelProps {
   fileName: string;
-  /** The file the settings come from (Save as recipe posts here). */
-  fileId: number;
+  /** The file the settings come from (Save as recipe posts here); null when
+   * there is no single file, which hides Save as recipe. */
+  fileId: number | null;
   base: SettingsBase;
   /** Which segments exist for this file. */
   available: Record<SettingsBase, boolean>;
@@ -98,6 +99,7 @@ export interface PrintSettingsPanelProps {
 
 const SAVE_ERRORS: Record<string, string> = {
   recipe_name_taken: "printSettings.saveErr.nameTaken",
+  profile_name_taken: "printSettings.saveErr.profileTaken",
   file_settings_unavailable: "printSettings.saveErr.unavailable",
   file_settings_printer_profile_unresolved: "printSettings.saveErr.printerUnresolved",
 };
@@ -123,6 +125,19 @@ export function PrintSettingsPanel(props: PrintSettingsPanelProps) {
   const [savedName, setSavedName] = useState<string | null>(null);
   const [pendingRecipe, setPendingRecipe] = useState<number | null>(null);
   const save = useSaveRecipeFromSettings(props.fileId);
+
+  // A different file or printer is a different save context: drop the hint,
+  // the preselected recipe, the draft name and the open popover.
+  const contextKey = `${props.fileId ?? ""}:${props.printerId ?? ""}`;
+  const [seenKey, setSeenKey] = useState(contextKey);
+  if (seenKey !== contextKey) {
+    setSeenKey(contextKey);
+    setSavedName(null);
+    setPendingRecipe(null);
+    setName("");
+    setSaveOpen(false);
+    setError(null);
+  }
   const recipeQ = useRecipeSettings(base === "recipe" ? props.recipeId : null);
 
   // Any edit to the overrides makes the "saved" hint stale.
@@ -168,8 +183,10 @@ export function PrintSettingsPanel(props: PrintSettingsPanelProps) {
         },
         onError: (err) => {
           const code = err instanceof ApiError ? (err.code ?? err.detail) : "";
-          const key = SAVE_ERRORS[code] ?? (err instanceof ApiError && err.status === 409 ? SAVE_ERRORS.recipe_name_taken : null);
-          setError(key ? t(key) : err instanceof ApiError ? err.detail : t("printSettings.saveErr.generic"));
+          const known = Object.keys(SAVE_ERRORS).find((k) => code === k || code.startsWith(`${k}:`));
+          const key = known ? SAVE_ERRORS[known] : null;
+          if (known === "profile_name_taken" && err instanceof ApiError) setError(t(key!, { detail: err.detail.replace(/^profile_name_taken:\s*/, "") }));
+          else setError(key ? t(key) : err instanceof ApiError ? err.detail : t("printSettings.saveErr.generic"));
         },
       },
     );
@@ -285,7 +302,7 @@ export function PrintSettingsPanel(props: PrintSettingsPanelProps) {
                   ? t("printSettings.saved", { name: savedName })
                   : t(`printSettings.hint.${base}`)}
               </span>
-              {base === "file" ? (
+              {base === "file" && embedded != null && props.fileId != null ? (
                 <Popover open={saveOpen} onOpenChange={openSave}>
                   <PopoverTrigger asChild>
                     <Button
@@ -577,7 +594,7 @@ function buildRows(p: PrintSettingsPanelProps, t: T, rec: RecipeState | null): R
   const filePrinter = embedded?.printer_settings_id ?? null;
   const recipePrinter = recipe?.printer_profile_name ?? rec?.data?.printer_settings_id ?? null;
   const recipeProcess = recipe?.process_profile_name ?? rec?.data?.print_settings_id ?? null;
-  if (filePrinter || (recipeMode && recipePrinter)) {
+  if (filePrinter || recipeMode) {
     rows.push({
       key: "printer",
       section: "machine",
@@ -590,7 +607,7 @@ function buildRows(p: PrintSettingsPanelProps, t: T, rec: RecipeState | null): R
     });
   }
   const fileProcess = embedded?.print_settings_id ?? null;
-  if (fileProcess || (recipeMode && recipeProcess)) {
+  if (fileProcess || recipeMode) {
     const { value, was } = shownFor(false, "", fileProcess, recipeProcess);
     rows.push({ key: "process", section: "machine", label: t("printSettings.process"), value, was, source: baseSource, locked: true });
   }
@@ -598,17 +615,21 @@ function buildRows(p: PrintSettingsPanelProps, t: T, rec: RecipeState | null): R
   // Material: one row per filament slot.
   const fileSlots: EmbeddedFilament[] = embedded?.filaments ?? [];
   const recipeSlots = recipeMode ? (rec?.data?.filaments ?? []) : [];
-  const slots: EmbeddedFilament[] = [
-    ...fileSlots,
-    ...recipeSlots.slice(fileSlots.length).map((_rf, k): EmbeddedFilament => ({ slot: fileSlots.length + k, settings_id: null, type: null, colour: null })),
-  ];
+  // In Recipe mode the slot count comes from the recipe itself (known before
+  // its settings resolve), so the row set never changes on load.
+  const recipeCount = recipe?.filament_profile_ids?.length;
+  const slotCount = recipeMode && recipeCount != null ? recipeCount : Math.max(fileSlots.length, recipeSlots.length);
+  const slots: EmbeddedFilament[] = Array.from(
+    { length: Math.max(slotCount, recipeMode ? 0 : fileSlots.length) },
+    (_v, k): EmbeddedFilament => fileSlots[k] ?? { slot: k, settings_id: null, type: null, colour: null },
+  );
   slots.forEach((f, i) => {
     const key = `filament-${f.slot}`;
     const chosenId = ov.filament_profile_ids?.[String(f.slot)];
     const chosen = chosenId != null ? p.filamentOptions?.find((o) => o.profileId === chosenId) : undefined;
     const rf = recipeMode ? (recipeSlots[i] ?? null) : null;
     const recipeName = rf?.settings_id ?? null;
-    if (!f.settings_id && !recipeName && chosenId == null && !(rLoading && recipeMode)) return;
+    if (!f.settings_id && !recipeName && chosenId == null && !recipeMode) return;
     const overridden = chosenId != null;
     const label = slots.length > 1 ? t("printSettings.filamentN", { n: i + 1 }) : t("printSettings.filament");
     const profileDiffers = overridden && chosen != null && chosen.label !== f.settings_id;
@@ -670,7 +691,7 @@ function buildRows(p: PrintSettingsPanelProps, t: T, rec: RecipeState | null): R
     cfg: { min: number; max: number; step: number; suffix?: string },
   ) => {
     const overridden = ov[key] !== undefined;
-    if (fileVal == null && recipeVal == null && !overridden && !rLoading) return;
+    if (fileVal == null && recipeVal == null && !overridden && !recipeMode) return;
     const cur = overridden ? (ov[key] as number) : ((recipeMode ? (recipeVal ?? fileVal) : fileVal) ?? 0);
     const shown = shownFor(overridden, fmt(cur), fileVal != null ? fmt(fileVal) : null, recipeVal != null ? fmt(recipeVal) : null);
     const row: Row = { key, section, label, value: shown.value, loading: shown.loading, was: shown.was, source: overridden ? "override" : baseSource };
@@ -690,7 +711,7 @@ function buildRows(p: PrintSettingsPanelProps, t: T, rec: RecipeState | null): R
     const top = ov.top_shell_layers ?? base_?.top_shell_layers ?? s?.top_shell_layers;
     const bottom = ov.bottom_shell_layers ?? base_?.bottom_shell_layers ?? s?.bottom_shell_layers;
     const shellOv = ov.top_shell_layers !== undefined || ov.bottom_shell_layers !== undefined;
-    if ((top != null && bottom != null) || rLoading) {
+    if ((top != null && bottom != null) || recipeMode) {
       const fmt = (a: number, b: number) => t("printSettings.shellsValue", { top: a, bottom: b });
       const fileText = s?.top_shell_layers != null && s.bottom_shell_layers != null ? fmt(s.top_shell_layers, s.bottom_shell_layers) : null;
       const recipeText = rs?.top_shell_layers != null && rs.bottom_shell_layers != null ? fmt(rs.top_shell_layers, rs.bottom_shell_layers) : null;
@@ -725,7 +746,7 @@ function buildRows(p: PrintSettingsPanelProps, t: T, rec: RecipeState | null): R
     const fileVal = s?.sparse_infill_density ?? null;
     const recipeVal = rs?.sparse_infill_density ?? null;
     const overridden = ov.sparse_infill_density !== undefined;
-    if (fileVal || recipeVal || overridden || rLoading) {
+    if (fileVal || recipeVal || overridden || recipeMode) {
       const cur = overridden ? (ov.sparse_infill_density as string) : ((recipeMode ? (recipeVal ?? fileVal) : fileVal) ?? "0%");
       const shown = shownFor(overridden, cur, fileVal, recipeVal);
       rows.push({
@@ -767,7 +788,7 @@ function buildRows(p: PrintSettingsPanelProps, t: T, rec: RecipeState | null): R
     recipeVal: string | null | undefined,
   ) => {
     const overridden = ov[key] !== undefined;
-    if (!fileVal && !recipeVal && !overridden && !rLoading) return;
+    if (!fileVal && !recipeVal && !overridden && !recipeMode) return;
     const cur = overridden ? (ov[key] as string) : (((recipeMode ? (recipeVal ?? fileVal) : fileVal) ?? options[0]?.value) as string);
     const shown = shownFor(overridden, optionLabel(options, cur), fileVal ? optionLabel(options, fileVal) : null, recipeVal ? optionLabel(options, recipeVal) : null);
     rows.push({
@@ -795,7 +816,7 @@ function buildRows(p: PrintSettingsPanelProps, t: T, rec: RecipeState | null): R
     const enabled = ov.enable_support ?? baseS?.enable_support ?? s?.enable_support;
     const type = ov.support_type ?? baseS?.support_type ?? s?.support_type;
     const supOv = ov.enable_support !== undefined || ov.support_type !== undefined;
-    if (enabled != null || rLoading) {
+    if (enabled != null || recipeMode) {
       const fileText = s?.enable_support != null ? supportLabel(s.enable_support, s.support_type) : null;
       const recipeText = rs?.enable_support != null ? supportLabel(rs.enable_support, rs.support_type) : null;
       const shown = shownFor(supOv, enabled != null ? supportLabel(enabled, type) : "", fileText, recipeText);

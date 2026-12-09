@@ -5082,6 +5082,7 @@
     "saved": "Saved as recipe \"{{name}}\".",
     "saveErr": {
       "nameTaken": "A recipe with this name already exists.",
+      "profileTaken": "A profile with this name already exists ({{detail}}). Pick another recipe name.",
       "unavailable": "This file has no settings to save.",
       "printerUnresolved": "The file's printer profile is not installed.",
       "generic": "Could not save the recipe."

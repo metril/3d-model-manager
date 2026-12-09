@@ -1052,7 +1052,7 @@ function PrintDialogBody({
                 <div className="space-y-4">
                   <PrintSettingsPanel
                     fileName={fileBaseName}
-                    fileId={effectiveFileId as number}
+                    fileId={effectiveFileId ?? null}
                     base={settingsBase}
                     available={{
                       file: !effectiveIsSliced,
