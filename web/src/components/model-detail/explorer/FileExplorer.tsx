@@ -30,11 +30,13 @@ import { useAuth } from "@/api/auth";
 import { CombineDialog } from "@/components/model-detail/CombineDialog";
 import { DocPreview } from "@/components/model-detail/explorer/DocPreview";
 import { ExplorerContext, type ExplorerContextValue } from "@/components/model-detail/explorer/explorerContext";
-import { FileEntry, FolderEntry } from "@/components/model-detail/explorer/FileEntry";
+import { FileEntry, FolderEntry, SELECT_CHECKBOX_CLASS } from "@/components/model-detail/explorer/FileEntry";
+import { FileGroupEntry } from "@/components/model-detail/explorer/FileGroupEntry";
+import { groupFiles, type FileItem } from "@/components/model-detail/explorer/groupFiles";
 import { isCombinable } from "@/components/model-detail/explorer/fileMeta";
 import { useExplorerManage } from "@/components/model-detail/explorer/useExplorerManage";
 import { FolderTree } from "@/components/model-detail/explorer/FolderTree";
-import { fileKey, folderKey, useSelection } from "@/components/model-detail/explorer/selection";
+import { checkState, fileKey, folderKey, useSelection } from "@/components/model-detail/explorer/selection";
 import {
   TYPE_GROUPS,
   applyFilters,
@@ -56,6 +58,7 @@ import { PlateEditorDialog } from "@/components/plate/PlateEditorDialog";
 import { TagFilter } from "@/components/tags/TagFilter";
 import { EMPTY_TAG_FILTER, type TagFilterValue } from "@/components/tags/tagFilter";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { UploadDropzone, type UploadTarget } from "@/components/upload/UploadDropzone";
@@ -144,6 +147,15 @@ function FileExplorerInner({
     return view.sort === "name" && view.dir === "desc" ? folders.reverse() : folders;
   }, [flat, shownTree, view.sort, view.dir]);
 
+  const items = useMemo<FileItem[]>(
+    () => (view.grouping === "grouped" ? groupFiles(shownFiles) : shownFiles.map((file) => ({ type: "file", file }))),
+    [view.grouping, shownFiles],
+  );
+  const visibleKeys = useMemo(
+    () => [...shownFolders.map((node) => folderKey(node.path)), ...shownFiles.map((file) => fileKey(file.id))],
+    [shownFolders, shownFiles],
+  );
+
   const previewFile = previewId === null ? null : (allFiles.find((file) => file.id === previewId) ?? null);
   // Bulk actions only ever touch files that are currently visible.
   const selectedCount = selection.keys.size;
@@ -154,7 +166,7 @@ function FileExplorerInner({
 
   // Selection never outlives visibility: drop ids hidden by a new folder,
   // search, chip or tag filter.
-  const { retain, clear: clearSelection, toggle: toggleKey } = selection;
+  const { retain, clear: clearSelection, toggle: toggleKey, toggleMany } = selection;
   useEffect(() => {
     retain(new Set([...shownFiles.map((file) => fileKey(file.id)), ...shownFolders.map((node) => folderKey(node.path))]));
   }, [shownFiles, shownFolders, retain]);
@@ -178,6 +190,7 @@ function FileExplorerInner({
   );
   const toggleFolderSelected = useCallback((path: string, on: boolean) => toggleKey(folderKey(path), on), [toggleKey]);
   const toggleSelected = useCallback((file: FileOut, on: boolean) => toggleKey(fileKey(file.id), on), [toggleKey]);
+  const toggleGroupSelected = useCallback((files: FileOut[], on: boolean) => toggleMany(files.map((file) => fileKey(file.id)), on), [toggleMany]);
   const togglePreview = useCallback((file: FileOut) => setPreviewId((prev) => (prev === file.id ? null : file.id)), []);
   const arrangeOne = useCallback((file: FileOut) => setArrangeFiles([file]), []);
 
@@ -288,6 +301,20 @@ function FileExplorerInner({
                 <LayoutGridIcon className="size-4" />
               </Button>
             </div>
+            <div role="group" aria-label={t("explorer.grouping")} className="flex gap-1">
+              {(["grouped", "flat"] as const).map((mode) => (
+                <Button
+                  key={mode}
+                  type="button"
+                  size="sm"
+                  variant={view.grouping === mode ? "secondary" : "ghost"}
+                  aria-pressed={view.grouping === mode}
+                  onClick={() => updateView({ grouping: mode })}
+                >
+                  {t(mode === "grouped" ? "explorer.grouped" : "explorer.ungrouped")}
+                </Button>
+              ))}
+            </div>
             {manage.newFolderButton}
             {toolbarExtra}
             {canUpload ? (
@@ -331,37 +358,6 @@ function FileExplorerInner({
           <p role="status" className="text-sm text-muted-foreground">
             {t("explorer.busy")}
           </p>
-        ) : null}
-
-        {canUpload && selectedCount > 0 ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
-            <span>{t("explorer.selected", { count: selectedCount })}</span>
-            <div className="flex flex-wrap items-center gap-2">
-              {selectedFiles.length > 0 ? (
-                <Button type="button" size="sm" onClick={() => setShowCombine(true)}>
-                  <CombineIcon className="size-4" />
-                  {t("explorer.combine")}
-                </Button>
-              ) : null}
-              {selectedFiles.some(canArrange) ? (
-                <Button type="button" size="sm" variant="outline" onClick={() => setArrangeFiles(selectedFiles.filter(canArrange))}>
-                  <LayoutGridIcon className="size-4" />
-                  {t("explorer.arrange")}
-                </Button>
-              ) : null}
-              <Button type="button" size="sm" variant="outline" disabled={manage.busy} onClick={manage.selectionMove}>
-                <FolderInputIcon className="size-4" />
-                {t("explorer.manage.move")}
-              </Button>
-              <Button type="button" size="sm" variant="outline" disabled={manage.busy} onClick={manage.selectionDelete}>
-                <Trash2Icon className="size-4" />
-                {t("explorer.manage.delete")}
-              </Button>
-              <Button type="button" size="sm" variant="ghost" onClick={clearSelection}>
-                {t("explorer.clear")}
-              </Button>
-            </div>
-          </div>
         ) : null}
 
         {allFiles.length === 0 ? (
@@ -414,6 +410,56 @@ function FileExplorerInner({
                 </nav>
               </div>
 
+              {canUpload && (shownFiles.length > 0 || shownFolders.length > 0) ? (
+                <div
+                  className={cn(
+                    "flex flex-wrap items-center gap-x-3 gap-y-1 border-b py-1.5 text-sm",
+                    selectedCount > 0 ? "bg-primary/5" : "text-muted-foreground",
+                  )}
+                >
+                  <div className="flex w-11 shrink-0 items-center justify-center">
+                    <Checkbox
+                      checked={checkState(selection.keys, visibleKeys)}
+                      className={SELECT_CHECKBOX_CLASS}
+                      onCheckedChange={(v) => toggleMany(visibleKeys, v === true)}
+                      aria-label={t("explorer.selectAll")}
+                    />
+                  </div>
+                  {selectedCount > 0 ? (
+                    <>
+                      <span className="font-medium text-foreground">{t("explorer.selected", { count: selectedCount })}</span>
+                      <div className="ml-auto flex flex-wrap items-center gap-2">
+              {selectedFiles.length > 0 ? (
+                <Button type="button" size="sm" onClick={() => setShowCombine(true)}>
+                  <CombineIcon className="size-4" />
+                  {t("explorer.combine")}
+                </Button>
+              ) : null}
+              {selectedFiles.some(canArrange) ? (
+                <Button type="button" size="sm" variant="outline" onClick={() => setArrangeFiles(selectedFiles.filter(canArrange))}>
+                  <LayoutGridIcon className="size-4" />
+                  {t("explorer.arrange")}
+                </Button>
+              ) : null}
+              <Button type="button" size="sm" variant="outline" disabled={manage.busy} onClick={manage.selectionMove}>
+                <FolderInputIcon className="size-4" />
+                {t("explorer.manage.move")}
+              </Button>
+              <Button type="button" size="sm" variant="outline" disabled={manage.busy} onClick={manage.selectionDelete}>
+                <Trash2Icon className="size-4" />
+                {t("explorer.manage.delete")}
+              </Button>
+              <Button type="button" size="sm" variant="ghost" onClick={clearSelection}>
+                {t("explorer.clear")}
+              </Button>
+            </div>
+                    </>
+                  ) : (
+                    <span className="text-xs font-medium uppercase tracking-wide">{t("explorer.nameHeader")}</span>
+                  )}
+                </div>
+              ) : null}
+
               {shownFiles.length === 0 && shownFolders.length === 0 ? (
                 <p className="py-8 text-center text-sm text-muted-foreground">
                   {query || type !== "all" || tagFilter.tags.length > 0
@@ -445,24 +491,46 @@ function FileExplorerInner({
                       dropProps={manage.dropProps}
                     />
                   ))}
-                  {shownFiles.map((file) => {
+                  {items.map((item) => {
+                    const entryProps = {
+                      model,
+                      layout: view.layout,
+                      selectable: canUpload,
+                      previewOpen: false,
+                      onTogglePreview: togglePreview,
+                      onViewIn3D,
+                      onArrange: canUpload ? arrangeOne : undefined,
+                      renderActions: fileActions,
+                      organizeItems: manageFileItems,
+                      onDragStartFile: canUpload ? onDragStartFile : undefined,
+                    };
+                    const labelOf = (file: FileOut) => (flat ? file.rel_path : baseName(file.rel_path));
+                    if (item.type === "group") {
+                      const { group } = item;
+                      return (
+                        <FileGroupEntry
+                          key={group.key}
+                          {...entryProps}
+                          previewOpen={undefined}
+                          group={group}
+                          groupLabel={flat && group.folder ? `${group.folder}/${group.stem}` : group.stem}
+                          childLabel={labelOf}
+                          selectedKeys={selection.keys}
+                          onSelectedChange={toggleSelected}
+                          onGroupSelectedChange={toggleGroupSelected}
+                        />
+                      );
+                    }
+                    const { file } = item;
                     return (
                       <FileEntry
                         key={file.id}
+                        {...entryProps}
                         file={file}
-                        model={model}
-                        layout={view.layout}
-                        label={flat ? file.rel_path : baseName(file.rel_path)}
-                        selectable={canUpload}
+                        label={labelOf(file)}
                         selected={selection.has(fileKey(file.id))}
                         onSelectedChange={toggleSelected}
                         previewOpen={previewId === file.id}
-                        onTogglePreview={togglePreview}
-                        onViewIn3D={onViewIn3D}
-                        onArrange={canUpload ? arrangeOne : undefined}
-                        renderActions={fileActions}
-                        organizeItems={manageFileItems}
-                        onDragStartFile={canUpload ? onDragStartFile : undefined}
                       />
                     );
                   })}

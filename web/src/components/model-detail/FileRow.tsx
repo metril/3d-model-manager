@@ -1,5 +1,7 @@
 import type { HTMLAttributes, ReactNode } from "react";
 
+import { cn } from "@/lib/utils";
+
 /** One file/doc row. Width-agnostic: every layout switch is a container
  * query on the enclosing `@container/files` list, never a viewport query,
  * so it stays correct when the hosting column is resized. */
@@ -12,11 +14,17 @@ export function FileRow({
   actions,
   below,
   leading,
+  selected,
+  nested,
   liProps,
 }: {
   thumb: ReactNode;
-  /** Optional control (e.g. a select checkbox) shown before the path. */
+  /** Optional control (e.g. a select checkbox), placed in its own 44px leading column. */
   leading?: ReactNode;
+  /** Tints the row as selected. */
+  selected?: boolean;
+  /** A child of an expanded group: indented with an accent bar. */
+  nested?: boolean;
   path: string;
   pathTitle?: string;
   /** Optional secondary line directly under the path (mesh/sliced stats). */
@@ -29,18 +37,22 @@ export function FileRow({
   /** Extra attributes for the row (drag-and-drop handlers, state data-attributes). */
   liProps?: HTMLAttributes<HTMLLIElement>;
 }) {
+  const hasLead = leading != null;
   return (
     <li
       {...liProps}
-      className="grid grid-cols-[2.5rem_minmax(0,1fr)_auto] gap-x-3 gap-y-1 py-3 data-[drop-over=true]:bg-primary/10 data-[drop-over=true]:ring-1 data-[drop-over=true]:ring-primary/50"
+      className={cn(
+        "grid gap-x-3 gap-y-1 py-3 data-[drop-over=true]:bg-primary/10 data-[drop-over=true]:ring-1 data-[drop-over=true]:ring-primary/50",
+        hasLead ? "grid-cols-[44px_2.5rem_minmax(0,1fr)_auto]" : "grid-cols-[2.5rem_minmax(0,1fr)_auto]",
+        selected && "bg-primary/5",
+        nested && "bg-muted/30 shadow-[inset_3px_0_0_0_color-mix(in_oklab,var(--color-primary)_40%,transparent)]",
+      )}
     >
-      <div className="row-span-2 self-center">{thumb}</div>
+      {hasLead ? <div className="row-span-2 flex items-center justify-center self-center">{leading}</div> : null}
+      <div className={cn("row-span-2 self-center", nested && "ml-2")}>{thumb}</div>
       <div className="min-w-0">
-        <div className="flex items-center gap-2">
-          {leading}
-          <div className="min-w-0 truncate font-mono text-xs" title={pathTitle ?? path}>
-            {path}
-          </div>
+        <div className="min-w-0 truncate font-mono text-xs" title={pathTitle ?? path}>
+          {path}
         </div>
         {meta ? (
           <div className="truncate text-[11px] text-muted-foreground" title={meta}>
@@ -48,11 +60,11 @@ export function FileRow({
           </div>
         ) : null}
       </div>
-      <div className="col-start-3 row-span-2 row-start-1 flex items-center gap-1 self-center">{actions}</div>
-      <div className="col-start-2 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+      <div className={cn("row-span-2 row-start-1 flex items-center gap-1 self-center", hasLead ? "col-start-4" : "col-start-3")}>{actions}</div>
+      <div className={cn("flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground", hasLead ? "col-start-3" : "col-start-2")}>
         {facts}
       </div>
-      {below ? <div className="col-span-3 min-w-0 pt-2 [overflow-wrap:anywhere]">{below}</div> : null}
+      {below ? <div className="col-span-full min-w-0 pt-2 [overflow-wrap:anywhere]">{below}</div> : null}
     </li>
   );
 }

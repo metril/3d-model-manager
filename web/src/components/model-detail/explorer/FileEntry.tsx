@@ -15,6 +15,7 @@ import { SendToPrinterButton } from "@/components/model-detail/SendToPrinterButt
 import { SliceFileButton } from "@/components/slice/SliceFileButton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { FormatChip } from "@/components/ui/format-chip";
 import { Checkbox } from "@/components/ui/checkbox";
 import { OverflowMenu, type OverflowItem } from "@/components/ui/overflow-menu";
 import { formatDate, formatDateTime, humanizeBytes } from "@/lib/format";
@@ -22,6 +23,9 @@ import { isSlicerEligible } from "@/lib/slicers";
 import { cn } from "@/lib/utils";
 import type { FileOut, ModelDetail } from "@/api/types";
 import type { TreeNode } from "@/components/model-detail/explorer/tree";
+
+/** Selection checkbox: 18px with a >=3:1 unchecked border (the default `border-input` is too faint). */
+export const SELECT_CHECKBOX_CLASS = "size-[18px] border-[#7B8BA1] dark:border-[#8696AB] [&>span>svg]:size-3.5";
 
 export type EntryLayout = "list" | "grid";
 
@@ -45,6 +49,8 @@ export interface FileEntryProps {
   renderActions?: (file: FileOut) => ReactNode;
   /** Organize-group items (rename, move) merged into the row's single overflow menu. */
   organizeItems?: (file: FileOut) => OverflowItem[];
+  /** Rendered as a child of an expanded group. */
+  nested?: boolean;
   /** Starts a drag-to-move of this file (PR 4); makes the row draggable when set. */
   onDragStartFile?: (event: DragEvent, file: FileOut) => void;
 }
@@ -53,6 +59,7 @@ function FileFacts({ file, model, hash = true }: { file: FileOut; model: ModelDe
   const { t } = useTranslation();
   return (
     <>
+      <FormatChip file={file} />
       <span>{humanizeBytes(file.size)}</span>
       <span className="@sm/files:hidden">{formatDate(file.mtime)}</span>
       <span className="hidden @sm/files:inline">{formatDateTime(file.mtime)}</span>
@@ -78,7 +85,7 @@ function FileActions({
   onArrange,
   renderActions,
   organizeItems,
-}: Omit<FileEntryProps, "layout" | "label" | "selectable" | "selected" | "onSelectedChange" | "onDragStartFile">) {
+}: Omit<FileEntryProps, "layout" | "label" | "selectable" | "selected" | "onSelectedChange" | "onDragStartFile" | "nested">) {
   const { t } = useTranslation();
   const isDoc = file.kind === "doc";
   const { fileItems, dangerItems, dialogs } = useFileActionItems({ file, model, isDoc, onViewIn3D, onArrange });
@@ -113,7 +120,7 @@ function FileActions({
 }
 
 export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
-  const { file, model, layout, label, selectable, selected, onSelectedChange, onDragStartFile } = props;
+  const { file, model, layout, label, selectable, selected, nested, onSelectedChange, onDragStartFile } = props;
   const { t } = useTranslation();
   const dragProps: HTMLAttributes<HTMLLIElement> = onDragStartFile
     ? { draggable: true, onDragStart: (event) => onDragStartFile(event, file) }
@@ -122,6 +129,7 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
     selectable && onSelectedChange ? (
       <Checkbox
         checked={selected === true}
+        className={SELECT_CHECKBOX_CLASS}
         onCheckedChange={(v) => onSelectedChange(file, v === true)}
         aria-label={t("explorer.select", { path: file.rel_path })}
       />
@@ -155,6 +163,8 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
       liProps={dragProps}
       thumb={<FileThumb file={file} />}
       leading={checkbox}
+      selected={selected}
+      nested={nested}
       path={label}
       pathTitle={file.rel_path}
       meta={fileMetaLine(file)}
@@ -194,6 +204,7 @@ export function FolderEntry({
     selectable && onSelectedChange ? (
       <Checkbox
         checked={selected === true}
+        className={SELECT_CHECKBOX_CLASS}
         onCheckedChange={(v) => onSelectedChange(node.path, v === true)}
         aria-label={t("explorer.selectFolder", { path: node.path })}
       />
@@ -227,6 +238,7 @@ export function FolderEntry({
     <FileRow
       liProps={liProps}
       leading={checkbox}
+      selected={selected}
       thumb={
         <div className="flex size-10 items-center justify-center rounded bg-muted text-primary/70">
           <FolderIcon className="size-5" />
