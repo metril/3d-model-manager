@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.32.0](https://github.com/metril/3d-model-manager/compare/v0.31.0...v0.32.0) (2026-12-09)
+
+
+### Features
+
+* **web:** group images with same-named model files and use them as group thumbnail ([#390](https://github.com/metril/3d-model-manager/issues/390)) ([05f554b](https://github.com/metril/3d-model-manager/commit/05f554b4af961af9a49921dcbdfa0ed83feb7c3b))
+
 ## [0.31.0](https://github.com/metril/3d-model-manager/compare/v0.30.0...v0.31.0) (2026-12-09)
 
 
