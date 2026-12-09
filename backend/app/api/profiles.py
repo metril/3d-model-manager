@@ -860,7 +860,17 @@ async def create_recipe_from_file_settings(
                 )
             ).first()
         if row is None:
-            fname = f"{name} · filament {slot + 1}"
+            # Generated names never block a save: a survivor from an earlier,
+            # deleted recipe (still used elsewhere) keeps its name; pick the next free one.
+            base_fname = f"{name} · filament {slot + 1}"
+            fname, n = base_fname, 1
+            while await db.scalar(
+                select(SlicerProfile.id).where(
+                    SlicerProfile.kind == ProfileKind.FILAMENT, SlicerProfile.name == fname
+                )
+            ):
+                n += 1
+                fname = f"{base_fname} ({n})"
             data = plates3mf.embedded_filament_profile(cfg, slot)
             data.update({"name": fname, "inherits": "", "compatible_printers": []})
             row = await _new_profile(ProfileKind.FILAMENT, fname, data)

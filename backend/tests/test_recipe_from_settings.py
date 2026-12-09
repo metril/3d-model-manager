@@ -166,7 +166,12 @@ async def _cleanup(db, *names: str):
     from app.models import PrintRecipe
 
     await db.execute(delete(PrintRecipe).where(PrintRecipe.name.in_(names)))
-    await db.execute(delete(SlicerProfile).where(SlicerProfile.name.like("rfs-%")))
+    from sqlalchemy import or_
+
+    # Only this test's own profiles (xdist: other workers use other rfs- names).
+    await db.execute(
+        delete(SlicerProfile).where(or_(*(SlicerProfile.name.like(f"{n}%") for n in names)))
+    )
     await db.commit()
 
 
@@ -297,6 +302,9 @@ async def test_delete_recipe_removes_generated_profiles_and_allows_resave(
     # Same name again succeeds; a taken profile name is a distinct 409.
     r = await authenticated_client.post(url, json={"name": "rfs-del-a"})
     assert r.status_code == 201, r.text
+    resaved = r.json()
+    names = [(await db_session.get(SlicerProfile, i)).name for i in resaved["filament_profile_ids"]]
+    assert "rfs-del-a · filament 2 (2)" in names  # the shared survivor keeps its name
     taken = SlicerProfile(name="rfs-del-c", kind=ProfileKind.PROCESS, data={"name": "x"})
     db_session.add(taken)
     await db_session.commit()
