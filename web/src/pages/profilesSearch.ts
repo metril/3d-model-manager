@@ -11,6 +11,8 @@ export interface ProfilesSearch {
   layer?: number;
   q?: string;
   all?: 1;
+  /** Recipes tab: open this recipe's edit form on arrival. */
+  edit?: number;
 }
 
 function toNumber(raw: unknown): number {
@@ -22,6 +24,7 @@ export function parseProfilesSearch(search: Record<string, unknown>): ProfilesSe
   const printer = toNumber(search.printer);
   const nozzle = toNumber(search.nozzle);
   const layer = toNumber(search.layer);
+  const edit = toNumber(search.edit);
   const q = typeof search.q === "string" && search.q.trim() ? search.q : undefined;
   return {
     tab,
@@ -29,6 +32,7 @@ export function parseProfilesSearch(search: Record<string, unknown>): ProfilesSe
     nozzle: Number.isFinite(nozzle) && nozzle > 0 ? nozzle : undefined,
     layer: Number.isFinite(layer) && layer > 0 ? layer : undefined,
     q,
+    edit: Number.isInteger(edit) && edit > 0 ? edit : undefined,
     all: search.all === 1 || search.all === "1" || search.all === true || search.all === "true" ? 1 : undefined,
   };
 }

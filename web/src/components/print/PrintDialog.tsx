@@ -52,7 +52,7 @@ import { asPrintHold, holdOfError } from "@/lib/printHold";
 import { useMountedWhileOpen } from "@/lib/useMountedWhileOpen";
 import { usePrintPlan, useReprint, useSendPrint } from "@/api/printFlow";
 import { usePrinterStatus, usePrinters } from "@/api/printers";
-import { useFileBedFit, useFilePlates, useProfiles, useRecipes, useSlicerHealth } from "@/api/slicing";
+import { useFileBedFit, useFilePlates, useRecipes, useSlicerHealth } from "@/api/slicing";
 import { PauseWarning } from "@/components/print/PauseWarning";
 import { PlatePicker } from "@/components/print/PlatePicker";
 import { plateForFile, selectablePlates } from "@/components/viewer/plates";
@@ -690,10 +690,6 @@ function PrintDialogBody({
   const fileBlock = settingsBase === "file" ? printerBlock(embedded, selectedPrinterOut) : null;
   const sliceBody = sliceFields(settingsBase, selectedRecipeId, settingOverrides);
   const filamentOptions = useFilamentOptions(effectivePrinterId);
-  const filamentProfiles = useProfiles("filament", effectivePrinterId != null ? { printerId: effectivePrinterId } : undefined);
-  const recipeFilaments = (selectedRecipe?.filament_profile_ids ?? []).map(
-    (id) => (id != null ? filamentProfiles.data?.find((p) => p.id === id)?.name ?? null : null),
-  );
 
   // P7 review/billing plan Task 9: once review or billing applies, the
   // server answers `POST /print/send` with 409 `queue_required` instead of
@@ -1056,6 +1052,7 @@ function PrintDialogBody({
                 <div className="space-y-4">
                   <PrintSettingsPanel
                     fileName={fileBaseName}
+                    fileId={effectiveFileId ?? null}
                     base={settingsBase}
                     available={{
                       file: !effectiveIsSliced,
@@ -1074,20 +1071,19 @@ function PrintDialogBody({
                     }}
                     embedded={embedded}
                     recipe={selectedRecipe}
-                    recipeFilaments={recipeFilaments}
                     overrides={settingOverrides}
                     onOverrides={(next) => { setTouched(true); setSettingOverrides(next); }}
                     printerName={selectedPrinterOut?.name ?? null}
                     printerBlock={fileBlock}
                     filamentOptions={filamentOptions}
-                    recipePicker={
-                      <RadioGroup
-                        value={selectedRecipeId != null ? String(selectedRecipeId) : ""}
-                        onValueChange={(v) => setSelectedRecipeId(Number(v))}
-                      >
-                        {recipePickerItems}
-                      </RadioGroup>
-                    }
+                    printerId={effectivePrinterId}
+                    recipes={sortPresets(recipeList).map((r) => ({
+                      id: r.id,
+                      label: r.compatible === false && r.incompatible_reason ? `${r.name} (${r.incompatible_reason})` : r.name,
+                      disabled: r.compatible === false,
+                    }))}
+                    recipeId={selectedRecipeId}
+                    onRecipe={(id) => { setTouched(true); setSelectedRecipeId(id); }}
                   />
                   {settingsBase === "recipe" ? <BedFitChip fit={bedFit.data} /> : null}
                   {tooLarge ? forceBox : null}

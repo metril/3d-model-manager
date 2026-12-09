@@ -19,6 +19,7 @@ from typing import Any
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -30,7 +31,7 @@ from app.api.deps import (
 )
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.models import Printer, PrintRecipe, SlicerPipeline, SlicerProfile
+from app.models import File, Printer, PrintRecipe, SlicerPipeline, SlicerProfile
 from app.models.enums import Fanout, ProfileKind, ProfileSource
 from app.schemas.slicing import (
     ProfileImportOut,
@@ -38,6 +39,7 @@ from app.schemas.slicing import (
     ProfileListOut,
     ProfileOut,
     ProfileUpdate,
+    RecipeFromSettingsIn,
     RecipeIn,
     RecipeOut,
     RecipeUpdate,
@@ -63,6 +65,7 @@ from app.services.slicer_profiles import (
     parse_bundle,
     profile_in_scope,
     profile_preferred,
+    resolve,
     scope_mismatch_reason,
     sort_profiles,
     upsert_profiles,
@@ -652,6 +655,62 @@ async def get_recipe(recipe_id: int, db: AsyncSession = Depends(get_db)) -> Reci
     return (await _recipe_outs(db, [recipe]))[0]
 
 
+GENERATED_KEY = "tdmm_generated_by"  # in ``SlicerProfile.data``: made by recipe-from-file
+
+
+@router.get("/recipes/{recipe_id}/settings")
+async def get_recipe_settings(recipe_id: int, db: AsyncSession = Depends(get_db)) -> dict:
+    """The values a recipe prints with: its process profile and each filament
+    profile, inherits-resolved, in the embedded-settings summary shape."""
+    from app.services.file_settings import recipe_settings_summary
+
+    recipe = await _get_recipe_or_404(db, recipe_id)
+    wanted = [recipe.printer_profile_id, recipe.process_profile_id] + [
+        i for i in recipe.filament_profile_ids or [] if i is not None
+    ]
+    rows = {
+        r.id: r
+        for r in (await db.scalars(select(SlicerProfile).where(SlicerProfile.id.in_(wanted))))
+    }
+
+    async def _resolved(row: SlicerProfile) -> dict:
+        data = row.data or {}
+        if not data.get("inherits"):
+            return data
+        # Fetch the inherits chain by name, one level per query.
+        by_name = {row.name: data}
+        pending = {str(data["inherits"])}
+        while pending - by_name.keys():
+            found = await db.execute(
+                select(SlicerProfile.name, SlicerProfile.data).where(
+                    SlicerProfile.kind == row.kind,
+                    SlicerProfile.name.in_(pending - by_name.keys()),
+                )
+            )
+            got = {n: d or {} for n, d in found}
+            if not got:
+                break
+            by_name.update(got)
+            pending = {str(d["inherits"]) for d in got.values() if d.get("inherits")}
+        try:
+            return resolve(row.name, by_name)
+        except ProfileImportError:
+            return data
+
+    process = rows.get(recipe.process_profile_id)
+    printer = rows.get(recipe.printer_profile_id)
+    filaments: list[tuple[str | None, dict | None]] = []
+    for fid in recipe.filament_profile_ids or []:
+        row = rows.get(fid) if fid is not None else None
+        filaments.append((row.name, await _resolved(row)) if row is not None else (None, None))
+    return recipe_settings_summary(
+        await _resolved(process) if process is not None else {},
+        filaments,
+        printer.name if printer is not None else None,
+        process.name if process is not None else None,
+    )
+
+
 @router.post(
     "/recipes",
     status_code=status.HTTP_201_CREATED,
@@ -668,6 +727,181 @@ async def create_recipe(
     recipe = PrintRecipe(**data, created_by_user_id=ctx.user.id)
     db.add(recipe)
     await db.commit()
+    await db.refresh(recipe)
+    return (await _recipe_outs(db, [recipe]))[0]
+
+
+async def create_recipe_from_file_settings(
+    db: AsyncSession,
+    settings: Settings,
+    ctx: AuthContext,
+    file: File,
+    payload: RecipeFromSettingsIn,
+) -> RecipeOut:
+    """One transaction: a custom process profile from the file's embedded
+    settings (+ overrides), filament profiles per slot (override, else the
+    synced one named like the slot, else a custom one cut from the file), and a
+    recipe over the resolved printer profile."""
+    from app.models import Blob
+    from app.pipeline import plates3mf
+    from app.schemas.slice_overrides import (
+        filament_overrides,
+        layer_height_problem,
+    )
+    from app.services import file_settings as fs
+
+    name = payload.name
+    overrides = payload.overrides.explicit() if payload.overrides else {}
+    blob = await db.get(Blob, file.blob_hash)
+    embedded = await fs.embedded_for_file(db, settings, file, blob) if blob is not None else None
+    if embedded is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "file_settings_unavailable: only a 3MF with project settings can be saved as a recipe",
+        )
+    printer = None
+    if payload.printer_id is not None:
+        printer = await db.get(Printer, payload.printer_id)
+        if printer is None:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, f"printer {payload.printer_id} not found"
+            )
+        ctx.require_printer(payload.printer_id, "print")
+    printer_profile = await db.run_sync(lambda s: fs.resolve_printer_profile(s, printer, embedded))
+    if printer_profile is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "file_settings_printer_profile_unresolved: no synced printer profile matches "
+            + (
+                f"{printer.name} (model + nozzle)"
+                if printer is not None
+                else f"the file's printer {embedded.get('printer_settings_id')!r}"
+            ),
+        )
+    reason = fs.unusable_reason(embedded, printer_profile) or layer_height_problem(
+        overrides, printer_profile.nozzle_mm or embedded.get("nozzle_mm")
+    )
+    if reason is not None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, reason)
+    if await db.scalar(select(PrintRecipe.id).where(PrintRecipe.name == name)) is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "recipe_name_taken")
+
+    try:
+        cfg = await fs.project_config_for_file(db, settings, file)
+    except ValueError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "file_settings_unavailable: the file's project settings could not be read",
+        ) from None
+    ov_filaments = filament_overrides(overrides)
+
+    async def _new_profile(kind: ProfileKind, pname: str, data: dict) -> SlicerProfile:
+        taken = await db.scalar(
+            select(SlicerProfile.id).where(SlicerProfile.kind == kind, SlicerProfile.name == pname)
+        )
+        if taken is not None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"profile_name_taken: a {kind.value} profile named {pname!r} already exists",
+            )
+        row = SlicerProfile(
+            name=pname,
+            kind=kind,
+            data=data,
+            source=ProfileSource.BUILTIN,
+            created_by_user_id=ctx.user.id,
+        )
+        apply_meta(row, await _derive_meta(db, kind, pname, data, None, None))
+        db.add(row)
+        generated.append(row)
+        return row
+
+    generated: list[SlicerProfile] = []
+    synced = (
+        await db.execute(
+            select(SlicerProfile.kind, SlicerProfile.name, SlicerProfile.data).where(
+                SlicerProfile.source == ProfileSource.SYNCED
+            )
+        )
+    ).all()
+    process_profiles = {n: d or {} for k, n, d in synced if k == ProfileKind.PROCESS}
+    other_keys = {key for k, _n, d in synced if k != ProfileKind.PROCESS for key in (d or {})}
+    keys = fs.process_key_set(cfg, process_profiles, embedded.get("print_settings_id"), other_keys)
+    process_data = fs.build_process_data(cfg, keys, overrides)
+    process = await _new_profile(
+        ProfileKind.PROCESS,
+        name,
+        {
+            "name": name,
+            "type": "process",
+            "inherits": "",
+            "compatible_printers": [printer_profile.name],
+            **process_data,
+        },
+    )
+    filament_rows: list[SlicerProfile] = []
+    for f in embedded.get("filaments") or []:
+        slot = f["slot"]
+        row = None
+        if slot in ov_filaments:
+            row = await db.get(SlicerProfile, ov_filaments[slot])
+            if row is None or row.kind != ProfileKind.FILAMENT:
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_CONTENT,
+                    f"filament profile {ov_filaments[slot]} not found",
+                )
+        elif f.get("settings_id"):
+            row = (
+                await db.scalars(
+                    select(SlicerProfile).where(
+                        SlicerProfile.kind == ProfileKind.FILAMENT,
+                        SlicerProfile.name == f["settings_id"],
+                    )
+                )
+            ).first()
+        if row is None:
+            # Generated names never block a save: a survivor from an earlier,
+            # deleted recipe (still used elsewhere) keeps its name; pick the next free one.
+            base_fname = f"{name} · filament {slot + 1}"
+            fname, n = base_fname, 1
+            while await db.scalar(
+                select(SlicerProfile.id).where(
+                    SlicerProfile.kind == ProfileKind.FILAMENT, SlicerProfile.name == fname
+                )
+            ):
+                n += 1
+                fname = f"{base_fname} ({n})"
+            data = plates3mf.embedded_filament_profile(cfg, slot)
+            data.update({"name": fname, "inherits": "", "compatible_printers": []})
+            row = await _new_profile(ProfileKind.FILAMENT, fname, data)
+        filament_rows.append(row)
+    await db.flush()
+    filament_ids = [r.id for r in filament_rows]
+    bed = cfg.get("curr_bed_type")
+    recipe = PrintRecipe(
+        name=name,
+        printer_profile_id=printer_profile.id,
+        process_profile_id=process.id,
+        filament_profile_ids=filament_ids,
+        bed_type=bed if isinstance(bed, str) and bed else "textured_plate",
+        options={},
+        fanout=Fanout.SINGLE,
+        created_by_user_id=ctx.user.id,
+    )
+    db.add(recipe)
+    try:
+        await db.flush()
+        for row in generated:
+            row.data = {**row.data, GENERATED_KEY: {"recipe_from_file": recipe.id}}
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        if "uq_slicer_profiles_kind_name" in str(exc.orig):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"profile_name_taken: a profile named {name!r} already exists",
+            ) from None
+        raise HTTPException(status.HTTP_409_CONFLICT, "recipe_name_taken") from None
     await db.refresh(recipe)
     return (await _recipe_outs(db, [recipe]))[0]
 
@@ -712,6 +946,16 @@ async def delete_recipe(
     if used_by is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, f"recipe is used by pipeline {used_by!r}")
     await db.delete(recipe)
+    await db.flush()
+    mine = {i for i in [recipe.process_profile_id, *(recipe.filament_profile_ids or [])] if i}
+    others = (await db.execute(select(PrintRecipe))).scalars().all()
+    still_used = {recipe.printer_profile_id}
+    for o in others:
+        still_used |= {o.printer_profile_id, o.process_profile_id}
+        still_used |= {i for i in o.filament_profile_ids or [] if i is not None}
+    for row in await db.scalars(select(SlicerProfile).where(SlicerProfile.id.in_(mine))):
+        if row.id not in still_used and GENERATED_KEY in (row.data or {}):
+            await db.delete(row)
     await db.commit()
 
 

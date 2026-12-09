@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.models.enums import Fanout, ProfileKind, ProfileSource
 from app.schemas.library import NonEmptyStr
@@ -90,6 +90,15 @@ class RecipeIn(BaseModel):
     target_printer_model: str | None = None
     fanout: Fanout = Fanout.SINGLE
     n: int | None = None
+
+
+class RecipeFromSettingsIn(BaseModel):
+    """``POST /files/{id}/recipe-from-settings``: a recipe cut from a 3MF's own
+    settings, optionally with explicit overrides baked in."""
+
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    overrides: SliceOverrides | None = None
+    printer_id: int | None = None
 
 
 class RecipeUpdate(BaseModel):

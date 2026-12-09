@@ -36,6 +36,9 @@ let printers: unknown[] = [];
 function mockApi(embedded: unknown) {
   getMock.mockImplementation((path: string) => {
     if (path === "/printers") return Promise.resolve(printers);
+    if (/^\/recipes\/\d+\/settings$/.test(path)) {
+      return Promise.resolve({ settings: { layer_height: 0.28 }, filaments: [], printer_settings_id: null, print_settings_id: null });
+    }
     if (path.startsWith("/recipes")) {
       return Promise.resolve([
         { id: 3, name: "Draft", process_profile_name: "0.28mm Extra Draft", process_layer_height_mm: 0.28 },
@@ -81,8 +84,8 @@ describe("SliceDialog settings panel", () => {
   it("sends an override with the file base", async () => {
     mockApi(FILE_SETTINGS);
     render(host());
-    fireEvent.click(await screen.findByRole("button", { name: "Override Infill density" }));
-    fireEvent.change(screen.getByLabelText("Infill density"), { target: { value: "40" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Override Density" }));
+    fireEvent.change(screen.getByLabelText("Density"), { target: { value: "40" } });
     fireEvent.click(screen.getByRole("button", { name: /^slice$/i }));
     await waitFor(() => expect(postMock).toHaveBeenCalled());
     expect(postMock.mock.calls[0][1]).toMatchObject({ base: "file", overrides: { sparse_infill_density: "40%" } });
@@ -92,11 +95,11 @@ describe("SliceDialog settings panel", () => {
     mockApi(FILE_SETTINGS);
     render(host());
     fireEvent.click(await screen.findByRole("radio", { name: "Recipe" }));
-    const draft = await screen.findByTestId("recipe-process-3");
-    expect(draft).toHaveTextContent("Process: 0.28mm Extra Draft · 0.28 mm");
-    expect(draft).toHaveTextContent("file uses 0.2 mm");
+    const pick = await screen.findByRole("combobox", { name: "Recipe" });
     expect(screen.getByRole("button", { name: /^slice$/i })).toBeDisabled();
-    fireEvent.click(await screen.findByLabelText(/Draft/));
+    fireEvent.change(pick, { target: { value: "3" } });
+    expect(screen.getByTestId("setting-row-process")).toHaveTextContent("0.28mm Extra Draft");
+    await waitFor(() => expect(screen.getByTestId("setting-row-layer_height").querySelector("s")).toHaveTextContent("0.2 mm"));
     fireEvent.click(screen.getByRole("button", { name: /^slice$/i }));
     await waitFor(() => expect(postMock).toHaveBeenCalled());
     expect(postMock.mock.calls[0][1]).toMatchObject({ recipe_id: 3, base: "recipe" });

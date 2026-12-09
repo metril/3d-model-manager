@@ -72,8 +72,10 @@ export function useProfile(id: number | null | undefined) {
   });
 }
 
-function invalidateProfiles(queryClient: ReturnType<typeof useQueryClient>) {
+/** Profiles changed: refresh lists and the resolved settings of every recipe. */
+export function invalidateProfiles(queryClient: ReturnType<typeof useQueryClient>) {
   void queryClient.invalidateQueries({ queryKey: ["profiles"] });
+  void queryClient.invalidateQueries({ queryKey: [...RECIPES_KEY, "settings"] });
 }
 
 export function useImportProfiles() {
@@ -122,6 +124,22 @@ export function useRecipes(arg?: number | RecipeScope) {
   });
 }
 
+/** What a recipe prints with: its resolved process + filament profiles. */
+export interface RecipeSettings {
+  settings: EmbeddedValues;
+  filaments: EmbeddedFilament[];
+  printer_settings_id: string | null;
+  print_settings_id: string | null;
+}
+
+export function useRecipeSettings(recipeId: number | null | undefined) {
+  return useQuery({
+    queryKey: [...RECIPES_KEY, "settings", recipeId ?? null] as const,
+    queryFn: () => api.get<RecipeSettings>(`/recipes/${recipeId}/settings`),
+    enabled: recipeId != null,
+  });
+}
+
 export function useSaveRecipe() {
   const queryClient = useQueryClient();
   return useMutation({
@@ -133,11 +151,34 @@ export function useSaveRecipe() {
   });
 }
 
+export interface RecipeFromSettingsIn {
+  name: string;
+  overrides?: SettingOverrides;
+  printer_id?: number;
+}
+
+/** Saves a file's own settings (plus optional overrides) as a recipe. Errors:
+ * 409 `recipe_name_taken` / `profile_name_taken`, 422 `file_settings_unavailable` /
+ * `file_settings_printer_profile_unresolved`, 404. */
+export function useSaveRecipeFromSettings(fileId: number | null) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: RecipeFromSettingsIn) => api.post<PrintRecipe>(`/files/${fileId}/recipe-from-settings`, body),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: RECIPES_KEY });
+      invalidateProfiles(queryClient); // it creates process/filament profiles
+    },
+  });
+}
+
 export function useDeleteRecipe() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => api.delete<void>(`/recipes/${id}`),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: RECIPES_KEY }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: RECIPES_KEY });
+      invalidateProfiles(queryClient); // its generated profiles are deleted with it
+    },
   });
 }
 
