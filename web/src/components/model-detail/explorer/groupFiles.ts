@@ -40,7 +40,7 @@ export function groupFiles(files: FileOut[]): FileItem[] {
       order.push(file);
       continue;
     }
-    const key = `${dirName(file.rel_path)}\0${stemOf(file.rel_path)}`;
+    const key = `${dirName(file.rel_path)}\0${stemOf(file.rel_path).toLowerCase()}`;
     const bucket = buckets.get(key);
     if (bucket) bucket.push(file);
     else {

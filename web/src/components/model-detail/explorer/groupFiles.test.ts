@@ -35,6 +35,12 @@ describe("groupFiles", () => {
     const items = groupFiles([f("r.md", "md", "doc"), f("r.pdf", "pdf", "doc")]);
     expect(items.every((item) => item.type === "file")).toBe(true);
   });
+  it("groups stems case-insensitively, labelled by the first-ranked file", () => {
+    const items = groupFiles([f("Part.STL", "stl"), f("part.3mf", "3mf")]);
+    expect(items).toHaveLength(1);
+    const item = items[0];
+    if (item.type === "group") expect(item.group.stem).toBe("Part");
+  });
   it("keeps first-occurrence order", () => {
     const items = groupFiles([f("a.stl", "stl"), f("b.stl", "stl"), f("a.3mf", "3mf")]);
     expect(items.map((item) => item.type)).toEqual(["group", "file"]);
