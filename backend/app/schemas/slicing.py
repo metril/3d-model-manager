@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
 
@@ -71,6 +71,70 @@ class ProfileListOut(BaseModel):
     nozzle_source: str | None = None
     # The nozzle the scope was resolved with (None when unscoped).
     nozzle_mm: float | None = None
+
+
+class SettingOut(BaseModel):
+    value: Any
+    parent_value: Any = None
+    inherited: bool
+    changed: bool
+    tab: str
+    group: str
+
+
+class SectionCount(BaseModel):
+    tab: str
+    group: str
+    total: int
+    changed: int
+
+
+class SectionMap(BaseModel):
+    tab: str
+    group: str
+    keys: list[str]
+
+
+class ProfileParentOut(BaseModel):
+    id: int
+    name: str
+
+
+class ProfileSettingsOut(BaseModel):
+    id: int
+    name: str
+    kind: ProfileKind
+    source: ProfileSource
+    read_only: bool
+    inherits: str | None = None
+    parent: ProfileParentOut | None = None
+    changed_count: int
+    section_counts: list[SectionCount]
+    sections: list[SectionMap]
+    settings: dict[str, SettingOut]
+
+
+class ProfileSettingsPatch(BaseModel):
+    set: dict[str, Any] = {}
+    reset: list[str] = []
+
+
+class ProfileSaveAsIn(ProfileSettingsPatch):
+    name: NonEmptyStr
+
+
+class CompareRow(BaseModel):
+    key: str
+    tab: str
+    group: str
+    values: dict[int, Any]
+    all_equal: bool
+
+
+class ProfileCompareOut(BaseModel):
+    kind: ProfileKind
+    profiles: list[ProfileParentOut]
+    rows: list[CompareRow]
 
 
 class ProfileImportOut(BaseModel):

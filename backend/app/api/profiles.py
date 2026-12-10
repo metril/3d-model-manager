@@ -34,10 +34,15 @@ from app.db import get_db
 from app.models import File, Printer, PrintRecipe, SlicerPipeline, SlicerProfile
 from app.models.enums import Fanout, ProfileKind, ProfileSource
 from app.schemas.slicing import (
+    ProfileCompareOut,
     ProfileImportOut,
     ProfileIn,
     ProfileListOut,
     ProfileOut,
+    ProfileParentOut,
+    ProfileSaveAsIn,
+    ProfileSettingsOut,
+    ProfileSettingsPatch,
     ProfileUpdate,
     RecipeFromSettingsIn,
     RecipeIn,
@@ -45,8 +50,10 @@ from app.schemas.slicing import (
     RecipeUpdate,
     SlicerHealthOut,
 )
+from app.services import profile_settings as ps
 from app.services.print_plan import recipe_compatibility_reason, recipe_scope_reason
 from app.services.profile_scope import scope_for_printer
+from app.services.profile_sections import sections_payload
 from app.services.redis_pool import get_async_redis
 from app.services.server_config import get_server_config
 from app.services.slicer_client import (
@@ -287,6 +294,157 @@ async def list_profiles(
         nozzle_source=source,
         nozzle_mm=nozzle if scoped else None,
     )
+
+
+async def _settings_out(db: AsyncSession, profile: SlicerProfile) -> ProfileSettingsOut:
+    chain = await ps.parent_chain(db, profile)
+    built = ps.build_settings(profile, chain)
+    inherits = (profile.data or {}).get("inherits")
+    parent = chain[0] if chain else None
+    return ProfileSettingsOut(
+        id=profile.id,
+        name=profile.name,
+        kind=profile.kind,
+        source=profile.source,
+        read_only=ps.is_system(profile),
+        inherits=inherits if isinstance(inherits, str) else None,
+        parent=ProfileParentOut(id=parent.id, name=parent.name) if parent else None,
+        sections=sections_payload(profile.kind),
+        **built,
+    )
+
+
+@router.get("/profiles/compare", response_model=ProfileCompareOut)
+async def compare_profiles(ids: str, db: AsyncSession = Depends(get_db)) -> ProfileCompareOut:
+    try:
+        wanted = list(dict.fromkeys(int(x) for x in ids.split(",") if x.strip()))
+    except ValueError:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "ids must be integers") from None
+    if len(wanted) < 2 or len(wanted) > 8:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "compare 2 to 8 profiles")
+    rows = {
+        p.id: p
+        for p in (await db.execute(select(SlicerProfile).where(SlicerProfile.id.in_(wanted))))
+        .scalars()
+        .all()
+    }
+    if len(rows) != len(wanted):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "profile not found")
+    profiles = [rows[i] for i in wanted]
+    if len({p.kind for p in profiles}) != 1:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "profiles must all be the same kind"
+        )
+    resolved = []
+    for p in profiles:
+        eff, _parent = ps.resolved_pair(p, await ps.parent_chain(db, p))
+        resolved.append((p, eff))
+    return ProfileCompareOut(
+        kind=profiles[0].kind,
+        profiles=[ProfileParentOut(id=p.id, name=p.name) for p in profiles],
+        rows=ps.compare(resolved),
+    )
+
+
+@router.get("/profiles/{profile_id}/settings", response_model=ProfileSettingsOut)
+async def get_profile_settings(
+    profile_id: int, db: AsyncSession = Depends(get_db)
+) -> ProfileSettingsOut:
+    return await _settings_out(db, await _get_profile_or_404(db, profile_id))
+
+
+async def _checked_edit(
+    db: AsyncSession, profile: SlicerProfile, payload: ProfileSettingsPatch
+) -> dict:
+    """Validated new ``data`` for ``profile`` with ``payload`` applied."""
+    chain = await ps.parent_chain(db, profile)
+    effective, parent_eff = ps.resolved_pair(profile, chain)
+    error = ps.validate_edit(effective, profile.kind, payload.set, payload.reset)
+    if error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, error)
+    return ps.apply_edit(profile.data or {}, parent_eff, payload.set, payload.reset)
+
+
+@router.patch(
+    "/profiles/{profile_id}/settings",
+    response_model=ProfileSettingsOut,
+    dependencies=[Depends(require_perm("inventory:write"))],
+)
+async def update_profile_settings(
+    profile_id: int,
+    payload: ProfileSettingsPatch,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> ProfileSettingsOut:
+    profile = await _get_profile_or_404(db, profile_id)
+    require_owner_or_admin(ctx, profile.created_by_user_id, "edit")
+    if ps.is_system(profile):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "system profiles are read-only; save as a new profile"
+        )
+    profile.data = await _checked_edit(db, profile, payload)
+    apply_meta(
+        profile,
+        await _derive_meta(
+            db, profile.kind, profile.name, profile.data, profile.printer_model, profile.nozzle_mm
+        ),
+    )
+    await db.commit()
+    await db.refresh(profile)
+    return await _settings_out(db, profile)
+
+
+@router.post(
+    "/profiles/{profile_id}/settings/save-as",
+    status_code=status.HTTP_201_CREATED,
+    response_model=ProfileSettingsOut,
+    dependencies=[Depends(require_perm("inventory:write"))],
+)
+async def save_profile_settings_as(
+    profile_id: int,
+    payload: ProfileSaveAsIn,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> ProfileSettingsOut:
+    """New user profile from ``profile`` plus the given overrides. It inherits
+    the source's parent (or the source itself when that is a system preset)."""
+    src = await _get_profile_or_404(db, profile_id)
+    clash = await db.execute(
+        select(SlicerProfile.id).where(
+            SlicerProfile.kind == src.kind, SlicerProfile.name == payload.name
+        )
+    )
+    if clash.first() is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "a profile with that name exists")
+    chain = await ps.parent_chain(db, src)
+    effective, _ = ps.resolved_pair(src, chain)
+    error = ps.validate_edit(effective, src.kind, payload.set, payload.reset)
+    if error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, error)
+    parent_name = src.name if ps.is_system(src) else (src.data or {}).get("inherits")
+    base = dict(src.data or {})
+    base["name"] = payload.name
+    if parent_name:
+        base["inherits"] = parent_name
+    parent_eff = effective if ps.is_system(src) else ps.resolved_pair(src, chain)[1]
+    data = ps.apply_edit(base, parent_eff, payload.set, payload.reset)
+    profile = SlicerProfile(
+        name=payload.name,
+        kind=src.kind,
+        printer_model=src.printer_model,
+        nozzle_mm=src.nozzle_mm,
+        data=data,
+        source=ProfileSource.BUILTIN,
+        created_by_user_id=ctx.user.id,
+    )
+    apply_meta(
+        profile,
+        await _derive_meta(db, src.kind, payload.name, data, src.printer_model, src.nozzle_mm),
+    )
+    db.add(profile)
+    await db.commit()
+    await db.refresh(profile)
+    return await _settings_out(db, profile)
 
 
 @router.get("/profiles/{profile_id}", response_model=ProfileOut)
