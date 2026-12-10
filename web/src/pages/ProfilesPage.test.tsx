@@ -336,7 +336,7 @@ describe("ProfilesPage scope bar", () => {
   it("Auto nozzle clears the override", async () => {
     mockScoped();
     const router = renderPage("/?printer=7&nozzle=0.6");
-    fireEvent.change(await screen.findByLabelText("Nozzle"), { target: { value: "auto" } });
+    fireEvent.click(await screen.findByRole("button", { name: /^Auto/ }));
     await waitFor(() => expect((router.state.location.search as { nozzle?: number }).nozzle).toBeUndefined());
   });
 
