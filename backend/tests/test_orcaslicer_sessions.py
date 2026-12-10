@@ -429,6 +429,7 @@ async def test_add_to_session(authenticated_client, db_session, seed_file, excha
     assert (await authenticated_client.post(add_url)).status_code == 409  # no_session
     respx.post(f"{LAUNCHER}/open").respond(202, json={})
     add = respx.post(f"{LAUNCHER}/add").respond(202, json={"mode": "handoff"})
+    respx.get(f"{LAUNCHER}/health").respond(200, json={"ok": True, "orcaslicer_running": True})
     tok = (
         await authenticated_client.post(f"/api/models/{model.slug}/files/{f1.id}/orcaslicer")
     ).json()["token"]
