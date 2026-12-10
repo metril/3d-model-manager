@@ -48,11 +48,11 @@ const USAGE: TagUsage = {
   archives: [],
 };
 
-const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
+const { getMock, postMock, deleteMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn(), deleteMock: vi.fn() }));
 
 vi.mock("@/api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/client")>();
-  return { ...actual, api: { ...actual.api, get: getMock, post: postMock } };
+  return { ...actual, api: { ...actual.api, get: getMock, post: postMock, delete: deleteMock } };
 });
 
 beforeAll(() => {
@@ -196,3 +196,37 @@ describe("TagManager usage sheet", () => {
     expect(screen.getByRole("link", { name: "View in Library" })).toHaveAttribute("href", "/library");
   });
 });
+
+describe("TagManager edit pane", () => {
+  it("edits in a side pane with Name / Colour / Icon / Preview / Usage sections", async () => {
+    renderManager();
+    await screen.findByTestId("tag-count");
+    fireEvent.click(screen.getByRole("button", { name: "Edit Alpha" }));
+    const pane = await screen.findByRole("complementary");
+    for (const title of ["Tag", "Preview", "Usage"]) {
+      expect(within(pane).getByRole("heading", { name: title })).toBeInTheDocument();
+    }
+    expect(within(pane).queryByRole("button", { name: "Save changes" })).toBeNull();
+    fireEvent.change(within(pane).getByLabelText("Tag name"), { target: { value: "Alpha 2" } });
+    expect(within(pane).getByRole("button", { name: "Save changes" })).toBeInTheDocument();
+  });
+
+  it("Delete hides the tag with an Undo window and deletes only after it expires", async () => {
+    deleteMock.mockResolvedValue(undefined);
+    renderManager();
+    await screen.findByTestId("tag-count");
+    fireEvent.click(screen.getByRole("button", { name: "Edit Alpha" }));
+    const pane = await screen.findByRole("complementary");
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(within(pane).getByRole("button", { name: "Delete" }));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Edit Alpha" })).toBeNull());
+      expect(deleteMock).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(6600);
+      expect(deleteMock).toHaveBeenCalledExactlyOnceWith("/tags/1");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+

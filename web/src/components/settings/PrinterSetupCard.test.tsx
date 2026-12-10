@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { Features, PrinterOut } from "@/api/types";
@@ -85,7 +85,7 @@ describe("PrinterSetupCard", () => {
 
     renderCard();
 
-    await screen.findByText("Add a printer");
+    await screen.findByRole("button", { name: "Add a printer" });
     fireEvent.click(screen.getByRole("button", { name: "Add printer" }));
 
     expect(await screen.findByText("Name is required.")).toBeInTheDocument();
@@ -104,7 +104,7 @@ describe("PrinterSetupCard", () => {
 
     renderCard();
 
-    await screen.findByText("Add a printer");
+    await screen.findByRole("button", { name: "Add a printer" });
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "New Printer" } });
     fireEvent.change(screen.getByLabelText("Host"), { target: { value: "192.168.1.99" } });
     fireEvent.change(screen.getByLabelText("Serial"), { target: { value: "SN999999" } });
@@ -181,6 +181,27 @@ describe("PrinterSetupCard", () => {
     expect(postMock).toHaveBeenCalledWith("/printers/1/test");
   });
 
+  it("lists printers in a nav, shows the connection status chip, and switches to the add form", async () => {
+    mockApi({ printer_enabled: true }, [PRINTER, { ...PRINTER, id: 2, name: "Second" }]);
+    postMock.mockResolvedValue({ ok: true, detail: "connected via LAN", gcode_state: "IDLE" });
+    renderCard();
+
+    await screen.findByDisplayValue("Bambu A1");
+    const nav = screen.getByRole("navigation", { name: "Printer setup" });
+    expect(within(nav).getByRole("button", { name: "Bambu A1" })).toHaveAttribute("aria-current", "true");
+    expect(screen.getByTestId("connection-status")).toHaveTextContent("Not tested");
+    for (const title of ["Printer", "Connection", "Build volume (mm)", "Costs"]) {
+      expect(screen.getByRole("heading", { name: title })).toBeInTheDocument();
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    await waitFor(() => expect(screen.getByTestId("connection-status")).toHaveTextContent("Connected"));
+
+    fireEvent.click(within(nav).getByRole("button", { name: "Second" }));
+    expect(await screen.findByDisplayValue("Second")).toBeInTheDocument();
+    fireEvent.click(within(nav).getByRole("button", { name: "Add a printer" }));
+    expect(await screen.findByLabelText("Subnet")).toBeInTheDocument();
+  });
+
   it("Detect fills the serial field on success", async () => {
     mockApi({ printer_enabled: true }, [PRINTER]);
     postMock.mockImplementation((path: string) => {
@@ -234,7 +255,7 @@ describe("PrinterSetupCard", () => {
 
     renderCard();
 
-    await screen.findByText("Add a printer");
+    await screen.findByRole("button", { name: "Add a printer" });
     expect(screen.getByRole("button", { name: "Detect" })).toBeDisabled();
   });
 
@@ -305,6 +326,7 @@ describe("PrinterSetupCard", () => {
     mockApi({ printer_enabled: true }, [PRINTER]);
     postMock.mockResolvedValue([{ host: "192.168.1.77", serial: "DISC1", model_hint: "A1 mini", source: "ssdp" }]);
     renderCard();
+    fireEvent.click(await screen.findByRole("button", { name: "Add a printer" }));
     const subnet = (await screen.findByLabelText("Subnet")) as HTMLInputElement;
     await waitFor(() => expect(subnet.value).toBe("192.168.1.0/24"));
     fireEvent.click(screen.getByRole("button", { name: "Scan" }));

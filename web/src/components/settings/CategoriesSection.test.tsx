@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -73,14 +73,8 @@ describe("CategoriesSection -- color palette (fix-review finding 1/2)", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Add category" }));
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Vases" } });
-    // Palette swatch grid, same pattern as TagEditor's TagColorPicker: open
-    // the picker, then pick a named color.
-    fireEvent.click(screen.getByRole("button", { name: "Category color" }));
     fireEvent.click(screen.getByRole("button", { name: "Color teal" }));
-    // The trigger button behind the (modal) dialog is `aria-hidden` while
-    // it's open, so only the dialog's own submit button matches this role
-    // query now.
-    fireEvent.click(screen.getByRole("button", { name: "Add category" }));
+    fireEvent.click(within(screen.getByRole("complementary")).getByRole("button", { name: "Add category" }));
 
     await waitFor(() =>
       expect(postMock).toHaveBeenCalledWith("/categories", { name: "Vases", color: "teal" }),
@@ -92,7 +86,7 @@ describe("CategoriesSection -- color palette (fix-review finding 1/2)", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Add category" }));
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Vases" } });
-    fireEvent.click(screen.getByRole("button", { name: "Add category" }));
+    fireEvent.click(within(screen.getByRole("complementary")).getByRole("button", { name: "Add category" }));
     await waitFor(() => expect(screen.queryByLabelText("Name")).toBeNull());
 
     fireEvent.click(await screen.findByRole("button", { name: "Add category" }));
@@ -105,7 +99,6 @@ describe("CategoriesSection -- color palette (fix-review finding 1/2)", () => {
     renderSection();
 
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-    fireEvent.click(screen.getByRole("button", { name: "Category color" }));
     fireEvent.click(screen.getByRole("button", { name: "Color teal" }));
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
 

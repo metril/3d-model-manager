@@ -142,7 +142,7 @@ describe("PrintSettingsPanel", () => {
   it("round-trips an override: amber badge, struck-through file value, Reset restores", () => {
     const onChange = vi.fn();
     render(<Harness onChange={onChange} />);
-    fireEvent.click(screen.getByRole("button", { name: "Override Density" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Override Density" }));
     expect(onChange).toHaveBeenLastCalledWith({ sparse_infill_density: "15%" });
     fireEvent.change(screen.getByLabelText("Density"), { target: { value: "40" } });
     expect(onChange).toHaveBeenLastCalledWith({ sparse_infill_density: "40%" });
@@ -158,7 +158,7 @@ describe("PrintSettingsPanel", () => {
   it("overrides a filament slot with the first spool option and notes the re-slice", () => {
     const onChange = vi.fn();
     render(<Harness onChange={onChange} />);
-    fireEvent.click(screen.getByRole("button", { name: "Override Filament" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Override Filament" }));
     expect(onChange).toHaveBeenLastCalledWith({ filament_profile_ids: { "0": 7 } });
     const row = screen.getByTestId("setting-row-filament-0");
     expect(row).toHaveTextContent("re-slices");
@@ -181,7 +181,7 @@ describe("PrintSettingsPanel", () => {
 
   it("shows recipe values against the file and keeps every row", async () => {
     const { unmount } = render(<Harness />);
-    const fileRows = screen.getAllByRole("row").length;
+    const fileRows = screen.getByTestId("settings-table").querySelectorAll("[data-slot=settings-row]").length;
     unmount();
     render(<Harness initial="recipe" />);
     fireEvent.change(screen.getByRole("combobox", { name: "Recipe" }), { target: { value: "9" } });
@@ -200,7 +200,7 @@ describe("PrintSettingsPanel", () => {
     expect(screen.getByTestId("setting-row-infill").querySelector("s")).toBeNull();
     expect(screen.getByTestId("setting-row-filament-0")).toHaveTextContent("Generic PLA");
     expect(screen.getByTestId("setting-row-filament-0").querySelector("span[style]")).toHaveStyle({ backgroundColor: "#00AA00" });
-    expect(screen.getAllByRole("row")).toHaveLength(fileRows);
+    expect(screen.getByTestId("settings-table").querySelectorAll("[data-slot=settings-row]")).toHaveLength(fileRows);
   });
 
   it("links Edit recipe to the recipe's edit form", () => {
@@ -246,10 +246,10 @@ describe("PrintSettingsPanel", () => {
     render(<Harness initial="recipe" />);
     fireEvent.change(screen.getByRole("combobox", { name: "Recipe" }), { target: { value: "9" } });
     expect(screen.getByTestId("skeleton-wall_loops")).toBeInTheDocument();
-    const before = screen.getAllByRole("row").map((r) => r.getAttribute("data-testid"));
+    const before = Array.from(screen.getByTestId("settings-table").querySelectorAll("[data-slot=settings-row]")).map((r) => r.getAttribute("data-testid"));
     await screen.findByText("4");
     expect(screen.queryByTestId("skeleton-wall_loops")).not.toBeInTheDocument();
-    expect(screen.getAllByRole("row").map((r) => r.getAttribute("data-testid"))).toEqual(before);
+    expect(Array.from(screen.getByTestId("settings-table").querySelectorAll("[data-slot=settings-row]")).map((r) => r.getAttribute("data-testid"))).toEqual(before);
   });
 
   it("hides Save as recipe without a file but keeps the 48px context row", () => {
@@ -289,7 +289,7 @@ describe("PrintSettingsPanel", () => {
     render(<Harness initial="sliced" gcode />);
     expect(screen.getByTestId("print-settings-banner")).toHaveTextContent("As sliced in OrcaSlicer");
     expect(screen.getByTestId("print-settings-banner")).toHaveTextContent("No re-slice. Settings are locked.");
-    expect(screen.queryByRole("button", { name: /^Override/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: /^Override/ })).not.toBeInTheDocument();
     expect(screen.getByText("Sends the exported slice unchanged.")).toBeInTheDocument();
     expect(screen.queryByRole("radio", { name: "File settings" })).not.toBeInTheDocument();
   });

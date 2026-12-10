@@ -1,126 +1,137 @@
 /**
- * Materials CRUD (R13c, Settings -> Printer): filament profiles a print can
- * reference in addition to its freeform `filament` text note. Mirrors
- * `CategoriesSection.tsx`'s add/edit-dialog + table-row conventions, but
- * `color` here is a free-form hex string (not a fixed `TagColor` palette
- * key), previewed with `FilamentChip`'s `normalizeHex` helper.
+ * Materials CRUD (R13c, Settings -> Printer): filament profiles a print can reference in addition
+ * to its freeform `filament` text note. Same list + side pane shape as `CategoriesSection.tsx`,
+ * but `color` is a free-form hex string previewed with `FilamentChip`'s `normalizeHex` helper.
+ * Delete hides the row and offers Undo; the DELETE only fires when the toast expires.
  */
-import { useState, type FormEvent } from "react";
+import { Trash2Icon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 
 import { useCreateMaterial, useDeleteMaterial, useMaterials, useUpdateMaterial } from "@/api/materials";
 import { ApiError } from "@/api/client";
 import type { MaterialKind, MaterialOut } from "@/api/types";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
 import { normalizeHex } from "@/components/ui/filament-chip";
 import { ColorField } from "@/components/ui/color-field";
-import { useDiscardGuard } from "@/components/ui/use-discard-guard";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { SettingsCard } from "@/components/ui/settings-card";
+import { SettingsRow } from "@/components/ui/settings-row";
+import { SidePane } from "@/components/ui/side-pane";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { useUndoDelete } from "@/hooks/useUndoDelete";
 
 const DEFAULT_KIND: MaterialKind = "PLA";
 
 const MATERIAL_KINDS: MaterialKind[] = ["PLA", "PETG", "ABS", "ASA", "TPU", "Resin", "Other"];
 
-function MaterialFormDialog({ trigger, material }: { trigger: React.ReactNode; material?: MaterialOut }) {
-  const { t } = useTranslation();
-  const isEdit = material !== undefined;
-  const [open, setOpen] = useState(false);
-  const [name, setName] = useState(material?.name ?? "");
-  const [kind, setKind] = useState<MaterialKind>((material?.kind as MaterialKind | undefined) ?? DEFAULT_KIND);
-  const [color, setColor] = useState(material?.color ?? "");
-  const [vendor, setVendor] = useState(material?.vendor ?? "");
-  const [notes, setNotes] = useState(material?.notes ?? "");
+interface Draft {
+  name: string;
+  kind: MaterialKind;
+  color: string;
+  vendor: string;
+  notes: string;
+}
 
+const seed = (m?: MaterialOut): Draft => ({
+  name: m?.name ?? "",
+  kind: (m?.kind as MaterialKind | undefined) ?? DEFAULT_KIND,
+  color: m?.color ?? "",
+  vendor: m?.vendor ?? "",
+  notes: m?.notes ?? "",
+});
+
+function MaterialPane({
+  target,
+  onClose,
+  onDelete,
+}: {
+  /** `"new"` to add, a material to edit, null when closed. */
+  target: MaterialOut | "new" | null;
+  onClose: () => void;
+  onDelete: (material: MaterialOut) => void;
+}) {
+  const { t } = useTranslation();
+  const material = target === "new" || target === null ? undefined : target;
+  const isEdit = material !== undefined;
+  const [draft, setDraft] = useState<Draft>(() => seed(material));
+  const targetKey = target === null ? null : target === "new" ? "new" : target.id;
+  const [seedKey, setSeedKey] = useState(targetKey);
   const createMaterial = useCreateMaterial();
   const updateMaterial = useUpdateMaterial();
   const mutation = isEdit ? updateMaterial : createMaterial;
-
-  const dirty =
-    JSON.stringify([name, kind, color, vendor, notes]) !==
-    JSON.stringify([material?.name ?? "", material?.kind ?? DEFAULT_KIND, material?.color ?? "", material?.vendor ?? "", material?.notes ?? ""]);
-
-  function reset() {
-    setName(material?.name ?? "");
-    setKind((material?.kind as MaterialKind | undefined) ?? DEFAULT_KIND);
-    setColor(material?.color ?? "");
-    setVendor(material?.vendor ?? "");
-    setNotes(material?.notes ?? "");
+  if (seedKey !== targetKey) {
+    setSeedKey(targetKey);
+    setDraft(seed(material));
     createMaterial.reset();
     updateMaterial.reset();
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmed = name.trim();
+  const base = seed(material);
+  const changedKey = (k: keyof Draft) => draft[k] !== base[k];
+  const dirtyCount = (Object.keys(draft) as (keyof Draft)[]).filter(changedKey).length;
+  const trimmed = draft.name.trim();
+  const resetLabel = t("editorPage.reset");
+  const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
+  const row = (key: keyof Draft) => ({
+    changed: isEdit && changedKey(key),
+    was: base[key] || "-",
+    resetLabel,
+    onReset: () => set(key, base[key]),
+  });
+
+  function save() {
     if (!trimmed) return;
     const payload = {
       name: trimmed,
-      kind,
-      color: color.trim() || null,
-      vendor: vendor.trim() || null,
-      notes: notes.trim() || null,
+      kind: draft.kind,
+      color: draft.color.trim() || null,
+      vendor: draft.vendor.trim() || null,
+      notes: draft.notes.trim() || null,
     };
-    if (isEdit) {
-      updateMaterial.mutate({ id: material.id, payload }, { onSuccess: () => setOpen(false) });
-    } else {
-      createMaterial.mutate(payload, { onSuccess: () => setOpen(false) });
-    }
+    if (isEdit) updateMaterial.mutate({ id: material.id, payload }, { onSuccess: onClose });
+    else createMaterial.mutate(payload, { onSuccess: onClose });
   }
 
-  const { requestChange, confirm } = useDiscardGuard({
-    onOpenChange: (next) => {
-      // Re-snapshot on every open and close: fresh props, no stale secrets.
-      reset();
-      setOpen(next);
-    },
-    dirty,
-    busy: mutation.isPending,
-  });
-
   return (
-    <>
-    <Dialog open={open} onOpenChange={requestChange}>
-      <DialogTrigger asChild>{trigger}</DialogTrigger>
-      <DialogContent dismissable={false}>
-        <form onSubmit={handleSubmit}>
-          <DialogHeader>
-            <DialogTitle>{isEdit ? t("settingsMaterials.editTitle", { name: material.name }) : t("settingsMaterials.addTitle")}</DialogTitle>
-            <DialogDescription>
-              {t("settingsMaterials.dialogDesc")}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-4 py-2">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="material-name">{t("settingsMaterials.name")}</Label>
-              <Input
-                id="material-name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                disabled={mutation.isPending}
-                required
-                autoFocus
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="material-kind">{t("settingsMaterials.kind")}</Label>
-              <Select aria-label={t("settingsMaterials.kind")} value={kind} onValueChange={(value) => setKind(value as MaterialKind)}>
-                <SelectTrigger id="material-kind" aria-label={t("settingsMaterials.kind")} className="w-full">
+    <SidePane
+      open={target !== null}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title={isEdit ? t("settingsMaterials.editTitle", { name: material.name }) : t("settingsMaterials.addTitle")}
+      description={t("settingsMaterials.dialogDesc")}
+      dirtyCount={dirtyCount}
+      alwaysSave={!isEdit}
+      saving={mutation.isPending}
+      saveDisabled={!trimmed}
+      onSave={save}
+      onDiscard={() => {
+        if (!isEdit) return onClose();
+        setDraft(base);
+      }}
+      saveLabel={mutation.isPending ? t("settingsMaterials.saving") : isEdit ? t("settingsMaterials.saveChanges") : t("settingsMaterials.addTitle")}
+    >
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <SettingsCard title={t("settingsMaterials.paneMaterial")}>
+          <SettingsRow label={t("settingsMaterials.name")} width="full" controlId="material-name" {...row("name")}>
+            {(id) => <Input id={id} value={draft.name} onChange={(event) => set("name", event.target.value)} disabled={mutation.isPending} required autoFocus />}
+          </SettingsRow>
+          <SettingsRow label={t("settingsMaterials.kind")} controlId="material-kind" {...row("kind")}>
+            {(id) => (
+              <Select aria-label={t("settingsMaterials.kind")} value={draft.kind} onValueChange={(value) => set("kind", value as MaterialKind)}>
+                <SelectTrigger id={id} aria-label={t("settingsMaterials.kind")} className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -131,62 +142,50 @@ function MaterialFormDialog({ trigger, material }: { trigger: React.ReactNode; m
                   ))}
                 </SelectContent>
               </Select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="material-color">{t("settingsMaterials.color")}</Label>
-              <ColorField
-                id="material-color"
-                label={t("settingsMaterials.color")}
-                value={color}
-                onChange={setColor}
-                disabled={mutation.isPending}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="material-vendor">{t("settingsMaterials.vendor")}</Label>
-              <Input
-                id="material-vendor"
-                value={vendor}
-                onChange={(event) => setVendor(event.target.value)}
-                disabled={mutation.isPending}
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="material-notes">{t("settingsMaterials.notes")}</Label>
-              <Textarea
-                id="material-notes"
-                rows={2}
-                value={notes}
-                onChange={(event) => setNotes(event.target.value)}
-                disabled={mutation.isPending}
-              />
-            </div>
-            {mutation.isError ? (
-              <p role="alert" className="text-sm text-destructive">
-                {mutation.error instanceof ApiError ? mutation.error.detail : t("settingsMaterials.saveError")}
-              </p>
-            ) : null}
-          </div>
-          <DialogFooter>
-            <Button type="submit" disabled={name.trim().length === 0 || mutation.isPending}>
-              {mutation.isPending ? t("settingsMaterials.saving") : isEdit ? t("settingsMaterials.saveChanges") : t("settingsMaterials.addTitle")}
+            )}
+          </SettingsRow>
+          <SettingsRow label={t("settingsMaterials.color")} controlId="material-color" {...row("color")}>
+            {(id) => <ColorField id={id} label={t("settingsMaterials.color")} value={draft.color} onChange={(c) => set("color", c)} disabled={mutation.isPending} className="w-full" />}
+          </SettingsRow>
+          <SettingsRow label={t("settingsMaterials.vendor")} width="full" controlId="material-vendor" {...row("vendor")}>
+            {(id) => <Input id={id} value={draft.vendor} onChange={(event) => set("vendor", event.target.value)} disabled={mutation.isPending} />}
+          </SettingsRow>
+          <SettingsRow label={t("settingsMaterials.notes")} width="full" controlId="material-notes" {...row("notes")}>
+            {(id) => <Textarea id={id} rows={2} value={draft.notes} onChange={(event) => set("notes", event.target.value)} disabled={mutation.isPending} />}
+          </SettingsRow>
+        </SettingsCard>
+        {material ? (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-destructive/30 p-3">
+            <p className="text-xs text-muted-foreground">
+              {material.print_count > 0 ? t("settingsMaterials.deleteDesc", { count: material.print_count }) : t("settingsMaterials.deleteDescNone")}
+            </p>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={() => {
+                onDelete(material);
+                onClose();
+              }}
+            >
+              <Trash2Icon className="size-3.5" />
+              {t("common.delete")}
             </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-    {confirm}
-    </>
+          </div>
+        ) : null}
+        {mutation.isError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {mutation.error instanceof ApiError ? mutation.error.detail : t("settingsMaterials.saveError")}
+          </p>
+        ) : null}
+      </form>
+    </SidePane>
   );
 }
 
-function MaterialRow({ material }: { material: MaterialOut }) {
+function MaterialRow({ material, onEdit, onDelete }: { material: MaterialOut; onEdit: () => void; onDelete: () => void }) {
   const { t } = useTranslation();
-  const deleteMaterial = useDeleteMaterial();
-  const deletingThis = deleteMaterial.isPending && deleteMaterial.variables === material.id;
-  const deleteErrorForThis = deleteMaterial.isError && deleteMaterial.variables === material.id;
   const swatch = normalizeHex(material.color);
-
   return (
     <TableRow>
       <TableCell>
@@ -202,36 +201,13 @@ function MaterialRow({ material }: { material: MaterialOut }) {
       <TableCell className="text-muted-foreground">{material.print_count}</TableCell>
       <TableCell className="whitespace-normal">
         <div className="flex flex-wrap items-center gap-1.5">
-          <MaterialFormDialog
-            material={material}
-            trigger={
-              <Button type="button" size="sm" variant="outline">
-                {t("common.edit")}
-              </Button>
-            }
-          />
-          <ConfirmDialog
-            trigger={
-              <Button type="button" size="sm" variant="destructive" disabled={deletingThis}>
-                {deletingThis ? t("settingsMaterials.deleting") : t("common.delete")}
-              </Button>
-            }
-            title={t("settingsMaterials.deleteTitle", { name: material.name })}
-            description={
-              material.print_count > 0
-                ? t("settingsMaterials.deleteDesc", { count: material.print_count })
-                : t("settingsMaterials.deleteDescNone")
-            }
-            confirmLabel={t("common.delete")}
-            destructive
-            onConfirm={() => deleteMaterial.mutate(material.id)}
-          />
+          <Button type="button" size="sm" variant="outline" onClick={onEdit}>
+            {t("common.edit")}
+          </Button>
+          <Button type="button" size="sm" variant="destructive" onClick={onDelete}>
+            {t("common.delete")}
+          </Button>
         </div>
-        {deleteErrorForThis ? (
-          <p role="alert" className="mt-1 text-xs text-destructive">
-            {deleteMaterial.error instanceof ApiError ? deleteMaterial.error.detail : t("settingsMaterials.deleteError")}
-          </p>
-        ) : null}
       </TableCell>
     </TableRow>
   );
@@ -240,23 +216,34 @@ function MaterialRow({ material }: { material: MaterialOut }) {
 export function MaterialsSection() {
   const { t } = useTranslation();
   const materialsQuery = useMaterials();
-  const materials = materialsQuery.data ?? [];
+  const deleteMaterial = useDeleteMaterial();
+  const [target, setTarget] = useState<MaterialOut | "new" | null>(null);
+  const undo = useUndoDelete<number>({
+    commit: (ids) => deleteMaterial.mutateAsync(ids[0]),
+    undoLabel: t("common.undo"),
+    onError: (e) => toast.error(e instanceof ApiError ? e.detail : t("settingsMaterials.deleteError")),
+  });
+  const materials = (materialsQuery.data ?? []).filter((m) => !undo.hidden.has(m.id));
+
+  function remove(material: MaterialOut) {
+    const name = material.name;
+    undo.remove(
+      [material.id],
+      material.print_count > 0
+        ? t("settingsMaterials.deletedToast", { name, count: material.print_count })
+        : t("settingsMaterials.deletedToastNone", { name }),
+    );
+  }
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>{t("settingsMaterials.title")}</CardTitle>
-        <CardDescription>
-          {t("settingsMaterials.desc")}
-        </CardDescription>
+        <CardDescription>{t("settingsMaterials.desc")}</CardDescription>
         <CardAction>
-          <MaterialFormDialog
-            trigger={
-              <Button type="button" variant="outline">
-                {t("settingsMaterials.addTitle")}
-              </Button>
-            }
-          />
+          <Button type="button" variant="outline" onClick={() => setTarget("new")}>
+            {t("settingsMaterials.addTitle")}
+          </Button>
         </CardAction>
       </CardHeader>
       <CardContent>
@@ -290,12 +277,13 @@ export function MaterialsSection() {
             </TableHeader>
             <TableBody>
               {materials.map((material) => (
-                <MaterialRow key={material.id} material={material} />
+                <MaterialRow key={material.id} material={material} onEdit={() => setTarget(material)} onDelete={() => remove(material)} />
               ))}
             </TableBody>
           </Table>
         )}
       </CardContent>
+      <MaterialPane target={target} onClose={() => setTarget(null)} onDelete={remove} />
     </Card>
   );
 }

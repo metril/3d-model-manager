@@ -29,6 +29,9 @@ export function SettingsRow({
   onReset,
   children,
   className,
+  lead,
+  testId,
+  controlId,
 }: {
   label: ReactNode;
   hint?: ReactNode;
@@ -40,17 +43,26 @@ export function SettingsRow({
   onReset?: () => void;
   children: ReactNode | ((controlId: string) => ReactNode);
   className?: string;
+  /** Leading control before the label (e.g. an override tick box). */
+  lead?: ReactNode;
+  testId?: string;
+  /** Overrides the generated control id (keeps stable ids for existing selectors). */
+  controlId?: string;
 }) {
-  const id = useId();
+  const generatedId = useId();
+  const id = controlId ?? generatedId;
   return (
     <div
       data-slot="settings-row"
       data-changed={changed ? "true" : undefined}
+      data-testid={testId}
       className={cn(
         "col-span-2 grid min-h-11 grid-cols-subgrid items-center gap-x-3 border-b border-border/50 py-1.5 last:border-b-0 hover:bg-muted/40",
         className,
       )}
     >
+      <div className="flex min-w-0 items-center gap-2">
+      {lead}
       <label htmlFor={id} className="flex min-w-0 items-center gap-1.5 text-[13px]">
         <span
           aria-hidden
@@ -61,6 +73,7 @@ export function SettingsRow({
           {label}
         </span>
       </label>
+      </div>
       <div className="flex min-w-0 items-center gap-2">
         <div
           className={cn(

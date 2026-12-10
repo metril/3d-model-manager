@@ -1,10 +1,10 @@
 /**
- * Create/edit dialog for a slicer pipeline: a recipe plus ordered steps.
+ * Create/edit page for a slicer pipeline: a recipe plus ordered steps.
  * Pre-steps (orient, arrange) override the recipe's slice options; the final
  * step is either nothing (keep the sliced file), a rename of it, or queueing
  * the print (rename and queue are exclusive -- the queue names its own slice).
  */
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiError } from "@/api/client";
@@ -12,21 +12,15 @@ import { useSavePipeline, type PipelineStep, type SlicerPipeline } from "@/api/p
 import { usePrinters } from "@/api/printers";
 import { useRecipes } from "@/api/slicing";
 import { useOnOpen } from "@/hooks/useOnOpen";
-import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  DialogClose,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { FormDialog } from "@/components/ui/form-dialog";
+import { EditorGrid, EditorPage } from "@/components/ui/editor-page";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { SettingsCard } from "@/components/ui/settings-card";
+import { SettingsRow } from "@/components/ui/settings-row";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 type Final = "none" | "rename" | "queue";
+type Fields = ReturnType<typeof fieldsFor>;
 
 const DEFAULT_TEMPLATE = "{name} - {recipe} p{plate}";
 
@@ -121,36 +115,54 @@ export function PipelineForm({
     );
   }
 
+  const base = useMemo(() => JSON.parse(baseline) as Fields, [baseline]);
+  const recipeName = (id: number | null) =>
+    id == null ? "-" : ((Array.isArray(recipes.data) ? recipes.data : []).find((r) => r.id === id)?.name ?? `#${id}`);
+  const printerName = (id: number | null) =>
+    id == null ? t("pipelineForm.anyPrinter") : ((printers.data ?? []).find((p) => p.id === id)?.name ?? `#${id}`);
+  const finalName = (v: Final) => t(`pipelineForm.${v === "none" ? "keep" : v}`);
+  const yesNo = (v: boolean) => (v ? t("editorPage.on") : t("editorPage.off"));
+  /** Changed / was / reset props for a row (edit mode only: a new pipeline has nothing to revert to). */
+  function track<K extends keyof Fields>(key: K, fmt: (v: Fields[K]) => ReactNode) {
+    return {
+      changed: isEdit && JSON.stringify(f[key]) !== JSON.stringify(base[key]),
+      was: fmt(base[key]),
+      resetLabel: t("editorPage.reset"),
+      onReset: () => setF((cur) => ({ ...cur, [key]: base[key] })),
+    };
+  }
+  const queueOn = f.final === "queue";
+
   return (
-    <FormDialog open={open} onOpenChange={onOpenChange} dirty={dirty} busy={save.isPending}>
-        <DialogHeader>
-          <DialogTitle>{isEdit ? t("pipelineForm.edit") : t("pipelineForm.new")}</DialogTitle>
-          <DialogDescription>
-            {t("pipelineForm.desc")}
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={submit} className="flex flex-col gap-4">
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="pipeline-name">{t("pipelineForm.name")}</Label>
-            <Input id="pipeline-name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="pipeline-description">{t("pipelineForm.description")}</Label>
-            <Input
-              id="pipeline-description"
-              value={f.description}
-              onChange={(e) => setF({ ...f, description: e.target.value })}
-            />
-          </div>
-          <div className="grid grid-cols-[1fr_auto] gap-3">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="pipeline-recipe">{t("pipelineForm.sliceWith")}</Label>
+    <EditorPage
+      open={open}
+      onOpenChange={onOpenChange}
+      title={isEdit ? pipeline.name : t("pipelineForm.new")}
+      chip={t("pipelineForm.chip")}
+      meta={t("pipelineForm.desc")}
+      dirty={dirty}
+      busy={save.isPending}
+      saveLabel={save.isPending ? t("pipelineForm.saving") : isEdit ? t("pipelineForm.saveChanges") : t("pipelineForm.create")}
+      saveDisabled={!valid}
+      onSubmit={submit}
+      error={save.isError ? (save.error instanceof ApiError ? save.error.detail : t("pipelineForm.saveFailed")) : null}
+    >
+      <EditorGrid>
+        <SettingsCard title={t("pipelineForm.cardPipeline")} className="h-full">
+          <SettingsRow label={t("pipelineForm.name")} width="full" {...track("name", (v) => v || "-")}>
+            {(id) => <Input id={id} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />}
+          </SettingsRow>
+          <SettingsRow label={t("pipelineForm.description")} width="full" {...track("description", (v) => v || "-")}>
+            {(id) => <Input id={id} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />}
+          </SettingsRow>
+          <SettingsRow label={t("pipelineForm.sliceWith")} width="full" {...track("recipeId", recipeName)}>
+            {(id) => (
               <Select
                 aria-label={t("pipelineForm.recipe")}
                 value={f.recipeId != null ? String(f.recipeId) : ""}
                 onValueChange={(v) => setF({ ...f, recipeId: Number(v) })}
               >
-                <SelectTrigger id="pipeline-recipe" aria-label={t("pipelineForm.recipe")} className="w-full">
+                <SelectTrigger id={id} aria-label={t("pipelineForm.recipe")} className="w-full">
                   <SelectValue placeholder={t("pipelineForm.chooseRecipe")} />
                 </SelectTrigger>
                 <SelectContent>
@@ -161,128 +173,108 @@ export function PipelineForm({
                   ))}
                 </SelectContent>
               </Select>
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="pipeline-plate">{t("pipelineForm.plate")}</Label>
+            )}
+          </SettingsRow>
+          <SettingsRow label={t("pipelineForm.plate")} {...track("plate", (v) => v || t("pipelineForm.first"))}>
+            {(id) => (
               <Input
-                id="pipeline-plate"
+                id={id}
                 type="number"
                 min={1}
                 placeholder={t("pipelineForm.first")}
-                className="w-24"
                 value={f.plate}
                 onChange={(e) => setF({ ...f, plate: e.target.value })}
                 aria-invalid={!plateValid}
               />
-            </div>
-          </div>
+            )}
+          </SettingsRow>
+        </SettingsCard>
 
-          <fieldset className="flex flex-col gap-2">
-            <legend className="mb-1 text-sm font-medium">{t("pipelineForm.before")}</legend>
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={f.orient} onCheckedChange={(c) => setF({ ...f, orient: c === true })} />
-              {t("pipelineForm.orient")}
-            </label>
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={f.arrange} onCheckedChange={(c) => setF({ ...f, arrange: c === true })} />
-              {t("pipelineForm.arrange")}
-            </label>
-          </fieldset>
+        <SettingsCard title={t("pipelineForm.cardBefore")} className="h-full">
+          <SettingsRow label={t("pipelineForm.orient")} {...track("orient", yesNo)}>
+            {(id) => <Checkbox id={id} checked={f.orient} onCheckedChange={(c) => setF({ ...f, orient: c === true })} />}
+          </SettingsRow>
+          <SettingsRow label={t("pipelineForm.arrange")} {...track("arrange", yesNo)}>
+            {(id) => <Checkbox id={id} checked={f.arrange} onCheckedChange={(c) => setF({ ...f, arrange: c === true })} />}
+          </SettingsRow>
+        </SettingsCard>
 
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="pipeline-final">{t("pipelineForm.after")}</Label>
-            <Select aria-label={t("pipelineForm.after")} value={f.final} onValueChange={(v) => setF({ ...f, final: v as Final })}>
-              <SelectTrigger id="pipeline-final" aria-label={t("pipelineForm.after")} className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">{t("pipelineForm.keep")}</SelectItem>
-                <SelectItem value="rename">{t("pipelineForm.rename")}</SelectItem>
-                <SelectItem value="queue">{t("pipelineForm.queue")}</SelectItem>
-              </SelectContent>
-            </Select>
-
-            {f.final === "rename" ? (
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="pipeline-template">{t("pipelineForm.template")}</Label>
-                <Input
-                  id="pipeline-template"
-                  value={f.template}
-                  onChange={(e) => setF({ ...f, template: e.target.value })}
-                  aria-invalid={!templateValid}
-                />
-                <p className="text-xs text-muted-foreground">
-                  {t("pipelineForm.placeholders")}
-                </p>
-              </div>
-            ) : null}
-
-            {f.final === "queue" ? (
-              <div className="flex flex-col gap-3 rounded-lg border p-3">
-                <div className="grid grid-cols-[1fr_auto] gap-3">
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="pipeline-printer">{t("pipelineForm.printer")}</Label>
-                    <Select
-                      aria-label={t("pipelineForm.printer")}
-                      value={f.printerId != null ? String(f.printerId) : "any"}
-                      onValueChange={(v) => setF({ ...f, printerId: v === "any" ? null : Number(v) })}
-                    >
-                      <SelectTrigger id="pipeline-printer" aria-label={t("pipelineForm.printer")} className="w-full">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="any">{t("pipelineForm.anyPrinter")}</SelectItem>
-                        {(printers.data ?? []).map((p) => (
-                          <SelectItem key={p.id} value={String(p.id)}>
-                            {p.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="pipeline-copies">{t("pipelineForm.copies")}</Label>
-                    <Input
-                      id="pipeline-copies"
-                      type="number"
-                      min={1}
-                      max={50}
-                      className="w-20"
-                      value={f.copies}
-                      onChange={(e) => setF({ ...f, copies: e.target.value })}
-                      aria-invalid={!copiesValid}
-                    />
-                  </div>
-                </div>
-                <label className="flex items-center gap-2 text-sm">
-                  <Checkbox checked={f.front} onCheckedChange={(c) => setF({ ...f, front: c === true })} />
-                  {t("pipelineForm.front")}
-                </label>
-                <label className="flex items-center gap-2 text-sm">
-                  <Checkbox
-                    checked={f.manualStart}
-                    onCheckedChange={(c) => setF({ ...f, manualStart: c === true })}
-                  />
-                  {t("pipelineForm.manual")}
-                </label>
-              </div>
-            ) : null}
-          </div>
-
-          {save.isError ? (
-            <p role="alert" className="text-sm text-destructive">
-              {save.error instanceof ApiError ? save.error.detail : t("pipelineForm.saveFailed")}
-            </p>
+        <SettingsCard title={t("pipelineForm.cardAfter")} className="h-full">
+          <SettingsRow label={t("pipelineForm.after")} width="full" {...track("final", finalName)}>
+            {(id) => (
+              <Select aria-label={t("pipelineForm.after")} value={f.final} onValueChange={(v) => setF({ ...f, final: v as Final })}>
+                <SelectTrigger id={id} aria-label={t("pipelineForm.after")} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">{t("pipelineForm.keep")}</SelectItem>
+                  <SelectItem value="rename">{t("pipelineForm.rename")}</SelectItem>
+                  <SelectItem value="queue">{t("pipelineForm.queue")}</SelectItem>
+                </SelectContent>
+              </Select>
+            )}
+          </SettingsRow>
+          {f.final === "rename" ? (
+            <>
+              <SettingsRow label={t("pipelineForm.template")} width="full" {...track("template", (v) => v)}>
+                {(id) => (
+                  <Input id={id} value={f.template} onChange={(e) => setF({ ...f, template: e.target.value })} aria-invalid={!templateValid} />
+                )}
+              </SettingsRow>
+              <p className="col-span-2 pb-2 text-xs text-muted-foreground">{t("pipelineForm.placeholders")}</p>
+            </>
           ) : null}
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="outline">{t("common.cancel")}</Button>
-            </DialogClose>
-            <Button type="submit" disabled={!valid || save.isPending}>
-              {save.isPending ? t("pipelineForm.saving") : isEdit ? t("pipelineForm.saveChanges") : t("pipelineForm.create")}
-            </Button>
-          </DialogFooter>
-        </form>
-    </FormDialog>
+        </SettingsCard>
+
+        <SettingsCard title={t("pipelineForm.cardQueue")} className="h-full">
+          {queueOn ? (
+            <>
+              <SettingsRow label={t("pipelineForm.printer")} width="full" {...track("printerId", printerName)}>
+                {(id) => (
+                  <Select
+                    aria-label={t("pipelineForm.printer")}
+                    value={f.printerId != null ? String(f.printerId) : "any"}
+                    onValueChange={(v) => setF({ ...f, printerId: v === "any" ? null : Number(v) })}
+                  >
+                    <SelectTrigger id={id} aria-label={t("pipelineForm.printer")} className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="any">{t("pipelineForm.anyPrinter")}</SelectItem>
+                      {(printers.data ?? []).map((p) => (
+                        <SelectItem key={p.id} value={String(p.id)}>
+                          {p.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </SettingsRow>
+              <SettingsRow label={t("pipelineForm.copies")} {...track("copies", (v) => v)}>
+                {(id) => (
+                  <Input
+                    id={id}
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={f.copies}
+                    onChange={(e) => setF({ ...f, copies: e.target.value })}
+                    aria-invalid={!copiesValid}
+                  />
+                )}
+              </SettingsRow>
+              <SettingsRow label={t("pipelineForm.front")} {...track("front", yesNo)}>
+                {(id) => <Checkbox id={id} checked={f.front} onCheckedChange={(c) => setF({ ...f, front: c === true })} />}
+              </SettingsRow>
+              <SettingsRow label={t("pipelineForm.manual")} {...track("manualStart", yesNo)}>
+                {(id) => <Checkbox id={id} checked={f.manualStart} onCheckedChange={(c) => setF({ ...f, manualStart: c === true })} />}
+              </SettingsRow>
+            </>
+          ) : (
+            <p className="col-span-2 py-3 text-xs text-muted-foreground">{t("pipelineForm.queueNote")}</p>
+          )}
+        </SettingsCard>
+      </EditorGrid>
+    </EditorPage>
   );
 }

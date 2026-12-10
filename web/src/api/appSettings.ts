@@ -36,3 +36,10 @@ export function useUpdateAppSettings() {
     },
   });
 }
+
+/** Getter for the newest cached settings: page-level saves run several cards in sequence, and a
+ * card's render-time copy would overwrite an earlier card's PUT (the endpoint is a full replace). */
+export function useLatestAppSettings() {
+  const queryClient = useQueryClient();
+  return () => queryClient.getQueryData<AppSettings>(appSettingsQueryOptions.queryKey);
+}

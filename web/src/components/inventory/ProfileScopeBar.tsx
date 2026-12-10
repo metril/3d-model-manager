@@ -1,9 +1,10 @@
 /**
- * Scope bar for `/inventory/profiles`: which printer / nozzle / layer height
+ * Scope sidebar for `/inventory/profiles`: which printer / nozzle / layer height
  * the Profiles, Recipes and Pipelines lists are scoped to, plus a debounced
  * search. State lives in the URL (`profilesSearch.ts`); the nozzle shown is
  * server-resolved (live -> last seen -> assumed) unless the user overrides it.
  */
+import { CircleDotIcon, LayersIcon, PrinterIcon, SearchIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -12,9 +13,9 @@ import { useProfileList } from "@/api/slicing";
 import type { NozzleSource } from "@/api/types";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { FilterSidebar, type SidebarSection } from "@/components/ui/filter-sidebar";
+import type { SidebarPrefs } from "@/hooks/useSidebarPrefs";
 import { SwitchRow } from "@/components/ui/switch-row";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { ProfilesSearch } from "@/pages/profilesSearch";
 
 const NOZZLES = [0.2, 0.4, 0.6, 0.8];
@@ -25,14 +26,16 @@ const SOURCE_KEY: Record<NozzleSource, string> = {
   assumed: "profileScope.source.assumed",
 };
 
-export function ProfileScopeBar({
+export function ProfileScopeSidebar({
   search,
   onPatch,
   showLayer,
+  prefs,
 }: {
   search: ProfilesSearch;
   onPatch: (patch: Partial<ProfilesSearch>) => void;
   showLayer: boolean;
+  prefs: SidebarPrefs;
 }) {
   const { t } = useTranslation();
   const printers = usePrinters();
@@ -79,88 +82,83 @@ export function ProfileScopeBar({
   ].sort((a, b) => a - b);
   if (search.layer != null && !layers.includes(search.layer)) layers.push(search.layer);
 
+  const sections: SidebarSection[] = [
+    {
+      id: "printer",
+      label: t("profileScope.printer"),
+      icon: PrinterIcon,
+      items: (printers.data ?? []).map((p) => ({
+        id: String(p.id),
+        label: p.name,
+        active: search.printer === p.id,
+        onSelect: () => onPatch({ printer: p.id, nozzle: undefined }),
+      })),
+    },
+    {
+      id: "nozzle",
+      label: t("profileScope.nozzle"),
+      icon: CircleDotIcon,
+      items: [
+        {
+          id: "auto",
+          label: nozzle != null ? t("profileScope.autoMm", { nozzle }) : t("profileScope.auto"),
+          active: search.nozzle == null,
+          onSelect: () => onPatch({ nozzle: undefined }),
+        },
+        ...nozzleOptions.map((n) => ({
+          id: String(n),
+          label: `${n} mm`,
+          active: search.nozzle === n,
+          onSelect: () => onPatch({ nozzle: n }),
+        })),
+      ],
+      children: source ? (
+        <div className="px-2 pt-1">
+          <Badge variant="outline" data-testid="nozzle-source">
+            {t(SOURCE_KEY[source])}
+          </Badge>
+        </div>
+      ) : null,
+    },
+    {
+      id: "layer",
+      label: t("profileScope.layerHeight"),
+      icon: LayersIcon,
+      hidden: !showLayer,
+      items: [
+        { id: "any", label: t("profileScope.any"), active: search.layer == null, onSelect: () => onPatch({ layer: undefined }) },
+        ...layers.map((l) => ({ id: String(l), label: `${l} mm`, active: search.layer === l, onSelect: () => onPatch({ layer: l }) })),
+      ],
+    },
+    {
+      id: "search",
+      label: t("profileScope.search"),
+      icon: SearchIcon,
+      children: (
+        <div className="px-1 pb-1">
+          <Input
+            id="scope-q"
+            type="search"
+            aria-label={t("profileScope.search")}
+            placeholder={t("profileScope.searchByName")}
+            value={qDraft}
+            onChange={(e) => setQDraft(e.target.value)}
+          />
+        </div>
+      ),
+    },
+  ];
+
   return (
-    <div className="flex flex-wrap items-end gap-3" data-testid="profile-scope-bar">
-      <div className="flex flex-col gap-1">
-        <Label htmlFor="scope-printer">{t("profileScope.printer")}</Label>
-        <Select
-          value={search.printer != null ? String(search.printer) : ""}
-          onValueChange={(v) => onPatch({ printer: Number(v), nozzle: undefined })}
-        >
-          <SelectTrigger id="scope-printer" aria-label={t("profileScope.printer")} className="w-48">
-            <SelectValue placeholder={t("profileScope.allPrinters")} />
-          </SelectTrigger>
-          <SelectContent>
-            {(printers.data ?? []).map((p) => (
-              <SelectItem key={p.id} value={String(p.id)}>
-                {p.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-
-      <div className="flex flex-col gap-1">
-        <Label htmlFor="scope-nozzle">{t("profileScope.nozzle")}</Label>
-        <div className="flex items-center gap-2">
-          <Select
-            aria-label={t("profileScope.nozzle")}
-            value={search.nozzle != null ? String(search.nozzle) : "auto"}
-            onValueChange={(v) => onPatch({ nozzle: v === "auto" ? undefined : Number(v) })}
-          >
-            <SelectTrigger id="scope-nozzle" aria-label={t("profileScope.nozzle")} className="w-40">
-              <SelectValue placeholder={t("profileScope.any")} />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="auto">{nozzle != null ? t("profileScope.autoMm", { nozzle }) : t("profileScope.auto")}</SelectItem>
-              {nozzleOptions.map((n) => (
-                <SelectItem key={n} value={String(n)}>
-                  {n} mm
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {source ? (
-            <Badge variant="outline" data-testid="nozzle-source">
-              {t(SOURCE_KEY[source])}
-            </Badge>
-          ) : null}
-        </div>
-      </div>
-
-      {showLayer ? (
-        <div className="flex flex-col gap-1">
-          <Label htmlFor="scope-layer">{t("profileScope.layerHeight")}</Label>
-          <Select
-            value={search.layer != null ? String(search.layer) : "any"}
-            onValueChange={(v) => onPatch({ layer: v === "any" ? undefined : Number(v) })}
-          >
-            <SelectTrigger id="scope-layer" aria-label={t("profileScope.layerHeight")} className="w-32">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="any">{t("profileScope.any")}</SelectItem>
-              {layers.map((l) => (
-                <SelectItem key={l} value={String(l)}>
-                  {l} mm
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-      ) : null}
-
-      <div className="flex min-w-40 flex-1 flex-col gap-1">
-        <Label htmlFor="scope-q">{t("profileScope.search")}</Label>
-        <Input
-          id="scope-q"
-          type="search"
-          placeholder={t("profileScope.searchByName")}
-          value={qDraft}
-          onChange={(e) => setQDraft(e.target.value)}
-        />
-      </div>
-    </div>
+    <FilterSidebar
+      sections={sections}
+      prefs={prefs}
+      ariaLabel={t("profileScope.filters")}
+      collapseLabel={t("profileScope.collapse")}
+      expandLabel={t("profileScope.expand")}
+      resizeLabel={t("profileScope.resize")}
+      className="h-full"
+    />
   );
 }
 

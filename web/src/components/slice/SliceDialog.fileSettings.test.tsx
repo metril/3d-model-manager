@@ -84,7 +84,7 @@ describe("SliceDialog settings panel", () => {
   it("sends an override with the file base", async () => {
     mockApi(FILE_SETTINGS);
     render(host());
-    fireEvent.click(await screen.findByRole("button", { name: "Override Density" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Override Density" }));
     fireEvent.change(screen.getByLabelText("Density"), { target: { value: "40" } });
     fireEvent.click(screen.getByRole("button", { name: /^slice$/i }));
     await waitFor(() => expect(postMock).toHaveBeenCalled());

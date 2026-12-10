@@ -1,6 +1,8 @@
+import { useState } from "react";
 import { Trans, useTranslation } from "react-i18next";
 import { useAuth } from "@/api/auth";
 import { useCheckUpdateNow, useOpsSettings, useSaveOpsSettings, useUpdateInfo } from "@/api/ops";
+import { useSettingsFormEntry } from "@/components/settings/useSettingsForm";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { SwitchRow } from "@/components/ui/switch-row";
@@ -14,6 +16,18 @@ export function UpdatesCard() {
   const save = useSaveOpsSettings();
   const checkNow = useCheckUpdateNow();
   const u = info.data;
+  const [staged, setStaged] = useState<boolean | null>(null);
+  const current = ops.data?.update_check_enabled;
+  const count = staged !== null && current !== undefined && staged !== current ? 1 : 0;
+  const { managed } = useSettingsFormEntry("updates", {
+    count,
+    save: async () => {
+      if (staged === null) return;
+      await save.mutateAsync({ update_check_enabled: staged });
+      setStaged(null);
+    },
+    discard: () => setStaged(null),
+  });
 
   return (
     <Card>
@@ -60,8 +74,8 @@ export function UpdatesCard() {
           <SwitchRow
             id="upd-enabled"
             label={t("settingsUpdates.checkLabel")}
-            checked={ops.data.update_check_enabled}
-            onCheckedChange={(v) => save.mutate({ update_check_enabled: v })}
+            checked={staged ?? ops.data.update_check_enabled}
+            onCheckedChange={(v) => (managed ? setStaged(v) : save.mutate({ update_check_enabled: v }))}
           />
         ) : null}
         {isAdmin ? (

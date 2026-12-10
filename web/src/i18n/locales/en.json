@@ -24,6 +24,12 @@
     "discard": "Discard",
     "save": "Save"
   },
+  "editorPage": {
+    "unsaved": "Unsaved changes",
+    "reset": "Reset",
+    "on": "On",
+    "off": "Off"
+  },
   "sidePane": {
     "label": "Details",
     "close": "Close"
@@ -570,10 +576,17 @@
         "loadError": "Couldn't load usage.",
         "untitled": "Untitled print"
       },
-      "deletedToast": "Deleted tag {{name}}"
+      "paneTag": "Tag",
+      "paneUsage": "Usage",
+      "deletedToast": "Deleted tag {{name}}",
+      "deletedUses_one": "removed from {{count}} item",
+      "deletedUses_other": "removed from {{count}} items",
+      "usedOn_one": "Used on {{count}} item",
+      "usedOn_other": "Used on {{count}} items"
     },
     "genericError": "Something went wrong.",
-    "accountsHint": "Connect your gallery accounts here. The collections they hold appear under <collections>Collections</collections>, where you pick which ones to keep synced."
+    "accountsHint": "Connect your gallery accounts here. The collections they hold appear under <collections>Collections</collections>, where you pick which ones to keep synced.",
+    "search": "Search settings"
   },
   "stats": {
     "title": "Stats",
@@ -2628,7 +2641,10 @@
     "scopeNote": "By default only profiles for the {{who}}'s model and nozzle{{nozzle}} are listed.",
     "scopeTarget": "target printer",
     "scopeChosen": "chosen printer profile",
-    "staleSelection": "A selected profile doesn't match this printer's model or nozzle."
+    "staleSelection": "A selected profile doesn't match this printer's model or nozzle.",
+    "chip": "Recipe",
+    "cardRecipe": "Recipe",
+    "cardProfiles": "Profiles"
   },
   "viewer": {
     "coverCaptureFailed": "Couldn't capture a screenshot",
@@ -3615,7 +3631,11 @@
     "genericError": "Something went wrong.",
     "empty": "No categories yet.",
     "colModels": "Models",
-    "colActions": "Actions"
+    "colActions": "Actions",
+    "paneCategory": "Category",
+    "deletedToast_one": "Deleted \"{{name}}\" · {{count}} model becomes uncategorized",
+    "deletedToast_other": "Deleted \"{{name}}\" · {{count}} models become uncategorized",
+    "deletedToastNone": "Deleted \"{{name}}\""
   },
   "settingsMaterials": {
     "editTitle": "Edit \"{{name}}\"",
@@ -3641,7 +3661,11 @@
     "genericError": "Something went wrong.",
     "empty": "No materials yet.",
     "colPrints": "Prints",
-    "colActions": "Actions"
+    "colActions": "Actions",
+    "paneMaterial": "Material",
+    "deletedToast_one": "Deleted \"{{name}}\" · {{count}} print loses its material reference",
+    "deletedToast_other": "Deleted \"{{name}}\" · {{count}} prints lose their material reference",
+    "deletedToastNone": "Deleted \"{{name}}\""
   },
   "settingsPrintables": {
     "title": "Printables account",
@@ -4106,7 +4130,11 @@
     "showingOf": "Showing {{shown}} of {{total}}",
     "showing": "Showing {{shown}}",
     "showIncompatible": "Show incompatible",
-    "anyPrinter": "Any printer"
+    "anyPrinter": "Any printer",
+    "filters": "Profile filters",
+    "collapse": "Collapse filters",
+    "expand": "Expand filters",
+    "resize": "Resize filters"
   },
   "cloudPresets": {
     "status": {
@@ -4269,7 +4297,13 @@
     "saveFailed": "Could not save this pipeline",
     "saving": "Saving...",
     "saveChanges": "Save changes",
-    "create": "Create pipeline"
+    "create": "Create pipeline",
+    "chip": "Pipeline",
+    "cardPipeline": "Pipeline",
+    "cardBefore": "Before slicing",
+    "cardAfter": "After slicing",
+    "cardQueue": "Queue",
+    "queueNote": "Only used when the pipeline adds the result to the print queue."
   },
   "firmware": {
     "title": "Firmware",
@@ -4385,7 +4419,10 @@
     "saveFailed": "Could not save this spool",
     "saving": "Saving...",
     "saveChanges": "Save changes",
-    "add": "Add spool"
+    "add": "Add spool",
+    "cardFilament": "Filament",
+    "cardWeight": "Weight",
+    "cardStorage": "Storage"
   },
   "settingsScan": {
     "seen": "Seen",
@@ -4821,7 +4858,14 @@
     "saved": "Saved.",
     "deleteError": "Could not delete printer",
     "testError": "Could not test connection",
-    "state": "state: {{state}}"
+    "state": "state: {{state}}",
+    "cardPrinter": "Printer",
+    "cardConnection": "Connection",
+    "cardCosts": "Costs",
+    "statusIdle": "Not tested",
+    "statusTesting": "Testing...",
+    "statusOk": "Connected",
+    "statusFail": "Failed"
   },
   "cameraTile": {
     "beta": "beta",

@@ -402,3 +402,8 @@
 
 /* Unlayered so utilities like px-* can never shrink the room reserved for the chevron. */
 select:not([multiple]) { padding-inline-end: 1.75rem; }
+
+/* Settings search hides non-matching cards/rows (set by pages/SettingsPage). */
+[data-search-hidden] {
+  display: none !important;
+}

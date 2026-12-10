@@ -1,7 +1,9 @@
 /** Per-user email opt-ins for print events (T8a). Hidden until SMTP is configured. */
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useEmailPrefs, useUpdateEmailPrefs, type EmailPrefs } from "@/api/notifications";
+import { useEmailPrefs, useUpdateEmailPrefs, type EmailPrefs, type EmailPrefsOut } from "@/api/notifications";
+import { useSettingsFormEntry } from "@/components/settings/useSettingsForm";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
 const ROWS: { key: keyof EmailPrefs; label: string }[] = [
@@ -12,21 +14,37 @@ const ROWS: { key: keyof EmailPrefs; label: string }[] = [
 ];
 
 export function EmailPrefsCard() {
-  const { t } = useTranslation();
   const prefs = useEmailPrefs();
-  const update = useUpdateEmailPrefs();
   const data = prefs.data;
   if (!data?.smtp_configured) return null;
+  return <Form data={data} />;
+}
 
-  function toggle(key: keyof EmailPrefs, value: boolean) {
-    if (!data) return;
-    update.mutate({
-      notify_print_start: data.notify_print_start,
-      notify_print_complete: data.notify_print_complete,
-      notify_print_failed: data.notify_print_failed,
-      notify_print_stopped: data.notify_print_stopped,
-      [key]: value,
-    });
+function Form({ data }: { data: EmailPrefsOut }) {
+  const { t } = useTranslation();
+  const update = useUpdateEmailPrefs();
+  const pick = (d: EmailPrefs) => ({
+    notify_print_start: d.notify_print_start,
+    notify_print_complete: d.notify_print_complete,
+    notify_print_failed: d.notify_print_failed,
+    notify_print_stopped: d.notify_print_stopped,
+  });
+  const [staged, setStaged] = useState<Partial<Record<keyof EmailPrefs, boolean>>>({});
+  const value = (key: keyof EmailPrefs) => (staged[key] ?? data[key]) as boolean;
+  const count = ROWS.filter(({ key }) => value(key) !== data[key]).length;
+  const body = () => ({ ...pick(data), ...Object.fromEntries(ROWS.map(({ key }) => [key, value(key)])) });
+  const { managed } = useSettingsFormEntry("email-prefs", {
+    count,
+    save: async () => {
+      await update.mutateAsync(body());
+      setStaged({});
+    },
+    discard: () => setStaged({}),
+  });
+
+  function toggle(key: keyof EmailPrefs, v: boolean) {
+    if (managed) setStaged((p) => ({ ...p, [key]: v }));
+    else update.mutate({ ...pick(data), [key]: v });
   }
 
   return (
@@ -41,7 +59,7 @@ export function EmailPrefsCard() {
           <label key={key} className="flex items-center gap-2 text-sm">
             <input
               type="checkbox"
-              checked={data[key]}
+              checked={value(key)}
               disabled={update.isPending}
               onChange={(e) => toggle(key, e.target.checked)}
             />

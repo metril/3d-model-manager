@@ -43,6 +43,7 @@ describe("SpoolForm last dried", () => {
 
   it("omits last_dried_at when untouched", async () => {
     setup();
+    fireEvent.change(screen.getByLabelText("Brand"), { target: { value: "Other" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(patchMock).toHaveBeenCalled());
     expect(patchMock.mock.calls[0][1]).not.toHaveProperty("last_dried_at");

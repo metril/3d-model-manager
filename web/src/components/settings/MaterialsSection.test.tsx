@@ -116,7 +116,7 @@ describe("MaterialsSection -- add", () => {
     fireEvent.keyDown(screen.getByLabelText("Hex color"), { key: "Escape" });
     fireEvent.change(screen.getByLabelText("Vendor"), { target: { value: "Polymaker" } });
 
-    const dialog = screen.getByRole("dialog");
+    const dialog = screen.getByRole("complementary");
     fireEvent.click(within(dialog).getByRole("button", { name: "Add material" }));
 
     await waitFor(() =>
@@ -141,7 +141,7 @@ describe("MaterialsSection -- edit", () => {
     expect(screen.getByLabelText("Kind")).toHaveValue("PLA");
 
     fireEvent.change(screen.getByLabelText("Vendor"), { target: { value: "Overture" } });
-    const dialog = screen.getByRole("dialog");
+    const dialog = screen.getByRole("complementary");
     fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
 
     await waitFor(() =>
@@ -179,26 +179,30 @@ describe("MaterialsSection -- error state", () => {
 });
 
 describe("MaterialsSection -- delete", () => {
-  it("requires confirmation and warns about prints losing their material reference", async () => {
+  it("hides the row with an Undo window and deletes only after it expires", async () => {
     setupGet([material({ print_count: 3 })]);
     renderSection();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
-    expect(deleteMock).not.toHaveBeenCalled();
-
-    const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText("3 prints will lose their material reference.")).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
-
-    await waitFor(() => expect(deleteMock).toHaveBeenCalledExactlyOnceWith("/materials/1"));
+    const del = await screen.findByRole("button", { name: "Delete" });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(del);
+      expect(screen.queryByText("Galaxy Black")).toBeNull();
+      expect(deleteMock).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(6600);
+      expect(deleteMock).toHaveBeenCalledExactlyOnceWith("/materials/1");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("shows a no-prints message when print_count is 0", async () => {
+  it("shows the no-prints note in the edit pane when print_count is 0", async () => {
     setupGet([material({ print_count: 0 })]);
     renderSection();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
-    const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText("This material has no prints logged against it.")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const pane = screen.getByRole("complementary");
+    expect(within(pane).getByText("This material has no prints logged against it.")).toBeInTheDocument();
   });
+
 });

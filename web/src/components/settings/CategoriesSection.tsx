@@ -1,217 +1,174 @@
 /**
- * Categories CRUD (R13b, Settings -> General): name + a color swatch,
- * mirroring `StorageBackendsCard`'s add/edit-dialog + table-row conventions.
- * A category's `color` is a `TagColor` palette name -- the SAME fixed
- * 10-key palette tags use, edited with the identical swatch-grid picker
- * pattern as `TagEditor`'s `TagColorPicker` (below), not a free-form hex
- * input.
+ * Categories CRUD (R13b, Settings -> General): a list plus a side pane to add/edit one (name and
+ * a color swatch). A category's `color` is a `TagColor` palette name -- the SAME fixed 10-key
+ * palette tags use -- so the pane shows the swatch grid, not a free-form hex input. Delete hides
+ * the row and offers Undo; the DELETE only fires when the toast expires.
  */
-import { useState, type FormEvent } from "react";
+import { Trash2Icon } from "lucide-react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 
 import { useCategories, useCreateCategory, useDeleteCategory, useUpdateCategory } from "@/api/categories";
 import { ApiError } from "@/api/client";
 import type { CategoryOut, TagColor } from "@/api/types";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { useDiscardGuard } from "@/components/ui/use-discard-guard";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { SettingsCard } from "@/components/ui/settings-card";
+import { SettingsRow } from "@/components/ui/settings-row";
+import { SidePane } from "@/components/ui/side-pane";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useUndoDelete } from "@/hooks/useUndoDelete";
 import { TAG_COLORS, tagColorClass, tagSwatchClass } from "@/lib/tagColors";
 import { cn } from "@/lib/utils";
 
 const DEFAULT_COLOR: TagColor = "slate";
 
-/** Swatch-grid color picker, same pattern as `TagEditor`'s `TagColorPicker`
- * -- a 10-key palette grid in a popover, triggered by a small solid swatch
- * button rather than the tag name itself (categories aren't inline-editable
- * text the way a tag chip is). */
-function CategoryColorPicker({ color, onPick }: { color: TagColor; onPick: (color: TagColor) => void }) {
+/** Palette swatch grid (selected one ringed). */
+function CategoryColorGrid({ color, onPick }: { color: TagColor; onPick: (color: TagColor) => void }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
+    <div className="flex flex-wrap gap-1.5" role="group" aria-label={t("settingsCategories.colorAria")}>
+      {TAG_COLORS.map((option) => (
         <button
+          key={option}
           type="button"
-          aria-label={t("settingsCategories.colorAria")}
-          className={cn("size-6 shrink-0 rounded-full ring-offset-2 ring-offset-background", tagSwatchClass(color))}
+          aria-label={t("settingsCategories.colorOption", { color: option })}
+          aria-pressed={color === option}
+          className={cn("size-5 rounded-full ring-offset-2 ring-offset-background", tagSwatchClass(option), color === option && "ring-2 ring-foreground")}
+          onClick={() => onPick(option)}
         />
-      </PopoverTrigger>
-      <PopoverContent className="w-auto p-2" align="start">
-        <div className="grid grid-cols-5 gap-1.5">
-          {TAG_COLORS.map((option) => (
-            <button
-              key={option}
-              type="button"
-              aria-label={t("settingsCategories.colorOption", { color: option })}
-              aria-pressed={color === option}
-              className={cn(
-                "size-5 rounded-full ring-offset-2 ring-offset-background",
-                tagSwatchClass(option),
-                color === option && "ring-2 ring-foreground",
-              )}
-              onClick={() => {
-                onPick(option);
-                setOpen(false);
-              }}
-            />
-          ))}
-        </div>
-      </PopoverContent>
-    </Popover>
+      ))}
+    </div>
   );
 }
 
-function CategoryFormDialog({ trigger, category }: { trigger: React.ReactNode; category?: CategoryOut }) {
+function CategoryPane({
+  target,
+  onClose,
+  onDelete,
+}: {
+  /** `"new"` to add, a category to edit, null when closed. */
+  target: CategoryOut | "new" | null;
+  onClose: () => void;
+  onDelete: (category: CategoryOut) => void;
+}) {
   const { t } = useTranslation();
+  const category = target === "new" || target === null ? undefined : target;
   const isEdit = category !== undefined;
-  const [open, setOpen] = useState(false);
   const [name, setName] = useState(category?.name ?? "");
   const [color, setColor] = useState<TagColor>(category?.color ?? DEFAULT_COLOR);
-
+  const targetKey = target === null ? null : target === "new" ? "new" : target.id;
+  const [seedKey, setSeedKey] = useState(targetKey);
   const createCategory = useCreateCategory();
   const updateCategory = useUpdateCategory();
   const mutation = isEdit ? updateCategory : createCategory;
-
-  const dirty = JSON.stringify([name, color]) !== JSON.stringify([category?.name ?? "", category?.color ?? DEFAULT_COLOR]);
-
-  function reset() {
+  if (seedKey !== targetKey) {
+    setSeedKey(targetKey);
     setName(category?.name ?? "");
     setColor(category?.color ?? DEFAULT_COLOR);
     createCategory.reset();
     updateCategory.reset();
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const trimmed = name.trim();
+  const baseName = category?.name ?? "";
+  const baseColor = category?.color ?? DEFAULT_COLOR;
+  const nameChanged = isEdit && name !== baseName;
+  const colorChanged = isEdit && color !== baseColor;
+  const dirtyCount = Number(name !== baseName) + Number(color !== baseColor);
+  const trimmed = name.trim();
+  const resetLabel = t("editorPage.reset");
+
+  function save() {
     if (!trimmed) return;
-    if (isEdit) {
-      updateCategory.mutate({ id: category.id, payload: { name: trimmed, color } }, { onSuccess: () => setOpen(false) });
-    } else {
-      createCategory.mutate({ name: trimmed, color }, { onSuccess: () => setOpen(false) });
-    }
+    if (isEdit) updateCategory.mutate({ id: category.id, payload: { name: trimmed, color } }, { onSuccess: onClose });
+    else createCategory.mutate({ name: trimmed, color }, { onSuccess: onClose });
   }
 
-  const { requestChange, confirm } = useDiscardGuard({
-    onOpenChange: (next) => {
-      // Re-snapshot on every open and close: fresh props, no stale secrets.
-      reset();
-      setOpen(next);
-    },
-    dirty,
-    busy: mutation.isPending,
-  });
-
   return (
-    <>
-    <Dialog open={open} onOpenChange={requestChange}>
-      <DialogTrigger asChild>{trigger}</DialogTrigger>
-      <DialogContent dismissable={false}>
-        <form onSubmit={handleSubmit}>
-          <DialogHeader>
-            <DialogTitle>{isEdit ? t("settingsCategories.editTitle", { name: category.name }) : t("settingsCategories.addTitle")}</DialogTitle>
-            <DialogDescription>
-              {t("settingsCategories.dialogDesc")}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-4 py-2">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="category-name">{t("settingsCategories.name")}</Label>
-              <Input
-                id="category-name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                disabled={mutation.isPending}
-                required
-                autoFocus
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label>{t("settingsCategories.color")}</Label>
-              <CategoryColorPicker color={color} onPick={setColor} />
-            </div>
-            {mutation.isError ? (
-              <p role="alert" className="text-sm text-destructive">
-                {mutation.error instanceof ApiError ? mutation.error.detail : t("settingsCategories.saveError")}
-              </p>
-            ) : null}
-          </div>
-          <DialogFooter>
-            <Button type="submit" disabled={name.trim().length === 0 || mutation.isPending}>
-              {mutation.isPending ? t("settingsCategories.saving") : isEdit ? t("settingsCategories.saveChanges") : t("settingsCategories.addTitle")}
+    <SidePane
+      open={target !== null}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title={isEdit ? t("settingsCategories.editTitle", { name: category.name }) : t("settingsCategories.addTitle")}
+      description={t("settingsCategories.dialogDesc")}
+      dirtyCount={dirtyCount}
+      alwaysSave={!isEdit}
+      saving={mutation.isPending}
+      saveDisabled={!trimmed}
+      onSave={save}
+      onDiscard={() => {
+        if (!isEdit) return onClose();
+        setName(baseName);
+        setColor(baseColor);
+      }}
+      saveLabel={mutation.isPending ? t("settingsCategories.saving") : isEdit ? t("settingsCategories.saveChanges") : t("settingsCategories.addTitle")}
+    >
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          save();
+        }}
+      >
+        <SettingsCard title={t("settingsCategories.paneCategory")}>
+          <SettingsRow label={t("settingsCategories.name")} width="full" controlId="category-name" changed={nameChanged} was={baseName} resetLabel={resetLabel} onReset={() => setName(baseName)}>
+            {(id) => <Input id={id} value={name} onChange={(event) => setName(event.target.value)} disabled={mutation.isPending} required autoFocus />}
+          </SettingsRow>
+          <SettingsRow label={t("settingsCategories.color")} width="full" changed={colorChanged} was={baseColor} resetLabel={resetLabel} onReset={() => setColor(baseColor)}>
+            <CategoryColorGrid color={color} onPick={setColor} />
+          </SettingsRow>
+        </SettingsCard>
+        {category ? (
+          <div className="flex items-center justify-between gap-3 rounded-xl border border-destructive/30 p-3">
+            <p className="text-xs text-muted-foreground">
+              {category.model_count > 0 ? t("settingsCategories.deleteDesc", { count: category.model_count }) : t("settingsCategories.deleteDescNone")}
+            </p>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={() => {
+                onDelete(category);
+                onClose();
+              }}
+            >
+              <Trash2Icon className="size-3.5" />
+              {t("common.delete")}
             </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-    {confirm}
-    </>
+          </div>
+        ) : null}
+        {mutation.isError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {mutation.error instanceof ApiError ? mutation.error.detail : t("settingsCategories.saveError")}
+          </p>
+        ) : null}
+      </form>
+    </SidePane>
   );
 }
 
-function CategoryRow({ category }: { category: CategoryOut }) {
+function CategoryRow({ category, onEdit, onDelete }: { category: CategoryOut; onEdit: () => void; onDelete: () => void }) {
   const { t } = useTranslation();
-  const deleteCategory = useDeleteCategory();
-  const deletingThis = deleteCategory.isPending && deleteCategory.variables === category.id;
-  const deleteErrorForThis = deleteCategory.isError && deleteCategory.variables === category.id;
-
   return (
     <TableRow>
       <TableCell>
-        <span
-          aria-hidden="true"
-          className={cn("inline-block size-3 rounded-full align-middle", tagColorClass(category.color) ?? "bg-muted-foreground")}
-        />
+        <span aria-hidden="true" className={cn("inline-block size-3 rounded-full align-middle", tagColorClass(category.color) ?? "bg-muted-foreground")} />
       </TableCell>
       <TableCell className="font-medium text-foreground">{category.name}</TableCell>
       <TableCell className="text-muted-foreground">{category.model_count}</TableCell>
       <TableCell className="whitespace-normal">
         <div className="flex flex-wrap items-center gap-1.5">
-          <CategoryFormDialog
-            category={category}
-            trigger={
-              <Button type="button" size="sm" variant="outline">
-                {t("common.edit")}
-              </Button>
-            }
-          />
-          <ConfirmDialog
-            trigger={
-              <Button type="button" size="sm" variant="destructive" disabled={deletingThis}>
-                {deletingThis ? t("settingsCategories.deleting") : t("common.delete")}
-              </Button>
-            }
-            title={t("settingsCategories.deleteTitle", { name: category.name })}
-            description={
-              category.model_count > 0
-                ? t("settingsCategories.deleteDesc", { count: category.model_count })
-                : t("settingsCategories.deleteDescNone")
-            }
-            confirmLabel={t("common.delete")}
-            destructive
-            onConfirm={() => deleteCategory.mutate(category.id)}
-          />
+          <Button type="button" size="sm" variant="outline" onClick={onEdit}>
+            {t("common.edit")}
+          </Button>
+          <Button type="button" size="sm" variant="destructive" onClick={onDelete}>
+            {t("common.delete")}
+          </Button>
         </div>
-        {deleteErrorForThis ? (
-          <p role="alert" className="mt-1 text-xs text-destructive">
-            {deleteCategory.error instanceof ApiError ? deleteCategory.error.detail : t("settingsCategories.deleteError")}
-          </p>
-        ) : null}
       </TableCell>
     </TableRow>
   );
@@ -220,23 +177,34 @@ function CategoryRow({ category }: { category: CategoryOut }) {
 export function CategoriesSection() {
   const { t } = useTranslation();
   const categoriesQuery = useCategories();
-  const categories = categoriesQuery.data ?? [];
+  const deleteCategory = useDeleteCategory();
+  const [target, setTarget] = useState<CategoryOut | "new" | null>(null);
+  const undo = useUndoDelete<number>({
+    commit: (ids) => deleteCategory.mutateAsync(ids[0]),
+    undoLabel: t("common.undo"),
+    onError: (e) => toast.error(e instanceof ApiError ? e.detail : t("settingsCategories.deleteError")),
+  });
+  const categories = (categoriesQuery.data ?? []).filter((c) => !undo.hidden.has(c.id));
+
+  function remove(category: CategoryOut) {
+    const name = category.name;
+    undo.remove(
+      [category.id],
+      category.model_count > 0
+        ? t("settingsCategories.deletedToast", { name, count: category.model_count })
+        : t("settingsCategories.deletedToastNone", { name }),
+    );
+  }
 
   return (
     <Card>
       <CardHeader>
         <CardTitle>{t("settingsCategories.title")}</CardTitle>
-        <CardDescription>
-          {t("settingsCategories.desc")}
-        </CardDescription>
+        <CardDescription>{t("settingsCategories.desc")}</CardDescription>
         <CardAction>
-          <CategoryFormDialog
-            trigger={
-              <Button type="button" variant="outline">
-                {t("settingsCategories.addTitle")}
-              </Button>
-            }
-          />
+          <Button type="button" variant="outline" onClick={() => setTarget("new")}>
+            {t("settingsCategories.addTitle")}
+          </Button>
         </CardAction>
       </CardHeader>
       <CardContent>
@@ -268,12 +236,13 @@ export function CategoriesSection() {
             </TableHeader>
             <TableBody>
               {categories.map((category) => (
-                <CategoryRow key={category.id} category={category} />
+                <CategoryRow key={category.id} category={category} onEdit={() => setTarget(category)} onDelete={() => remove(category)} />
               ))}
             </TableBody>
           </Table>
         )}
       </CardContent>
+      <CategoryPane target={target} onClose={() => setTarget(null)} onDelete={remove} />
     </Card>
   );
 }

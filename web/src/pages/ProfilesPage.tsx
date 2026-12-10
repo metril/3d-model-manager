@@ -12,6 +12,7 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { CloudIcon, PencilIcon, PlusIcon, Trash2Icon, UploadIcon, WrenchIcon } from "lucide-react";
 
 import { useAuth } from "@/api/auth";
+import { useSidebarPrefs } from "@/hooks/useSidebarPrefs";
 import { ApiError } from "@/api/client";
 import { useDeletePipeline, usePipelines, type SlicerPipeline } from "@/api/pipelines";
 import { useDeleteRecipe, useProfileList, useRecipes, useSlicerHealth, type ProfileScope } from "@/api/slicing";
@@ -21,7 +22,7 @@ import { PipelineForm } from "@/components/inventory/PipelineForm";
 import { ProfileImportDialog } from "@/components/inventory/ProfileImportDialog";
 import { SyncProfilesButton } from "@/components/inventory/SyncProfilesButton";
 import { RecipeForm } from "@/components/inventory/RecipeForm";
-import { ProfileScopeBar, ScopeBadges, ScopeHeader } from "@/components/inventory/ProfileScopeBar";
+import { ProfileScopeSidebar, ScopeBadges, ScopeHeader } from "@/components/inventory/ProfileScopeBar";
 import { isUniversal, profileModelText, profileNozzleText } from "@/lib/profileScope";
 import { parseProfilesSearch, type ProfilesSearch } from "@/pages/profilesSearch";
 import { Badge } from "@/components/ui/badge";
@@ -419,6 +420,7 @@ function PipelinesTab({ scope }: { scope: ProfileScope }) {
 
 export function ProfilesPage() {
   const { t } = useTranslation();
+  const me = useAuth().data;
   const navigate = useNavigate();
   const search = parseProfilesSearch(useSearch({ strict: false }) as Record<string, unknown>);
   const tab = search.tab ?? "profiles";
@@ -438,6 +440,7 @@ export function ProfilesPage() {
     all: search.all === 1,
   };
   const onAll = (all: boolean) => patchSearch({ all: all ? 1 : undefined });
+  const sidebarPrefs = useSidebarPrefs(`tdmm.profiles.sidebar.${me?.id ?? "anon"}`);
   const showLayer = tab === "recipes" || (tab === "profiles" && kindFilter === "process");
 
   return (
@@ -449,8 +452,11 @@ export function ProfilesPage() {
         </p>
       </div>
 
-      <ProfileScopeBar search={search} onPatch={patchSearch} showLayer={showLayer} />
-
+      <div className="flex items-start gap-4">
+        <div className="sticky top-4 h-[calc(100vh-9rem)] min-h-64 shrink-0 self-start overflow-hidden rounded-xl border bg-card">
+          <ProfileScopeSidebar search={search} onPatch={patchSearch} showLayer={showLayer} prefs={sidebarPrefs} />
+        </div>
+        <div className="min-w-0 flex-1">
       <Tabs
         value={tab}
         onValueChange={(v) => patchSearch({ tab: v === "profiles" ? undefined : (v as "recipes" | "pipelines") })}
@@ -470,6 +476,8 @@ export function ProfilesPage() {
           <PipelinesTab scope={scope} />
         </TabsContent>
       </Tabs>
+        </div>
+      </div>
     </PageContainer>
   );
 }

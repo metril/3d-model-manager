@@ -4,12 +4,14 @@ import { useTranslation } from "react-i18next";
 
 import { ApiError } from "@/api/client";
 import { useQueueSettings, useUpdateQueueSettings } from "@/api/queue";
+import { useSettingsFormEntry } from "@/components/settings/useSettingsForm";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { SettingsCard } from "@/components/ui/settings-card";
+import { SettingsRow } from "@/components/ui/settings-row";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SwitchRow } from "@/components/ui/switch-row";
+import { Switch } from "@/components/ui/switch";
 
 export function QueueBehaviourCard() {
   const { t } = useTranslation();
@@ -28,6 +30,34 @@ export function QueueBehaviourCard() {
     setSeeded(true);
   }
 
+  const basePlate = settings.data?.require_plate_clear ?? false;
+  const baseHeadsUp = String(settings.data?.pause_heads_up_min ?? 5);
+  const plateChanged = seeded && plateClear !== basePlate;
+  const headsUpChanged = seeded && headsUp !== baseHeadsUp;
+
+  function validHeadsUp(): number | null {
+    const n = Number(headsUp);
+    const ok = headsUp.trim() !== "" && Number.isInteger(n) && n >= 1 && n <= 120;
+    setError(!ok);
+    return ok ? n : null;
+  }
+
+  function save(): Promise<unknown> | undefined {
+    const n = validHeadsUp();
+    if (n === null) return undefined;
+    return update.mutateAsync({ require_plate_clear: plateClear, pause_heads_up_min: n }).then(() => setSaved(true));
+  }
+
+  const { managed } = useSettingsFormEntry("queue-behaviour", {
+    count: Number(plateChanged) + Number(headsUpChanged),
+    save,
+    discard: () => {
+      setPlateClear(basePlate);
+      setHeadsUp(baseHeadsUp);
+      setError(false);
+    },
+  });
+
   if (settings.isLoading || (!seeded && !settings.isError)) return <Skeleton className="h-40 w-full rounded-xl" />;
   if (settings.isError) {
     return (
@@ -42,60 +72,61 @@ export function QueueBehaviourCard() {
     );
   }
 
-  function save() {
-    const n = Number(headsUp);
-    const ok = headsUp.trim() !== "" && Number.isInteger(n) && n >= 1 && n <= 120;
-    setError(!ok);
-    if (!ok) return;
-    update.mutate({ require_plate_clear: plateClear, pause_heads_up_min: n }, { onSuccess: () => setSaved(true) });
-  }
-
+  const resetLabel = t("editorPage.reset");
+  const yesNo = (v: boolean) => (v ? t("editorPage.on") : t("editorPage.off"));
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("queueSched.behaviour_card.title")}</CardTitle>
-        <CardDescription>{t("queueSched.behaviour_card.description")}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <SwitchRow
-          label={t("queueSched.behaviour_card.plateClear")}
-          checked={plateClear}
-          onCheckedChange={(v) => {
-            setSaved(false);
-            setPlateClear(v);
-          }}
-        />
-        <div className="space-y-1.5">
-          <Label htmlFor="qb-heads-up">{t("queueSched.behaviour_card.headsUp")}</Label>
+    <SettingsCard title={t("queueSched.behaviour_card.title")} description={t("queueSched.behaviour_card.description")}>
+      <SettingsRow label={t("queueSched.behaviour_card.plateClear")} changed={plateChanged} was={yesNo(basePlate)} resetLabel={resetLabel} onReset={() => setPlateClear(basePlate)}>
+        {(id) => (
+          <Switch
+            id={id}
+            checked={plateClear}
+            onCheckedChange={(v) => {
+              setSaved(false);
+              setPlateClear(v);
+            }}
+          />
+        )}
+      </SettingsRow>
+      <SettingsRow
+        label={t("queueSched.behaviour_card.headsUp")}
+        controlId="qb-heads-up"
+        hint={t("queueSched.behaviour_card.headsUpHint")}
+        changed={headsUpChanged}
+        was={baseHeadsUp}
+        resetLabel={resetLabel}
+        onReset={() => setHeadsUp(baseHeadsUp)}
+      >
+        {(id) => (
           <Input
-            id="qb-heads-up"
+            id={id}
             type="number"
-            className="w-28"
             value={headsUp}
             onChange={(e) => {
               setSaved(false);
               setHeadsUp(e.target.value);
             }}
           />
-          <p className="text-xs text-muted-foreground">{t("queueSched.behaviour_card.headsUpHint")}</p>
-        </div>
-        {error ? (
-          <p role="alert" className="text-sm text-destructive">
-            {t("queueSched.behaviour_card.errHeadsUp")}
-          </p>
-        ) : null}
-        {update.isError ? (
-          <p role="alert" className="text-sm text-destructive">
-            {update.error instanceof ApiError ? update.error.detail : t("queueSched.behaviour_card.saveError")}
-          </p>
-        ) : null}
-        <div className="flex items-center gap-3">
-          <Button type="button" onClick={save} disabled={update.isPending}>
+        )}
+      </SettingsRow>
+      {error ? (
+        <p role="alert" className="col-span-2 pb-2 text-sm text-destructive">
+          {t("queueSched.behaviour_card.errHeadsUp")}
+        </p>
+      ) : null}
+      {update.isError ? (
+        <p role="alert" className="col-span-2 pb-2 text-sm text-destructive">
+          {update.error instanceof ApiError ? update.error.detail : t("queueSched.behaviour_card.saveError")}
+        </p>
+      ) : null}
+      {!managed ? (
+        <div className="col-span-2 flex items-center gap-3 py-2">
+          <Button type="button" onClick={() => void save()} disabled={update.isPending}>
             {t("queueSched.behaviour_card.save")}
           </Button>
           {saved ? <span className="text-sm text-muted-foreground">{t("queueSched.behaviour_card.saved")}</span> : null}
         </div>
-      </CardContent>
-    </Card>
+      ) : null}
+    </SettingsCard>
   );
 }

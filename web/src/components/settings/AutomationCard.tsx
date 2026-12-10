@@ -12,12 +12,13 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useAppSettings, useUpdateAppSettings } from "@/api/appSettings";
+import { useAppSettings, useLatestAppSettings, useUpdateAppSettings } from "@/api/appSettings";
 import type { TFunction } from "i18next";
 
 import { ApiError } from "@/api/client";
 import { useFeatures } from "@/api/features";
 import type { AppSettings } from "@/api/types";
+import { useSettingsFormEntry } from "@/components/settings/useSettingsForm";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -71,10 +72,31 @@ export function AutomationCard() {
   const settings = useAppSettings();
   const features = useFeatures();
   const update = useUpdateAppSettings();
+  const latest = useLatestAppSettings();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [errors, setErrors] = useState<DraftErrors>({});
 
   if (settings.data && draft === null) setDraft(seedDraft(settings.data));
+
+  const base = settings.data ? seedDraft(settings.data) : null;
+  const count = base && draft ? (Object.keys(base) as (keyof Draft)[]).filter((k) => draft[k] !== base[k]).length : 0;
+  const { managed } = useSettingsFormEntry("automation", {
+    count,
+    save: () => {
+      if (!settings.data || !draft || !validate(draft)) return undefined;
+      return update.mutateAsync({
+        ...(latest() ?? settings.data),
+        scan_interval_s: Number(draft.scan_interval_s),
+        collection_sync_interval_s: Number(draft.collection_sync_interval_s),
+        watch_interval_s: Number(draft.watch_interval_s),
+        watch_stable_s: Number(draft.watch_stable_s),
+      });
+    },
+    discard: () => {
+      if (base) setDraft(base);
+      setErrors({});
+    },
+  });
 
   if (settings.isLoading || draft === null) return <Skeleton className="h-80 w-full rounded-xl" />;
 
@@ -110,7 +132,7 @@ export function AutomationCard() {
     if (!settings.data || !draft) return;
     if (!validate(draft)) return;
     update.mutate({
-      ...settings.data,
+      ...(latest() ?? settings.data),
       scan_interval_s: Number(draft.scan_interval_s),
       collection_sync_interval_s: Number(draft.collection_sync_interval_s),
       watch_interval_s: Number(draft.watch_interval_s),
@@ -217,12 +239,14 @@ export function AutomationCard() {
             : t("settingsAutomation.noWatchDir")}
         </p>
 
+        {!managed ? (
         <div className="flex items-center gap-3">
           <Button type="button" disabled={update.isPending} onClick={save}>
             {update.isPending ? t("settingsAutomation.saving") : t("common.save")}
           </Button>
           {update.isSuccess && <p className="text-sm text-success">{t("settingsAutomation.saved")}</p>}
         </div>
+        ) : null}
         {update.isError && (
           <p role="alert" className="text-sm text-destructive">
             {update.error instanceof ApiError ? update.error.detail : t("settingsAutomation.saveError")}
