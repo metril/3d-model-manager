@@ -13,6 +13,7 @@ import {
   useSpoolmanTest,
   useUpdateSpoolmanSettings,
 } from "@/api/spoolman";
+import { useSettingsFormEntry } from "@/components/settings/useSettingsForm";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -40,6 +41,18 @@ export function SpoolmanCard() {
     setSeeded(true);
   }
 
+  const trimmed = url.trim();
+  const dirty = settings.data ? trimmed !== (settings.data.url ?? "") || mode !== settings.data.mode : false;
+  const { managed } = useSettingsFormEntry("spoolman", {
+    count: dirty ? 1 : 0,
+    save: () => update.mutateAsync({ url: trimmed || null, mode }),
+    discard: () => {
+      if (!settings.data) return;
+      setUrl(settings.data.url ?? "");
+      setMode(settings.data.mode);
+    },
+  });
+
   if (settings.isLoading) return <Skeleton className="h-48 w-full rounded-xl" />;
   if (settings.isError || !settings.data) {
     return (
@@ -54,9 +67,7 @@ export function SpoolmanCard() {
     );
   }
 
-  const trimmed = url.trim();
   const saved = settings.data;
-  const dirty = trimmed !== (saved.url ?? "") || mode !== saved.mode;
   const enabled = saved.mode !== "off" && !!saved.url;
 
   return (
@@ -95,6 +106,7 @@ export function SpoolmanCard() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {!managed ? (
           <Button
             type="button"
             disabled={update.isPending || !dirty}
@@ -102,6 +114,7 @@ export function SpoolmanCard() {
           >
             {update.isPending ? t("settingsSpoolman.saving") : t("common.save")}
           </Button>
+          ) : null}
           <Button type="button" variant="outline" disabled={!trimmed || test.isPending} onClick={() => test.mutate(trimmed)}>
             {t("settingsSpoolman.test")}
           </Button>

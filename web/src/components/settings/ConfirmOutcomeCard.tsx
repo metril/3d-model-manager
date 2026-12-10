@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { useConfirmSettings, useUpdateConfirmSettings } from "@/api/archives";
 import { ApiError } from "@/api/client";
 import type { ConfirmSettings } from "@/api/types";
+import { useSettingsFormEntry } from "@/components/settings/useSettingsForm";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -27,7 +28,14 @@ function Form({ initial }: { initial: ConfirmSettings }) {
   const save = useUpdateConfirmSettings();
   const [d, setD] = useState(initial);
   const set = <K extends keyof ConfirmSettings>(k: K, v: ConfirmSettings[K]) => setD((x) => ({ ...x, [k]: v }));
+  const count = (Object.keys(initial) as (keyof ConfirmSettings)[]).filter((k) => d[k] !== initial[k]).length;
   const invalid = !Number.isInteger(d.default_after_h) || d.default_after_h < 1 || d.default_after_h > 720;
+
+  const { managed } = useSettingsFormEntry("confirm-outcome", {
+    count,
+    save: () => (invalid ? undefined : save.mutateAsync(d)),
+    discard: () => setD(initial),
+  });
 
   return (
     <Card>
@@ -64,6 +72,7 @@ function Form({ initial }: { initial: ConfirmSettings }) {
           />
         </div>
         <SwitchRow id="cf-plate" label={t("archiveX.confirm.goodOnPlateClear")} checked={d.default_good_on_plate_clear} onCheckedChange={(v) => set("default_good_on_plate_clear", v)} />
+        {!managed ? (
         <Button
           disabled={invalid || save.isPending}
           onClick={() =>
@@ -75,6 +84,7 @@ function Form({ initial }: { initial: ConfirmSettings }) {
         >
           {t("archiveX.save")}
         </Button>
+        ) : null}
       </CardContent>
     </Card>
   );

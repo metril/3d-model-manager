@@ -37,8 +37,8 @@ function Form({ initial }: { initial: ObicoSettings }) {
   const save = useSaveObicoSettings();
   const test = useTestObico();
   const status = useServerStatus();
-  const [url, setUrl] = useState(initial.url);
-  const [cb, setCb] = useState(initial.callback_url);
+  const [url, setUrl] = useState(initial.url ?? "");
+  const [cb, setCb] = useState(initial.callback_url ?? "");
   const [enabled, setEnabled] = useState(initial.enabled);
   const [interval, setIntervalS] = useState(String(initial.interval_s));
   const [warn, setWarn] = useState(String(initial.warn));

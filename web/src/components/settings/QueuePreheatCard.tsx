@@ -9,6 +9,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError } from "@/api/client";
 import { useQueuePreheatSettings, useUpdateQueuePreheatSettings } from "@/api/queue";
 import type { QueuePreheatSettings } from "@/api/types";
+import { useSettingsFormEntry } from "@/components/settings/useSettingsForm";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -102,6 +103,52 @@ export function QueuePreheatCard() {
 
   if (settings.data && draft === null) setDraft(seed(settings.data));
 
+  function rowsToMap(rows: Row[], errs: string[]): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const r of rows) {
+      if (!r.name.trim()) {
+        errs.push(t("queueSched.preheat_card.errName"));
+        continue;
+      }
+      if (!inRange(r.temp, 0, 120)) errs.push(t("queueSched.preheat_card.errTemp"));
+      else out[r.name.trim()] = Number(r.temp);
+    }
+    return out;
+  }
+
+  function save() {
+    if (!draft) return undefined;
+    const errs: string[] = [];
+    const chamber = rowsToMap(draft.chamber, errs);
+    const bed = rowsToMap(draft.bed, errs);
+    if (!inRange(draft.maxWait, 60, 3600)) errs.push(t("queueSched.preheat_card.errMaxWait"));
+    if (!inRange(draft.soak, 0, 1800)) errs.push(t("queueSched.preheat_card.errSoak"));
+    if (!inRange(draft.keepBed, 40, 110)) errs.push(t("queueSched.preheat_card.errBed"));
+    if (!inRange(draft.keepMax, 5, 480)) errs.push(t("queueSched.preheat_card.errKeep"));
+    setErrors([...new Set(errs)]);
+    if (errs.length > 0) return undefined;
+    return update.mutateAsync(
+      {
+        enabled: draft.enabled,
+        chamber_targets: chamber,
+        bed_targets: bed,
+        max_wait_s: Number(draft.maxWait),
+        soak_s: Number(draft.soak),
+        keep_warm_enabled: draft.keepWarm,
+        keep_warm_bed_c: Number(draft.keepBed),
+        keep_warm_max_min: Number(draft.keepMax),
+      },
+    ).then(() => setSaved(true));
+  }
+
+  const baseline = settings.data ? JSON.stringify(seed(settings.data)) : null;
+  const count = draft && baseline && JSON.stringify(draft) !== baseline ? 1 : 0;
+  const { managed } = useSettingsFormEntry("queue-preheat", {
+    count,
+    save: () => save(),
+    discard: () => settings.data && setDraft(seed(settings.data)),
+  });
+
   if (settings.isLoading || (draft === null && !settings.isError)) return <Skeleton className="h-56 w-full rounded-xl" />;
   if (settings.isError || draft === null) {
     return (
@@ -120,45 +167,6 @@ export function QueuePreheatCard() {
     setSaved(false);
     setDraft((d) => (d ? { ...d, ...patch } : d));
   };
-
-  function rowsToMap(rows: Row[], errs: string[]): Record<string, number> {
-    const out: Record<string, number> = {};
-    for (const r of rows) {
-      if (!r.name.trim()) {
-        errs.push(t("queueSched.preheat_card.errName"));
-        continue;
-      }
-      if (!inRange(r.temp, 0, 120)) errs.push(t("queueSched.preheat_card.errTemp"));
-      else out[r.name.trim()] = Number(r.temp);
-    }
-    return out;
-  }
-
-  function save() {
-    if (!draft) return;
-    const errs: string[] = [];
-    const chamber = rowsToMap(draft.chamber, errs);
-    const bed = rowsToMap(draft.bed, errs);
-    if (!inRange(draft.maxWait, 60, 3600)) errs.push(t("queueSched.preheat_card.errMaxWait"));
-    if (!inRange(draft.soak, 0, 1800)) errs.push(t("queueSched.preheat_card.errSoak"));
-    if (!inRange(draft.keepBed, 40, 110)) errs.push(t("queueSched.preheat_card.errBed"));
-    if (!inRange(draft.keepMax, 5, 480)) errs.push(t("queueSched.preheat_card.errKeep"));
-    setErrors([...new Set(errs)]);
-    if (errs.length > 0) return;
-    update.mutate(
-      {
-        enabled: draft.enabled,
-        chamber_targets: chamber,
-        bed_targets: bed,
-        max_wait_s: Number(draft.maxWait),
-        soak_s: Number(draft.soak),
-        keep_warm_enabled: draft.keepWarm,
-        keep_warm_bed_c: Number(draft.keepBed),
-        keep_warm_max_min: Number(draft.keepMax),
-      },
-      { onSuccess: () => setSaved(true) },
-    );
-  }
 
   return (
     <Card>
@@ -223,12 +231,14 @@ export function QueuePreheatCard() {
             {update.error instanceof ApiError ? update.error.detail : t("queueSched.preheat_card.saveError")}
           </p>
         ) : null}
+        {!managed ? (
         <div className="flex items-center gap-3">
-          <Button type="button" onClick={save} disabled={update.isPending}>
+          <Button type="button" onClick={() => void save()?.catch(() => undefined)} disabled={update.isPending}>
             {t("queueSched.preheat_card.save")}
           </Button>
           {saved ? <span className="text-sm text-muted-foreground">{t("queueSched.preheat_card.saved")}</span> : null}
         </div>
+        ) : null}
       </CardContent>
     </Card>
   );

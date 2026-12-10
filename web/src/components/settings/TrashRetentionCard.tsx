@@ -2,7 +2,7 @@
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
 
-import { useAppSettings, useUpdateAppSettings } from "@/api/appSettings";
+import { useAppSettings, useLatestAppSettings, useUpdateAppSettings } from "@/api/appSettings";
 import { ApiError } from "@/api/client";
 import type { AppSettings } from "@/api/types";
 import { useSettingsFormEntry } from "@/components/settings/useSettingsForm";
@@ -22,6 +22,7 @@ export function TrashRetentionCard() {
 function Form({ initial }: { initial: AppSettings }) {
   const { t } = useTranslation();
   const update = useUpdateAppSettings();
+  const latest = useLatestAppSettings();
   const baseline = String(initial.trash_retention_days);
   const [days, setDays] = useState(baseline);
   const n = Number(days);
@@ -29,7 +30,7 @@ function Form({ initial }: { initial: AppSettings }) {
   const dirty = days !== baseline;
   const { managed } = useSettingsFormEntry("trash-retention", {
     count: dirty ? 1 : 0,
-    save: () => (invalid ? undefined : update.mutateAsync({ ...initial, trash_retention_days: n })),
+    save: () => (invalid ? undefined : update.mutateAsync({ ...(latest() ?? initial), trash_retention_days: n })),
     discard: () => setDays(baseline),
   });
 
