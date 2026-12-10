@@ -131,6 +131,11 @@ function fakeAppSettings() {
     watch_stable_s: 5,
     filament_cost_per_kg: 20,
     machine_cost_per_hour: 0,
+    trash_retention_days: 30,
+    energy_cost_per_kwh: 0,
+    energy_price_source: "fixed",
+    energy_price_ha_entity: "",
+    currency: "",
   };
 }
 
@@ -443,3 +448,43 @@ describe("SettingsPage -- storage backends list", () => {
     expect(await screen.findByText(/still holds 3 file\(s\); relocate them first/)).toBeInTheDocument();
   });
 });
+
+describe("SettingsPage page-level save and search", () => {
+  it("shows one save bar with per-section counts for value cards", async () => {
+    mockGet();
+    putMock.mockResolvedValue({ ...fakeAppSettings(), trash_retention_days: 7 });
+    renderSettingsPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Storage" }));
+    fireEvent.change(await screen.findByLabelText("Retention (days)"), { target: { value: "7" } });
+    expect(await screen.findByText("1 unsaved change")).toBeInTheDocument();
+    expect(screen.getByTestId("unsaved-storage")).toHaveTextContent("1");
+    fireEvent.click(within(screen.getByRole("region", { name: "Unsaved changes" })).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(putMock).toHaveBeenCalledWith("/settings/app", expect.objectContaining({ trash_retention_days: 7 })));
+    await waitFor(() => expect(screen.queryByText("1 unsaved change")).toBeNull());
+  });
+
+  it("keeps unsaved edits when switching sections", async () => {
+    mockGet();
+    renderSettingsPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Storage" }));
+    fireEvent.change(await screen.findByLabelText("Retention (days)"), { target: { value: "9" } });
+    fireEvent.click(screen.getByRole("tab", { name: "General" }));
+    expect(await screen.findByText("1 unsaved change")).toBeInTheDocument();
+    expect(screen.getByTestId("unsaved-storage")).toBeInTheDocument();
+  });
+
+  it("filters cards by the search box across sections", async () => {
+    mockGet();
+    renderSettingsPage();
+    await screen.findByText("Automation & scheduling");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search settings" }), { target: { value: "trash" } });
+    await waitFor(() => {
+      const card = screen.getByText("Trash retention").closest('[data-slot="settings-card"]');
+      expect(card).not.toBeNull();
+      expect(card).not.toHaveAttribute("data-search-hidden");
+    });
+    const automation = screen.getByText("Automation & scheduling").closest('[data-slot="card"]');
+    expect(automation).toHaveAttribute("data-search-hidden", "true");
+  });
+});
+

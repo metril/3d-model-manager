@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -137,5 +137,33 @@ describe("RecipeForm scope filter", () => {
     await screen.findByRole("option", { name: "P1S draft (for P1S)" });
     expect(processOptions()).toEqual(["Mini draft", "Universal fast", "P1S draft (for P1S)"]);
     expect(screen.getByRole("status")).toHaveTextContent(/doesn't match/);
+  });
+});
+
+describe("RecipeForm editor page", () => {
+  it("lays out Recipe / Profiles / Filaments / Options cards under a header", async () => {
+    renderForm(recipe({ name: "Draft run" }));
+    await screen.findByRole("option", { name: "Mini draft" });
+    const page = screen.getByRole("dialog", { name: "Draft run" });
+    expect(within(page).getByRole("heading", { name: "Draft run" })).toBeInTheDocument();
+    for (const title of ["Recipe", "Profiles", "Filaments (AMS slots)", "Options"]) {
+      expect(within(page).getByRole("heading", { name: title })).toBeInTheDocument();
+    }
+  });
+
+  it("marks a changed value with was + reset, and Discard asks before dropping edits", async () => {
+    renderForm(recipe({ name: "Draft run" }));
+    await screen.findByRole("option", { name: "Mini draft" });
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Renamed" } });
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+    expect(screen.getByTestId("changed-dot")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Reset" }));
+    expect(screen.getByLabelText("Name")).toHaveValue("Draft run");
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Renamed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(await screen.findByText("Discard changes?")).toBeInTheDocument();
   });
 });

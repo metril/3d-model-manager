@@ -1,3 +1,7 @@
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+
+import { FormContext, SectionContext, type SettingsFormEntry } from "@/components/settings/settingsFormCore";
+
 /**
  * Page-level save for the Settings page's simple value cards. A card calls
  * `useSettingsFormEntry` with its unsaved-change count, a `save` and a `discard`; the page shows
@@ -6,35 +10,13 @@
  * card's API logic is untouched. Action-based cards (API keys, users, OIDC, backups, accounts)
  * never register.
  */
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-
-interface Entry {
-  section: string;
-  count: number;
-  save: () => unknown;
-  discard: () => void;
-}
-
-interface SettingsFormApi {
-  /** Unsaved changes per section id. */
-  counts: Record<string, number>;
-  total: number;
-  saving: boolean;
-  saveAll: () => Promise<void>;
-  discardAll: () => void;
-  register: (id: string, entry: Entry) => void;
-  unregister: (id: string) => void;
-}
-
-const FormContext = createContext<SettingsFormApi | null>(null);
-const SectionContext = createContext<string>("general");
 
 export function SettingsSection({ id, children }: { id: string; children: ReactNode }) {
   return <SectionContext.Provider value={id}>{children}</SectionContext.Provider>;
 }
 
 export function SettingsFormProvider({ children }: { children: ReactNode }) {
-  const entries = useRef(new Map<string, Entry>());
+  const entries = useRef(new Map<string, SettingsFormEntry>());
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [saving, setSaving] = useState(false);
 
@@ -48,7 +30,7 @@ export function SettingsFormProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const register = useCallback(
-    (id: string, entry: Entry) => {
+    (id: string, entry: SettingsFormEntry) => {
       entries.current.set(id, entry);
       recount();
     },
@@ -88,36 +70,4 @@ export function SettingsFormProvider({ children }: { children: ReactNode }) {
     [counts, total, saving, saveAll, discardAll, register, unregister],
   );
   return <FormContext.Provider value={value}>{children}</FormContext.Provider>;
-}
-
-export function useSettingsFormState(): SettingsFormApi | null {
-  return useContext(FormContext);
-}
-
-/**
- * Registers a card with the page-level save. Returns `managed`: true when a provider owns the
- * save (hide the card's own Save button), false when the card stands alone.
- */
-export function useSettingsFormEntry(
-  id: string,
-  entry: { count: number; save: () => unknown; discard: () => void },
-): { managed: boolean } {
-  const form = useContext(FormContext);
-  const section = useContext(SectionContext);
-  const latest = useRef(entry);
-  useEffect(() => {
-    latest.current = entry;
-  });
-  const register = form?.register;
-  const unregister = form?.unregister;
-  useEffect(() => {
-    register?.(id, {
-      section,
-      count: entry.count,
-      save: () => latest.current.save(),
-      discard: () => latest.current.discard(),
-    });
-  }, [register, id, section, entry.count]);
-  useEffect(() => () => unregister?.(id), [unregister, id]);
-  return { managed: form !== null };
 }

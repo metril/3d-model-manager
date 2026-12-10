@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { ApiError } from "@/api/client";
 import { useQueueSettings, useUpdateQueueSettings } from "@/api/queue";
-import { useSettingsFormEntry } from "@/components/settings/settingsForm";
+import { useSettingsFormEntry } from "@/components/settings/useSettingsForm";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";

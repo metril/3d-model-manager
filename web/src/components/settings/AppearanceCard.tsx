@@ -2,7 +2,7 @@ import { useTheme } from "next-themes";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useSettingsFormEntry } from "@/components/settings/settingsForm";
+import { useSettingsFormEntry } from "@/components/settings/useSettingsForm";
 import { Button } from "@/components/ui/button";
 import { SettingsCard } from "@/components/ui/settings-card";
 import { SettingsRow } from "@/components/ui/settings-row";

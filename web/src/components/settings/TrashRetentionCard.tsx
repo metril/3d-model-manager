@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useAppSettings, useUpdateAppSettings } from "@/api/appSettings";
 import { ApiError } from "@/api/client";
 import type { AppSettings } from "@/api/types";
-import { useSettingsFormEntry } from "@/components/settings/settingsForm";
+import { useSettingsFormEntry } from "@/components/settings/useSettingsForm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SettingsCard } from "@/components/ui/settings-card";

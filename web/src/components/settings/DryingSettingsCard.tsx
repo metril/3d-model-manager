@@ -9,7 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SwitchRow } from "@/components/ui/switch-row";
-import { useSettingsFormEntry } from "@/components/settings/settingsForm";
+import { useSettingsFormEntry } from "@/components/settings/useSettingsForm";
 
 const inRange = (v: number, lo: number, hi: number) => Number.isFinite(v) && v >= lo && v <= hi;
 

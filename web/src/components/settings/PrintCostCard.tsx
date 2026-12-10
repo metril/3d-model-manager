@@ -27,7 +27,7 @@ import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/ca
 import { Input } from "@/components/ui/input";
 import { SettingsCard } from "@/components/ui/settings-card";
 import { SettingsRow } from "@/components/ui/settings-row";
-import { useSettingsFormEntry } from "@/components/settings/settingsForm";
+import { useSettingsFormEntry } from "@/components/settings/useSettingsForm";
 import { Skeleton } from "@/components/ui/skeleton";
 
 interface Draft {
