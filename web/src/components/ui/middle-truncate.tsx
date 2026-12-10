@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils"
 
 /** CSS-only middle truncation for file names: `head…tail.ext`. The head
  * ellipsizes, the tail (incl. extension) never shrinks. Full text is exposed
- * via `title` and `aria-label`. The parent must allow this to shrink (min-w-0). */
+ * via `title` and an sr-only copy. The parent must allow this to shrink (min-w-0). */
 function MiddleTruncate({
   text,
   tailChars = 12,
@@ -17,20 +17,20 @@ function MiddleTruncate({
 }) {
   const { head, tail } = splitMiddle(text, tailChars)
   return (
-    <span
-      data-slot="middle-truncate"
-      className={cn("flex min-w-0", className)}
-      title={title ?? text}
-      aria-label={text}
-    >
-      <span aria-hidden="true" className="min-w-0 truncate">
-        {head}
-      </span>
+    <span data-slot="middle-truncate" className={cn("flex min-w-0", className)} title={title ?? text}>
       {tail ? (
-        <span aria-hidden="true" className="shrink-0 whitespace-pre">
-          {tail}
-        </span>
-      ) : null}
+        <>
+          <span className="sr-only">{text}</span>
+          <span aria-hidden="true" className="min-w-0 truncate">
+            {head}
+          </span>
+          <span aria-hidden="true" className="shrink-0 whitespace-pre">
+            {tail}
+          </span>
+        </>
+      ) : (
+        <span className="min-w-0 truncate">{head}</span>
+      )}
     </span>
   )
 }

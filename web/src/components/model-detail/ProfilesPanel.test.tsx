@@ -23,7 +23,7 @@ describe("ProfilesPanel", () => {
         ])}
       />,
     );
-    expect(screen.getAllByLabelText("Fancy Profile").length).toBeGreaterThan(0);
+    expect(screen.getByText("Fancy Profile")).toBeInTheDocument();
     expect(screen.getByText("0.4mm draft")).toBeInTheDocument();
     expect(screen.getByText(/by Ann · 2 plates/)).toBeInTheDocument();
     // a single-plate profile shows no "1 plate" redundancy

@@ -1,4 +1,4 @@
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { MiddleTruncate } from "@/components/ui/middle-truncate";
@@ -12,8 +12,13 @@ describe("splitMiddle", () => {
     expect(tail).toBe(text.slice(-12));
   });
 
-  it("grows the tail to keep a long extension", () => {
-    expect(splitMiddle("a_very_long_model_name.something_long", 4).tail).toBe(".something_long");
+  it("grows the tail to keep a double extension", () => {
+    expect(splitMiddle("a_very_long_model_name.gcode.3mf", 4).tail).toBe(".gcode.3mf");
+  });
+
+  it("does not treat a dotted stem as an extension", () => {
+    const { tail } = splitMiddle("Benchy v1.2 high detail final", 12);
+    expect(tail).toBe("detail final");
   });
 
   it("does not split short text", () => {
@@ -22,15 +27,15 @@ describe("splitMiddle", () => {
 });
 
 describe("MiddleTruncate", () => {
-  it("renders head and tail, with title and aria-label of the full text", () => {
+  it("renders head and tail, with title and an sr-only copy of the full text", () => {
     const text = "part_v3_final_PLA_long_name.3mf";
     const { container } = render(<MiddleTruncate text={text} className="font-mono" />);
     const outer = container.firstElementChild as HTMLElement;
     expect(outer).toHaveAttribute("title", text);
-    expect(outer).toHaveAttribute("aria-label", text);
+    expect(outer).not.toHaveAttribute("aria-label");
+    expect(screen.getByText(text)).toHaveClass("sr-only");
     expect(outer).toHaveClass("font-mono");
-    expect(outer.textContent).toBe(text);
-    expect(outer.children).toHaveLength(2);
+    expect(outer.children).toHaveLength(3);
     expect(outer.lastElementChild?.textContent?.endsWith(".3mf")).toBe(true);
   });
 
