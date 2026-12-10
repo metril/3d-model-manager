@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.1](https://github.com/metril/3d-model-manager/compare/v0.34.0...v0.34.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **web:** middle-truncate long file names, keep extension visible ([#410](https://github.com/metril/3d-model-manager/issues/410)) ([43a460c](https://github.com/metril/3d-model-manager/commit/43a460c0a62ddd29074f2296f9153c99073e4f37))
+
 ## [0.34.0](https://github.com/metril/3d-model-manager/compare/v0.33.1...v0.34.0) (2026-12-10)
 
 
