@@ -1,52 +1,64 @@
-import { useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { useState, type MouseEvent } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { FileStackIcon, StarIcon } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { ExternalLinkIcon, StarIcon, Trash2Icon } from "lucide-react";
 
 import { modelQueryOptions, usePatchModel } from "@/api/library";
-import { TagChip } from "@/components/tags/TagChip";
-import { tagRefsOf } from "@/components/tags/tagRefs";
+import type { ModelSummary } from "@/api/types";
+import { FormatIcon } from "@/components/FormatIcon";
 import { OpenInSlicerButton } from "@/components/model-detail/OpenInSlicerButton";
 import { SendToPrinterButton } from "@/components/model-detail/SendToPrinterButton";
-import { Badge } from "@/components/ui/badge";
+import { tagRefsOf } from "@/components/tags/tagRefs";
 import { Checkbox } from "@/components/ui/checkbox";
-import { FormatIcon } from "@/components/FormatIcon";
-import { formatDate } from "@/lib/format";
+import { DenseRow } from "@/components/ui/dense-row";
+import { OverflowMenu } from "@/components/ui/overflow-menu";
+import { formatDate, humanizeDuration } from "@/lib/format";
+import { FORMAT_LABELS } from "@/lib/formatMeta";
 import { tagColorClass } from "@/lib/tagColors";
-import { LIST_ROW_HEIGHT_PX } from "@/lib/grid";
 import { cn } from "@/lib/utils";
-import type { ModelSummary } from "@/api/types";
-import { useTranslation } from "react-i18next";
 
 const VISIBLE_TAGS = 2;
+/** Interactive descendants that handle their own clicks (the name button opts back in). */
+const OWN_CLICK = "button:not([data-row-main]), a, input, [role=checkbox], [role=menu]";
 
-/** List-view row (R13b): a horizontal, fixed-height (`LIST_ROW_HEIGHT_PX`)
- * alternative to `ModelCard`'s grid tile -- same selection/quick-action
- * affordances, laid out as a single line instead of a card. Meant to be
- * virtualized one-per-row (unlike the grid's `chunkIntoRows` fan-out), so its
- * own height must always match `LIST_ROW_HEIGHT_PX` exactly. */
+/** List-view row: a `DenseRow` (render inside a `ul` under an `@container/files` ancestor) with a
+ * hover-revealed checkbox and actions, a kebab, and columns that drop out as the list narrows.
+ * Clicking the row opens the preview pane (`onOpen`); double-click opens the model page;
+ * ctrl/cmd/shift+click selects. */
 export function ModelRow({
   model,
   index,
   selected = false,
+  active = false,
   onSelectChange,
   onModifiedClick,
+  onOpen,
+  onDelete,
 }: {
   model: ModelSummary;
-  /** Position in the gallery's flat item list -- ctrl/cmd/shift+click range
-   * selection, same contract as `ModelCard`. */
+  /** Position in the gallery's flat item list -- range selection, same contract as `ModelCard`. */
   index?: number;
   selected?: boolean;
+  /** This row is the one shown in the preview pane. */
+  active?: boolean;
   onSelectChange?: (id: number, next: boolean) => void;
-  onModifiedClick?: (event: React.MouseEvent, index: number) => void;
+  onModifiedClick?: (event: MouseEvent, index: number) => void;
+  onOpen?: (model: ModelSummary) => void;
+  /** Single delete (undo toast); omit to hide the menu item. */
+  onDelete?: (model: ModelSummary) => void;
 }) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [coverErrored, setCoverErrored] = useState(false);
   const patchModel = usePatchModel(model.slug);
   const queryClient = useQueryClient();
 
   function onIntent() {
     void queryClient.prefetchQuery({ ...modelQueryOptions(model.slug), staleTime: 30_000 });
+  }
+  function openPage() {
+    void navigate({ to: "/models/$slug", params: { slug: model.slug } });
   }
 
   const tagRefs = tagRefsOf(model);
@@ -55,48 +67,48 @@ export function ModelRow({
   const uniqueFormats = Array.from(new Set(model.formats));
   const primaryFormat = model.formats[0];
   const showCover = model.cover !== null && !coverErrored;
-  const hasQuickActions = model.best_slicer_file !== null || model.printable_file !== null;
 
-  function stopRowNavigation(event: React.MouseEvent) {
-    event.preventDefault();
-    event.stopPropagation();
+  function ownTarget(event: MouseEvent<HTMLElement>): boolean {
+    const target = event.target as Element;
+    // React bubbles portalled menu clicks through the tree; only handle our own DOM.
+    return !event.currentTarget.contains(target) || target.closest(OWN_CLICK) !== null;
   }
-
-  function onLinkClick(event: React.MouseEvent) {
+  function onRowClick(event: MouseEvent<HTMLLIElement>) {
+    if (ownTarget(event)) return;
     if (onModifiedClick && (event.shiftKey || event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
       onModifiedClick(event, index ?? 0);
+      return;
     }
+    onOpen?.(model);
+  }
+  function onRowDoubleClick(event: MouseEvent<HTMLLIElement>) {
+    if (ownTarget(event)) return;
+    openPage();
   }
 
   return (
-    <Link
-      to="/models/$slug"
-      params={{ slug: model.slug }}
-      className="group flex items-center gap-3 rounded-lg border border-transparent px-2 hover:border-border hover:bg-muted/50"
-      style={{ height: LIST_ROW_HEIGHT_PX }}
-      preload="intent"
-      onClick={onLinkClick}
-      onPointerEnter={onIntent}
-      onFocus={onIntent}
-    >
-      <span className="contents" onClick={stopRowNavigation}>
+    <DenseRow
+      selected={selected}
+      className={cn(active && !selected && "bg-primary/5 shadow-[inset_2px_0_0_0_var(--color-primary)]")}
+      liProps={{
+        onClick: onRowClick,
+        onDoubleClick: onRowDoubleClick,
+        onPointerEnter: onIntent,
+        onFocus: onIntent,
+        "aria-current": active ? "true" : undefined,
+      }}
+      leading={
         <Checkbox
           checked={selected}
           onCheckedChange={(checked) => onSelectChange?.(model.id, checked === true)}
           aria-label={t("modelCard.select", { name: model.name })}
-          className={cn(
-            "shrink-0 transition-opacity",
-            selected ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100",
-          )}
         />
-      </span>
-
-      <div className="relative size-24 shrink-0 overflow-hidden rounded-md bg-muted">
-        {showCover ? (
+      }
+      thumb={
+        showCover ? (
           <img
             src={model.cover ?? undefined}
-            alt={model.name}
+            alt=""
             loading="lazy"
             decoding="async"
             fetchPriority="low"
@@ -104,71 +116,92 @@ export function ModelRow({
             onError={() => setCoverErrored(true)}
           />
         ) : (
-          <div className="flex size-full items-center justify-center text-muted-foreground" data-testid="format-thumb">
-            <FormatIcon format={primaryFormat} className="size-6" />
+          <div className="flex size-full items-center justify-center bg-muted text-muted-foreground" data-testid="format-thumb">
+            <FormatIcon format={primaryFormat} className="size-4" />
           </div>
-        )}
-      </div>
-
-      <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex items-center gap-2">
-          <h3 className="truncate text-sm font-medium" title={model.name}>
-            {model.name}
-          </h3>
-          {model.category && (
-            <Badge variant="outline" className="shrink-0 gap-1">
-              <span
-                aria-hidden="true"
-                className={cn("size-1.5 rounded-full", tagColorClass(model.category.color) ?? "bg-muted-foreground")}
-              />
-              {model.category.name}
-            </Badge>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {visibleTags.map((tag) => (
-            <TagChip key={tag.name} tag={tag} />
-          ))}
-          {overflowCount > 0 && <Badge variant="outline">+{overflowCount}</Badge>}
-          {uniqueFormats.map((format) => (
-            <Badge key={format} variant="outline">
-              {format}
-            </Badge>
-          ))}
-        </div>
-      </div>
-
-      <div className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground sm:flex" data-testid="model-row-meta">
-        <FileStackIcon className="size-3" />
-        {t("modelCard.files", { count: model.file_count })}
-      </div>
-
-      <p className="hidden shrink-0 font-mono text-xs text-muted-foreground md:block">
-        {t("modelCard.updated", { date: formatDate(model.updated_at) })}
-      </p>
-
-      <span className="contents" onClick={stopRowNavigation}>
+        )
+      }
+      name={
         <button
           type="button"
-          aria-label={model.favorite ? t("modelCard.unfavorite") : t("modelCard.favorite")}
-          aria-pressed={model.favorite}
-          onClick={() => patchModel.mutate({ favorite: !model.favorite })}
-          className="shrink-0 rounded-full p-1 text-foreground transition-colors hover:text-warning"
+          data-row-main
+          className="max-w-full min-w-0 cursor-pointer truncate text-left font-sans text-sm font-medium outline-none hover:text-primary focus-visible:text-primary"
+          onClick={(event) => {
+            // The row handler already runs for this click (it bubbles); stop a double fire.
+            event.stopPropagation();
+            if (onModifiedClick && (event.shiftKey || event.metaKey || event.ctrlKey)) onModifiedClick(event, index ?? 0);
+            else onOpen?.(model);
+          }}
         >
-          <StarIcon className={model.favorite ? "size-4 fill-warning text-warning" : "size-4"} />
+          {model.name}
         </button>
-      </span>
-
-      {hasQuickActions && (
-        <span className="contents" onClick={stopRowNavigation}>
-          <div className="flex shrink-0 items-center gap-1">
-            {model.best_slicer_file && <OpenInSlicerButton file={model.best_slicer_file} size="icon-sm" />}
-            {(model.printable_file ?? model.best_slicer_file) && (
-              <SendToPrinterButton file={(model.printable_file ?? model.best_slicer_file)!} />
-            )}
-          </div>
+      }
+      nameTitle={model.name}
+      meta={
+        // Hidden in a narrow list (e.g. with the preview pane open) so the name keeps its room.
+        <span className="hidden min-w-0 items-center gap-1.5 @2xl/files:flex">
+          {model.favorite ? <StarIcon className="size-3 shrink-0 fill-warning text-warning" aria-hidden="true" /> : null}
+          {model.category ? (
+            <span className="flex shrink-0 items-center gap-1">
+              <span aria-hidden="true" className={cn("size-1.5 rounded-full", tagColorClass(model.category.color) ?? "bg-muted-foreground")} />
+              {model.category.name}
+            </span>
+          ) : null}
+          {tagRefs.length > 0 ? (
+            <span className="truncate" title={tagRefs.map((tag) => tag.name).join(", ")}>
+              {visibleTags.map((tag) => tag.name).join(", ")}
+              {overflowCount > 0 ? ` +${overflowCount}` : ""}
+            </span>
+          ) : null}
+          {uniqueFormats.map((format) => (
+            <span key={format} className="font-mono uppercase">
+              {FORMAT_LABELS[format] ?? format}
+            </span>
+          ))}
         </span>
-      )}
-    </Link>
+      }
+      columns={[
+        { key: "files", node: <span data-testid="model-row-meta">{t("modelCard.files", { count: model.file_count })}</span>, from: "sm", className: "w-16" },
+        { key: "time", node: model.print_time_s !== null ? humanizeDuration(model.print_time_s) : "", from: "lg", className: "w-20" },
+        { key: "updated", node: <span title={t("modelCard.updated", { date: formatDate(model.updated_at) })}>{formatDate(model.updated_at)}</span>, from: "md", className: "w-24" },
+      ]}
+      hoverActions={
+        <>
+          <button
+            type="button"
+            aria-label={model.favorite ? t("modelCard.unfavorite") : t("modelCard.favorite")}
+            aria-pressed={model.favorite}
+            onClick={() => patchModel.mutate({ favorite: !model.favorite })}
+            className="rounded-full p-1 transition-colors hover:text-warning"
+          >
+            <StarIcon className={model.favorite ? "size-4 fill-warning text-warning" : "size-4"} />
+          </button>
+          {model.best_slicer_file ? <OpenInSlicerButton file={model.best_slicer_file} size="icon-sm" /> : null}
+          {(model.printable_file ?? model.best_slicer_file) ? <SendToPrinterButton file={(model.printable_file ?? model.best_slicer_file)!} /> : null}
+        </>
+      }
+      kebab={
+        <OverflowMenu
+          ariaLabel={t("common.moreActionsFor", { name: model.name })}
+          groups={[
+            {
+              items: [
+                { id: "page", label: t("library.preview.openPage"), icon: ExternalLinkIcon, onSelect: openPage },
+                {
+                  id: "fav",
+                  label: model.favorite ? t("modelCard.unfavorite") : t("modelCard.favorite"),
+                  icon: StarIcon,
+                  onSelect: () => patchModel.mutate({ favorite: !model.favorite }),
+                },
+              ],
+            },
+            {
+              label: t("common.groupDanger"),
+              items: [{ id: "delete", label: t("common.delete"), icon: Trash2Icon, destructive: true, hidden: !onDelete, onSelect: () => onDelete?.(model) }],
+            },
+          ]}
+        />
+      }
+    />
   );
 }
