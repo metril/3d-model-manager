@@ -130,7 +130,8 @@ describe("BatchesPanel", () => {
 
   it("deletes after confirming", async () => {
     renderPanel();
-    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    fireEvent.pointerDown(await screen.findByRole("button", { name: "More actions" }), { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/batches/1"));
   });

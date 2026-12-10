@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { NoteItem } from "@/components/model-detail/NoteItem";
@@ -26,37 +26,32 @@ function renderNote(onDelete = vi.fn(), onSave = vi.fn()) {
 }
 
 describe("NoteItem", () => {
-  it("does not delete immediately -- clicking Delete opens a confirm dialog first", () => {
-    const { onDelete } = renderNote();
+  it("hides the note at once but only deletes after the undo window", () => {
+    vi.useFakeTimers();
+    try {
+      const { onDelete } = renderNote();
 
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
 
-    expect(onDelete).not.toHaveBeenCalled();
-    const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText("Delete this note?")).toBeInTheDocument();
+      expect(screen.queryByText("Printed at 0.2mm without issue.")).not.toBeInTheDocument();
+      expect(onDelete).not.toHaveBeenCalled();
+      act(() => {
+        vi.advanceTimersByTime(6000);
+      });
+      expect(onDelete).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("confirming the dialog fires onDelete", () => {
-    const { onDelete } = renderNote();
+  it("flushes a pending delete on unmount instead of dropping it", () => {
+    const { onDelete, unmount } = renderNote();
 
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    const dialog = screen.getByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(onDelete).not.toHaveBeenCalled();
+    unmount();
 
     expect(onDelete).toHaveBeenCalledOnce();
-  });
-
-  it("closing the dialog without confirming does not fire onDelete", () => {
-    const { onDelete } = renderNote();
-
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    const dialog = screen.getByRole("dialog");
-    // The dialog has two equivalent "Close" affordances (header X icon,
-    // footer button) -- either one dismisses without confirming.
-    const [closeButton] = within(dialog).getAllByRole("button", { name: "Close" });
-    fireEvent.click(closeButton);
-
-    expect(onDelete).not.toHaveBeenCalled();
   });
 
   it("still enters the inline edit form via Edit, unaffected by the delete gate", () => {

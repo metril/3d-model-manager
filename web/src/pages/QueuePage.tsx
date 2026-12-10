@@ -29,7 +29,8 @@ import { PLATE_NOT_EMPTY } from "@/api/plateCheck";
 import { usePrinters } from "@/api/printers";
 import { useCancelQueueSlice, useEnqueue, useMoveQueueEntry, useQueue, useRemoveQueueEntry, useRetryQueueEntry } from "@/api/queue";
 import type { PrinterOut, QueueEnqueueBody, QueueEntry, QueueState } from "@/api/types";
-import { OverflowMenu } from "@/components/ui/overflow-menu";
+import { DenseRow } from "@/components/ui/dense-row";
+import { SplitButton } from "@/components/ui/split-button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { BatchesPanel } from "@/components/print/BatchesPanel";
 import { HoverPreview, QueueFilamentChips } from "@/components/print/QueueFilaments";
@@ -288,7 +289,7 @@ function QueueLane({
 }) {
   const { t } = useTranslation();
   return (
-    <Card className="w-full min-w-0 shrink-0 sm:w-96">
+    <Card className="w-full min-w-0 shrink-0 sm:w-[32rem]">
       <CardHeader>
         <div className="flex items-center justify-between gap-2">
           <CardTitle className="text-sm">{title}</CardTitle>
@@ -300,7 +301,7 @@ function QueueLane({
         {entries.length === 0 ? (
           <EmptyState icon={ListOrderedIcon} title={t("dash.empty.queue")} />
         ) : (
-          <ul className="divide-y divide-border">
+          <ul className="@container/files">
             {entries.map((entry, index) => (
               <Fragment key={entry.id}>
                 <QueueRow entry={entry} prev={entries[index - 1]} next={entries[index + 1]} highlighted={entry.id === highlightId} />
@@ -352,101 +353,119 @@ function QueueRow({
   const reEnqueue = useEnqueue();
   const retryEntry = useRetryQueueEntry();
   const cancelSlice = useCancelQueueSlice();
-  const [expanded, setExpanded] = useState(false);
   const { can } = useAuth();
   const model = entry.model;
   const state = entry.state ?? "waiting";
   const canRetry = state === "failed" || state === "held";
+  // Review problems stay visible without a click: the drawer opens by default for them.
+  const needsAttention = entry.review_state === "pending" || entry.review_state === "rejected" || entry.hold_reason === "over_budget";
+  const [expanded, setExpanded] = useState(needsAttention);
 
   const name = entry.file_name ?? model?.name ?? "—";
 
-  return (
-    <li
-      id={`queue-entry-${entry.id}`}
-      data-highlighted={highlighted || undefined}
-      className={highlighted ? "-mx-2 rounded-md bg-primary/10 px-2 py-2.5 ring-2 ring-primary" : "py-2.5"}
-    >
-    <div className="flex items-center gap-2">
-      <button
-        type="button"
-        aria-expanded={expanded}
-        aria-label={expanded ? t("queuePage.hideDetails", { name }) : t("queuePage.showDetails", { name })}
-        className="shrink-0 text-muted-foreground hover:text-foreground"
-        onClick={() => setExpanded((v) => !v)}
-      >
-        {expanded ? <ChevronDownIcon className="size-4" /> : <ChevronRightIcon className="size-4" />}
-      </button>
-      <HoverPreview src={model?.cover}>
-        <div className="flex size-9 shrink-0 items-center justify-center overflow-hidden rounded bg-muted">
-          {model?.cover ? (
-            <img src={model.cover} alt="" className="size-full object-cover" />
-          ) : (
-            <span className="text-[10px] font-semibold text-muted-foreground">
-              {model?.formats[0] ? FORMAT_LABELS[model.formats[0]] : "—"}
-            </span>
-          )}
-        </div>
-      </HoverPreview>
+  const [seenAttention, setSeenAttention] = useState(needsAttention);
+  if (seenAttention !== needsAttention) {
+    setSeenAttention(needsAttention);
+    if (needsAttention) setExpanded(true);
+  }
 
-      <div className="min-w-0 flex-1">
-        {model ? (
-          <Link to="/models/$slug" params={{ slug: model.slug }} title={name} className="line-clamp-2 break-words text-sm font-medium hover:underline">
+  const primary = canRetry
+    ? {
+        label: t("common.retry"),
+        aria: t("queuePage.retryNamed", { name }),
+        icon: RotateCcwIcon,
+        run: () => retryEntry.mutate(entry.id),
+        disabled: retryEntry.isPending,
+      }
+    : state === "slicing"
+      ? {
+          label: t("common.cancel"),
+          aria: t("queuePage.cancelSlicing", { name }),
+          icon: XIcon,
+          run: () => cancelSlice.mutate(entry.id),
+          disabled: cancelSlice.isPending,
+        }
+      : null;
+
+  const drawer = expanded ? (
+    <div className="space-y-2 border-t border-border/50 bg-muted/30 px-3 pb-3 pt-2 pl-10" data-testid="queue-row-drawer">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        {entry.plate != null ? <span>{t("queuePage.plate", { plate: entry.plate })}</span> : null}
+        <span>×{entry.copies ?? 1}</span>
+        <span>{entry.recipe_name ?? t("queuePage.asSliced")}</span>
+        <span>{t("queuePage.added", { date: formatDate(entry.added_at) })}</span>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        <HeldChip reason={entry.printer_hold_reason} />
+        {entry.waiting_reason === "printer_failed" ? (
+          <Badge variant="outline" className={STATE_CLASSES.held} title={t("queuePage.printerFailed")}>
+            {t("queuePage.printerFailed")}
+          </Badge>
+        ) : null}
+        <ReviewChips entry={entry} />
+        <ScheduleChips entry={entry} />
+      </div>
+      <QueueFilamentChips entry={entry} />
+      {entry.review_state === "pending" && can("queue:review") ? <ReviewActions entryId={entry.id} /> : null}
+      <QueueEntryDetail entry={entry} />
+    </div>
+  ) : null;
+
+  return (
+    <DenseRow
+      liProps={{ id: `queue-entry-${entry.id}`, "data-highlighted": highlighted || undefined } as React.HTMLAttributes<HTMLLIElement>}
+      className={highlighted ? "ring-2 ring-primary ring-inset bg-primary/10" : undefined}
+      expander={
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-label={expanded ? t("queuePage.hideDetails", { name }) : t("queuePage.showDetails", { name })}
+          className="text-muted-foreground hover:text-foreground"
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded ? <ChevronDownIcon className="size-4" /> : <ChevronRightIcon className="size-4" />}
+        </button>
+      }
+      thumb={
+        <HoverPreview src={model?.cover}>
+          <div className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded bg-muted">
+            {model?.cover ? (
+              <img src={model.cover} alt="" className="size-full object-cover" />
+            ) : (
+              <span className="text-[10px] font-semibold text-muted-foreground">
+                {model?.formats[0] ? FORMAT_LABELS[model.formats[0]] : "—"}
+              </span>
+            )}
+          </div>
+        </HoverPreview>
+      }
+      name={
+        model ? (
+          <Link to="/models/$slug" params={{ slug: model.slug }} className="hover:underline">
             {name}
           </Link>
         ) : (
-          <span title={name} className="line-clamp-2 break-words text-sm font-medium">{name}</span>
-        )}
-        <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-          {entry.plate != null ? <span>{t("queuePage.plate", { plate: entry.plate })}</span> : null}
-          <span>×{entry.copies ?? 1}</span>
-          <span>{entry.recipe_name ?? t("queuePage.asSliced")}</span>
-          <span>{t("queuePage.added", { date: formatDate(entry.added_at) })}</span>
-        </div>
-        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-          <QueueStateChip state={state} lastError={entry.last_error} attempts={entry.attempts ?? 0} />
-          <HeldChip reason={entry.printer_hold_reason} />
-          {entry.waiting_reason === "printer_failed" ? (
-            <Badge variant="outline" className={STATE_CLASSES.held} title={t("queuePage.printerFailed")}>
-              {t("queuePage.printerFailed")}
-            </Badge>
-          ) : null}
-          <ReviewChips entry={entry} />
-          <ScheduleChips entry={entry} />
-        </div>
-        <QueueFilamentChips entry={entry} />
-        {entry.review_state === "pending" && can("queue:review") ? (
-          <div className="mt-1.5">
-            <ReviewActions entryId={entry.id} />
-          </div>
-        ) : null}
-      </div>
-
-      <div className="flex shrink-0 items-center gap-0.5">
-        {state === "slicing" ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t("queuePage.cancelSlicing", { name })}
-            disabled={cancelSlice.isPending}
-            onClick={() => cancelSlice.mutate(entry.id)}
-          >
-            <XIcon className="size-4" />
-          </Button>
-        ) : null}
-        {canRetry ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t("queuePage.retryNamed", { name })}
-            disabled={retryEntry.isPending}
-            onClick={() => retryEntry.mutate(entry.id)}
-          >
-            <RotateCcwIcon className="size-4" />
-          </Button>
-        ) : null}
-        <OverflowMenu
+          name
+        )
+      }
+      nameTitle={name}
+      meta={(entry.copies ?? 1) > 1 ? <span className="truncate">×{entry.copies}</span> : undefined}
+      columns={[
+        {
+          key: "state",
+          node: <QueueStateChip state={state} lastError={entry.last_error} attempts={entry.attempts ?? 0} />,
+          from: "sm",
+          className: "w-24 text-right",
+        },
+      ]}
+      kebab={
+        <SplitButton
+          primaryLabel={primary?.label}
+          primaryIcon={primary?.icon}
+          primaryAriaLabel={primary?.aria}
+          primaryDisabled={primary?.disabled}
+          onPrimary={primary?.run}
+          menuAriaLabel={t("common.moreActions")}
           groups={[
             {
               items: [
@@ -487,9 +506,8 @@ function QueueRow({
             },
           ]}
         />
-      </div>
-    </div>
-    {expanded ? <QueueEntryDetail entry={entry} /> : null}
-    </li>
+      }
+      below={drawer}
+    />
   );
 }

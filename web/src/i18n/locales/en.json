@@ -14,7 +14,8 @@
     "add": "Add",
     "remove": "Remove",
     "revoke": "Revoke",
-    "retry": "Retry"
+    "retry": "Retry",
+    "undo": "Undo"
   },
   "saveBar": {
     "label": "Unsaved changes",
@@ -568,7 +569,8 @@
         "modelFiles_other": "Also tagged on {{count}} model files.",
         "loadError": "Couldn't load usage.",
         "untitled": "Untitled print"
-      }
+      },
+      "deletedToast": "Deleted tag {{name}}"
     },
     "genericError": "Something went wrong.",
     "accountsHint": "Connect your gallery accounts here. The collections they hold appear under <collections>Collections</collections>, where you pick which ones to keep synced."
@@ -1378,7 +1380,8 @@
       "restored_other": "Restored {{count}} spools",
       "deleted_one": "Deleted {{count}} spool",
       "deleted_other": "Deleted {{count}} spools",
-      "actionFailed": "That action failed"
+      "actionFailed": "That action failed",
+      "deletedOne": "Spool deleted"
     },
     "bulk": {
       "title_one": "Edit {{count}} spool",
@@ -2387,7 +2390,9 @@
     "noneFound": "No collections found yet. To sync your saved models, connect each site in <settings>Settings</settings> → Imports:",
     "siteMakerworld": "<name>MakerWorld</name> — paste your web token under Gallery site tokens. Your MakerWorld collections sync from the browser extension — open your MakerWorld collections page once with the extension installed.",
     "siteThingiverse": "<name>Thingiverse</name> — paste your App Token under Gallery site tokens.",
-    "sitePrintables": "<name>Printables</name> — connect your account."
+    "sitePrintables": "<name>Printables</name> — connect your account.",
+    "unfollowed": "Unfollowed {{title}}",
+    "unfollowError": "Couldn't unfollow"
   },
   "plugForm": {
     "field": {
@@ -3072,7 +3077,8 @@
     "deleteError": "Could not delete the file",
     "deleteFile": "Delete {{file}}",
     "copyTitle": "Delete this copy?",
-    "copyDesc": "Removes \"{{file}}\" from {{model}} and its stored bytes. This cannot be undone."
+    "copyDesc": "Removes \"{{file}}\" from {{model}} and its stored bytes. This cannot be undone.",
+    "copyDeleted": "Deleted {{file}}"
   },
   "projectsPage": {
     "percentComplete": "{{percent}}% complete",
@@ -3464,7 +3470,8 @@
     "logged": "Print logged.",
     "removeFromQueue": "Remove from queue",
     "removedFromQueue": "Removed from queue",
-    "empty": "No prints logged yet. Log your first print above."
+    "empty": "No prints logged yet. Log your first print above.",
+    "deleted": "Print entry deleted"
   },
   "spoolmanLink": {
     "linked": "Linked to Spoolman #{{id}}",
@@ -4476,7 +4483,8 @@
     "lastUsed": "Last used",
     "lastDried": "Last dried",
     "spoolmanId": "Spoolman #{{id}}",
-    "spoolman": "Spoolman"
+    "spoolman": "Spoolman",
+    "deleteFailed": "Couldn't delete the spool"
   },
   "printersPanel": {
     "search": "Search printers",
@@ -4912,7 +4920,8 @@
     "none": "None"
   },
   "mdNote": {
-    "deleteTitle": "Delete this note?"
+    "deleteTitle": "Delete this note?",
+    "deleted": "Note deleted"
   },
   "settingsStorageForm": {
     "local": "Local disk",

@@ -243,7 +243,7 @@ function RevisionNotes({
                   note={note}
                   isSaving={patchNote.isPending}
                   onSave={(body, onSuccess) => patchNote.mutate({ id: note.id, body }, { onSuccess })}
-                  onDelete={() => deleteNote.mutate(note.id)}
+                  onDelete={() => deleteNote.mutateAsync(note.id)}
                 />
               ))}
             </ul>

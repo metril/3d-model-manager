@@ -40,6 +40,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Skeleton } from "@/components/ui/skeleton";
 import { humanizeBytes } from "@/lib/format";
 import { useOpenMap } from "@/lib/useOpenMap";
+import { useUndoDelete } from "@/hooks/useUndoDelete";
 
 /** `1 copy` / `2 copies`. */
 function copyCount(t: TFunction, n: number): string {
@@ -272,11 +273,16 @@ function DuplicateFileRow({ file }: { file: DuplicateFile }) {
   const deleteFile = useDeleteFile(file.model_slug);
   const radioId = `keeper-${file.file_id}`;
 
-  function handleConfirm() {
-    deleteFile.mutate(file.file_id, {
-      onSuccess: () => void queryClient.invalidateQueries({ queryKey: duplicatesReportQueryOptions.queryKey }),
-    });
-  }
+  // Single-copy delete hides the row at once and DELETEs after the Undo window.
+  const undo = useUndoDelete<number>({
+    commit: async ([id]) => {
+      await deleteFile.mutateAsync(id);
+      void queryClient.invalidateQueries({ queryKey: duplicatesReportQueryOptions.queryKey });
+    },
+    undoLabel: t("common.undo"),
+    onError: (e) => toast.error(e instanceof ApiError ? e.detail : t("duplicatesPage.deleteError")),
+  });
+  if (undo.hidden.has(file.file_id)) return null;
 
   return (
     <li className="flex items-center justify-between gap-2 text-sm">
@@ -308,24 +314,16 @@ function DuplicateFileRow({ file }: { file: DuplicateFile }) {
           ) : null}
         </div>
       </div>
-      <ConfirmDialog
-        trigger={
-          <Button
-            type="button"
-            variant="destructive"
-            size="icon-sm"
-            aria-label={t("duplicatesPage.deleteFile", { file: file.file_name })}
-            disabled={deleteFile.isPending}
-          >
-            <Trash2Icon />
-          </Button>
-        }
-        title={t("duplicatesPage.copyTitle")}
-        description={t("duplicatesPage.copyDesc", { file: file.file_name, model: file.model_name })}
-        confirmLabel={t("common.delete")}
-        destructive
-        onConfirm={handleConfirm}
-      />
+      <Button
+        type="button"
+        variant="destructive"
+        size="icon-sm"
+        aria-label={t("duplicatesPage.deleteFile", { file: file.file_name })}
+        disabled={deleteFile.isPending}
+        onClick={() => undo.remove([file.file_id], t("duplicatesPage.copyDeleted", { file: file.file_name }))}
+      >
+        <Trash2Icon />
+      </Button>
     </li>
   );
 }

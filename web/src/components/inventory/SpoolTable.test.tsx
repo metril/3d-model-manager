@@ -108,4 +108,20 @@ describe("SpoolTable", () => {
     fireEvent.click(row);
     expect(onOpen).toHaveBeenCalledWith(spool());
   });
+
+  it("deletes a single selected spool with undo instead of a confirm dialog", async () => {
+    getMock.mockImplementation((path: string) => {
+      if (path === "/auth/me") return Promise.resolve({ id: 1, username: "a", role: "admin", permissions: ["admin", "inventory:write"], groups: [], printer_access: null });
+      if (path.startsWith("/spools")) return Promise.resolve([spool()]);
+      return Promise.resolve([]);
+    });
+    renderTable();
+    await screen.findByText("100 g");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /Select PLA Red/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText("100 g")).not.toBeInTheDocument());
+  });
 });

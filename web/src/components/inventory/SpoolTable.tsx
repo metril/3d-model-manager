@@ -19,6 +19,7 @@ import { LabelsDialog } from "@/components/inventory/LabelsDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { usePrinters } from "@/api/printers";
+import { useUndoDelete } from "@/hooks/useUndoDelete";
 import { ApiError } from "@/api/client";
 import type { MaterialKind, SpoolOut } from "@/api/types";
 import { Badge } from "@/components/ui/badge";
@@ -91,6 +92,12 @@ export function SpoolTable({
   const exportCsv = useExportCsv();
   const archiveAction = useBulkSpoolAction(showArchived ? "restore" : "archive");
   const deleteAction = useBulkSpoolAction("delete");
+  // A single spool deletes with Undo (request delayed); several keep the count-confirm.
+  const undo = useUndoDelete<number>({
+    commit: (keys) => deleteAction.mutateAsync(keys),
+    undoLabel: t("common.undo"),
+    onError: (e) => toast.error(e instanceof ApiError ? e.detail : t("spoolTable.deleteFailed")),
+  });
 
   const debouncedQ = useDebouncedValue(q, 300);
   const spoolsQuery = useSpools({
@@ -107,7 +114,9 @@ export function SpoolTable({
   }, [printers.data]);
 
   const allSpools = spoolsQuery.data ?? [];
-  const spools = locationFilter === ALL ? allSpools : allSpools.filter((sp) => String(sp.location_id ?? "") === locationFilter);
+  const spools = allSpools
+    .filter((sp) => !undo.hidden.has(sp.id))
+    .filter((sp) => locationFilter === ALL || String(sp.location_id ?? "") === locationFilter);
   const ids = spools.filter((sp) => selected.has(sp.id)).map((sp) => sp.id);
   const allChecked = spools.length > 0 && ids.length === spools.length;
   const someChecked = ids.length > 0 && !allChecked;
@@ -233,7 +242,12 @@ export function SpoolTable({
             {t("spoolAdmin.toolbar.labels")}
           </Button>
           {canWrite ? (
-            <Button type="button" size="sm" variant="destructive" disabled={overBulkCap} onClick={() => setDeleteOpen(true)}>
+            <Button type="button" size="sm" variant="destructive" disabled={overBulkCap} onClick={() => {
+                if (ids.length === 1) {
+                  undo.remove(ids, t("spoolAdmin.toolbar.deletedOne"));
+                  clear();
+                } else setDeleteOpen(true);
+              }}>
               {t("spoolAdmin.toolbar.delete")}
             </Button>
           ) : null}
