@@ -24,6 +24,12 @@
     "discard": "Discard",
     "save": "Save"
   },
+  "editorPage": {
+    "unsaved": "Unsaved changes",
+    "reset": "Reset",
+    "on": "On",
+    "off": "Off"
+  },
   "sidePane": {
     "label": "Details",
     "close": "Close"
@@ -2628,7 +2634,10 @@
     "scopeNote": "By default only profiles for the {{who}}'s model and nozzle{{nozzle}} are listed.",
     "scopeTarget": "target printer",
     "scopeChosen": "chosen printer profile",
-    "staleSelection": "A selected profile doesn't match this printer's model or nozzle."
+    "staleSelection": "A selected profile doesn't match this printer's model or nozzle.",
+    "chip": "Recipe",
+    "cardRecipe": "Recipe",
+    "cardProfiles": "Profiles"
   },
   "viewer": {
     "coverCaptureFailed": "Couldn't capture a screenshot",
@@ -4269,7 +4278,13 @@
     "saveFailed": "Could not save this pipeline",
     "saving": "Saving...",
     "saveChanges": "Save changes",
-    "create": "Create pipeline"
+    "create": "Create pipeline",
+    "chip": "Pipeline",
+    "cardPipeline": "Pipeline",
+    "cardBefore": "Before slicing",
+    "cardAfter": "After slicing",
+    "cardQueue": "Queue",
+    "queueNote": "Only used when the pipeline adds the result to the print queue."
   },
   "firmware": {
     "title": "Firmware",

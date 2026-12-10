@@ -1,5 +1,5 @@
 /**
- * Create/edit dialog for a print recipe (P6 Task 9): a named bundle of
+ * Create/edit page for a print recipe (P6 Task 9): a named bundle of
  * printer/process/filament profiles + a bed type + dispatch options that
  * `QueuePage`/`PrintDialog` can hand to the slicer/dispatcher in one pick.
  * Mirrors `SpoolForm.tsx`'s controlled-dialog shape.
@@ -13,25 +13,18 @@
  * fanout "first_n".
  */
 import { useTranslation } from "react-i18next";
-import { memo, useEffect, useMemo, useState, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import { ApiError } from "@/api/client";
 import { usePrinters, usePrinterStatus } from "@/api/printers";
 import { useProfiles, useSaveRecipe } from "@/api/slicing";
 import type { Fanout, PlanOptions, PrintRecipe, PrintRecipeIn, SlicerProfile } from "@/api/types";
 import { useOnOpen } from "@/hooks/useOnOpen";
-import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import {
-  DialogClose,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { FormDialog } from "@/components/ui/form-dialog";
+import { EditorGrid, EditorPage } from "@/components/ui/editor-page";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { SettingsCard } from "@/components/ui/settings-card";
+import { SettingsRow } from "@/components/ui/settings-row";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DEFAULT_NOZZLE, modelKey, scopeMismatchReason } from "@/lib/profileScope";
 
@@ -149,6 +142,7 @@ export function RecipeForm({
   }, [open]);
 
   const dirty = JSON.stringify(fields) !== baseline;
+  const base = useMemo(() => JSON.parse(baseline) as ReturnType<typeof fieldsFor>, [baseline]);
 
   const selectedPrinterProfile = (printerProfiles.data ?? []).find(
     (p) => p.id === fields.printerProfileId,
@@ -227,29 +221,140 @@ export function RecipeForm({
     );
   }
 
+  const allProfiles = [...(printerProfiles.data ?? []), ...(processProfiles.data ?? []), ...(filamentProfiles.data ?? [])];
+  const profileName = (id: number | null) =>
+    id == null ? t("recipeForm.empty") : (allProfiles.find((p) => p.id === id)?.name ?? `#${id}`);
+  const printerName = (id: number | null) =>
+    id == null ? t("recipeForm.anyPrinter") : ((printers.data ?? []).find((p) => p.id === id)?.name ?? `#${id}`);
+  const yesNo = (v: boolean) => (v ? t("editorPage.on") : t("editorPage.off"));
+  type Fields = ReturnType<typeof fieldsFor>;
+  /** Changed / was / reset props for a row (edit mode only: a new recipe has nothing to revert to). */
+  function track<K extends keyof Fields>(key: K, fmt: (v: Fields[K]) => ReactNode, extra?: Partial<Fields>) {
+    const changed = isEdit && JSON.stringify(fields[key]) !== JSON.stringify(base[key]);
+    return {
+      changed,
+      was: fmt(base[key]),
+      resetLabel: t("editorPage.reset"),
+      onReset: () => setFields((f) => ({ ...f, [key]: base[key], ...extra })),
+    };
+  }
+  const optionRow = (key: keyof PlanOptions, label: string) => {
+    const changed = isEdit && fields.options[key] !== base.options[key];
+    return (
+      <SettingsRow
+        key={key}
+        label={label}
+        changed={changed}
+        was={yesNo(base.options[key])}
+        resetLabel={t("editorPage.reset")}
+        onReset={() => setFields((f) => ({ ...f, options: { ...f.options, [key]: base.options[key] } }))}
+      >
+        {(id) => (
+          <Checkbox
+            id={id}
+            checked={fields.options[key]}
+            onCheckedChange={(c) => setFields((f) => ({ ...f, options: { ...f.options, [key]: c === true } }))}
+          />
+        )}
+      </SettingsRow>
+    );
+  };
+
   return (
-    <FormDialog open={open} onOpenChange={onOpenChange} dirty={dirty} busy={saveRecipe.isPending}>
-        <form onSubmit={handleSubmit}>
-          <DialogHeader>
-            <DialogTitle>{isEdit ? t("recipeForm.editTitle") : t("recipeForm.newTitle")}</DialogTitle>
-            <DialogDescription>
-              {t("recipeForm.desc")}
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="flex max-h-[65vh] flex-col gap-4 overflow-y-auto py-2">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="recipe-name">{t("recipeForm.name")}</Label>
+    <EditorPage
+      open={open}
+      onOpenChange={onOpenChange}
+      title={isEdit ? recipe.name : t("recipeForm.newTitle")}
+      chip={t("recipeForm.chip")}
+      meta={t("recipeForm.desc")}
+      dirty={dirty}
+      busy={saveRecipe.isPending}
+      saveLabel={saveRecipe.isPending ? t("recipeForm.saving") : isEdit ? t("recipeForm.saveChanges") : t("recipeForm.create")}
+      saveDisabled={fields.printerProfileId == null || fields.processProfileId == null}
+      onSubmit={handleSubmit}
+      error={saveRecipe.isError ? (saveRecipe.error instanceof ApiError ? saveRecipe.error.detail : t("recipeForm.couldNotSaveThisRecipe")) : null}
+    >
+      <EditorGrid>
+        <SettingsCard title={t("recipeForm.cardRecipe")} className="h-full">
+          <SettingsRow label={t("recipeForm.name")} width="full" {...track("name", (v) => v || "-")}>
+            {(id) => <Input id={id} value={fields.name} onChange={(e) => setFields((f) => ({ ...f, name: e.target.value }))} required />}
+          </SettingsRow>
+          <SettingsRow label={t("recipeForm.targetPrinterOptional")} width="full" {...track("targetPrinterId", printerName)}>
+            {(id) => (
+              <Select
+                aria-label={t("recipeForm.targetPrinter")}
+                value={fields.targetPrinterId != null ? String(fields.targetPrinterId) : "any"}
+                onValueChange={(v) => setFields((f) => ({ ...f, targetPrinterId: v === "any" ? null : Number(v) }))}
+              >
+                <SelectTrigger id={id} aria-label={t("recipeForm.targetPrinter")} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="any">{t("recipeForm.anyPrinter")}</SelectItem>
+                  {(printers.data ?? []).map((p) => (
+                    <SelectItem key={p.id} value={String(p.id)}>
+                      {p.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </SettingsRow>
+          <SettingsRow label={t("recipeForm.targetModelOptional")} width="full" {...track("targetPrinterModel", (v) => v || "-")}>
+            {(id) => (
               <Input
-                id="recipe-name"
-                value={fields.name}
-                onChange={(e) => setFields((f) => ({ ...f, name: e.target.value }))}
-                required
+                id={id}
+                placeholder={t("recipeForm.eGA1Mini")}
+                value={fields.targetPrinterModel}
+                onChange={(e) => setFields((f) => ({ ...f, targetPrinterModel: e.target.value }))}
               />
-            </div>
+            )}
+          </SettingsRow>
+          <SettingsRow label={t("recipeForm.fanout")} width="full" {...track("fanout", (v) => t(`recipeForm.fanoutOpt.${v}`))}>
+            {(id) => (
+              <Select aria-label={t("recipeForm.fanout")} value={fields.fanout} onValueChange={(v) => setFields((f) => ({ ...f, fanout: v as Fanout }))}>
+                <SelectTrigger id={id} aria-label={t("recipeForm.fanout")} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {FANOUTS.map((fo) => (
+                    <SelectItem key={fo} value={fo}>
+                      {t(`recipeForm.fanoutOpt.${fo}`)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </SettingsRow>
+          {nRequired ? (
+            <SettingsRow label="N" {...track("n", (v) => v || "-")}>
+              {(id) => (
+                <Input
+                  id={id}
+                  type="number"
+                  min={1}
+                  value={fields.n}
+                  onChange={(e) => setFields((f) => ({ ...f, n: e.target.value }))}
+                  onBlur={() => setTouchedN(true)}
+                  aria-invalid={touchedN && nInvalid}
+                />
+              )}
+            </SettingsRow>
+          ) : null}
+          {nRequired && touchedN && nInvalid ? (
+            <p role="alert" className="col-span-2 pb-2 text-xs text-destructive">
+              {t("recipeForm.nInvalid")}
+            </p>
+          ) : null}
+        </SettingsCard>
 
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="recipe-printer-profile">{t("recipeForm.printerProfile")}</Label>
+        <SettingsCard title={t("recipeForm.cardProfiles")} className="h-full">
+          <SettingsRow
+            label={t("recipeForm.printerProfile")}
+            width="full"
+            {...track("printerProfileId", profileName, { processProfileId: base.processProfileId, filamentProfileIds: base.filamentProfileIds })}
+          >
+            {(id) => (
               <Select
                 aria-label={t("recipeForm.printerProfile")}
                 value={fields.printerProfileId != null ? String(fields.printerProfileId) : ""}
@@ -257,63 +362,40 @@ export function RecipeForm({
                   setFields((f) => ({ ...f, printerProfileId: Number(v), processProfileId: null, filamentProfileIds: Array(FILAMENT_SLOTS).fill(null) }))
                 }
               >
-                <SelectTrigger id="recipe-printer-profile" aria-label={t("recipeForm.printerProfile")} className="w-full">
+                <SelectTrigger id={id} aria-label={t("recipeForm.printerProfile")} className="w-full">
                   <SelectValue placeholder={t("recipeForm.chooseAPrinterProfile")} />
                 </SelectTrigger>
                 <SelectContent>
                   <ProfileItems options={scopedPrinter.options} />
                 </SelectContent>
               </Select>
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="recipe-process-profile">{t("recipeForm.processProfile")}</Label>
+            )}
+          </SettingsRow>
+          <SettingsRow label={t("recipeForm.processProfile")} width="full" {...track("processProfileId", profileName)}>
+            {(id) => (
               <Select
                 aria-label={t("recipeForm.processProfile")}
                 value={fields.processProfileId != null ? String(fields.processProfileId) : ""}
                 onValueChange={(v) => setFields((f) => ({ ...f, processProfileId: Number(v) }))}
                 disabled={fields.printerProfileId == null}
               >
-                <SelectTrigger id="recipe-process-profile" aria-label={t("recipeForm.processProfile")} className="w-full">
+                <SelectTrigger id={id} aria-label={t("recipeForm.processProfile")} className="w-full">
                   <SelectValue placeholder={t("recipeForm.chooseAProcessProfile")} />
                 </SelectTrigger>
                 <SelectContent>
                   <ProfileItems options={scopedProcess.options} />
                 </SelectContent>
               </Select>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <Label>{t("recipeForm.filamentsAmsSlots")}</Label>
-              <div className="grid grid-cols-2 gap-2">
-                {fields.filamentProfileIds.map((value, index) => (
-                  <Select
-                    key={index}
-                    aria-label={t("recipeForm.filamentSlot", { n: index + 1 })}
-                    value={value != null ? String(value) : "none"}
-                    onValueChange={(v) => setFilamentSlot(index, v === "none" ? null : Number(v))}
-                    disabled={fields.printerProfileId == null}
-                  >
-                    <SelectTrigger aria-label={t("recipeForm.filamentSlot", { n: index + 1 })} className="w-full">
-                      <SelectValue placeholder={t("recipeForm.slot", { n: index + 1 })} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="none">{t("recipeForm.empty")}</SelectItem>
-                      <ProfileItems options={scopedFilament.options} />
-                    </SelectContent>
-                  </Select>
-                ))}
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="recipe-bed-type">{t("recipeForm.bedType")}</Label>
+            )}
+          </SettingsRow>
+          <SettingsRow label={t("recipeForm.bedType")} width="full" {...track("bedType", (v) => v || "-")}>
+            {(id) => (
               <Select
                 aria-label={t("recipeForm.bedType")}
                 value={fields.bedType || bedTypes[0] || ""}
                 onValueChange={(v) => setFields((f) => ({ ...f, bedType: v }))}
               >
-                <SelectTrigger id="recipe-bed-type" aria-label={t("recipeForm.bedType")} className="w-full">
+                <SelectTrigger id={id} aria-label={t("recipeForm.bedType")} className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -324,136 +406,66 @@ export function RecipeForm({
                   ))}
                 </SelectContent>
               </Select>
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <label className="flex items-center gap-2 text-sm">
-                <Checkbox checked={showAll} onCheckedChange={(c) => setShowAll(c === true)} />
-                {t("recipeForm.showAllProfiles")}
-              </label>
-              <p className="text-xs text-muted-foreground">
-                {t("recipeForm.scopeNote", {
-                  who: targetPrinter ? t("recipeForm.scopeTarget") : t("recipeForm.scopeChosen"),
-                  nozzle: scopeNozzle != null ? ` (${scopeNozzle} mm)` : "",
-                })}
-              </p>
-              {staleSelection ? (
-                <p role="status" className="text-xs text-amber-600 dark:text-amber-400">
-                  {t("recipeForm.staleSelection")}
-                </p>
-              ) : null}
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <Label>{t("recipeForm.options")}</Label>
-              <label className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  checked={fields.options.bed_levelling}
-                  onCheckedChange={(c) => setFields((f) => ({ ...f, options: { ...f.options, bed_levelling: c === true } }))}
-                />
-                {t("recipeForm.bedLevelling")}
-              </label>
-              <label className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  checked={fields.options.flow_cali}
-                  onCheckedChange={(c) => setFields((f) => ({ ...f, options: { ...f.options, flow_cali: c === true } }))}
-                />
-                {t("recipeForm.flowCalibration")}
-              </label>
-              <label className="flex items-center gap-2 text-sm">
-                <Checkbox
-                  checked={fields.options.timelapse}
-                  onCheckedChange={(c) => setFields((f) => ({ ...f, options: { ...f.options, timelapse: c === true } }))}
-                />
-                {t("recipeForm.timelapse")}
-              </label>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="recipe-target-printer">{t("recipeForm.targetPrinterOptional")}</Label>
-                <Select
-                  aria-label={t("recipeForm.targetPrinter")}
-                  value={fields.targetPrinterId != null ? String(fields.targetPrinterId) : "any"}
-                  onValueChange={(v) => setFields((f) => ({ ...f, targetPrinterId: v === "any" ? null : Number(v) }))}
-                >
-                  <SelectTrigger id="recipe-target-printer" aria-label={t("recipeForm.targetPrinter")} className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="any">{t("recipeForm.anyPrinter")}</SelectItem>
-                    {(printers.data ?? []).map((p) => (
-                      <SelectItem key={p.id} value={String(p.id)}>
-                        {p.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="recipe-target-model">{t("recipeForm.targetModelOptional")}</Label>
-                <Input
-                  id="recipe-target-model"
-                  placeholder={t("recipeForm.eGA1Mini")}
-                  value={fields.targetPrinterModel}
-                  onChange={(e) => setFields((f) => ({ ...f, targetPrinterModel: e.target.value }))}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="recipe-fanout">{t("recipeForm.fanout")}</Label>
-                <Select aria-label={t("recipeForm.fanout")} value={fields.fanout} onValueChange={(v) => setFields((f) => ({ ...f, fanout: v as Fanout }))}>
-                  <SelectTrigger id="recipe-fanout" aria-label={t("recipeForm.fanout")} className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {FANOUTS.map((fo) => (
-                      <SelectItem key={fo} value={fo}>
-                        {t(`recipeForm.fanoutOpt.${fo}`)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              {nRequired ? (
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="recipe-n">N</Label>
-                  <Input
-                    id="recipe-n"
-                    type="number"
-                    min={1}
-                    value={fields.n}
-                    onChange={(e) => setFields((f) => ({ ...f, n: e.target.value }))}
-                    onBlur={() => setTouchedN(true)}
-                    aria-invalid={touchedN && nInvalid}
-                  />
-                  {touchedN && nInvalid ? (
-                    <p role="alert" className="text-xs text-destructive">
-                      {t("recipeForm.nInvalid")}
-                    </p>
-                  ) : null}
-                </div>
-              ) : null}
-            </div>
-
-            {saveRecipe.isError ? (
-              <p role="alert" className="text-sm text-destructive">
-                {saveRecipe.error instanceof ApiError ? saveRecipe.error.detail : t("recipeForm.couldNotSaveThisRecipe")}
+            )}
+          </SettingsRow>
+          <SettingsRow label={t("recipeForm.showAllProfiles")}>
+            {(id) => <Checkbox id={id} checked={showAll} onCheckedChange={(c) => setShowAll(c === true)} />}
+          </SettingsRow>
+          <div className="col-span-2 flex flex-col gap-1 pb-2 pt-1">
+            <p className="text-xs text-muted-foreground">
+              {t("recipeForm.scopeNote", {
+                who: targetPrinter ? t("recipeForm.scopeTarget") : t("recipeForm.scopeChosen"),
+                nozzle: scopeNozzle != null ? ` (${scopeNozzle} mm)` : "",
+              })}
+            </p>
+            {staleSelection ? (
+              <p role="status" className="text-xs text-amber-600 dark:text-amber-400">
+                {t("recipeForm.staleSelection")}
               </p>
             ) : null}
           </div>
+        </SettingsCard>
 
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="outline">{t("common.cancel")}</Button>
-            </DialogClose>
-            <Button type="submit" disabled={saveRecipe.isPending || fields.printerProfileId == null || fields.processProfileId == null}>
-              {saveRecipe.isPending ? t("recipeForm.saving") : isEdit ? t("recipeForm.saveChanges") : t("recipeForm.create")}
-            </Button>
-          </DialogFooter>
-        </form>
-    </FormDialog>
+        <SettingsCard title={t("recipeForm.filamentsAmsSlots")} className="h-full">
+          {fields.filamentProfileIds.map((value, index) => {
+            const changed = isEdit && value !== base.filamentProfileIds[index];
+            return (
+              <SettingsRow
+                key={index}
+                label={t("recipeForm.slot", { n: index + 1 })}
+                width="full"
+                changed={changed}
+                was={profileName(base.filamentProfileIds[index])}
+                resetLabel={t("editorPage.reset")}
+                onReset={() => setFilamentSlot(index, base.filamentProfileIds[index])}
+              >
+                {(id) => (
+                  <Select
+                    aria-label={t("recipeForm.filamentSlot", { n: index + 1 })}
+                    value={value != null ? String(value) : "none"}
+                    onValueChange={(v) => setFilamentSlot(index, v === "none" ? null : Number(v))}
+                    disabled={fields.printerProfileId == null}
+                  >
+                    <SelectTrigger id={id} aria-label={t("recipeForm.filamentSlot", { n: index + 1 })} className="w-full">
+                      <SelectValue placeholder={t("recipeForm.slot", { n: index + 1 })} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">{t("recipeForm.empty")}</SelectItem>
+                      <ProfileItems options={scopedFilament.options} />
+                    </SelectContent>
+                  </Select>
+                )}
+              </SettingsRow>
+            );
+          })}
+        </SettingsCard>
+
+        <SettingsCard title={t("recipeForm.options")} className="h-full">
+          {optionRow("bed_levelling", t("recipeForm.bedLevelling"))}
+          {optionRow("flow_cali", t("recipeForm.flowCalibration"))}
+          {optionRow("timelapse", t("recipeForm.timelapse"))}
+        </SettingsCard>
+      </EditorGrid>
+    </EditorPage>
   );
 }
