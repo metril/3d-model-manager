@@ -20,6 +20,9 @@ import { ApiError } from "@/api/client";
 import { useRecipeSettings, useSaveRecipeFromSettings, type EmbeddedFilament, type EmbeddedSettings, type RecipeSettings } from "@/api/slicing";
 import type { PrintRecipe, SettingOverrides } from "@/api/types";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { SettingsCard } from "@/components/ui/settings-card";
+import { SettingsRow } from "@/components/ui/settings-row";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -39,9 +42,6 @@ import {
   type SettingsBase,
 } from "@/components/print/printSettings";
 import type { FilamentOption } from "@/components/print/useFilamentOptions";
-
-/** Shared by the header and every row. */
-export const SETTINGS_GRID = "grid grid-cols-[160px_minmax(0,1fr)_84px_96px] items-center gap-4";
 
 type Source = "file" | "recipe" | "override";
 type Section = "machine" | "material" | "quality" | "infill" | "support";
@@ -365,32 +365,18 @@ export function PrintSettingsPanel(props: PrintSettingsPanelProps) {
       </div>
 
       {rows.length > 0 ? (
-        <div className="overflow-hidden rounded-lg border border-border bg-card" role="table" aria-label={t("printSettings.table")} data-testid="settings-table">
-          <div
-            role="row"
-            className={cn(SETTINGS_GRID, "box-border h-9 bg-muted/50 px-4 text-xs font-semibold tracking-wide text-muted-foreground uppercase")}
-            data-testid="settings-head"
-          >
-            <span role="columnheader">{t("printSettings.colSetting")}</span>
-            <span role="columnheader">{t("printSettings.colValue")}</span>
-            <span role="columnheader" className="text-center">{t("printSettings.colSource")}</span>
-            <span role="columnheader" className="text-center">{t("printSettings.colAction")}</span>
-          </div>
+        <div className="flex flex-col gap-3" data-testid="settings-table">
           {SECTIONS.map((sec) => {
             const group = rows.filter((r) => r.section === sec);
             if (group.length === 0) return null;
             return (
-              <div key={sec} role="rowgroup">
-                <div className="box-border flex h-[34px] items-end px-4 pb-1.5 text-xs font-semibold tracking-wider text-primary uppercase">
-                  {t(`printSettings.section.${sec}`)}
-                </div>
-                {group.map((r, i) => (
-                  <SettingRow key={r.key} row={r} index={i} locked={base === "sliced" || r.locked === true} />
+              <SettingsCard key={sec} title={t(`printSettings.section.${sec}`)}>
+                {group.map((r) => (
+                  <SettingRow key={r.key} row={r} locked={base === "sliced" || r.locked === true} />
                 ))}
-              </div>
+              </SettingsCard>
             );
           })}
-          <div className="h-2" />
         </div>
       ) : null}
     </div>
@@ -403,31 +389,42 @@ const PILL: Record<Source, string> = {
   override: "border-warning/50 bg-warning/10 text-warning",
 };
 
-function SettingRow({ row, index, locked }: { row: Row; index: number; locked: boolean }) {
+function SettingRow({ row, locked }: { row: Row; locked: boolean }) {
   const { t } = useTranslation();
   const overridden = row.source === "override";
+  const canToggle = !locked && (row.override || row.reset);
   const editing = overridden && row.editor && !locked;
-  const sub = [row.was ? (
-    <span key="was">
+  const was = row.was ? (
+    <>
       {t("printSettings.file")} <s>{row.was}</s>
-    </span>
-  ) : null, row.was && row.note ? " · " : null, row.note ?? null];
+    </>
+  ) : undefined;
   return (
-    <div
-      role="row"
-      data-testid={`setting-row-${row.key}`}
-      className={cn(
-        SETTINGS_GRID,
-        "mx-2 box-border h-14 rounded-lg px-2",
-        overridden || row.was ? "bg-warning/10" : index % 2 === 0 ? "bg-muted/50" : "bg-muted/25",
-      )}
+    <SettingsRow
+      testId={`setting-row-${row.key}`}
+      width="full"
+      label={row.label}
+      changed={overridden || Boolean(row.was)}
+      was={was}
+      resetLabel={t("printSettings.resetRow", { name: row.label })}
+      onReset={overridden && !locked ? row.reset : undefined}
+      lead={
+        canToggle ? (
+          <Checkbox
+            checked={overridden}
+            aria-label={t("printSettings.overrideRow", { name: row.label })}
+            onCheckedChange={(c) => (c === true ? row.override?.() : row.reset?.())}
+          />
+        ) : (
+          <span className="size-4 shrink-0" aria-hidden />
+        )
+      }
     >
-      <span role="cell" className="truncate text-sm font-medium text-muted-foreground">{row.label}</span>
-      <div role="cell" className="flex min-w-0 flex-col justify-center gap-0.5">
+      <div className="flex min-w-0 items-center gap-2">
         {editing ? (
           row.editor!(null)
         ) : (
-          <div className="flex min-w-0 items-center gap-2">
+          <>
             {row.swatch !== undefined ? (
               <span
                 aria-hidden="true"
@@ -438,53 +435,33 @@ function SettingRow({ row, index, locked }: { row: Row; index: number; locked: b
             {row.loading ? (
               <span aria-hidden="true" data-testid={`skeleton-${row.key}`} className="block h-5 w-32 max-w-full animate-pulse rounded bg-muted-foreground/20" />
             ) : (
-              <span className="block h-5 min-w-0 truncate text-sm leading-5 font-semibold text-foreground" title={row.value}>
+              <span
+                className={cn("block min-w-0 truncate text-sm leading-5", canToggle && !overridden ? "text-muted-foreground" : "font-medium text-foreground")}
+                title={row.value}
+              >
                 {row.value}
               </span>
             )}
-          </div>
+          </>
         )}
+        <span
+          data-testid={`source-${row.key}`}
+          className={cn("ml-auto shrink-0 rounded-full border px-2 py-px text-[11px] font-semibold", PILL[row.source])}
+        >
+          {t(`printSettings.source.${row.source}`)}
+        </span>
+        {locked || (!row.override && !row.reset) ? <span className="shrink-0 text-xs text-muted-foreground">{t("printSettings.locked")}</span> : null}
         {row.alert ? (
-          <span role="alert" className="block h-4 truncate text-xs leading-4 font-medium text-destructive" title={row.alert}>
+          <span role="alert" className="min-w-0 truncate text-xs font-medium text-destructive" title={row.alert}>
             {row.alert}
           </span>
-        ) : row.was || row.note ? (
-          <span className="block h-4 truncate text-xs leading-4 text-muted-foreground">{sub}</span>
+        ) : row.note ? (
+          <span className="min-w-0 truncate text-xs text-muted-foreground" title={row.note}>
+            {row.note}
+          </span>
         ) : null}
       </div>
-      <span
-        role="cell"
-        data-testid={`source-${row.key}`}
-        className={cn("box-border w-[84px] justify-self-center rounded-full border py-[3px] text-center text-xs font-semibold", PILL[row.source])}
-      >
-        {t(`printSettings.source.${row.source}`)}
-      </span>
-      <div role="cell" className="flex justify-center">
-        {locked || (!row.override && !row.reset) ? (
-          <span className="box-border flex h-[34px] w-24 items-center justify-center text-xs text-muted-foreground">
-            {t("printSettings.locked")}
-          </span>
-        ) : overridden ? (
-          <button
-            type="button"
-            onClick={row.reset}
-            aria-label={t("printSettings.resetRow", { name: row.label })}
-            className="box-border h-[34px] w-24 rounded-lg border border-warning/50 bg-warning/10 text-sm text-warning transition-colors hover:bg-warning/20"
-          >
-            {t("printSettings.reset")}
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={row.override}
-            aria-label={t("printSettings.overrideRow", { name: row.label })}
-            className="box-border h-[34px] w-24 rounded-lg border border-input bg-transparent text-sm transition-colors hover:bg-muted"
-          >
-            {t("printSettings.override")}
-          </button>
-        )}
-      </div>
-    </div>
+    </SettingsRow>
   );
 }
 
