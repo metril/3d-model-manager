@@ -26,7 +26,7 @@ vi.mock("@/api/client", async (importOriginal) => {
 });
 
 vi.mock("sonner", () => ({
-  toast: { success: toastSuccessMock, error: vi.fn() },
+  toast: Object.assign(vi.fn(), { success: toastSuccessMock, error: vi.fn(), dismiss: vi.fn() }),
 }));
 
 // Radix's Select never reaches an interactive open state under jsdom (same
@@ -370,17 +370,16 @@ describe("PrintsTab -- edit", () => {
 });
 
 describe("PrintsTab -- delete", () => {
-  it("requires confirmation before calling the delete endpoint", async () => {
+  it("hides the entry at once and calls the delete endpoint after the undo window", async () => {
     setupGet({ prints: [printEntry({ id: 9 })] });
-    renderPrintsTab();
+    const { unmount } = renderPrintsTab();
 
     fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
     expect(deleteMock).not.toHaveBeenCalled();
 
-    const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByText("Delete this print log entry?")).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
-
+    unmount();
     await waitFor(() => expect(deleteMock).toHaveBeenCalledExactlyOnceWith("/prints/9"));
   });
 });

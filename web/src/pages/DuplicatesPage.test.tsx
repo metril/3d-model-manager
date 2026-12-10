@@ -49,7 +49,7 @@ vi.mock("@/api/client", async (importOriginal) => {
 });
 
 vi.mock("sonner", () => ({
-  toast: { success: toastSuccessMock, warning: toastWarningMock, error: toastErrorMock },
+  toast: Object.assign(vi.fn(), { success: toastSuccessMock, warning: toastWarningMock, error: toastErrorMock, dismiss: vi.fn() }),
 }));
 
 const REPORT: DuplicatesReport = {
@@ -278,24 +278,23 @@ describe("DuplicatesPage", () => {
   });
 });
 
-describe("DuplicatesPage -- gated quick delete", () => {
-  it("confirm-gated delete calls DELETE /files/{id} and invalidates the report and the model", async () => {
+describe("DuplicatesPage -- undoable quick delete", () => {
+  it("hides the copy at once, then DELETEs /files/{id} and invalidates the report and the model", async () => {
     reportBox.current = REPORT;
     deleteMock.mockResolvedValue(undefined);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 
-    renderDuplicatesPage(queryClient);
+    const { unmount } = renderDuplicatesPage(queryClient);
 
     fireEvent.click(within(await findRow("Dragon — dragon.stl")).getByRole("button", { name: "Delete dragon.stl" }));
 
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Delete this copy?")).toBeInTheDocument();
-    expect(
-      within(dialog).getByText('Removes "dragon.stl" from Dragon and its stored bytes. This cannot be undone.'),
-    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("Dragon — dragon.stl")).not.toBeInTheDocument();
+    expect(deleteMock).not.toHaveBeenCalled();
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    // Leaving the page commits the pending delete rather than dropping it.
+    unmount();
 
     await waitFor(() => expect(deleteMock).toHaveBeenCalledExactlyOnceWith("/files/1"));
     await waitFor(() =>
@@ -308,34 +307,14 @@ describe("DuplicatesPage -- gated quick delete", () => {
     reportBox.current = REPORT;
     deleteMock.mockResolvedValue(undefined);
 
-    renderDuplicatesPage();
+    const { unmount } = renderDuplicatesPage();
 
     fireEvent.click(
       within(await findRow("Dragon Copy — dragon.stl")).getByRole("button", { name: "Delete dragon.stl" }),
     );
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    unmount();
 
     await waitFor(() => expect(deleteMock).toHaveBeenCalledExactlyOnceWith("/files/2"));
-  });
-
-  it("cancelling the confirm dialog leaves the file in place and never calls delete", async () => {
-    reportBox.current = REPORT;
-
-    renderDuplicatesPage();
-
-    fireEvent.click(within(await findRow("Dragon — dragon.stl")).getByRole("button", { name: "Delete dragon.stl" }));
-    const dialog = await screen.findByRole("dialog");
-
-    // Two "Close" buttons live in a `ConfirmDialog` -- the footer's labeled
-    // close action (DialogFooter's `showCloseButton`) and DialogContent's own
-    // top-right X, both accessibly named "Close". The footer one renders
-    // first in DOM order.
-    fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" })[0]);
-
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(deleteMock).not.toHaveBeenCalled();
-    expect(screen.getByText("Dragon — dragon.stl")).toBeInTheDocument();
   });
 });
 

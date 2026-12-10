@@ -33,6 +33,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useUndoDelete } from "@/hooks/useUndoDelete";
 import { cn } from "@/lib/utils";
 
 const ROW_H = 52;
@@ -45,7 +46,22 @@ const errMsg = (e: unknown, fallback: string) => (e instanceof ApiError ? e.deta
 export function TagManager() {
   const { t } = useTranslation();
   const tagsQuery = useTags();
-  const all = useMemo(() => tagsQuery.data ?? [], [tagsQuery.data]);
+  const deleteTag = useDeleteTag();
+  // Single-row deletes hide the tag at once and DELETE after the Undo window.
+  const undo = useUndoDelete<number>({
+    commit: async ([id]) => {
+      await deleteTag.mutateAsync(id);
+      setSelection((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    },
+    undoLabel: t("common.undo"),
+    onError: (e) => toast.error(errMsg(e, t("settings.tags.bulk.error"))),
+  });
+  const hiddenTags = undo.hidden;
+  const all = useMemo(() => (tagsQuery.data ?? []).filter((tag) => !hiddenTags.has(tag.id)), [tagsQuery.data, hiddenTags]);
 
   const [query, setQuery] = useState("");
   const [unusedOnly, setUnusedOnly] = useState(false);
@@ -56,12 +72,10 @@ export function TagManager() {
 
   const [editing, setEditing] = useState<TagOut | null>(null);
   const [usageOf, setUsageOf] = useState<TagOut | null>(null);
-  const [deleting, setDeleting] = useState<TagOut | null>(null);
   const [merging, setMerging] = useState<{ source: TagOut; into: TagOut } | null>(null);
   const [bulkDelete, setBulkDelete] = useState(false);
   const [bulkMergeInto, setBulkMergeInto] = useState<TagOut | null>(null);
 
-  const deleteTag = useDeleteTag();
   const mergeTag = useMergeTag();
   const bulkDeleteTags = useBulkDeleteTags();
   const bulkMergeTags = useBulkMergeTags();
@@ -330,7 +344,7 @@ export function TagManager() {
                           size="icon-sm"
                           variant="ghost"
                           aria-label={`${t("settings.tags.delete")} ${tag.name}`}
-                          onClick={() => setDeleting(tag)}
+                          onClick={() => undo.remove([tag.id], t("settings.tags.deletedToast", { name: tag.name }))}
                         >
                           <Trash2Icon className="size-3.5 text-destructive" />
                         </Button>
@@ -345,7 +359,6 @@ export function TagManager() {
       </div>
     );
 
-  const delUses = deleting ? totalOf(deleting) : 0;
   const mergeOneUses = merging ? totalOf(merging.source) : 0;
 
   return (
@@ -358,23 +371,6 @@ export function TagManager() {
 
       <EditTagDialog tag={editing} onClose={() => setEditing(null)} />
       <TagUsageSheet tag={usageOf} onClose={() => setUsageOf(null)} />
-
-      <ConfirmDialog
-        open={deleting !== null}
-        onOpenChange={(open) => !open && setDeleting(null)}
-        title={t("settings.tags.deleteTitle", { name: deleting?.name ?? "" })}
-        description={delUses > 0 ? plural(t, "settings.tags.deleteUsed", delUses) : t("settings.tags.deleteUnused")}
-        confirmLabel={t("settings.tags.delete")}
-        destructive
-        onConfirm={() => {
-          if (!deleting) return;
-          const id = deleting.id;
-          deleteTag.mutate(id, {
-            onSuccess: () => drop([id]),
-            onError: (e) => toast.error(errMsg(e, t("settings.tags.bulk.error"))),
-          });
-        }}
-      />
 
       <ConfirmDialog
         open={merging !== null}

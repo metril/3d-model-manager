@@ -6,6 +6,7 @@ import { Link } from "@tanstack/react-router";
 import { ChevronDownIcon, ChevronRightIcon, ImageIcon, RefreshCwIcon } from "lucide-react";
 
 import { Trans, useTranslation } from "react-i18next";
+import { toast } from "sonner";
 
 import { ApiError } from "@/api/client";
 import {
@@ -21,7 +22,6 @@ import {
   useUnfollowCollection,
 } from "@/api/collections";
 import type { CollectionSyncMode, FollowedCollection, PendingImport, RemoteList } from "@/api/types";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ExpandCollapseAll } from "@/components/ExpandCollapseAll";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -33,6 +33,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatDate } from "@/lib/format";
 import { siteLabel } from "@/lib/importSites";
 import { useOpenMap } from "@/lib/useOpenMap";
+import { useUndoDelete } from "@/hooks/useUndoDelete";
 
 /** "Saved" surface (M8 H): the remote collections/likes you follow, what a sync
  * should do with each (auto-import vs review), the review queue, and a manual
@@ -131,7 +132,14 @@ function FollowedRow({ collection }: { collection: FollowedCollection }) {
   const setMode = useSetCollectionMode();
   const unfollow = useUnfollowCollection();
   const { t } = useTranslation();
-  const [confirming, setConfirming] = useState(false);
+  const undo = useUndoDelete<number>({
+    commit: async ([id]) => {
+      await unfollow.mutateAsync(id);
+    },
+    undoLabel: t("common.undo"),
+    onError: (e) => toast.error(e instanceof ApiError ? e.detail : t("collections.unfollowError")),
+  });
+  if (undo.hidden.has(collection.id)) return null;
 
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border px-3 py-2">
@@ -175,20 +183,10 @@ function FollowedRow({ collection }: { collection: FollowedCollection }) {
         variant="outline"
         size="sm"
         disabled={unfollow.isPending}
-        onClick={() => setConfirming(true)}
+        onClick={() => undo.remove([collection.id], t("collections.unfollowed", { title: collection.title }))}
       >
         {t("collections.unfollow")}
       </Button>
-      <ConfirmDialog
-        open={confirming}
-        onOpenChange={setConfirming}
-        title={t("collections.unfollowTitle", { title: collection.title })}
-        description={t("collections.unfollowDesc")}
-        confirmLabel={t("collections.unfollow")}
-        cancelLabel={t("common.cancel")}
-        destructive
-        onConfirm={() => unfollow.mutate(collection.id)}
-      />
     </div>
   );
 }

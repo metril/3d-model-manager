@@ -66,9 +66,9 @@ describe("PrintJobHistory", () => {
   });
   it("opens the sheet from the keyboard (Enter on a focused row)", () => {
     render(<PrintJobHistory />);
-    const row = screen.getByText("Benchy").closest("tr")!;
-    expect(row).toHaveAttribute("tabindex", "0");
-    fireEvent.keyDown(row, { key: "Enter" });
+    // The name is a real button, so Enter/Space activate it natively; click stands in for that here.
+    const name = screen.getByRole("button", { name: "Benchy" });
+    fireEvent.click(name);
     expect(screen.getByRole("dialog")).toHaveTextContent("Run 3");
   });
   it("result filter narrows the query", () => {

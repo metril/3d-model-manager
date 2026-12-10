@@ -2,6 +2,7 @@
 import { useTranslation } from "react-i18next";
 
 import { useArchiveRuns } from "@/api/archives";
+import { DenseRow } from "@/components/ui/dense-row";
 import { Badge } from "@/components/ui/badge";
 import { formatCost, formatDateTime, humanizeDuration } from "@/lib/format";
 
@@ -18,46 +19,27 @@ export function ArchiveRuns({ archiveId }: { archiveId: number }) {
   return (
     <section className="space-y-2">
       <h3 className="text-sm font-medium">{t("archiveX.runs.title")}</h3>
-      <div className="overflow-x-auto">
-        <table className="w-full text-xs">
-          <thead className="text-left text-muted-foreground">
-            <tr>
-              <th className="pr-2 font-normal">{t("archiveX.runs.date")}</th>
-              <th className="pr-2 font-normal">{t("archiveX.runs.printer")}</th>
-              <th className="pr-2 font-normal">{t("archiveX.runs.outcome")}</th>
-              <th className="pr-2 font-normal">{t("archiveX.runs.duration")}</th>
-              <th className="font-normal">{t("archiveX.runs.cost")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.map((r) => (
-              <tr
-                key={r.id}
-                data-testid="archive-run"
-                data-latest={r.is_latest}
-                className={r.is_latest ? "bg-muted/60 font-medium" : undefined}
-              >
-                <td className="py-1 pr-2">
-                  {formatDateTime(r.finished_at ?? r.printed_at)}
-                  {r.is_latest ? (
-                    <Badge variant="outline" className="ml-1">
-                      {t("archiveX.runs.latest")}
-                    </Badge>
-                  ) : null}
-                </td>
-                <td className="pr-2">{r.printer_name ?? "--"}</td>
-                <td className="pr-2">
-                  <Badge variant={r.outcome === "success" ? "default" : "destructive"}>{r.outcome}</Badge>
-                </td>
-                <td className="pr-2 font-mono tabular-nums">
-                  {r.duration_min != null ? humanizeDuration(r.duration_min * 60) : "--"}
-                </td>
-                <td className="font-mono tabular-nums">{formatCost(r.total_cost)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+      <ul className="@container/files rounded-lg border border-border">
+        {data.map((r) => (
+          <DenseRow
+            key={r.id}
+            selected={r.is_latest}
+            liProps={{ "data-testid": "archive-run", "data-latest": r.is_latest } as React.HTMLAttributes<HTMLLIElement>}
+            name={formatDateTime(r.finished_at ?? r.printed_at)}
+            meta={
+              <>
+                {r.is_latest ? <Badge variant="outline">{t("archiveX.runs.latest")}</Badge> : null}
+                <Badge variant={r.outcome === "success" ? "default" : "destructive"}>{r.outcome}</Badge>
+                <span className="truncate">{r.printer_name ?? "--"}</span>
+              </>
+            }
+            columns={[
+              { key: "cost", node: formatCost(r.total_cost), from: "sm", className: "w-16 font-mono" },
+              { key: "duration", node: r.duration_min != null ? humanizeDuration(r.duration_min * 60) : "--", from: "sm", className: "w-16 font-mono" },
+            ]}
+          />
+        ))}
+      </ul>
     </section>
   );
 }

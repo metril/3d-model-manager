@@ -150,6 +150,12 @@ beforeEach(() => {
   authCanBox.current = () => true;
 });
 
+/** Row details (held/schedule/review chips) live in the row's drawer; open every one. */
+async function expandAll() {
+  const buttons = await screen.findAllByRole("button", { name: /^Show details/ });
+  for (const b of buttons) fireEvent.click(b);
+}
+
 describe("QueuePage review/budget chips (P7 Task 9)", () => {
   it("renders a Pending review chip and ReviewActions for a reviewer", async () => {
     queueDataBox.current = [entry({ review_state: "pending" })];
@@ -187,6 +193,7 @@ describe("QueuePage review/budget chips (P7 Task 9)", () => {
   it("renders a Held chip with the reason when printer_hold_reason is set", async () => {
     queueDataBox.current = [entry({ printer_hold_reason: "Smoke detected" })];
     renderQueuePage();
+    await expandAll();
 
     const chip = await screen.findByText("Held");
     expect(chip.closest("[title]")).toHaveAttribute("title", "Smoke detected");
@@ -258,6 +265,7 @@ describe("QueuePage lanes", () => {
       entry({ id: 2, recipe_name: null, model: model({ slug: "other", name: "Other Model" }) }),
     ];
     renderQueuePage();
+    await expandAll();
 
     expect(await screen.findByText("Standard PLA")).toBeInTheDocument();
     expect(screen.getByText("As sliced")).toBeInTheDocument();
@@ -372,6 +380,7 @@ describe("QueuePage scheduling chips (T4)", () => {
   it("shows a scheduled chip with a working cancel-schedule button", async () => {
     queueDataBox.current = [entry({ id: 7, scheduled_at: "2026-10-25T14:30:00Z" })];
     renderQueuePage();
+    await expandAll();
     expect(await screen.findByText(/^Scheduled /)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel schedule" }));
     expect(cancelMock).toHaveBeenCalledWith(7);
@@ -380,6 +389,7 @@ describe("QueuePage scheduling chips (T4)", () => {
   it("manual-start entries get a Start button only for queue:review", async () => {
     queueDataBox.current = [entry({ id: 8, manual_start: true, released_at: null })];
     renderQueuePage();
+    await expandAll();
     expect(await screen.findByText("Manual start")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Start" }));
     expect(startMock).toHaveBeenCalledWith(8);
@@ -389,6 +399,7 @@ describe("QueuePage scheduling chips (T4)", () => {
     authCanBox.current = () => false;
     queueDataBox.current = [entry({ id: 8, manual_start: true })];
     renderQueuePage();
+    await expandAll();
     expect(await screen.findByText("Manual start")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Start" })).not.toBeInTheDocument();
   });
@@ -398,6 +409,7 @@ describe("QueuePage scheduling chips (T4)", () => {
       entry({ id: 9, state: "skipped", printer_id: 1, skipped_reason: "previous_failed", hold_reason: "previous_failed" }),
     ];
     renderQueuePage();
+    await expandAll();
     expect(await screen.findByText("Skipped: previous print failed")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Resume printer" }));
     expect(resumeMock).toHaveBeenCalledWith(1);
@@ -410,6 +422,7 @@ describe("QueuePage scheduling chips (T4)", () => {
       entry({ id: 10, state: "ready", stage: "soaking", auto_off_after: true, batch: { id: 4, name: "Gears" }, batch_id: 4 }),
     ];
     renderQueuePage();
+    await expandAll();
     expect(await screen.findByText("Soaking")).toBeInTheDocument();
     expect(screen.getByText("Power off after")).toBeInTheDocument();
     expect(screen.getByText("Batch: Gears")).toBeInTheDocument();
@@ -418,6 +431,7 @@ describe("QueuePage scheduling chips (T4)", () => {
   it("the inline editor patches only the changed scheduling fields", async () => {
     queueDataBox.current = [entry({ id: 11, manual_start: false })];
     renderQueuePage();
+    await expandAll();
     fireEvent.click(await screen.findByRole("button", { name: "Schedule" }));
     fireEvent.click(await screen.findByRole("switch", { name: "Manual start" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));

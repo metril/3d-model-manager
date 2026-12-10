@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
 
-import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useUndoDelete } from "@/hooks/useUndoDelete";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime } from "@/lib/format";
@@ -21,11 +21,17 @@ export function NoteItem({
   note: NoteOut;
   isSaving: boolean;
   onSave: (body: string, onSuccess: () => void) => void;
-  onDelete: () => void;
+  /** Performs the real delete; runs after the Undo window. Rejecting restores the row. */
+  onDelete: () => Promise<unknown> | void;
 }) {
   const [editing, setEditing] = useState(false);
   const { t } = useTranslation();
   const [draft, setDraft] = useState(note.body);
+  const undo = useUndoDelete<number>({
+    commit: () => onDelete(),
+    undoLabel: t("common.undo"),
+  });
+  if (undo.hidden.has(note.id)) return null;
 
   if (editing) {
     return (
@@ -65,17 +71,9 @@ export function NoteItem({
           <button type="button" className="hover:underline" onClick={() => setEditing(true)}>
             {t("common.edit")}
           </button>
-          <ConfirmDialog
-            trigger={
-              <button type="button" className="hover:underline">
-                {t("common.delete")}
-              </button>
-            }
-            title={t("mdNote.deleteTitle")}
-            confirmLabel={t("common.delete")}
-            destructive
-            onConfirm={onDelete}
-          />
+          <button type="button" className="hover:underline" onClick={() => undo.remove([note.id], t("mdNote.deleted"))}>
+            {t("common.delete")}
+          </button>
         </div>
       </div>
     </li>
