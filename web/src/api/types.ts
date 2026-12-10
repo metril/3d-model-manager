@@ -1281,12 +1281,20 @@ export interface OrcaSlicerSessionStartedEvent {
   file_name: string;
 }
 
+/** `orcaslicer.session_updated`: files were added to the active OrcaSlicer session. */
+export interface OrcaSlicerSessionUpdatedEvent {
+  type: "orcaslicer.session_updated";
+  token: string;
+  model_slug: string;
+}
+
 export type AppEvent =
   | JobUpdatedEvent
   | PrintJobUpdatedEvent
   | SliceUpdatedEvent
   | OrcaSlicerFileReturnedEvent
-  | OrcaSlicerSessionStartedEvent;
+  | OrcaSlicerSessionStartedEvent
+  | OrcaSlicerSessionUpdatedEvent;
 
 // -- imports (backend/app/schemas/imports.py, app/models/enums.py) --------
 

@@ -50,7 +50,44 @@ def session_key(token: str) -> str:
 class CreatedSession:
     token: str
     replaced: bool
-    file_name: str
+    files: list[dict]  # [{"id", "name"}]
+
+    @property
+    def file_name(self) -> str:
+        return self.files[0]["name"]
+
+
+def record_files(rec: dict) -> list[dict]:
+    """``[{id, name, source_hash}]`` of a session record; legacy single-file
+    records (``file_id``/``file_name``/``source_hash``) read as a one-item list."""
+    files = rec.get("files")
+    if files is not None:
+        return files
+    if "file_id" in rec:
+        return [
+            {
+                "id": rec["file_id"],
+                "name": rec.get("file_name"),
+                "source_hash": rec.get("source_hash"),
+            }
+        ]
+    return []
+
+
+def unique_basenames(rel_paths: list[str], taken: set[str] | None = None) -> list[str]:
+    """Safe basenames, de-duplicated case-sensitively with `` (2)``-style suffixes."""
+    used = set(taken or ())
+    out: list[str] = []
+    for rp in rel_paths:
+        name = _safe_basename(rp)
+        cand, n = name, 2
+        while cand in used:
+            stem, dot, ext = name.rpartition(".")
+            cand = f"{stem} ({n}).{ext}" if dot and stem else f"{name} ({n})"
+            n += 1
+        used.add(cand)
+        out.append(cand)
+    return out
 
 
 def _copy_in(backend, storage_path: str, dest: Path) -> None:
@@ -76,6 +113,18 @@ async def _launcher(cfg: ServerConfig, method: str, path: str, **kw) -> httpx.Re
         ) from exc
 
 
+async def _locked(r: aioredis.Redis):
+    lock_token = secrets.token_hex(8)
+    if not await r.set(CREATE_LOCK_KEY, lock_token, nx=True, ex=CREATE_LOCK_TTL_S):
+        raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "orcaslicer_busy"})
+    return lock_token
+
+
+async def _unlock(r: aioredis.Redis, lock_token: str) -> None:
+    # compare-and-delete: never release a lock that expired and was re-taken
+    await r.eval(_RELEASE_LUA, 1, CREATE_LOCK_KEY, lock_token)
+
+
 async def create(
     db: AsyncSession,
     settings: Settings,
@@ -84,38 +133,42 @@ async def create(
     *,
     model: Model,
     revision: Revision,
-    file: File,
+    files: list[File],
     user_id: int,
 ) -> CreatedSession:
-    lock_token = secrets.token_hex(8)
-    if not await r.set(CREATE_LOCK_KEY, lock_token, nx=True, ex=CREATE_LOCK_TTL_S):
-        raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "orcaslicer_busy"})
+    lock_token = await _locked(r)
     try:
-        return await _create(db, settings, cfg, r, model, revision, file, user_id)
+        return await _create(db, settings, cfg, r, model, revision, files, user_id)
     finally:
-        # compare-and-delete: never release a lock that expired and was re-taken
-        await r.eval(_RELEASE_LUA, 1, CREATE_LOCK_KEY, lock_token)
+        await _unlock(r, lock_token)
 
 
-async def _create(db, settings, cfg, r, model, revision, file, user_id) -> CreatedSession:
+async def _create(db, settings, cfg, r, model, revision, files, user_id) -> CreatedSession:
     token = secrets.token_urlsafe(16)
-    name = _safe_basename(file.rel_path)
+    names = unique_basenames([f.rel_path for f in files])
     root = settings.orcaslicer_exchange_dir / token
-    backend = await resolve_backend_for_file(db, settings, file)
     record = {
         "model_id": model.id,
         "model_slug": model.slug,
         "revision_id": revision.id,
-        "file_id": file.id,
-        "file_name": name,
-        "source_hash": file.blob_hash,
+        "files": [
+            {"id": f.id, "name": n, "source_hash": f.blob_hash}
+            for f, n in zip(files, names, strict=True)
+        ],
         "user_id": user_id,
         "created_at": datetime.now(UTC).isoformat(),
     }
     try:
-        await anyio.to_thread.run_sync(_copy_in, backend, file.storage_path, root / "in" / name)
+        for f, n in zip(files, names, strict=True):
+            backend = await resolve_backend_for_file(db, settings, f)
+            await anyio.to_thread.run_sync(_copy_in, backend, f.storage_path, root / "in" / n)
         await r.set(session_key(token), json.dumps(record), ex=SESSION_TTL_S)
-        resp = await _launcher(cfg, "POST", "/open", json={"path": f"/exchange/{token}/in/{name}"})
+        resp = await _launcher(
+            cfg,
+            "POST",
+            "/open",
+            json={"paths": [f"/exchange/{token}/in/{n}" for n in names]},
+        )
         if resp.status_code == 409:
             raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "launcher_busy"})
         if resp.status_code != 202:
@@ -129,7 +182,61 @@ async def _create(db, settings, cfg, r, model, revision, file, user_id) -> Creat
     # The previous session's record is left to expire so a late save still lands.
     prev = await r.getset(ACTIVE_KEY, token)
     await r.expire(ACTIVE_KEY, SESSION_TTL_S)
-    return CreatedSession(token=token, replaced=prev is not None, file_name=name)
+    return CreatedSession(
+        token=token,
+        replaced=prev is not None,
+        files=[{"id": f["id"], "name": f["name"]} for f in record["files"]],
+    )
+
+
+async def add(
+    db: AsyncSession,
+    settings: Settings,
+    cfg: ServerConfig,
+    r: aioredis.Redis,
+    *,
+    model: Model,
+    file: File,
+) -> dict:
+    """Add ``file`` to the active session (same model only). Returns
+    ``{"mode": "import", "file": {"id", "name"}, "token", "files"}``.
+
+    TODO(orca-spike): if the single-instance handoff spike passes (plan step 0),
+    branch on it here and call launcher ``POST /add {path}`` returning mode
+    "handoff"; otherwise the user imports from ``in/`` (File -> Import).
+    """
+    lock_token = await _locked(r)
+    try:
+        rec = await get_active(r)
+        if rec is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "no_session"})
+        if rec["model_id"] != model.id:
+            raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "session_other_model"})
+        files = record_files(rec)
+        if any(f["id"] == file.id for f in files):
+            raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "already_in_session"})
+        token = rec["token"]
+        (name,) = unique_basenames([file.rel_path], {f["name"] for f in files})
+        dest = settings.orcaslicer_exchange_dir / token / "in" / name
+        backend = await resolve_backend_for_file(db, settings, file)
+        await anyio.to_thread.run_sync(_copy_in, backend, file.storage_path, dest)
+        files = [*files, {"id": file.id, "name": name, "source_hash": file.blob_hash}]
+        new_rec = {k: v for k, v in rec.items() if k not in ("token", "expires_at")}
+        for legacy in ("file_id", "file_name", "source_hash"):
+            new_rec.pop(legacy, None)
+        new_rec["files"] = files
+        await r.set(session_key(token), json.dumps(new_rec), keepttl=True)
+        # best-effort: let OrcaSlicer's user read the new file (older launchers 404)
+        with contextlib.suppress(HTTPException):
+            await _launcher(cfg, "POST", "/chown", json={"path": f"/exchange/{token}/in/{name}"})
+        return {
+            "mode": "import",
+            "token": token,
+            "file": {"id": file.id, "name": name},
+            "files": [{"id": f["id"], "name": f["name"]} for f in files],
+        }
+    finally:
+        await _unlock(r, lock_token)
 
 
 async def get_active(r: aioredis.Redis) -> dict | None:
@@ -144,6 +251,7 @@ async def get_active(r: aioredis.Redis) -> dict | None:
     rec = json.loads(raw)
     created = datetime.fromisoformat(rec["created_at"])
     rec["token"] = token
+    rec["files"] = record_files(rec)
     rec["expires_at"] = (created + timedelta(seconds=SESSION_TTL_S)).isoformat()
     return rec
 

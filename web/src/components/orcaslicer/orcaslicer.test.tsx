@@ -32,7 +32,7 @@ const session: OrcaSlicerSession = {
   model_slug: "m",
   model_id: 1,
   revision_id: 1,
-  file: { id: 1, name: "a.3mf" },
+  files: [{ id: 1, name: "a.3mf" }],
   created_at: "2026-10-30T00:00:00Z",
   expires_at: "2026-10-30T08:00:00Z",
   orcaslicer_running: true,
@@ -185,7 +185,7 @@ describe("Open in OrcaSlicer menu entry", () => {
     expect(openMock.mock.calls[0][0]).toBe("/slicer/");
     expect(openMock.mock.calls[0][1]).toBe("tdmm-orcaslicer");
     expect(openMock.mock.calls[0][2]).toMatch(/^popup,width=\d+,height=\d+$/);
-    resolvePost({ token: "t", iframe_path: "/slicer/", replaced_session: false, file: { id: 2, name: "b.stl" } });
+    resolvePost({ token: "t", iframe_path: "/slicer/", replaced_session: false, files: [{ id: 2, name: "b.stl" }] });
     await waitFor(() => expect(toastMock.success).toHaveBeenCalled());
   });
 
@@ -205,7 +205,7 @@ describe("Open in OrcaSlicer menu entry", () => {
   });
 
   it("opens a plain named tab by default", async () => {
-    postMock.mockResolvedValue({ token: "t", iframe_path: "/slicer/", replaced_session: false, file: { id: 2, name: "b.stl" } });
+    postMock.mockResolvedValue({ token: "t", iframe_path: "/slicer/", replaced_session: false, files: [{ id: 2, name: "b.stl" }] });
     await openMenu(file(), { enabled: true });
     fireEvent.click(await screen.findByRole("menuitem", { name: /in OrcaSlicer/ }));
     expect(openMock).toHaveBeenCalledWith("/slicer/", "tdmm-orcaslicer");
@@ -221,7 +221,7 @@ describe("Open in OrcaSlicer menu entry", () => {
   });
 
   it("warns when opened over insecure http", async () => {
-    postMock.mockResolvedValue({ token: "t", iframe_path: "/slicer/", replaced_session: false, file: { id: 2, name: "b.stl" } });
+    postMock.mockResolvedValue({ token: "t", iframe_path: "/slicer/", replaced_session: false, files: [{ id: 2, name: "b.stl" }] });
     await openMenu(file(), { enabled: true });
     const orig = window.location;
     Object.defineProperty(window, "location", { value: { ...orig, protocol: "http:", hostname: "tdmm.lan" }, configurable: true });
@@ -234,16 +234,16 @@ describe("Open in OrcaSlicer menu entry", () => {
   });
 
   it("opens directly with no session", async () => {
-    postMock.mockResolvedValue({ token: "t", iframe_path: "/slicer/", replaced_session: false, file: { id: 2, name: "b.stl" } });
+    postMock.mockResolvedValue({ token: "t", iframe_path: "/slicer/", replaced_session: false, files: [{ id: 2, name: "b.stl" }] });
     await openMenu(file(), { enabled: true });
     fireEvent.click(await screen.findByRole("menuitem", { name: /in OrcaSlicer/ }));
-    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/models/m/files/2/orcaslicer", {}));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/models/m/orcaslicer", { file_ids: [2] }));
     expect(openMock).toHaveBeenCalled();
     expect(toastMock.success).toHaveBeenCalledWith("Opening b.stl in OrcaSlicer");
   });
 
   it("confirms before replacing a session on a different file", async () => {
-    postMock.mockResolvedValue({ token: "t", iframe_path: "/slicer/", replaced_session: true, file: { id: 2, name: "b.stl" } });
+    postMock.mockResolvedValue({ token: "t", iframe_path: "/slicer/", replaced_session: true, files: [{ id: 2, name: "b.stl" }] });
     await openMenu(file(), { enabled: true, sess: session });
     fireEvent.click(await screen.findByRole("menuitem", { name: /in OrcaSlicer/ }));
     expect(await screen.findByText(/unsaved work there is lost/)).toBeInTheDocument();
@@ -273,5 +273,82 @@ describe("Open in OrcaSlicer menu entry", () => {
     await openMenu(file(), { enabled: true });
     fireEvent.click(await screen.findByRole("menuitem", { name: /in OrcaSlicer/ }));
     await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith("Cannot reach the OrcaSlicer launcher"));
+  });
+});
+
+describe("Add to OrcaSlicer session", () => {
+  async function openMenu(f: FileOut, sess: OrcaSlicerSession | null) {
+    mockGet({ sess });
+    wrap(<FileActionsMenu file={f} model={model} />);
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith("/orcaslicer/session"));
+    await new Promise((r) => setTimeout(r, 20));
+    fireEvent.pointerDown(screen.getByRole("button", { name: /More actions/ }), { button: 0 });
+  }
+
+  it("is shown for a same-model session that lacks the file", async () => {
+    await openMenu(file(), session);
+    expect(await screen.findByRole("menuitem", { name: /Add .* to the OrcaSlicer session/ })).toBeInTheDocument();
+  });
+
+  it("is hidden without a session, for another model, or when already in the session", async () => {
+    await openMenu(file(), null);
+    await screen.findByRole("menuitem", { name: /Download/ });
+    expect(screen.queryByRole("menuitem", { name: /to the OrcaSlicer session/ })).toBeNull();
+  });
+
+  it("is hidden for another model's session", async () => {
+    await openMenu(file(), { ...session, model_slug: "other" });
+    await screen.findByRole("menuitem", { name: /Download/ });
+    expect(screen.queryByRole("menuitem", { name: /to the OrcaSlicer session/ })).toBeNull();
+  });
+
+  it("is hidden when the file is already in the session", async () => {
+    await openMenu(file({ id: 1 }), session);
+    await screen.findByRole("menuitem", { name: /Download/ });
+    expect(screen.queryByRole("menuitem", { name: /to the OrcaSlicer session/ })).toBeNull();
+  });
+
+  it("toasts per mode", async () => {
+    postMock.mockResolvedValueOnce({ mode: "handoff", file: { id: 2, name: "b.stl" } });
+    await openMenu(file(), session);
+    fireEvent.click(await screen.findByRole("menuitem", { name: /to the OrcaSlicer session/ }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/models/m/files/2/orcaslicer/add", {}));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Added to the OrcaSlicer plate"));
+
+    postMock.mockResolvedValueOnce({ mode: "import", file: { id: 2, name: "b.stl" } });
+    fireEvent.pointerDown(screen.getByRole("button", { name: /More actions/ }), { button: 0 });
+    fireEvent.click(await screen.findByRole("menuitem", { name: /to the OrcaSlicer session/ }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith(expect.stringMatching(/Copied into the session.*Ctrl\+I/)));
+  });
+
+  it("maps session errors to toasts", async () => {
+    postMock.mockRejectedValue(new ApiError(409, "x", "session_other_model"));
+    await openMenu(file(), session);
+    fireEvent.click(await screen.findByRole("menuitem", { name: /to the OrcaSlicer session/ }));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith("The session belongs to another model"));
+  });
+});
+
+describe("Multi-file session label", () => {
+  it("shows a file count for several files", async () => {
+    mockGet({ sess: { ...session, files: [{ id: 1, name: "a.3mf" }, { id: 3, name: "c.stl" }] } });
+    wrap(<OrcaSlicerSplitButton file={file()} slug="m" />);
+    await screen.findByRole("button", { name: /Open b.stl in OrcaSlicer/ });
+    await new Promise((r) => setTimeout(r, 20));
+    fireEvent.pointerDown(screen.getByRole("button", { name: "OrcaSlicer options" }), { button: 0 });
+    expect(await screen.findByText("2 files")).toBeInTheDocument();
+  });
+});
+
+describe("Open several files", () => {
+  it("sends every id and confirms when the set differs", async () => {
+    postMock.mockResolvedValue({ token: "t", iframe_path: "/slicer/", replaced_session: false, files: [{ id: 2, name: "b.stl" }, { id: 3, name: "c.stl" }] });
+    mockGet({ sess: null });
+    const { OrcaLaunchHarness } = await import("@/components/orcaslicer/orcaLaunchHarness.test-util");
+    wrap(<OrcaLaunchHarness files={[file(), file({ id: 3, rel_path: "c.stl" })]} />);
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith("/orcaslicer/session"));
+    fireEvent.click(screen.getByRole("button", { name: "go" }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/models/m/orcaslicer", { file_ids: [2, 3] }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Opening 2 files in OrcaSlicer"));
   });
 });

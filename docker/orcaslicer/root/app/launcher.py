@@ -2,7 +2,8 @@
 """OrcaSlicer launcher: relaunch OrcaSlicer on a file under /exchange (stdlib only).
 
 GET /health -> {"ok", "orcaslicer_running", "mode": "relaunch", "last_exit", "crashed"}
-POST /open {"path"} -> 202 {"pid"} | 400 | 401 | 409 (relaunch in progress)
+POST /open {"paths":[...]} (legacy {"path"}) -> 202 {"pid"} | 400 | 401 | 409 (relaunch in progress)
+POST /chown {"path"} -> chown one file under /exchange to abc
 POST /stop -> kill OrcaSlicer
 We do not rely on native single-instance handoff, so every open
 kills the running instance (unsaved work is lost) and starts a fresh one.
@@ -71,23 +72,34 @@ def kill(grace: float = 10.0) -> None:
 CONF = "/config/.config/OrcaSlicer/OrcaSlicer.conf"
 
 
-def prepare_session(path: str) -> None:
-    """Chown the session dir (parent of in/) to abc; point OrcaSlicer's last dirs at it."""
+def session_dir(path: str) -> str:
     d = os.path.dirname(path)
-    sess = os.path.dirname(d) if os.path.basename(d) == "in" else d
+    return os.path.dirname(d) if os.path.basename(d) == "in" else d
+
+
+def prepare_session(paths: list[str]) -> None:
+    """Chown the session dir (parent of in/) to abc; point OrcaSlicer's last dirs at it:
+    open/import dialogs land in <session>/in, export/save in <session>."""
+    path = paths[0]
+    d = os.path.dirname(path)
+    sess = session_dir(path)
     if sess == ROOT or not sess.startswith(ROOT + "/"):
         # The file sits directly in the exchange root: never chown -R the whole
-        # (shared, possibly huge) exchange tree -- just the file itself.
+        # (shared, possibly huge) exchange tree -- just the files themselves.
         sess = d
-        subprocess.run(["chown", "abc:abc", path])
+        for p in paths:
+            subprocess.run(["chown", "abc:abc", p])
+        opened = d
     else:
         subprocess.run(["chown", "-R", "abc:abc", sess])
+        opened = d
     try:
         with open(CONF) as f:
             c = json.load(f)
         for section in ("app", "recent"):
             sec = c.setdefault(section, {})
-            sec["last_opened_folder"] = sec["last_export_path"] = sess
+            sec["last_opened_folder"] = opened
+            sec["last_export_path"] = sess
         with open(CONF, "w") as f:
             json.dump(c, f, indent=4)
         subprocess.run(["chown", "abc:abc", CONF])
@@ -95,12 +107,12 @@ def prepare_session(path: str) -> None:
         print(f"conf rewrite skipped: {e}", flush=True)
 
 
-def relaunch(path: str) -> int:
+def relaunch(paths: list[str]) -> int:
     global child_pid, last
     kill()  # OrcaSlicer must be dead first: it rewrites the conf on exit
-    prepare_session(path)
+    prepare_session(paths)
     p = subprocess.Popen(
-        ["s6-setuidgid", "abc", "nohup", APPRUN, path], env=ENV, cwd="/config",
+        ["s6-setuidgid", "abc", "nohup", APPRUN, *paths], env=ENV, cwd="/config",
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
@@ -108,7 +120,7 @@ def relaunch(path: str) -> int:
         child_pid = p.pid
         last = None  # a new launch clears the previous exit (crashed is sticky until then)
     threading.Thread(target=watch, args=(p,), daemon=True).start()
-    print(f"launched orcaslicer pid={p.pid} path={path}", flush=True)
+    print(f"launched orcaslicer pid={p.pid} paths={paths}", flush=True)
     return p.pid
 
 
@@ -130,6 +142,24 @@ def health() -> dict:
     rc = snap["rc"] if snap else None
     crashed = bool(snap) and rc != 0 and not snap["stopped"]
     return {"ok": True, "orcaslicer_running": running(), "mode": "relaunch", "last_exit": rc, "crashed": crashed}
+
+
+MAX_PATHS = 50
+
+
+def validate_paths(raw) -> list[str] | None:
+    """Real paths of 1..MAX_PATHS existing files under /exchange, all in one dir."""
+    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_PATHS:
+        return None
+    reals = []
+    for p in raw:
+        real = os.path.realpath(p) if isinstance(p, str) else ""
+        if not real.startswith(ROOT + "/") or not os.path.isfile(real):
+            return None
+        reals.append(real)
+    if len({os.path.dirname(r) for r in reals}) != 1:
+        return None
+    return reals
 
 
 class H(BaseHTTPRequestHandler):
@@ -169,23 +199,32 @@ class H(BaseHTTPRequestHandler):
             finally:
                 lock.release()
             return self._send(200, {"ok": True})
-        if self.path != "/open":
+        if self.path not in ("/open", "/chown"):
             return self._send(404, {"error": "not found"})
         try:
             n = int(self.headers.get("Content-Length") or 0)
-            path = json.loads(self.rfile.read(n) or b"{}").get("path")
+            body = json.loads(self.rfile.read(n) or b"{}")
+            if self.path == "/chown":
+                raw = [body.get("path")]
+            elif "paths" in body:
+                raw = body["paths"]
+            else:
+                raw = [body.get("path")]
         except (ValueError, AttributeError):
             return self._send(400, {"error": "bad json"})
-        real = os.path.realpath(path) if isinstance(path, str) else ""
-        if not real.startswith(ROOT + "/") or not os.path.isfile(real):
-            return self._send(400, {"error": "path must be an existing file under /exchange"})
+        reals = validate_paths(raw)
+        if reals is None:
+            return self._send(400, {"error": "paths must be existing files under /exchange"})
+        if self.path == "/chown":
+            subprocess.run(["chown", "abc:abc", reals[0]])
+            return self._send(200, {"ok": True})
         if not lock.acquire(blocking=False):
             return self._send(409, {"error": "relaunch in progress"})
         out: dict = {}
 
         def work():
             try:
-                out["pid"] = relaunch(real)
+                out["pid"] = relaunch(reals)
             except Exception as e:  # noqa: BLE001
                 out["error"] = str(e)
                 print(f"relaunch failed: {e}", flush=True)

@@ -6,12 +6,17 @@ import { api } from "@/api/client";
 import { useFeatures } from "@/api/features";
 import type { FileOut } from "@/api/types";
 
+export interface OrcaSlicerSessionFile {
+  id: number;
+  name: string;
+}
+
 export interface OrcaSlicerSession {
   token: string;
   model_slug: string;
   model_id: number;
   revision_id: number;
-  file: { id: number; name: string };
+  files: OrcaSlicerSessionFile[];
   created_at: string;
   expires_at: string;
   orcaslicer_running: boolean;
@@ -21,11 +26,16 @@ export interface OpenInOrcaSlicerOut {
   token: string;
   iframe_path: string;
   replaced_session: boolean;
-  file: { id: number; name: string };
+  files: OrcaSlicerSessionFile[];
+}
+
+export interface AddToOrcaSlicerOut {
+  mode: "handoff" | "import";
+  file: OrcaSlicerSessionFile;
 }
 
 /** Formats OrcaSlicer can open (the backend answers 400 for anything else). */
-export const ORCASLICER_FORMATS = ["3mf", "stl", "obj", "step"] as const;
+export const ORCASLICER_FORMATS = ["3mf", "stl", "obj", "step", "stp"] as const;
 
 export function isOrcaSlicerOpenable(file: Pick<FileOut, "format">): boolean {
   return (ORCASLICER_FORMATS as readonly string[]).includes(file.format);
@@ -52,13 +62,27 @@ export function useOrcaSlicerSession(opts: { enabled?: boolean } = {}) {
   });
 }
 
-export function useOpenInOrcaSlicer(slug: string) {
+export function useOpenFilesInOrcaSlicer(slug: string) {
   const qc = useQueryClient();
   return useMutation({
     meta: { silentError: true },
-    mutationFn: (fileId: number) => api.post<OpenInOrcaSlicerOut>(`/models/${slug}/files/${fileId}/orcaslicer`, {}),
+    mutationFn: (fileIds: number[]) => api.post<OpenInOrcaSlicerOut>(`/models/${slug}/orcaslicer`, { file_ids: fileIds }),
     onSuccess: () => qc.invalidateQueries({ queryKey: orcaslicerSessionQueryOptions.queryKey }),
   });
+}
+
+export function useAddToOrcaSlicer(slug: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { silentError: true },
+    mutationFn: (fileId: number) => api.post<AddToOrcaSlicerOut>(`/models/${slug}/files/${fileId}/orcaslicer/add`, {}),
+    onSuccess: () => qc.invalidateQueries({ queryKey: orcaslicerSessionQueryOptions.queryKey }),
+  });
+}
+
+/** True when an active session belongs to this model and doesn't hold the file yet. */
+export function canAddToSession(session: OrcaSlicerSession | null | undefined, slug: string, fileId: number): boolean {
+  return !!session && session.model_slug === slug && !session.files.some((f) => f.id === fileId);
 }
 
 export function useEndOrcaSlicerSession() {

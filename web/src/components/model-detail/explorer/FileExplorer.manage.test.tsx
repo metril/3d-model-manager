@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/api/client";
 import { modelQueryOptions } from "@/api/library";
 import { FileExplorer } from "@/components/model-detail/explorer/FileExplorer";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import type { FileOut, ModelDetail } from "@/api/types";
 
 const authState = vi.hoisted(() => ({ admin: true }));
@@ -15,6 +16,13 @@ vi.mock("@/api/auth", async (importOriginal) => ({
     can: (p?: string) => (p === "admin" ? authState.admin : true),
     canPrinter: () => true,
   }),
+}));
+
+const orcaState = vi.hoisted(() => ({ enabled: true, session: null as null | { model_slug: string; files: { id: number; name: string }[]; orcaslicer_running: boolean } }));
+vi.mock("@/api/orcaslicer", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/orcaslicer")>()),
+  useOrcaSlicerEnabled: () => orcaState.enabled,
+  useOrcaSlicerSession: () => ({ data: orcaState.session }),
 }));
 
 const { getMock, patchMock, postMock, deleteMock, uploadFileMock, toast } = vi.hoisted(() => ({
@@ -72,7 +80,9 @@ function renderExplorer(files: FileOut[]) {
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <FileExplorer model={model(files)} />
+      <TooltipProvider>
+        <FileExplorer model={model(files)} />
+      </TooltipProvider>
     </QueryClientProvider>,
   );
 }
@@ -87,6 +97,8 @@ beforeEach(() => {
   for (const m of [getMock, patchMock, postMock, deleteMock, uploadFileMock, toast.success, toast.error, toast.info]) m.mockReset();
   getMock.mockResolvedValue(undefined);
   authState.admin = true;
+  orcaState.enabled = true;
+  orcaState.session = null;
 });
 
 describe("rename", () => {
@@ -197,7 +209,9 @@ describe("folder state", () => {
     expect(screen.getByRole("button", { name: "tmp" })).toBeInTheDocument();
     rerender(
       <QueryClientProvider client={queryClient}>
-        <FileExplorer model={{ ...model(FILES), id: 8, slug: "other" }} />
+        <TooltipProvider>
+          <FileExplorer model={{ ...model(FILES), id: 8, slug: "other" }} />
+        </TooltipProvider>
       </QueryClientProvider>,
     );
     expect(screen.queryByRole("button", { name: "tmp" })).not.toBeInTheDocument();
@@ -371,7 +385,9 @@ describe("bulk delete", () => {
     queryClient = new QueryClient();
     render(
       <QueryClientProvider client={queryClient}>
-        <FileExplorer model={{ ...base, created_by_user_id: null }} />
+        <TooltipProvider>
+          <FileExplorer model={{ ...base, created_by_user_id: null }} />
+        </TooltipProvider>
       </QueryClientProvider>,
     );
     expect(screen.queryByRole("checkbox", { name: "Select a.stl" })).not.toBeInTheDocument();
@@ -379,5 +395,44 @@ describe("bulk delete", () => {
     openManage("a.stl");
     await screen.findByRole("menuitem", { name: /Download/ });
     expect(screen.queryByRole("menuitem", { name: "Rename" })).not.toBeInTheDocument();
+  });
+});
+
+describe("OrcaSlicer bulk actions", () => {
+
+  it("shows Open in OrcaSlicer for selected openable files and posts every id", async () => {
+    postMock.mockResolvedValue({ token: "t", iframe_path: "/slicer/", replaced_session: false, files: [{ id: 1, name: "a.stl" }, { id: 2, name: "b.stl" }] });
+    vi.stubGlobal("open", vi.fn(() => ({})));
+    renderExplorer([file(1, "a.stl"), file(2, "b.stl")]);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open in OrcaSlicer" }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/models/m/orcaslicer", { file_ids: [1, 2] }));
+    expect(screen.queryByRole("button", { name: "Add to session" })).toBeNull();
+  });
+
+  it("hides the Orca actions when disabled", async () => {
+    orcaState.enabled = false;
+    renderExplorer(FILES);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
+    await screen.findByRole("button", { name: "Move to…" });
+    expect(screen.queryByRole("button", { name: "Open in OrcaSlicer" })).toBeNull();
+  });
+
+  it("offers Add to session only for files missing from a same-model session", async () => {
+    orcaState.session = { model_slug: "m", files: [{ id: 1, name: "a.stl" }], orcaslicer_running: true };
+    postMock.mockResolvedValue({ mode: "handoff", file: { id: 2, name: "b.stl" } });
+    renderExplorer([file(1, "a.stl"), file(2, "b.stl")]);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add to session" }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledTimes(1));
+    expect(postMock).toHaveBeenCalledWith("/models/m/files/2/orcaslicer/add", {});
+  });
+
+  it("hides Add to session for another model's session", async () => {
+    orcaState.session = { model_slug: "other", files: [], orcaslicer_running: true };
+    renderExplorer(FILES);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select all" }));
+    await screen.findByRole("button", { name: "Open in OrcaSlicer" });
+    expect(screen.queryByRole("button", { name: "Add to session" })).toBeNull();
   });
 });

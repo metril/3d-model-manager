@@ -71,3 +71,56 @@ def test_current_token_env_wins_then_file_then_empty(launcher, tmp_path) -> None
     assert launcher.current_token() == "from-file"
     launcher.TOKEN = "from-env"
     assert launcher.current_token() == "from-env"
+
+
+@pytest.fixture
+def exroot(launcher, tmp_path, monkeypatch):
+    root = tmp_path / "exchange"
+    (root / "tok" / "in").mkdir(parents=True)
+    # realpath of tmp_path may differ; use the resolved root
+    monkeypatch.setattr(launcher, "ROOT", str(root.resolve()))
+    return root.resolve()
+
+
+def test_validate_paths(launcher, exroot) -> None:
+    a, b = exroot / "tok/in/a.stl", exroot / "tok/in/b.stl"
+    a.write_text("x")
+    b.write_text("x")
+    other = exroot / "tok/c.stl"
+    other.write_text("x")
+    assert launcher.validate_paths([str(a), str(b)]) == [str(a), str(b)]
+    assert launcher.validate_paths([str(a), str(other)]) is None  # different dirs
+    assert launcher.validate_paths([]) is None
+    assert launcher.validate_paths([str(exroot / "tok/in/missing.stl")]) is None
+    assert launcher.validate_paths(["/etc/passwd"]) is None
+    assert launcher.validate_paths([str(a)] * (launcher.MAX_PATHS + 1)) is None
+    assert launcher.validate_paths("nope") is None
+
+
+def test_relaunch_passes_all_paths_and_sets_folders(launcher, exroot, monkeypatch) -> None:
+    import json
+
+    a, b = exroot / "tok/in/a.stl", exroot / "tok/in/b.stl"
+    a.write_text("x")
+    b.write_text("x")
+    conf = exroot / "OrcaSlicer.conf"
+    conf.write_text("{}")
+    monkeypatch.setattr(launcher, "CONF", str(conf))
+    monkeypatch.setattr(launcher, "kill", lambda *a, **k: None)
+    monkeypatch.setattr(launcher.subprocess, "run", lambda *a, **k: None)
+    seen = {}
+
+    def popen(argv, **kw):
+        seen["argv"] = argv
+        return FakeProc(0)
+
+    monkeypatch.setattr(launcher.subprocess, "Popen", popen)
+    monkeypatch.setattr(
+        launcher.threading, "Thread", lambda **k: type("T", (), {"start": lambda s: None})()
+    )
+    launcher.relaunch([str(a), str(b)])
+    assert seen["argv"][-2:] == [str(a), str(b)]
+    c = json.loads(conf.read_text())
+    for sec in ("app", "recent"):
+        assert c[sec]["last_opened_folder"] == str(exroot / "tok/in")
+        assert c[sec]["last_export_path"] == str(exroot / "tok")

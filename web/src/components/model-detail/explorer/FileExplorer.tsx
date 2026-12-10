@@ -13,6 +13,7 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   ChevronRightIcon,
+  BoxesIcon,
   CombineIcon,
   FolderInputIcon,
   Trash2Icon,
@@ -26,6 +27,8 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { modelQueryOptions } from "@/api/library";
+import { canAddToSession, isOrcaSlicerOpenable, useOrcaSlicerEnabled, useOrcaSlicerSession } from "@/api/orcaslicer";
+import { useOrcaSlicerLauncher } from "@/components/orcaslicer/useOrcaSlicerLauncher";
 import { useAuth } from "@/api/auth";
 import { CombineDialog } from "@/components/model-detail/CombineDialog";
 import { DocPreview } from "@/components/model-detail/explorer/DocPreview";
@@ -98,6 +101,11 @@ function FileExplorerInner({
   // The upload API is owner-or-admin only (NULL-creator models: admin only).
   const canUpload = can("admin") || (!!me && model.created_by_user_id === me.id);
 
+  // OrcaSlicer routes are admin-only (and need the sidecar configured): gate on the shared hook.
+  const orcaEnabled = useOrcaSlicerEnabled();
+  const orca = useOrcaSlicerLauncher(model.slug, orcaEnabled);
+  const orcaSession = useOrcaSlicerSession({ enabled: orcaEnabled }).data;
+
   const [view, updateView] = useViewSettings();
   const selection = useSelection();
   const [folder, setFolder] = useState("");
@@ -162,6 +170,15 @@ function FileExplorerInner({
   const selectedFiles = useMemo(
     () => shownFiles.filter((file) => selection.has(fileKey(file.id)) && isCombinable(file)),
     [shownFiles, selection],
+  );
+
+  const orcaOpenable = useMemo(
+    () => shownFiles.filter((file) => selection.has(fileKey(file.id)) && !!file.verified_at && isOrcaSlicerOpenable(file)),
+    [shownFiles, selection],
+  );
+  const orcaAddable = useMemo(
+    () => orcaOpenable.filter((file) => canAddToSession(orcaSession, model.slug, file.id)),
+    [orcaOpenable, orcaSession, model.slug],
   );
 
   // Selection never outlives visibility: drop ids hidden by a new folder,
@@ -441,6 +458,18 @@ function FileExplorerInner({
                   {t("explorer.arrange")}
                 </Button>
               ) : null}
+              {orcaEnabled && orcaOpenable.length > 0 ? (
+                <Button type="button" size="sm" variant="outline" onClick={() => orca.launch(orcaOpenable)}>
+                  <BoxesIcon className="size-4" />
+                  {t("orcaslicer.openSelected")}
+                </Button>
+              ) : null}
+              {orcaEnabled && orcaAddable.length > 0 ? (
+                <Button type="button" size="sm" variant="outline" onClick={() => orca.add(orcaAddable)}>
+                  <BoxesIcon className="size-4" />
+                  {t("orcaslicer.addSelected")}
+                </Button>
+              ) : null}
               <Button type="button" size="sm" variant="outline" disabled={manage.busy} onClick={manage.selectionMove}>
                 <FolderInputIcon className="size-4" />
                 {t("explorer.manage.move")}
@@ -562,6 +591,7 @@ function FileExplorerInner({
         )}
 
         {manage.dialogs}
+        {orca.dialog}
 
         {arrangeFiles ? (
           <PlateEditorDialog

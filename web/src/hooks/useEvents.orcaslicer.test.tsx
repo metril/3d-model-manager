@@ -62,4 +62,11 @@ describe("orcaslicer events", () => {
     expect(spy).toHaveBeenCalledWith({ queryKey: ["orcaslicer", "session"] });
     expect(toastMock).not.toHaveBeenCalled();
   });
+
+  it("invalidates the session query on session_updated", () => {
+    const { spy, send } = setup();
+    send({ type: "orcaslicer.session_updated", token: "t", model_slug: "m" });
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["orcaslicer", "session"] });
+    expect(toastMock).not.toHaveBeenCalled();
+  });
 });

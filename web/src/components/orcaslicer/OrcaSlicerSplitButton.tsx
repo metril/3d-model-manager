@@ -34,7 +34,7 @@ export function OrcaSlicerSplitButton({
 
   const open = (next: OrcaSlicerOpenMode) => {
     setMode(next);
-    launch(file, next);
+    launch([file], next);
   };
 
   return (
@@ -77,9 +77,15 @@ export function OrcaSlicerSplitButton({
           {session ? (
             <>
               <DropdownMenuSeparator />
-              <DropdownMenuLabel className="max-w-64 truncate font-normal">
-                {t("orcaslicer.editing")} <strong>{session.file.name}</strong>
-              </DropdownMenuLabel>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <DropdownMenuLabel className="max-w-64 truncate font-normal">
+                    {t("orcaslicer.editing")}{" "}
+                    <strong>{session.files.length === 1 ? session.files[0].name : t("orcaslicer.editingFiles", { count: session.files.length })}</strong>
+                  </DropdownMenuLabel>
+                </TooltipTrigger>
+                {session.files.length > 1 ? <TooltipContent>{session.files.map((f) => f.name).join(", ")}</TooltipContent> : null}
+              </Tooltip>
               <DropdownMenuItem
                 disabled={end.isPending}
                 onSelect={() =>
