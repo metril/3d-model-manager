@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.0](https://github.com/metril/3d-model-manager/compare/v0.32.0...v0.33.0) (2026-12-10)
+
+
+### Features
+
+* **orcaslicer:** multi-file sessions — multi-select open + add to running session ([#397](https://github.com/metril/3d-model-manager/issues/397)) ([dd30db1](https://github.com/metril/3d-model-manager/commit/dd30db1ab07565cf55959581273ab79cecea38c6))
+
 ## [0.32.0](https://github.com/metril/3d-model-manager/compare/v0.31.0...v0.32.0) (2026-12-09)
 
 
