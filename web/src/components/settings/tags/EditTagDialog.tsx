@@ -133,15 +133,9 @@ export function EditTagDialog({
                 <Textarea id={id} rows={2} placeholder={t("tagForm.descriptionPlaceholder")} value={draft.description} onChange={(e) => setDraft((d) => ({ ...d, description: e.target.value }))} />
               )}
             </SettingsRow>
-          </SettingsCard>
-
-          <SettingsCard title={t("tagForm.color")}>
             <SettingsRow label={t("tagForm.color")} width="full" changed={changed.color} was={base?.color} resetLabel={resetLabel} onReset={() => reset1("color")}>
               <TagColorField value={draft.color} onChange={(color) => setDraft((d) => ({ ...d, color }))} />
             </SettingsRow>
-          </SettingsCard>
-
-          <SettingsCard title={t("tagForm.icon")}>
             <SettingsRow label={t("tagForm.icon")} width="full" changed={changed.icon} was={base?.icon ?? "-"} resetLabel={resetLabel} onReset={() => reset1("icon")}>
               <TagIconField value={draft.icon} onChange={(icon) => setDraft((d) => ({ ...d, icon }))} />
             </SettingsRow>
@@ -153,7 +147,7 @@ export function EditTagDialog({
             </div>
           </SettingsCard>
 
-          <SettingsCard title={t("settings.tags.paneUsage")} description={uses > 0 ? plural(t, "settings.tags.deleteUsed", uses) : t("settings.tags.deleteUnused")}>
+          <SettingsCard title={t("settings.tags.paneUsage")} description={uses > 0 ? plural(t, "settings.tags.usedOn", uses) : t("settings.tags.deleteUnused")}>
             {COUNT_COLUMNS.filter((key) => key !== "total").map((key) => (
               <SettingsRow key={key} label={t(`settings.tags.col.${key}`)}>
                 <span className="text-sm tabular-nums">{tag.counts?.[key] ?? 0}</span>

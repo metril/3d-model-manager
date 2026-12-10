@@ -336,27 +336,26 @@ export function SpoolForm({
               <Input id={id} type="number" value={fields.usedWeight} onChange={(e) => setFields((f) => ({ ...f, usedWeight: e.target.value }))} disabled={!canWrite} />
             )}
           </SettingsRow>
-          <SettingsRow label={t("spoolForm.weigh")} width="full" controlId="spool-gross-weight">
+          <SettingsRow label={t("spoolForm.weigh")} controlId="spool-gross-weight">
             {(id) => (
-              <div className="flex items-center gap-2">
-                <Input
-                  id={id}
-                  type="number"
-                  value={grossWeight}
-                  onChange={(e) => setGrossWeight(e.target.value)}
-                  disabled={!canWrite || empty == null}
-                  className="w-[110px] shrink-0"
-                  placeholder={empty == null ? t("spoolForm.setEmptyFirst") : t("spoolForm.example")}
-                />
-                <span className="min-w-0 truncate font-mono text-xs tabular-nums text-muted-foreground">
-                  {weighedUsed != null ? t("spoolForm.weighedUsed", { g: weighedUsed.toFixed(1) }) : ""}
-                </span>
-                <Button type="button" size="sm" variant="outline" className="ml-auto" disabled={!canWrite || weighedUsed == null} onClick={applyWeighed}>
-                  {t("spoolForm.apply")}
-                </Button>
-              </div>
+              <Input
+                id={id}
+                type="number"
+                value={grossWeight}
+                onChange={(e) => setGrossWeight(e.target.value)}
+                disabled={!canWrite || empty == null}
+                placeholder={empty == null ? t("spoolForm.setEmptyFirst") : t("spoolForm.example")}
+              />
             )}
           </SettingsRow>
+          <div className="col-span-2 flex items-center justify-between gap-2 border-b border-border/50 py-1.5">
+            <span className="min-w-0 truncate font-mono text-xs tabular-nums text-muted-foreground">
+              {weighedUsed != null ? t("spoolForm.weighedUsed", { g: weighedUsed.toFixed(1) }) : ""}
+            </span>
+            <Button type="button" size="sm" variant="outline" disabled={!canWrite || weighedUsed == null} onClick={applyWeighed}>
+              {t("spoolForm.apply")}
+            </Button>
+          </div>
           <SettingsRow label={t("spoolForm.cost")} controlId="spool-cost" {...track("costPerKg")}>
             {(id) => (
               <Input id={id} type="number" value={fields.costPerKg} onChange={(e) => setFields((f) => ({ ...f, costPerKg: e.target.value }))} disabled={!canWrite} />

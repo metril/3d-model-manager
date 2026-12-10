@@ -203,7 +203,7 @@ describe("TagManager edit pane", () => {
     await screen.findByTestId("tag-count");
     fireEvent.click(screen.getByRole("button", { name: "Edit Alpha" }));
     const pane = await screen.findByRole("complementary");
-    for (const title of ["Tag", "Color", "Icon", "Preview", "Usage"]) {
+    for (const title of ["Tag", "Preview", "Usage"]) {
       expect(within(pane).getByRole("heading", { name: title })).toBeInTheDocument();
     }
     expect(within(pane).queryByRole("button", { name: "Save changes" })).toBeNull();
