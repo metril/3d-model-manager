@@ -576,7 +576,11 @@
         "loadError": "Couldn't load usage.",
         "untitled": "Untitled print"
       },
-      "deletedToast": "Deleted tag {{name}}"
+      "paneTag": "Tag",
+      "paneUsage": "Usage",
+      "deletedToast": "Deleted tag {{name}}",
+      "deletedUses_one": "removed from {{count}} item",
+      "deletedUses_other": "removed from {{count}} items"
     },
     "genericError": "Something went wrong.",
     "accountsHint": "Connect your gallery accounts here. The collections they hold appear under <collections>Collections</collections>, where you pick which ones to keep synced."

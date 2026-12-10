@@ -60,8 +60,10 @@ export function TagManager() {
     undoLabel: t("common.undo"),
     onError: (e) => toast.error(errMsg(e, t("settings.tags.bulk.error"))),
   });
+    // Tags deleted from the edit pane stay hidden while their Undo toast is open.
+  const [paneHidden, setPaneHidden] = useState<ReadonlySet<number>>(new Set());
   const hiddenTags = undo.hidden;
-  const all = useMemo(() => (tagsQuery.data ?? []).filter((tag) => !hiddenTags.has(tag.id)), [tagsQuery.data, hiddenTags]);
+  const all = useMemo(() => (tagsQuery.data ?? []).filter((tag) => !hiddenTags.has(tag.id) && !paneHidden.has(tag.id)), [tagsQuery.data, hiddenTags, paneHidden]);
 
   const [query, setQuery] = useState("");
   const [unusedOnly, setUnusedOnly] = useState(false);
@@ -369,7 +371,7 @@ export function TagManager() {
       </CardHeader>
       <CardContent>{body}</CardContent>
 
-      <EditTagDialog tag={editing} onClose={() => setEditing(null)} />
+      <EditTagDialog tag={editing} onClose={() => setEditing(null)} onHiddenChange={setPaneHidden} />
       <TagUsageSheet tag={usageOf} onClose={() => setUsageOf(null)} />
 
       <ConfirmDialog
