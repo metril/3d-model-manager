@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.34.0](https://github.com/metril/3d-model-manager/compare/v0.33.1...v0.34.0) (2026-12-10)
+
+
+### Features
+
+* **api:** resolved profile settings, overrides, compare and save-as for the profile editor ([#402](https://github.com/metril/3d-model-manager/issues/402)) ([0134442](https://github.com/metril/3d-model-manager/commit/0134442e7caebca36b01681d78f6e2881bb44d41))
+* **library:** filter sidebar, dense rows with bulk bar, undo delete and preview pane ([#406](https://github.com/metril/3d-model-manager/issues/406)) ([dacb183](https://github.com/metril/3d-model-manager/commit/dacb183318ce4b330b20868af3c9a6d13c7d71a9))
+* **web:** dense queue, batches and history rows; single deletes use undo ([#405](https://github.com/metril/3d-model-manager/issues/405)) ([93eecdf](https://github.com/metril/3d-model-manager/commit/93eecdf6599b3247e7940792ed89315d70b0f24c))
+* **web:** files panel redesign + shared list/editor primitives + modern scrollbars ([#404](https://github.com/metril/3d-model-manager/issues/404)) ([7df8f5b](https://github.com/metril/3d-model-manager/commit/7df8f5b5444ea85cddcffa9c2db3fc7cd36e3264))
+* **web:** one editor pattern — recipe/pipeline/printer editors, side-pane small editors, page-level settings save ([#408](https://github.com/metril/3d-model-manager/issues/408)) ([2c2ed18](https://github.com/metril/3d-model-manager/commit/2c2ed18b4facf88f7ec4171c574b85db3c943111))
+* **web:** OrcaSlicer-style profile editor with dependencies and compare ([#407](https://github.com/metril/3d-model-manager/issues/407)) ([d376ee1](https://github.com/metril/3d-model-manager/commit/d376ee144ffe1ee3ee1d4566b0c32bfd5348d30b))
+
+
+### Bug Fixes
+
+* **web:** duplicates undo-delete can no longer orphan every copy via a pending keeper trash ([#409](https://github.com/metril/3d-model-manager/issues/409)) ([cb0ec34](https://github.com/metril/3d-model-manager/commit/cb0ec34a28d7ebbdd2b497716945037d04460533))
+
 ## [0.33.1](https://github.com/metril/3d-model-manager/compare/v0.33.0...v0.33.1) (2026-12-10)
 
 
