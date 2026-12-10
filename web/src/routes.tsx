@@ -394,6 +394,13 @@ const inventoryProfilesRoute = createRoute({
   component: lazyRouteComponent(() => import("@/pages/ProfilesPage"), "ProfilesPage"),
 });
 
+const profileEditorRoute = createRoute({
+  getParentRoute: () => authenticatedRoute,
+  path: "/profiles/$id/edit",
+  beforeLoad: requireIntId,
+  component: lazyRouteComponent(() => import("@/pages/ProfileEditorPage"), "ProfileEditorPage"),
+});
+
 const systemJobsRoute = createRoute({
   getParentRoute: () => authenticatedRoute,
   path: "/system/jobs",
@@ -464,6 +471,7 @@ export const routeTree = rootRoute.addChildren([
     scanLocationRoute,
     inventoryMaterialsRoute,
     inventoryProfilesRoute,
+    profileEditorRoute,
     systemJobsRoute,
     systemFinanceRoute,
     jobsRedirectRoute,

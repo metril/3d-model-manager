@@ -8,8 +8,8 @@
  */
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
-import { useNavigate, useSearch } from "@tanstack/react-router";
-import { CloudIcon, PlusIcon, Trash2Icon, UploadIcon, WrenchIcon } from "lucide-react";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { CloudIcon, PencilIcon, PlusIcon, Trash2Icon, UploadIcon, WrenchIcon } from "lucide-react";
 
 import { useAuth } from "@/api/auth";
 import { ApiError } from "@/api/client";
@@ -137,6 +137,7 @@ function ProfilesTab({
                   <TableHead>{t("profilesPage.col.nozzle")}</TableHead>
                   {kindFilter === "process" ? <TableHead>{t("profilesPage.col.layer")}</TableHead> : null}
                   <TableHead>{t("profilesPage.col.source")}</TableHead>
+                  <TableHead className="w-10"><span className="sr-only">{t("profilesPage.edit")}</span></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -144,7 +145,9 @@ function ProfilesTab({
                   <TableRow key={p.id} className={p.in_scope === false ? "opacity-50" : undefined}>
                     <TableCell className="max-w-72 font-medium">
                       <span className="flex items-center gap-1.5">
-                        <span className="min-w-0 truncate" title={p.name}>{p.name}</span>
+                        <Link to="/profiles/$id/edit" params={{ id: String(p.id) }} className="min-w-0 truncate hover:underline" title={p.name}>
+                          {p.name}
+                        </Link>
                         <ScopeBadges universal={isUniversal(p)} reason={p.in_scope === false ? p.scope_reason : null} />
                       </span>
                     </TableCell>
@@ -159,6 +162,13 @@ function ProfilesTab({
                     ) : null}
                     <TableCell className="whitespace-nowrap">
                       <Badge variant="outline">{p.cloud_source ? t("profilesPage.cloudSource", { source: p.cloud_source }) : p.source}</Badge>
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button asChild size="icon-xs" variant="ghost" aria-label={t("profilesPage.editProfile", { name: p.name })}>
+                        <Link to="/profiles/$id/edit" params={{ id: String(p.id) }}>
+                          <PencilIcon className="size-3.5" />
+                        </Link>
+                      </Button>
                     </TableCell>
                   </TableRow>
                 ))}
