@@ -2232,6 +2232,72 @@ export interface SlicerProfile {
   data?: Record<string, unknown> | null;
 }
 
+// -- profile editor (E1): resolved settings, compare ------------------------
+
+export type SettingValue = string | number | boolean | (string | number | boolean)[];
+
+export interface ProfileSetting {
+  value: SettingValue;
+  parent_value: SettingValue | null;
+  inherited: boolean;
+  changed: boolean;
+  tab: string;
+  group: string;
+}
+
+export interface ProfileSectionCount {
+  tab: string;
+  group: string;
+  total: number;
+  changed: number;
+}
+
+export interface ProfileSectionMap {
+  tab: string;
+  group: string;
+  keys: string[];
+}
+
+export interface ProfileSettings {
+  id: number;
+  name: string;
+  kind: ProfileKind;
+  source: ProfileSource;
+  /** System/vendor presets: edits are rejected (409); use save-as. */
+  read_only: boolean;
+  inherits: string | null;
+  parent: { id: number; name: string } | null;
+  changed_count: number;
+  section_counts: ProfileSectionCount[];
+  sections: ProfileSectionMap[];
+  settings: Record<string, ProfileSetting>;
+}
+
+/** `compatible_printers: []` means "all printers" and is a real override. */
+export interface ProfileSettingsPatch {
+  set?: Record<string, SettingValue>;
+  reset?: string[];
+}
+
+export interface ProfileSaveAsIn extends ProfileSettingsPatch {
+  name: string;
+}
+
+export interface ProfileCompareRow {
+  key: string;
+  tab: string;
+  group: string;
+  /** Profile id (string key in JSON) -> resolved value; null when absent. */
+  values: Record<string, SettingValue | null>;
+  all_equal: boolean;
+}
+
+export interface ProfileCompare {
+  kind: ProfileKind;
+  profiles: { id: number; name: string }[];
+  rows: ProfileCompareRow[];
+}
+
 export interface ProfileImportResult {
   created: number;
   updated: number;

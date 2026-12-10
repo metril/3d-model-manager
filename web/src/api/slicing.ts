@@ -10,9 +10,13 @@ import type {
   PlateOut,
   PrintRecipe,
   PrintRecipeIn,
+  ProfileCompare,
   ProfileImportResult,
   ProfileKind,
   ProfileListOut,
+  ProfileSaveAsIn,
+  ProfileSettings,
+  ProfileSettingsPatch,
   SettingOverrides,
   SettingsBaseKind,
   SliceJob,
@@ -69,6 +73,47 @@ export function useProfile(id: number | null | undefined) {
     queryKey: ["profiles", "detail", id] as const,
     queryFn: () => api.get<SlicerProfile>(`/profiles/${id}`),
     enabled: id != null,
+  });
+}
+
+/** Resolved (inheritance-flattened) settings of one profile, with tab/group map. */
+export function useProfileSettings(id: number | null | undefined) {
+  return useQuery({
+    queryKey: ["profiles", "settings", id] as const,
+    queryFn: () => api.get<ProfileSettings>(`/profiles/${id}/settings`),
+    enabled: id != null,
+  });
+}
+
+/** Write overrides (`set`) / drop them back to inherited (`reset`). */
+export function useUpdateProfileSettings(id: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: ProfileSettingsPatch) =>
+      api.patch<ProfileSettings>(`/profiles/${id}/settings`, patch),
+    onSuccess: (data) => {
+      queryClient.setQueryData(["profiles", "settings", id], data);
+      invalidateProfiles(queryClient);
+    },
+  });
+}
+
+/** "Save as new": a new user profile inheriting the same parent + overrides. */
+export function useSaveProfileAs(id: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ProfileSaveAsIn) =>
+      api.post<ProfileSettings>(`/profiles/${id}/settings/save-as`, body),
+    onSuccess: () => invalidateProfiles(queryClient),
+  });
+}
+
+/** Side-by-side resolved values of 2-8 same-kind profiles. */
+export function useCompareProfiles(ids: number[]) {
+  return useQuery({
+    queryKey: ["profiles", "compare", ...ids] as const,
+    queryFn: () => api.get<ProfileCompare>(`/profiles/compare?ids=${ids.join(",")}`),
+    enabled: ids.length >= 2,
   });
 }
 
