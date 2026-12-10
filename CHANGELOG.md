@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.1](https://github.com/metril/3d-model-manager/compare/v0.33.0...v0.33.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **orcaslicer:** ingest new files saved into the session's in/ folder ([#400](https://github.com/metril/3d-model-manager/issues/400)) ([5b77e00](https://github.com/metril/3d-model-manager/commit/5b77e00ea9a92950e6113dcb4658237435e031b9))
+
 ## [0.33.0](https://github.com/metril/3d-model-manager/compare/v0.32.0...v0.33.0) (2026-12-10)
 
 
