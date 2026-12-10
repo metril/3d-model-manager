@@ -10,6 +10,7 @@ import type {
   ProfileSettingsPatch,
   SettingValue,
 } from "@/api/types";
+import { labelFor, unitOf } from "@/lib/profileLabels";
 
 // -- values -------------------------------------------------------------------------------
 
@@ -88,23 +89,8 @@ export function isNumericText(text: string): boolean {
   return /^-?\d+(\.\d+)?%?$/.test(text.trim());
 }
 
-export function humanize(key: string): string {
-  const s = key.replace(/^filament_/, "").replace(/_/g, " ").trim();
-  return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-/** Best-effort unit from the setting key (the backend sends none). */
-export function unitFor(key: string): string | null {
-  if (/hrc/i.test(key)) return null;
-  if (/temp(erature)?s?(_|$)/.test(key)) return "°C";
-  if (/fan.*speed|overhang_fan_threshold/.test(key)) return "%";
-  if (/volumetric_speed/.test(key)) return "mm³/s";
-  if (/speed/.test(key)) return "mm/s";
-  if (/(^|_)(time|delay)(_|$)/.test(key)) return "s";
-  if (/length|distance|height|width|z_hop$|diameter|travel/.test(key)) return "mm";
-  if (/density/.test(key)) return "g/cm³";
-  return null;
-}
+export const humanize = labelFor;
+export const unitFor = unitOf;
 
 // -- draft --------------------------------------------------------------------------------
 

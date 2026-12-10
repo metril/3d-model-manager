@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { SettingsRow } from "@/components/ui/settings-row";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { isCompactText } from "@/lib/profileLabels";
 import {
   boolOf,
   boolToValue,
@@ -157,9 +158,10 @@ export function FieldRow({ k, ctx, override }: { k: string; ctx: EditorCtx; over
       </SettingsRow>
     );
   }
+  const compact = !multi && isCompactText(k, valueToText(s.value) ?? "");
   return (
-    <SettingsRow {...common} width="full">
-      {(id) => <Input id={id} value={text} disabled={ctx.readOnly} onChange={(e) => onText(e.target.value)} />}
+    <SettingsRow {...common} width={compact ? "compact" : "full"}>
+      {(id) => <Input id={id} value={text} title={text} disabled={ctx.readOnly} onChange={(e) => onText(e.target.value)} />}
     </SettingsRow>
   );
 }
@@ -170,7 +172,7 @@ function OverrideRow({ k, ctx }: { k: string; ctx: EditorCtx }) {
   const s = ctx.settings[k];
   const v = currentValue(k, s, ctx.draft);
   const on = !isNil(v);
-  const label = humanize(k.replace(/^filament_/, ""));
+  const label = humanize(k);
   const changed = isChangedFromParent(k, s, ctx.draft, ctx.hasParent);
   const shown = on ? v : !isNil(s.parent_value) ? (s.parent_value as SettingValue) : null;
   const text = valueToText(shown) ?? "";
