@@ -11,9 +11,6 @@ import {
   windowScroll,
 } from "@tanstack/react-virtual";
 import {
-  ArchiveIcon,
-  BookmarkIcon,
-  ChevronDownIcon,
   FolderKanbanIcon,
   FolderTreeIcon,
   LayoutGridIcon,
@@ -38,7 +35,6 @@ import { useCategories } from "@/api/categories";
 import { useFollowedCollections } from "@/api/collections";
 import { useRestoreTrash } from "@/api/trash";
 import { useBulkDeleteModels, useBulkUpdateModels, useModelsQuery } from "@/api/library";
-import { TagFilter } from "@/components/tags/TagFilter";
 import { EMPTY_TAG_FILTER, type TagFilterValue } from "@/components/tags/tagFilter";
 import { TagPicker } from "@/components/tags/TagPicker";
 import { tagRefsOf } from "@/components/tags/tagRefs";
@@ -49,20 +45,23 @@ import { ApiError } from "@/api/client";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { FolderBrowser } from "@/components/gallery/FolderBrowser";
 import { ModelCard } from "@/components/gallery/ModelCard";
+import { LibraryFilterSidebar, type LibraryFilters } from "@/components/gallery/LibraryFilterSidebar";
+import { ModelPreviewPane } from "@/components/gallery/ModelPreviewPane";
 import { ModelRow } from "@/components/gallery/ModelRow";
 import { NewModelDialog } from "@/components/gallery/NewModelDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { BulkBar } from "@/components/ui/bulk-bar";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useHotkeys } from "@/hooks/useHotkeys";
+import { useRowSelection } from "@/hooks/useRowSelection";
+import { useSidebarPrefs, type SidebarPrefs } from "@/hooks/useSidebarPrefs";
+import { useUndoDelete } from "@/hooks/useUndoDelete";
 import { chunkIntoRows, columnsForWidth, estimateListRowHeight, estimateRowHeight } from "@/lib/grid";
 import { useDebouncedValue } from "@/lib/format";
 import { findScrollParent, offsetInScrollParent } from "@/lib/scrollParent";
@@ -73,8 +72,6 @@ import {
   type FollowedCollection,
   type ModelSummary,
 } from "@/api/types";
-import { FORMAT_LABELS } from "@/lib/formatMeta";
-import { tagColorClass } from "@/lib/tagColors";
 import { cn } from "@/lib/utils";
 import type { LibrarySearch } from "@/pages/librarySearch";
 
@@ -135,58 +132,6 @@ function ViewModeToggle({ value, onChange }: { value: ViewMode; onChange: (mode:
         </Button>
       ))}
     </div>
-  );
-}
-
-/** A single-select filter chip (used for the format facet). Rendered as a
- * button wrapping a Badge so it keeps an accessible name + `aria-pressed`. */
-function FilterChip({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button type="button" aria-pressed={active} onClick={onClick} className="rounded-4xl">
-      <Badge variant={active ? "default" : "outline"} className="cursor-pointer">
-        {children}
-      </Badge>
-    </button>
-  );
-}
-
-const QUICK_FORMATS: BlobFormat[] = ["stl", "3mf", "gcode"];
-
-/** Multi-select over every file type (the chips beside it cover the common ones). */
-function TypeFilter({ value, onChange }: { value: BlobFormat[]; onChange: (next: BlobFormat[]) => void }) {
-  const { t } = useTranslation();
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button type="button" variant="outline" size="sm">
-          {t("library.type")}{value.length > 0 ? <Badge variant="secondary">{value.length}</Badge> : null}
-          <ChevronDownIcon />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="start" className="w-48">
-        <div className="flex flex-col gap-2">
-          {BLOB_FORMATS.map((format) => (
-            <Label key={format} className="flex items-center gap-2 text-sm font-normal">
-              <Checkbox
-                checked={value.includes(format)}
-                onCheckedChange={(checked) =>
-                  onChange(checked === true ? [...value, format] : value.filter((f) => f !== format))
-                }
-              />
-              {FORMAT_LABELS[format]}
-            </Label>
-          ))}
-        </div>
-      </PopoverContent>
-    </Popover>
   );
 }
 
@@ -308,31 +253,26 @@ export function LibraryPage() {
     });
   }
 
-  // Selection is implicit (no select-mode toggle button): per-visit UI
-  // state only, same as the facets above -- never persisted, never written
-  // to the URL.
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
-  // R9-A item 6: the anchor for shift+click range selection -- the index of
-  // the most recently (modified-)clicked card, cleared whenever selection is
-  // exited so a later range doesn't reach back into a previous selection.
+  // Selection is implicit (no select-mode toggle): per-visit UI state only, same as the facets
+  // above -- never persisted, never written to the URL. Keys are the model ids as strings.
+  const selection = useRowSelection();
+  const selectedIds = useMemo(() => new Set([...selection.keys].map(Number)), [selection.keys]);
+  // R9-A item 6: the anchor for shift+click range selection -- the index of the most recently
+  // (modified-)clicked card, cleared whenever selection is exited.
   const [lastSelectedIndex, setLastSelectedIndex] = useState<number | null>(null);
-  // R9-C item 5: lifted here (rather than local to `SelectionActionBar`) so
-  // the `Delete` hotkey -- fired from anywhere on the page, not just while
-  // focus is inside the selection bar -- can open it.
+  // R9-C item 5: lifted here so the `Delete` hotkey -- fired from anywhere on the page -- can
+  // open the bulk-delete confirm.
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  // The model shown in the right-hand preview pane (by slug).
+  const [previewSlug, setPreviewSlug] = useState<string | null>(null);
 
   function clearSelection() {
-    setSelectedIds(new Set());
+    selection.clear();
     setLastSelectedIndex(null);
   }
 
   function toggleSelected(id: number, next: boolean) {
-    setSelectedIds((prev) => {
-      const updated = new Set(prev);
-      if (next) updated.add(id);
-      else updated.delete(id);
-      return updated;
-    });
+    selection.toggle(String(id), next);
   }
 
   /** Ctrl/Cmd toggles just this card; Shift selects the inclusive range from
@@ -342,8 +282,7 @@ export function LibraryPage() {
     if (event.shiftKey) {
       const anchor = lastSelectedIndex ?? index;
       const [lo, hi] = anchor <= index ? [anchor, index] : [index, anchor];
-      const rangeIds = items.slice(lo, hi + 1).map((model) => model.id);
-      setSelectedIds((prev) => new Set([...prev, ...rangeIds]));
+      selection.toggleMany(items.slice(lo, hi + 1).map((model) => String(model.id)), true);
     } else {
       const model = items[index];
       if (model) toggleSelected(model.id, !selectedIds.has(model.id));
@@ -353,7 +292,6 @@ export function LibraryPage() {
 
   const collectionsQuery = useFollowedCollections();
   const collections = collectionsQuery.data ?? EMPTY_COLLECTIONS;
-  const activeCollectionTitle = collections.find((collection) => collection.id === activeCollection)?.title;
   const categoriesQuery = useCategories();
   const categories = categoriesQuery.data ?? EMPTY_CATEGORIES;
 
@@ -388,10 +326,25 @@ export function LibraryPage() {
 
   const modelsQuery = useModelsQuery(filters);
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = modelsQuery;
-  const items = useMemo(
+  const rawItems = useMemo(
     () => modelsQuery.data?.pages.flatMap((page) => page.items) ?? [],
     [modelsQuery.data],
   );
+  // Single deletes hide the row immediately and commit after the undo window.
+  const bulkDeleteMutation = useBulkDeleteModels();
+  const slugById = useRef(new Map<number, string>());
+  useEffect(() => {
+    for (const model of rawItems) slugById.current.set(model.id, model.slug);
+  }, [rawItems]);
+  const undoDelete = useUndoDelete<number>({
+    undoLabel: t("library.undo"),
+    commit: (ids) => bulkDeleteMutation.mutateAsync({ ids, slugs: ids.map((id) => slugById.current.get(id) ?? "") }),
+  });
+  const items = useMemo(() => rawItems.filter((model) => !undoDelete.hidden.has(model.id)), [rawItems, undoDelete.hidden]);
+  const previewModel = useMemo(() => items.find((model) => model.slug === previewSlug) ?? null, [items, previewSlug]);
+  function deleteOne(model: ModelSummary) {
+    undoDelete.remove([model.id], t("library.trashed", { count: 1 }));
+  }
   // Selection is per filter set: ids/anchor index from a previous result set
   // must not survive a filter or sort change.
   const filtersKey = JSON.stringify(filters);
@@ -405,7 +358,7 @@ export function LibraryPage() {
   const selectedItems = useMemo(() => items.filter((model) => selectedIds.has(model.id)), [items, selectedIds]);
 
   function selectAll() {
-    setSelectedIds(new Set(items.map((model) => model.id)));
+    selection.toggleMany(items.map((model) => String(model.id)), true);
   }
 
   // R9-C item 5: `/` and `Escape` always make sense; `a` only selects
@@ -428,7 +381,8 @@ export function LibraryPage() {
     Escape: (event) => {
       if (document.querySelector('[role="dialog"][data-state="open"]')) return;
       if (event.target instanceof Element && event.target.closest('[role="dialog"]')) return;
-      clearSelection();
+      if (selectedIds.size > 0) clearSelection();
+      else setPreviewSlug(null);
     },
     ...(selectedIds.size > 0 ? { a: () => selectAll() } : {}),
     "mod+a": () => selectAll(),
@@ -583,272 +537,241 @@ export function LibraryPage() {
     });
   }
 
-  const secondaryFilters = (
-    <>
-      {categories.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("library.filterCategory")}>
-          <FilterChip active={!activeCategory} onClick={() => goToCategory(undefined)}>
-            {t("library.allCategories")}
-          </FilterChip>
-          {categories.map((category) => (
-            <FilterChip
-              key={category.id}
-              active={activeCategory === category.id}
-              onClick={() => goToCategory(activeCategory === category.id ? undefined : category.id)}
-            >
-              <span
-                aria-hidden="true"
-                className={cn("size-1.5 rounded-full", tagColorClass(category.color) ?? "bg-muted-foreground")}
-              />
-              {category.name}
-            </FilterChip>
-          ))}
-        </div>
-      )}
-      <Label className="flex items-center gap-2 text-sm font-normal">
-        <Checkbox checked={slicedOnly} onCheckedChange={(checked) => setSlicedOnly(checked === true)} />
-        {t("library.slicedOnly")}
-      </Label>
-      <FilterChip active={favoritesOnly} onClick={() => setFavoritesOnly(!favoritesOnly)}>
-        <StarIcon className={favoritesOnly ? "fill-current" : undefined} />
-        {t("library.favorites")}
-      </FilterChip>
-      <FilterChip active={archivedOnly} onClick={() => setArchivedOnly(!archivedOnly)}>
-        <ArchiveIcon />
-        {t("library.includeArchived")}
-      </FilterChip>
-      <TagFilter value={tagFilter} onChange={setTagFilter} label={t("library.tags")} countKey="models" />
-      <TagFilter value={fileTagFilter} onChange={setFileTagFilter} label={t("library.hasFileTagged")} countKey="model_files" />
-      <Popover>
-        <PopoverTrigger asChild>
-          <Button type="button" variant="outline" size="sm">
-            <BookmarkIcon /> {activeCollectionTitle ? t("library.collectionNamed", { title: activeCollectionTitle }) : t("library.collection")}
-          </Button>
-        </PopoverTrigger>
-        <PopoverContent align="start" className="w-64">
-          <div className="flex flex-wrap gap-1.5">
-            {collections.map((collection) => (
-              <button
-                key={collection.id}
-                type="button"
-                onClick={() => goToCollection(activeCollection === collection.id ? undefined : collection.id)}
-              >
-                <Badge variant={activeCollection === collection.id ? "default" : "outline"} className="cursor-pointer">
-                  {`${collection.title} (${collection.site})`}
-                </Badge>
-              </button>
-            ))}
-            {collections.length === 0 && <p className="text-xs text-muted-foreground">{t("library.noCollections")}</p>}
-          </div>
-        </PopoverContent>
-      </Popover>
-    </>
+  const { data: me } = useAuth();
+  const sidebarPrefs = useSidebarPrefs(`tdmm.library.sidebar.${me?.id ?? "anon"}`);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const sheetPrefs = useMemo<SidebarPrefs>(
+    () => ({ collapsed: false, rem: 20, setCollapsed: (collapsed) => collapsed && setFiltersOpen(false), setRem: () => undefined }),
+    [],
   );
+  const facets: LibraryFilters = {
+    categories,
+    activeCategory,
+    onCategory: goToCategory,
+    formats: activeFormats,
+    onFormats: setActiveFormats,
+    tagFilter,
+    onTagFilter: setTagFilter,
+    fileTagFilter,
+    onFileTagFilter: setFileTagFilter,
+    slicedOnly,
+    onSliced: setSlicedOnly,
+    favoritesOnly,
+    onFavorites: setFavoritesOnly,
+    archivedOnly,
+    onArchived: setArchivedOnly,
+    collections,
+    activeCollection,
+    onCollection: goToCollection,
+  };
+  const showFacets = viewMode !== "folders";
+  const showPreview = viewMode !== "folders" && previewModel !== null;
 
-
-  return (
-    <div className="space-y-5">
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-56 max-w-sm flex-1 basis-full sm:basis-0">
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              ref={searchInputRef}
-              value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
-              placeholder={t("library.searchPlaceholder")}
-              className="pl-8"
-              aria-label={t("library.searchLabel")}
-            />
-          </div>
-          <Select value={sort} onValueChange={setSort}>
-            <SelectTrigger aria-label={t("library.sortBy")}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {SORT_OPTIONS.map((option) => (
-                <SelectItem key={option.value} value={option.value}>
-                  {t(option.label)}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <div className="flex-1" />
-          <ViewModeToggle value={viewMode} onChange={handleViewModeChange} />
-          {can("settings:write") ? (
-            <Button type="button" variant="outline" disabled={triggerScan.isPending} onClick={startScan}>
-              <RefreshCwIcon className={triggerScan.isPending ? "animate-spin" : undefined} />
-              {t("library.scanLibrary")}
-            </Button>
-          ) : null}
-          {can("library:write") ? (
-            <NewModelDialog
-              trigger={
-                <Button type="button">
-                  <PlusIcon /> {t("newModel.title")}
-                </Button>
-              }
-            />
-          ) : null}
-        </div>
-
-        {viewMode !== "folders" && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("library.filterFormat")}>
-              <FilterChip active={activeFormats.length === 0} onClick={() => setActiveFormats([])}>
-                {t("library.all")}
-              </FilterChip>
-              {QUICK_FORMATS.map((format) => (
-                <FilterChip
-                  key={format}
-                  active={activeFormats.length === 1 && activeFormats[0] === format}
-                  onClick={() =>
-                    setActiveFormats(activeFormats.length === 1 && activeFormats[0] === format ? [] : [format])
-                  }
-                >
-                  {FORMAT_LABELS[format]}
-                </FilterChip>
-              ))}
-              <TypeFilter value={activeFormats} onChange={setActiveFormats} />
-            </div>
-
-            {/* Below sm everything else lives in a Filters sheet so the grid
-                stays above the fold. */}
-            <div className="sm:hidden">
-              <Sheet>
-                <SheetTrigger asChild>
-                  <Button type="button" variant="outline" size="sm">
-                    <SlidersHorizontalIcon /> {t("library.filters")}
-                    {extraFilterCount > 0 ? <Badge variant="secondary">{extraFilterCount}</Badge> : null}
-                  </Button>
-                </SheetTrigger>
-                <SheetContent side="bottom" className="max-h-[85svh] overflow-y-auto">
-                  <SheetHeader>
-                    <SheetTitle>{t("library.filters")}</SheetTitle>
-                    <SheetDescription className="sr-only">{t("library.narrow")}</SheetDescription>
-                  </SheetHeader>
-                  <div className="flex flex-col items-start gap-4 px-4 pb-6">{secondaryFilters}</div>
-                </SheetContent>
-              </Sheet>
-            </div>
-            <div className="hidden flex-wrap items-center gap-x-3 gap-y-2 sm:flex">{secondaryFilters}</div>
-          </div>
-        )}
+  const toolbar = (
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="relative min-w-56 max-w-sm flex-1 basis-full sm:basis-0">
+        <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          ref={searchInputRef}
+          value={searchInput}
+          onChange={(event) => setSearchInput(event.target.value)}
+          placeholder={t("library.searchPlaceholder")}
+          className="pl-8"
+          aria-label={t("library.searchLabel")}
+        />
       </div>
-
-      {viewMode === "folders" ? (
-        <FolderBrowser path={path} onNavigate={goToPath} />
-      ) : modelsQuery.isLoading ? (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
-          {Array.from({ length: 12 }).map((_, index) => (
-            <Skeleton key={index} className="aspect-[3/4] w-full rounded-xl" />
+      <Select value={sort} onValueChange={setSort}>
+        <SelectTrigger aria-label={t("library.sortBy")}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {SORT_OPTIONS.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {t(option.label)}
+            </SelectItem>
           ))}
+        </SelectContent>
+      </Select>
+      {showFacets ? (
+        <div className="md:hidden">
+          <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
+            <SheetTrigger asChild>
+              <Button type="button" variant="outline">
+                <SlidersHorizontalIcon /> {t("library.filters")}
+                {extraFilterCount + activeFormats.length > 0 ? <Badge variant="secondary">{extraFilterCount + activeFormats.length}</Badge> : null}
+              </Button>
+            </SheetTrigger>
+            <SheetContent side="left" className="w-80 max-w-[85vw] p-0">
+              <SheetHeader className="sr-only">
+                <SheetTitle>{t("library.filters")}</SheetTitle>
+                <SheetDescription>{t("library.narrow")}</SheetDescription>
+              </SheetHeader>
+              <LibraryFilterSidebar filters={facets} prefs={sheetPrefs} className="!w-full border-r-0" />
+            </SheetContent>
+          </Sheet>
         </div>
-      ) : modelsQuery.isError ? (
-        <Card className="mx-auto mt-12 max-w-md">
-          <CardHeader className="items-center text-center">
-            <CardTitle>{t("library.loadError")}</CardTitle>
-            <CardDescription>
-              {modelsQuery.error instanceof ApiError
-                ? modelsQuery.error.detail
-                : t("library.loadErrorBody")}
-            </CardDescription>
-          </CardHeader>
-          <div className="flex justify-center pb-4">
-            <Button type="button" onClick={() => void modelsQuery.refetch()}>
-              {t("common.retry")}
+      ) : null}
+      <div className="flex-1" />
+      <ViewModeToggle value={viewMode} onChange={handleViewModeChange} />
+      {can("settings:write") ? (
+        <Button type="button" variant="outline" disabled={triggerScan.isPending} onClick={startScan}>
+          <RefreshCwIcon className={triggerScan.isPending ? "animate-spin" : undefined} />
+          {t("library.scanLibrary")}
+        </Button>
+      ) : null}
+      {can("library:write") ? (
+        <NewModelDialog
+          trigger={
+            <Button type="button">
+              <PlusIcon /> {t("newModel.title")}
             </Button>
-          </div>
-        </Card>
-      ) : isEmpty ? (
-        <EmptyState
-          className="mt-12"
-          icon={SquareLibraryIcon}
-          title={hasActiveFilters ? t("library.empty.filtered") : t("library.empty.none")}
-          action={
-            hasActiveFilters ? (
-              <Button type="button" variant="outline" onClick={clearFilters}>
-                {t("library.empty.clear")}
-              </Button>
-            ) : can("library:write") ? (
-              <Button asChild>
-                <Link to="/add">{t("library.empty.add")}</Link>
-              </Button>
-            ) : undefined
           }
         />
-      ) : (
-        <>
-          <div ref={gridRef} className="relative w-full" style={{ height: rowVirtualizer.getTotalSize() }}>
-            {virtualRows.map((virtualRow) => {
-              const row = rows[virtualRow.index] ?? [];
-              if (viewMode === "list") {
-                const model = row[0];
-                if (!model) return null;
+      ) : null}
+    </div>
+  );
+
+  return (
+    <div className="flex items-start gap-4">
+      {showFacets ? (
+        // `-top-6 -mt-6 pt-6` sticks flush under the app bar while the opaque backing hides rows
+        // scrolling through <main>'s top padding.
+        <div className="sticky -top-6 -mt-6 hidden shrink-0 bg-background pt-6 md:block">
+          <div className="flex h-[calc(100dvh-6.5rem)] overflow-hidden rounded-lg border bg-card/40">
+            <LibraryFilterSidebar filters={facets} prefs={sidebarPrefs} className="min-h-0" />
+          </div>
+        </div>
+      ) : null}
+
+      <div className="min-w-0 flex-1 space-y-4">
+        <div className="sticky -top-6 z-20 -mx-1 -mt-6 bg-background px-1 pt-6 pb-1">
+          {selectedItems.length > 0 ? (
+            <SelectionActionBar
+              selectedItems={selectedItems}
+              onDone={clearSelection}
+              deleteConfirmOpen={deleteConfirmOpen}
+              onDeleteConfirmOpenChange={setDeleteConfirmOpen}
+            />
+          ) : (
+            toolbar
+          )}
+        </div>
+
+        {viewMode === "folders" ? (
+          <FolderBrowser path={path} onNavigate={goToPath} />
+        ) : modelsQuery.isLoading ? (
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6">
+            {Array.from({ length: 12 }).map((_, index) => (
+              <Skeleton key={index} className="aspect-[3/4] w-full rounded-xl" />
+            ))}
+          </div>
+        ) : modelsQuery.isError ? (
+          <Card className="mx-auto mt-12 max-w-md">
+            <CardHeader className="items-center text-center">
+              <CardTitle>{t("library.loadError")}</CardTitle>
+              <CardDescription>
+                {modelsQuery.error instanceof ApiError ? modelsQuery.error.detail : t("library.loadErrorBody")}
+              </CardDescription>
+            </CardHeader>
+            <div className="flex justify-center pb-4">
+              <Button type="button" onClick={() => void modelsQuery.refetch()}>
+                {t("common.retry")}
+              </Button>
+            </div>
+          </Card>
+        ) : isEmpty ? (
+          <EmptyState
+            className="mt-12"
+            icon={SquareLibraryIcon}
+            title={hasActiveFilters ? t("library.empty.filtered") : t("library.empty.none")}
+            action={
+              hasActiveFilters ? (
+                <Button type="button" variant="outline" onClick={clearFilters}>
+                  {t("library.empty.clear")}
+                </Button>
+              ) : can("library:write") ? (
+                <Button asChild>
+                  <Link to="/add">{t("library.empty.add")}</Link>
+                </Button>
+              ) : undefined
+            }
+          />
+        ) : (
+          <>
+            <div
+              ref={gridRef}
+              className={cn("relative w-full", viewMode === "list" && "@container/files")}
+              style={{ height: rowVirtualizer.getTotalSize() }}
+            >
+              {virtualRows.map((virtualRow) => {
+                const row = rows[virtualRow.index] ?? [];
+                if (viewMode === "list") {
+                  const model = row[0];
+                  if (!model) return null;
+                  return (
+                    <ul
+                      key={virtualRow.key}
+                      data-index={virtualRow.index}
+                      ref={rowVirtualizer.measureElement as unknown as React.Ref<HTMLUListElement>}
+                      className="absolute top-0 left-0 w-full"
+                      style={{ transform: `translateY(${virtualRow.start - rowVirtualizer.options.scrollMargin}px)` }}
+                    >
+                      <ModelRow
+                        model={model}
+                        index={virtualRow.index}
+                        selected={selectedIds.has(model.id)}
+                        active={previewSlug === model.slug}
+                        onSelectChange={toggleSelected}
+                        onModifiedClick={handleModifiedClick}
+                        onOpen={(m) => setPreviewSlug(m.slug)}
+                        onDelete={deleteOne}
+                      />
+                    </ul>
+                  );
+                }
                 return (
                   <div
                     key={virtualRow.key}
                     data-index={virtualRow.index}
                     ref={rowVirtualizer.measureElement}
-                    className="absolute top-0 left-0 w-full"
-                    style={{ transform: `translateY(${virtualRow.start - rowVirtualizer.options.scrollMargin}px)` }}
+                    className="absolute top-0 left-0 grid w-full gap-4 pb-4"
+                    style={{
+                      transform: `translateY(${virtualRow.start - rowVirtualizer.options.scrollMargin}px)`,
+                      // Fix wave finding 2: this MUST be driven by the same `columns` state that
+                      // `chunkIntoRows` used to build `row` -- viewport-based Tailwind
+                      // `grid-cols-*` classes measure the viewport, not this container.
+                      gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
+                    }}
                   >
-                    <ModelRow
-                      model={model}
-                      index={virtualRow.index}
-                      selected={selectedIds.has(model.id)}
-                      onSelectChange={toggleSelected}
-                      onModifiedClick={handleModifiedClick}
-                    />
+                    {row.map((model, columnIndex) => (
+                      <ModelCard
+                        key={model.id}
+                        model={model}
+                        index={virtualRow.index * columns + columnIndex}
+                        selected={selectedIds.has(model.id)}
+                        active={previewSlug === model.slug}
+                        onSelectChange={toggleSelected}
+                        onModifiedClick={handleModifiedClick}
+                        onOpen={(m) => setPreviewSlug(m.slug)}
+                        onDelete={deleteOne}
+                      />
+                    ))}
                   </div>
                 );
-              }
-              return (
-                <div
-                  key={virtualRow.key}
-                  data-index={virtualRow.index}
-                  ref={rowVirtualizer.measureElement}
-                  className="absolute top-0 left-0 grid w-full gap-4 pb-4"
-                  style={{
-                    transform: `translateY(${virtualRow.start - rowVirtualizer.options.scrollMargin}px)`,
-                    // Fix wave finding 2: this MUST be driven by the same
-                    // `columns` state that `chunkIntoRows` used to build
-                    // `row` below -- viewport-based Tailwind `grid-cols-*`
-                    // classes measure the *viewport*, while `columns` (and
-                    // `chunkIntoRows`) measure the grid *container*
-                    // (viewport minus the sidebar/padding chrome), so the two
-                    // disagreed at every width where that chrome mattered.
-                    gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
-                  }}
-                >
-                  {row.map((model, columnIndex) => (
-                    <ModelCard
-                      key={model.id}
-                      model={model}
-                      index={virtualRow.index * columns + columnIndex}
-                      selected={selectedIds.has(model.id)}
-                      onSelectChange={toggleSelected}
-                      onModifiedClick={handleModifiedClick}
-                    />
-                  ))}
-                </div>
-              );
-            })}
-          </div>
-          {modelsQuery.isFetchingNextPage && (
-            <p className="py-4 text-center text-sm text-muted-foreground">{t("library.loadingMore")}</p>
-          )}
-        </>
-      )}
+              })}
+            </div>
+            {modelsQuery.isFetchingNextPage && (
+              <p className="py-4 text-center text-sm text-muted-foreground">{t("library.loadingMore")}</p>
+            )}
+          </>
+        )}
+      </div>
 
-      {selectedItems.length > 0 && (
-        <SelectionActionBar
-          selectedItems={selectedItems}
-          onDone={clearSelection}
-          deleteConfirmOpen={deleteConfirmOpen}
-          onDeleteConfirmOpenChange={setDeleteConfirmOpen}
-        />
-      )}
+      {showPreview ? (
+        <div className="max-lg:fixed max-lg:inset-y-2 max-lg:right-2 max-lg:z-40 max-lg:w-88 max-lg:max-w-[calc(100vw-1rem)] max-lg:shadow-2xl lg:sticky lg:-top-6 lg:-mt-6 lg:h-[calc(100dvh-5rem)] lg:w-80 lg:shrink-0 lg:bg-background lg:pt-6">
+          <ModelPreviewPane model={previewModel} onClose={() => setPreviewSlug(null)} />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -999,10 +922,7 @@ function SelectionActionBar({
   }
 
   return (
-    <Card className="fixed inset-x-0 bottom-6 z-40 mx-auto w-fit flex-row items-center gap-3 px-4 py-2.5 shadow-lg">
-      <span className="text-sm font-medium">
-        {t("library.selected", { n: selectedItems.length })}
-      </span>
+    <BulkBar count={selectedItems.length} countLabel={t("library.selected", { n: selectedItems.length })} clearLabel={t("common.cancel")} onClear={onDone}>
 
       <TagPicker
         onPick={addTag}
@@ -1064,9 +984,6 @@ function SelectionActionBar({
         onConfirm={deleteSelection}
       />
 
-      <Button type="button" variant="ghost" size="sm" onClick={onDone}>
-        {t("common.cancel")}
-      </Button>
-    </Card>
+    </BulkBar>
   );
 }

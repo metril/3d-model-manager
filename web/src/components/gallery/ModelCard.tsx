@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { ClockIcon, FileStackIcon, StarIcon, XIcon } from "lucide-react";
+import { ClockIcon, ExternalLinkIcon, FileStackIcon, StarIcon, Trash2Icon, XIcon } from "lucide-react";
 
 import { modelQueryOptions, usePatchModel } from "@/api/library";
 import { TagChip } from "@/components/tags/TagChip";
@@ -13,6 +13,7 @@ import { SendToPrinterButton } from "@/components/model-detail/SendToPrinterButt
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { OverflowMenu } from "@/components/ui/overflow-menu";
 import { SpecRow, type SpecItem } from "@/components/ui/spec-row";
 import { FormatIcon } from "@/components/FormatIcon";
 import { FORMAT_LABELS } from "@/lib/formatMeta";
@@ -37,8 +38,11 @@ export function ModelCard({
   model,
   index,
   selected = false,
+  active = false,
   onSelectChange,
   onModifiedClick,
+  onOpen,
+  onDelete,
 }: {
   model: ModelSummary;
   /** This card's position in the gallery's flat item list -- used only for
@@ -52,8 +56,16 @@ export function ModelCard({
   /** Ctrl/Cmd/Shift+click range/toggle select (R9-A item 6): fired instead
    * of navigating when the card's `<Link>` is clicked with a modifier held. */
   onModifiedClick?: (event: React.MouseEvent, index: number) => void;
+  /** Single click opens the preview pane (the title becomes a button); double-click opens the
+   * model page. Without it the title stays a plain link to the page. */
+  onOpen?: (model: ModelSummary) => void;
+  /** This card is the one shown in the preview pane. */
+  active?: boolean;
+  /** Single delete (undo toast); omit to hide the menu item. */
+  onDelete?: (model: ModelSummary) => void;
 }) {
   const { t } = useTranslation();
+  const navigate = useNavigate();
   const [coverErrored, setCoverErrored] = useState(false);
   const [renderErrored, setRenderErrored] = useState(false);
   // R9-A item 1: the hover-render `<img>` only gets a `src` once the card's
@@ -120,8 +132,20 @@ export function ModelCard({
   // and its ::after covers the card; interactive controls are positioned
   // siblings above it (z-10), so none of them nest inside the `<a>`.
   return (
-    <div className="group relative h-full" onPointerEnter={onIntent} onFocus={onIntent}>
-      <Card className="h-full gap-3 overflow-hidden py-0 pb-4 transition-shadow hover:shadow-md">
+    <div
+      className="group relative h-full"
+      onPointerEnter={onIntent}
+      onFocus={onIntent}
+      onDoubleClick={
+        onOpen
+          ? (event) => {
+              if ((event.target as Element).closest("button:not([data-card-main]), a, input, [role=checkbox], [role=menu]")) return;
+              void navigate({ to: "/models/$slug", params: { slug: model.slug } });
+            }
+          : undefined
+      }
+    >
+      <Card className={cn("h-full gap-3 overflow-hidden py-0 pb-4 transition-shadow hover:shadow-md", (selected || active) && "ring-2 ring-primary/70")}>
         <div className="relative aspect-[4/3] overflow-hidden bg-muted">
           {showCover ? (
             <>
@@ -206,6 +230,26 @@ export function ModelCard({
                 behind edit mode like name/description/tags; a favorited star
                 stays visible even when the card isn't hovered (it's state,
                 not a hover affordance). */}
+            <OverflowMenu
+              ariaLabel={t("common.moreActionsFor", { name: model.name })}
+              triggerClassName={cn("bg-background/80 backdrop-blur-sm transition-opacity", "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100")}
+              groups={[
+                {
+                  items: [
+                    {
+                      id: "page",
+                      label: t("library.preview.openPage"),
+                      icon: ExternalLinkIcon,
+                      onSelect: () => void navigate({ to: "/models/$slug", params: { slug: model.slug } }),
+                    },
+                  ],
+                },
+                {
+                  label: t("common.groupDanger"),
+                  items: [{ id: "delete", label: t("common.delete"), icon: Trash2Icon, destructive: true, hidden: !onDelete, onSelect: () => onDelete?.(model) }],
+                },
+              ]}
+            />
             <button
               type="button"
               aria-label={model.favorite ? t("modelCard.unfavorite") : t("modelCard.favorite")}
@@ -242,15 +286,29 @@ export function ModelCard({
         <CardContent className="flex flex-col gap-2 px-4">
           <div className="flex items-center gap-1.5">
             <h3 className="min-w-0 truncate text-sm font-medium" title={model.name}>
-              <Link
-                to="/models/$slug"
-                params={{ slug: model.slug }}
-                preload="intent"
-                onClick={onLinkClick}
-                className="outline-none after:absolute after:inset-0 after:z-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
-              >
-                {model.name}
-              </Link>
+              {onOpen ? (
+                <button
+                  type="button"
+                  data-card-main
+                  onClick={(event) => {
+                    if (onModifiedClick && (event.shiftKey || event.metaKey || event.ctrlKey)) onModifiedClick(event, index ?? 0);
+                    else onOpen(model);
+                  }}
+                  className="max-w-full cursor-pointer truncate text-left outline-none after:absolute after:inset-0 after:z-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
+                >
+                  {model.name}
+                </button>
+              ) : (
+                <Link
+                  to="/models/$slug"
+                  params={{ slug: model.slug }}
+                  preload="intent"
+                  onClick={onLinkClick}
+                  className="outline-none after:absolute after:inset-0 after:z-0 after:rounded-xl focus-visible:after:ring-2 focus-visible:after:ring-ring"
+                >
+                  {model.name}
+                </Link>
+              )}
             </h3>
             {model.category && (
               <Badge variant="outline" className="shrink-0 gap-1">
