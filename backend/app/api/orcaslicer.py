@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator
 import httpx
 import redis.asyncio as aioredis
 from fastapi import APIRouter, Depends, HTTPException, Response, status
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, require_perm, require_session
@@ -22,6 +23,7 @@ from app.services.redis_pool import get_async_redis
 from app.services.server_config import ServerConfig, get_server_config
 
 router = APIRouter(tags=["orcaslicer"])
+MAX_FILES = 50
 
 
 async def _redis(settings: Settings = Depends(get_settings)) -> AsyncIterator[aioredis.Redis]:
@@ -43,6 +45,79 @@ async def _orcaslicer_running(cfg: ServerConfig) -> bool:
     return False
 
 
+class OpenBody(BaseModel):
+    file_ids: list[int] = Field(min_length=1, max_length=MAX_FILES)
+
+
+async def _open(
+    slug: str,
+    file_ids: list[int],
+    db: AsyncSession,
+    settings: Settings,
+    r: aioredis.Redis,
+    ctx: AuthContext,
+) -> dict:
+    model = await library.get_model_by_slug(db, slug)
+    files = []
+    for fid in dict.fromkeys(file_ids):
+        f = await _arrangeable_file(db, model, fid)
+        files.append(f)
+    if len({f.revision_id for f in files}) != 1:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "files must share one revision")
+    revision = await library.get_revision_or_404(db, files[0].revision_id)
+    cfg = await get_server_config(db)
+    if not cfg.orcaslicer_enabled:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "orcaslicer_disabled"})
+    created = await orcaslicer_sessions.create(
+        db, settings, cfg, r, model=model, revision=revision, files=files, user_id=ctx.user.id
+    )
+    await events.publish_event(
+        settings.redis_url,
+        {
+            "type": "orcaslicer.session_started",
+            "token": created.token,
+            "model_slug": model.slug,
+            "file_name": created.file_name,
+            "files": created.files,
+        },
+    )
+    return {
+        "token": created.token,
+        "iframe_path": "/slicer/",
+        "replaced_session": created.replaced,
+        "files": created.files,
+        "file": created.files[0],
+    }
+
+
+async def _arrangeable_file(db: AsyncSession, model, file_id: int):
+    file = await library.get_live_file(db, file_id)
+    revision = await library.get_revision_or_404(db, file.revision_id) if file else None
+    if file is None or revision is None or revision.model_id != model.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "file not found")
+    if model.current_revision_id is not None and revision.id != model.current_revision_id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "file is not in the current revision")
+    if not file.rel_path.lower().endswith(orcaslicer_sessions.ARRANGEABLE_EXTS):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "file type cannot be opened in OrcaSlicer")
+    return file
+
+
+@router.post(
+    "/models/{slug}/orcaslicer",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_perm("admin"))],
+)
+async def open_files_in_orcaslicer(
+    slug: str,
+    body: OpenBody,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    r: aioredis.Redis = Depends(_redis),
+    ctx: AuthContext = Depends(require_session),
+) -> dict:
+    return await _open(slug, body.file_ids, db, settings, r, ctx)
+
+
 @router.post(
     "/models/{slug}/files/{file_id}/orcaslicer",
     status_code=status.HTTP_201_CREATED,
@@ -56,34 +131,36 @@ async def open_in_orcaslicer(
     r: aioredis.Redis = Depends(_redis),
     ctx: AuthContext = Depends(require_session),
 ) -> dict:
+    return await _open(slug, [file_id], db, settings, r, ctx)
+
+
+@router.post(
+    "/models/{slug}/files/{file_id}/orcaslicer/add",
+    dependencies=[Depends(require_perm("admin"))],
+)
+async def add_to_orcaslicer(
+    slug: str,
+    file_id: int,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    r: aioredis.Redis = Depends(_redis),
+) -> dict:
     model = await library.get_model_by_slug(db, slug)
-    file = await library.get_live_file(db, file_id)
-    revision = await library.get_revision_or_404(db, file.revision_id) if file else None
-    if file is None or revision is None or revision.model_id != model.id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "file not found")
-    if not file.rel_path.lower().endswith(orcaslicer_sessions.ARRANGEABLE_EXTS):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "file type cannot be opened in OrcaSlicer")
+    file = await _arrangeable_file(db, model, file_id)
     cfg = await get_server_config(db)
     if not cfg.orcaslicer_enabled:
         raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "orcaslicer_disabled"})
-    created = await orcaslicer_sessions.create(
-        db, settings, cfg, r, model=model, revision=revision, file=file, user_id=ctx.user.id
-    )
+    res = await orcaslicer_sessions.add(db, settings, cfg, r, model=model, file=file)
     await events.publish_event(
         settings.redis_url,
         {
-            "type": "orcaslicer.session_started",
-            "token": created.token,
+            "type": "orcaslicer.session_updated",
+            "token": res["token"],
             "model_slug": model.slug,
-            "file_name": created.file_name,
+            "files": res["files"],
         },
     )
-    return {
-        "token": created.token,
-        "iframe_path": "/slicer/",
-        "replaced_session": created.replaced,
-        "file": {"id": file.id, "name": created.file_name},
-    }
+    return {"mode": res["mode"], "file": res["file"]}
 
 
 @router.get(
@@ -103,7 +180,7 @@ async def get_session(
         "model_slug": rec["model_slug"],
         "model_id": rec["model_id"],
         "revision_id": rec["revision_id"],
-        "file": {"id": rec["file_id"], "name": rec["file_name"]},
+        "files": [{"id": f["id"], "name": f["name"]} for f in rec["files"]],
         "created_at": rec["created_at"],
         "expires_at": rec["expires_at"],
         "orcaslicer_running": await _orcaslicer_running(cfg),

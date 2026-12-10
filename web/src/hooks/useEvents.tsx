@@ -121,7 +121,7 @@ export function EventsProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        if (parsed.type === "orcaslicer.session_started") {
+        if (parsed.type === "orcaslicer.session_started" || parsed.type === "orcaslicer.session_updated") {
           void queryClient.invalidateQueries({ queryKey: ["orcaslicer", "session"] });
           return;
         }

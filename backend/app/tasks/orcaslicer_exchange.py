@@ -33,7 +33,7 @@ from app.models.enums import BlobFormat, BlobKind
 from app.models.library import File, Model, Revision
 from app.services import events, library
 from app.services.layout import classify_blob
-from app.services.orcaslicer_sessions import ACTIVE_KEY, SESSION_TTL_S, session_key
+from app.services.orcaslicer_sessions import ACTIVE_KEY, SESSION_TTL_S, record_files, session_key
 from app.services.redis_pool import get_sync_redis
 from app.services.server_config import current_sync
 from app.services.slicer_naming import _safe_basename
@@ -174,9 +174,12 @@ def _scan_input_saves(settings: Settings, client: Redis, token_dir: Path, now: f
     raw = client.get(session_key(token))
     if raw is None:
         return
-    source_hash = json.loads(raw).get("source_hash")
+    hashes = {f["name"]: f.get("source_hash") for f in record_files(json.loads(raw))}
     seen_key = SEEN_KEY.format(token=token)
     for entry in sorted(p for p in in_dir.iterdir() if p.is_file()):
+        if entry.name not in hashes:
+            continue  # stray / unknown name
+        source_hash = hashes[entry.name]
         st = _stable(settings, entry, now)
         if st is None:
             continue

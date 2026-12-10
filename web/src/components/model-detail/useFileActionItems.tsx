@@ -15,7 +15,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { useDeleteFile, usePatchModel } from "@/api/library";
-import { isOrcaSlicerOpenable, useOrcaSlicerEnabled } from "@/api/orcaslicer";
+import { canAddToSession, isOrcaSlicerOpenable, useOrcaSlicerEnabled, useOrcaSlicerSession } from "@/api/orcaslicer";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import type { OverflowItem } from "@/components/ui/overflow-menu";
 import { useOrcaSlicerLauncher } from "@/components/orcaslicer/useOrcaSlicerLauncher";
@@ -47,6 +47,7 @@ export function useFileActionItems({
   const { t } = useTranslation();
   const orcaslicerEnabled = useOrcaSlicerEnabled();
   const orcaslicer = useOrcaSlicerLauncher(model.slug, orcaslicerEnabled);
+  const orcaSession = useOrcaSlicerSession({ enabled: orcaslicerEnabled }).data;
   const showOrcaSlicer = orcaslicerEnabled && !isDoc && !!file.verified_at && isOrcaSlicerOpenable(file);
 
   const showViewIn3D = !isDoc && !!onViewIn3D && isStudioViewable(file);
@@ -86,12 +87,20 @@ export function useFileActionItems({
       onSelect: () => onArrange?.(file),
     },
     {
+      id: "orca-add",
+      label: t("orcaslicer.addToSession"),
+      icon: BoxesIcon,
+      hidden: !showOrcaSlicer || !canAddToSession(orcaSession, model.slug, file.id),
+      ariaLabel: t("mdFileActions.addOrcaAria", { path: file.rel_path }),
+      onSelect: () => orcaslicer.add([file]),
+    },
+    {
       id: "orca",
       label: t("orcaslicer.open"),
       icon: BoxesIcon,
       hidden: !showOrcaSlicer,
       ariaLabel: t("mdFileActions.openOrcaAria", { path: file.rel_path }),
-      onSelect: () => orcaslicer.launch(file),
+      onSelect: () => orcaslicer.launch([file]),
     },
     {
       id: "download",

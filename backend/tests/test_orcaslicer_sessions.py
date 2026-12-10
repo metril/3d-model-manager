@@ -76,9 +76,7 @@ def _plant(rds, token: str, model: Model, rev: Revision, file: File) -> None:
         "model_id": model.id,
         "model_slug": model.slug,
         "revision_id": rev.id,
-        "file_id": file.id,
-        "file_name": file.rel_path,
-        "source_hash": file.blob_hash,
+        "files": [{"id": file.id, "name": file.rel_path, "source_hash": file.blob_hash}],
         "user_id": 1,
         "created_at": datetime.now(UTC).isoformat(),
     }
@@ -102,15 +100,17 @@ async def test_create_session(authenticated_client, db_session, seed_file, excha
     assert r.status_code == 201, r.text
     body = r.json()
     assert body["iframe_path"] == "/slicer/" and body["replaced_session"] is False
-    assert body["file"] == {"id": f.id, "name": "part.stl"}
+    assert body["files"] == [{"id": f.id, "name": "part.stl"}]
     token = body["token"]
     assert (exchange / token / "in" / "part.stl").read_bytes() == b"solid x\nendsolid x\n"
     assert route.calls.last.request.headers["X-Launcher-Token"] == "tok"
     assert json.loads(route.calls.last.request.content) == {
-        "path": f"/exchange/{token}/in/part.stl"
+        "paths": [f"/exchange/{token}/in/part.stl"]
     }
     assert rds.get(ss.ACTIVE_KEY).decode() == token
-    assert json.loads(rds.get(ss.session_key(token)))["file_id"] == f.id
+    assert json.loads(rds.get(ss.session_key(token)))["files"] == [
+        {"id": f.id, "name": "part.stl", "source_hash": f.blob_hash}
+    ]
     assert 0 < rds.ttl(ss.session_key(token)) <= ss.SESSION_TTL_S
 
     r2 = await authenticated_client.post(f"/api/models/{model.slug}/files/{f.id}/orcaslicer")
@@ -165,7 +165,7 @@ async def test_get_and_delete_session(
     assert r.status_code == 200
     b = r.json()
     assert b["token"] == token and b["model_slug"] == model.slug and b["model_id"] == model.id
-    assert b["revision_id"] == rev.id and b["file"] == {"id": f.id, "name": "part.stl"}
+    assert b["revision_id"] == rev.id and b["files"] == [{"id": f.id, "name": "part.stl"}]
     assert b["orcaslicer_running"] is True and b["created_at"] < b["expires_at"]
 
     assert (await authenticated_client.delete("/api/orcaslicer/session")).status_code == 204
@@ -385,3 +385,191 @@ async def test_dispatch_gates_orcaslicer_scan(db_session, monkeypatch) -> None:
     await _enable()
     scheduler.dispatch_scheduled()
     assert calls == [0, 5, 10]
+
+
+async def _extra(db, seed_file, model, rev, rel_path: str, data: bytes = b"solid y\nendsolid y\n"):
+    return await seed_file(model, rev, rel_path, data)
+
+
+@respx.mock
+async def test_multi_file_create_dedupes_basenames(
+    authenticated_client, db_session, seed_file, exchange, rds
+) -> None:
+    model, rev, f1 = await _model(db_session, seed_file, "st-multi", "a/part.stl")
+    f2 = await _extra(db_session, seed_file, model, rev, "b/part.stl", b"solid 2\nendsolid 2\n")
+    await _enable()
+    route = respx.post(f"{LAUNCHER}/open").respond(202, json={"pid": 1})
+    r = await authenticated_client.post(
+        f"/api/models/{model.slug}/orcaslicer", json={"file_ids": [f1.id, f2.id, f1.id]}
+    )
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert [x["name"] for x in body["files"]] == ["part.stl", "part (2).stl"]
+    tok = body["token"]
+    assert json.loads(route.calls.last.request.content) == {
+        "paths": [f"/exchange/{tok}/in/part.stl", f"/exchange/{tok}/in/part (2).stl"]
+    }
+    assert (exchange / tok / "in" / "part (2).stl").read_bytes() == b"solid 2\nendsolid 2\n"
+    rec = json.loads(rds.get(ss.session_key(tok)))
+    assert [x["source_hash"] for x in rec["files"]] == [f1.blob_hash, f2.blob_hash]
+    assert (
+        await authenticated_client.post(
+            f"/api/models/{model.slug}/orcaslicer", json={"file_ids": []}
+        )
+    ).status_code == 422
+
+
+@respx.mock
+async def test_add_to_session(authenticated_client, db_session, seed_file, exchange, rds) -> None:
+    model, rev, f1 = await _model(db_session, seed_file, "st-add")
+    f2 = await _extra(db_session, seed_file, model, rev, "second.stl")
+    other, _, g = await _model(db_session, seed_file, "st-add-other")
+    await _enable()
+    add_url = f"/api/models/{model.slug}/files/{f2.id}/orcaslicer/add"
+    assert (await authenticated_client.post(add_url)).status_code == 409  # no_session
+    respx.post(f"{LAUNCHER}/open").respond(202, json={})
+    add = respx.post(f"{LAUNCHER}/add").respond(202, json={"mode": "handoff"})
+    respx.get(f"{LAUNCHER}/health").respond(200, json={"ok": True, "orcaslicer_running": True})
+    tok = (
+        await authenticated_client.post(f"/api/models/{model.slug}/files/{f1.id}/orcaslicer")
+    ).json()["token"]
+    r = await authenticated_client.post(add_url)
+    assert r.status_code == 200, r.text
+    assert r.json() == {"mode": "handoff", "file": {"id": f2.id, "name": "second.stl"}}
+    assert json.loads(add.calls.last.request.content) == {"path": f"/exchange/{tok}/in/second.stl"}
+    assert (exchange / tok / "in" / "second.stl").exists()
+    rec = json.loads(rds.get(ss.session_key(tok)))
+    assert [x["id"] for x in rec["files"]] == [f1.id, f2.id]
+    assert 0 < rds.ttl(ss.session_key(tok)) <= ss.SESSION_TTL_S
+
+    dup = await authenticated_client.post(add_url)
+    assert dup.status_code == 409 and dup.json()["detail"]["code"] == "already_in_session"
+    oth = await authenticated_client.post(f"/api/models/{other.slug}/files/{g.id}/orcaslicer/add")
+    assert oth.status_code == 409 and oth.json()["detail"]["code"] == "session_other_model"
+
+    s = (await authenticated_client.get("/api/orcaslicer/session")).json()
+    assert [x["name"] for x in s["files"]] == ["part.stl", "second.stl"] and "file" not in s
+
+
+@respx.mock
+@pytest.mark.parametrize("code", [404, 409, 502])
+async def test_add_falls_back_to_import(
+    authenticated_client, db_session, seed_file, exchange, rds, code
+) -> None:
+    model, rev, f1 = await _model(db_session, seed_file, f"st-fb-{code}")
+    f2 = await _extra(db_session, seed_file, model, rev, "second.stl")
+    await _enable()
+    respx.post(f"{LAUNCHER}/open").respond(202, json={})
+    respx.post(f"{LAUNCHER}/add").respond(code, json={})
+    chown = respx.post(f"{LAUNCHER}/chown").respond(200, json={})
+    tok = (
+        await authenticated_client.post(f"/api/models/{model.slug}/files/{f1.id}/orcaslicer")
+    ).json()["token"]
+    r = await authenticated_client.post(f"/api/models/{model.slug}/files/{f2.id}/orcaslicer/add")
+    assert r.status_code == 200, r.text
+    assert r.json()["mode"] == "import"
+    assert json.loads(chown.calls.last.request.content) == {
+        "path": f"/exchange/{tok}/in/second.stl"
+    }
+    assert (exchange / tok / "in" / "second.stl").exists()
+
+
+@respx.mock
+async def test_add_uses_long_timeout_keeps_existing_and_checks_revision(
+    authenticated_client, db_session, seed_file, exchange, rds, monkeypatch
+) -> None:
+    model, rev, f1 = await _model(db_session, seed_file, "st-add-misc")
+    f2 = await _extra(db_session, seed_file, model, rev, "second.stl")
+    rev2 = Revision(model_id=model.id, number=2, dir_name="rev-002_x")
+    db_session.add(rev2)
+    await db_session.flush()
+    f3 = await seed_file(model, rev2, "third.stl", b"solid z\nendsolid z\n")
+    await _enable()
+    respx.post(f"{LAUNCHER}/open").respond(202, json={})
+    respx.post(f"{LAUNCHER}/add").respond(202, json={})
+    tok = (
+        await authenticated_client.post(f"/api/models/{model.slug}/files/{f1.id}/orcaslicer")
+    ).json()["token"]
+    existing = exchange / tok / "in" / "second.stl"
+    existing.write_bytes(b"keep me")
+    seen = {}
+    orig = ss._launcher
+
+    async def spy(cfg, method, path, **kw):
+        seen[path] = kw.get("timeout")
+        return await orig(cfg, method, path, **kw)
+
+    monkeypatch.setattr(ss, "_launcher", spy)
+    r = await authenticated_client.post(f"/api/models/{model.slug}/files/{f2.id}/orcaslicer/add")
+    assert r.status_code == 200, r.text
+    assert r.json()["file"]["name"] == "second (2).stl"
+    assert existing.read_bytes() == b"keep me"
+    assert (exchange / tok / "in" / "second (2).stl").exists()
+    assert seen["/add"] == 25.0
+    bad = await authenticated_client.post(f"/api/models/{model.slug}/files/{f3.id}/orcaslicer/add")
+    assert bad.status_code == 409 and bad.json()["detail"]["code"] == "session_other_revision"
+
+
+async def test_add_without_session_code(authenticated_client, db_session, seed_file, exchange):
+    model, _, f = await _model(db_session, seed_file, "st-nosess")
+    await _enable()
+    r = await authenticated_client.post(f"/api/models/{model.slug}/files/{f.id}/orcaslicer/add")
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "no_session"
+
+
+async def test_legacy_record_reads_as_one_file(db_session, seed_file, exchange, rds) -> None:
+    model, rev, f = await _model(db_session, seed_file, "st-legacy")
+    tok = _tok("l")
+    rec = {
+        "model_id": model.id,
+        "model_slug": model.slug,
+        "revision_id": rev.id,
+        "file_id": f.id,
+        "file_name": "part.stl",
+        "source_hash": f.blob_hash,
+        "user_id": 1,
+        "created_at": datetime.now(UTC).isoformat(),
+    }
+    rds.set(ss.session_key(tok), json.dumps(rec), ex=3600)
+    rds.set(ss.ACTIVE_KEY, tok)
+    from app.services.redis_pool import get_async_redis
+
+    ar = get_async_redis(get_settings().redis_url)
+    try:
+        got = await ss.get_active(ar)
+    finally:
+        await ar.aclose()
+    assert got["files"] == [{"id": f.id, "name": "part.stl", "source_hash": f.blob_hash}]
+    inp = exchange / tok / "in" / "part.stl"
+    _drop(inp, b"solid x\nendsolid x\n")
+    scan_orcaslicer_exchange()
+    assert await _names(db_session, rev) == {"part.stl"}
+
+
+async def test_multi_file_input_save_ingests_only_changed(
+    db_session, seed_file, exchange, rds
+) -> None:
+    model, rev, f1 = await _model(db_session, seed_file, "st-msave")
+    f2 = await _extra(db_session, seed_file, model, rev, "two.stl", b"solid 2\nendsolid 2\n")
+    await _enable()
+    tok = _tok("m")
+    rec = {
+        "model_id": model.id,
+        "model_slug": model.slug,
+        "revision_id": rev.id,
+        "files": [
+            {"id": f1.id, "name": "part.stl", "source_hash": f1.blob_hash},
+            {"id": f2.id, "name": "two.stl", "source_hash": f2.blob_hash},
+        ],
+        "user_id": 1,
+        "created_at": datetime.now(UTC).isoformat(),
+    }
+    rds.set(ss.session_key(tok), json.dumps(rec), ex=3600)
+    _drop(exchange / tok / "in" / "part.stl", b"solid x\nendsolid x\n")
+    _drop(exchange / tok / "in" / "two.stl", b"solid 2\nendsolid 2\n")
+    _drop(exchange / tok / "in" / "stray.stl", b"solid z\nendsolid z\n")
+    scan_orcaslicer_exchange()
+    assert await _names(db_session, rev) == {"part.stl", "two.stl"}
+    _drop(exchange / tok / "in" / "two.stl", b"solid 2 edited\nendsolid\n")
+    scan_orcaslicer_exchange()
+    assert await _names(db_session, rev) == {"part.stl", "two.stl", "two (orcaslicer).stl"}
