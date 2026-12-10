@@ -85,7 +85,7 @@ describe("PrinterSetupCard", () => {
 
     renderCard();
 
-    await screen.findByText("Add a printer");
+    await screen.findByRole("button", { name: "Add a printer" });
     fireEvent.click(screen.getByRole("button", { name: "Add printer" }));
 
     expect(await screen.findByText("Name is required.")).toBeInTheDocument();
@@ -104,7 +104,7 @@ describe("PrinterSetupCard", () => {
 
     renderCard();
 
-    await screen.findByText("Add a printer");
+    await screen.findByRole("button", { name: "Add a printer" });
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "New Printer" } });
     fireEvent.change(screen.getByLabelText("Host"), { target: { value: "192.168.1.99" } });
     fireEvent.change(screen.getByLabelText("Serial"), { target: { value: "SN999999" } });
@@ -234,7 +234,7 @@ describe("PrinterSetupCard", () => {
 
     renderCard();
 
-    await screen.findByText("Add a printer");
+    await screen.findByRole("button", { name: "Add a printer" });
     expect(screen.getByRole("button", { name: "Detect" })).toBeDisabled();
   });
 
@@ -305,6 +305,7 @@ describe("PrinterSetupCard", () => {
     mockApi({ printer_enabled: true }, [PRINTER]);
     postMock.mockResolvedValue([{ host: "192.168.1.77", serial: "DISC1", model_hint: "A1 mini", source: "ssdp" }]);
     renderCard();
+    fireEvent.click(await screen.findByRole("button", { name: "Add a printer" }));
     const subnet = (await screen.findByLabelText("Subnet")) as HTMLInputElement;
     await waitFor(() => expect(subnet.value).toBe("192.168.1.0/24"));
     fireEvent.click(screen.getByRole("button", { name: "Scan" }));

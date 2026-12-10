@@ -31,6 +31,7 @@ export function SettingsRow({
   className,
   lead,
   testId,
+  controlId,
 }: {
   label: ReactNode;
   hint?: ReactNode;
@@ -45,8 +46,11 @@ export function SettingsRow({
   /** Leading control before the label (e.g. an override tick box). */
   lead?: ReactNode;
   testId?: string;
+  /** Overrides the generated control id (keeps stable ids for existing selectors). */
+  controlId?: string;
 }) {
-  const id = useId();
+  const generatedId = useId();
+  const id = controlId ?? generatedId;
   return (
     <div
       data-slot="settings-row"

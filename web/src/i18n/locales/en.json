@@ -4836,7 +4836,14 @@
     "saved": "Saved.",
     "deleteError": "Could not delete printer",
     "testError": "Could not test connection",
-    "state": "state: {{state}}"
+    "state": "state: {{state}}",
+    "cardPrinter": "Printer",
+    "cardConnection": "Connection",
+    "cardCosts": "Costs",
+    "statusIdle": "Not tested",
+    "statusTesting": "Testing...",
+    "statusOk": "Connected",
+    "statusFail": "Failed"
   },
   "cameraTile": {
     "beta": "beta",
