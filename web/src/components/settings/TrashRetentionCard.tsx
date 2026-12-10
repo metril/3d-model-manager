@@ -5,10 +5,11 @@ import { useState } from "react";
 import { useAppSettings, useUpdateAppSettings } from "@/api/appSettings";
 import { ApiError } from "@/api/client";
 import type { AppSettings } from "@/api/types";
+import { useSettingsFormEntry } from "@/components/settings/settingsForm";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { SettingsCard } from "@/components/ui/settings-card";
+import { SettingsRow } from "@/components/ui/settings-row";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export function TrashRetentionCard() {
@@ -21,53 +22,49 @@ export function TrashRetentionCard() {
 function Form({ initial }: { initial: AppSettings }) {
   const { t } = useTranslation();
   const update = useUpdateAppSettings();
-  const [days, setDays] = useState(String(initial.trash_retention_days));
+  const baseline = String(initial.trash_retention_days);
+  const [days, setDays] = useState(baseline);
   const n = Number(days);
   const invalid = days.trim() === "" || !Number.isInteger(n) || n < 0 || n > 3650;
+  const dirty = days !== baseline;
+  const { managed } = useSettingsFormEntry("trash-retention", {
+    count: dirty ? 1 : 0,
+    save: () => (invalid ? undefined : update.mutateAsync({ ...initial, trash_retention_days: n })),
+    discard: () => setDays(baseline),
+  });
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t("settingsTrash.title")}</CardTitle>
-        <CardDescription>
-          {t("settingsTrash.description")}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="trash-retention">{t("settingsTrash.label")}</Label>
-          <Input
-            id="trash-retention"
-            type="number"
-            min={0}
-            max={3650}
-            value={days}
-            onChange={(e) => setDays(e.target.value)}
-            aria-invalid={invalid}
-            className="w-32"
-          />
-          {invalid ? (
-            <p role="alert" className="text-xs text-destructive">
-              {t("settingsTrash.invalid")}
-            </p>
-          ) : null}
-        </div>
-        <div className="flex items-center gap-3">
-          <Button
-            type="button"
-            disabled={invalid || update.isPending}
-            onClick={() => update.mutate({ ...initial, trash_retention_days: n })}
-          >
+    <SettingsCard title={t("settingsTrash.title")} description={t("settingsTrash.description")}>
+      <SettingsRow
+        label={t("settingsTrash.label")}
+        controlId="trash-retention"
+        changed={dirty}
+        was={baseline}
+        resetLabel={t("editorPage.reset")}
+        onReset={() => setDays(baseline)}
+      >
+        {(id) => (
+          <Input id={id} type="number" min={0} max={3650} value={days} onChange={(e) => setDays(e.target.value)} aria-invalid={invalid} />
+        )}
+      </SettingsRow>
+      {invalid ? (
+        <p role="alert" className="col-span-2 pb-2 text-xs text-destructive">
+          {t("settingsTrash.invalid")}
+        </p>
+      ) : null}
+      {!managed ? (
+        <div className="col-span-2 flex items-center gap-3 py-2">
+          <Button type="button" disabled={invalid || update.isPending} onClick={() => update.mutate({ ...initial, trash_retention_days: n })}>
             {update.isPending ? t("settingsTrash.saving") : t("common.save")}
           </Button>
           {update.isSuccess && <p className="text-sm text-success">{t("settingsTrash.saved")}</p>}
         </div>
-        {update.isError && (
-          <p role="alert" className="text-sm text-destructive">
-            {update.error instanceof ApiError ? update.error.detail : t("settingsTrash.saveError")}
-          </p>
-        )}
-      </CardContent>
-    </Card>
+      ) : null}
+      {update.isError && (
+        <p role="alert" className="col-span-2 pb-2 text-sm text-destructive">
+          {update.error instanceof ApiError ? update.error.detail : t("settingsTrash.saveError")}
+        </p>
+      )}
+    </SettingsCard>
   );
 }

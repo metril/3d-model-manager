@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SwitchRow } from "@/components/ui/switch-row";
+import { useSettingsFormEntry } from "@/components/settings/settingsForm";
 
 const inRange = (v: number, lo: number, hi: number) => Number.isFinite(v) && v >= lo && v <= hi;
 
@@ -45,6 +46,11 @@ function Form({ initial }: { initial: DryingSettings }) {
   const [newFilament, setNewFilament] = useState("");
   const [newType, setNewType] = useState("");
   const errors = validateDrying(s);
+  const { managed } = useSettingsFormEntry("drying", {
+    count: JSON.stringify(s) !== JSON.stringify(initial) ? 1 : 0,
+    save: () => (errors.length > 0 ? undefined : save.mutateAsync(s)),
+    discard: () => setS(initial),
+  });
   const num = (v: string) => (v === "" ? NaN : Number(v));
   const patch = (p: Partial<DryingSettings>) => setS((o) => ({ ...o, ...p }));
   const setPreset = (name: string, field: keyof DryingPreset, v: number) =>
@@ -195,9 +201,11 @@ function Form({ initial }: { initial: DryingSettings }) {
           ))}
         </ul>
       ) : null}
-      <Button type="button" disabled={errors.length > 0 || save.isPending} onClick={() => save.mutate(s)}>
-        {t("drying.settings.save")}
-      </Button>
+      {!managed ? (
+        <Button type="button" disabled={errors.length > 0 || save.isPending} onClick={() => save.mutate(s)}>
+          {t("drying.settings.save")}
+        </Button>
+      ) : null}
     </CardContent>
   );
 }
