@@ -473,6 +473,42 @@ async def test_add_falls_back_to_import(
     assert (exchange / tok / "in" / "second.stl").exists()
 
 
+@respx.mock
+async def test_add_uses_long_timeout_keeps_existing_and_checks_revision(
+    authenticated_client, db_session, seed_file, exchange, rds, monkeypatch
+) -> None:
+    model, rev, f1 = await _model(db_session, seed_file, "st-add-misc")
+    f2 = await _extra(db_session, seed_file, model, rev, "second.stl")
+    rev2 = Revision(model_id=model.id, number=2, dir_name="rev-002_x")
+    db_session.add(rev2)
+    await db_session.flush()
+    f3 = await seed_file(model, rev2, "third.stl", b"solid z\nendsolid z\n")
+    await _enable()
+    respx.post(f"{LAUNCHER}/open").respond(202, json={})
+    respx.post(f"{LAUNCHER}/add").respond(202, json={})
+    tok = (
+        await authenticated_client.post(f"/api/models/{model.slug}/files/{f1.id}/orcaslicer")
+    ).json()["token"]
+    existing = exchange / tok / "in" / "second.stl"
+    existing.write_bytes(b"keep me")
+    seen = {}
+    orig = ss._launcher
+
+    async def spy(cfg, method, path, **kw):
+        seen[path] = kw.get("timeout")
+        return await orig(cfg, method, path, **kw)
+
+    monkeypatch.setattr(ss, "_launcher", spy)
+    r = await authenticated_client.post(f"/api/models/{model.slug}/files/{f2.id}/orcaslicer/add")
+    assert r.status_code == 200, r.text
+    assert r.json()["file"]["name"] == "second (2).stl"
+    assert existing.read_bytes() == b"keep me"
+    assert (exchange / tok / "in" / "second (2).stl").exists()
+    assert seen["/add"] == 25.0
+    bad = await authenticated_client.post(f"/api/models/{model.slug}/files/{f3.id}/orcaslicer/add")
+    assert bad.status_code == 409 and bad.json()["detail"]["code"] == "session_other_revision"
+
+
 async def test_add_without_session_code(authenticated_client, db_session, seed_file, exchange):
     model, _, f = await _model(db_session, seed_file, "st-nosess")
     await _enable()

@@ -1649,6 +1649,7 @@
     "addedMany": "Added {{count}} files to the session",
     "errOtherModel": "The session belongs to another model",
     "errInSession": "Already in the session",
+    "errOtherRevision": "The session is on a different revision of this model",
     "errNoSession": "No active OrcaSlicer session",
     "errAdd": "Could not add the file to OrcaSlicer",
     "end": "End session",

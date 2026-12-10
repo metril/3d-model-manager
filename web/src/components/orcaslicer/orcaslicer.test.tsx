@@ -321,6 +321,17 @@ describe("Add to OrcaSlicer session", () => {
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith(expect.stringMatching(/Copied into the session.*Ctrl\+I/)));
   });
 
+  it("maps orcaslicer_busy and session_other_revision to toasts", async () => {
+    postMock.mockRejectedValueOnce(new ApiError(409, "x", "orcaslicer_busy"));
+    await openMenu(file(), session);
+    fireEvent.click(await screen.findByRole("menuitem", { name: /to the OrcaSlicer session/ }));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith("OrcaSlicer is restarting, try again in a few seconds"));
+    postMock.mockRejectedValueOnce(new ApiError(409, "x", "session_other_revision"));
+    fireEvent.pointerDown(screen.getByRole("button", { name: /More actions/ }), { button: 0 });
+    fireEvent.click(await screen.findByRole("menuitem", { name: /to the OrcaSlicer session/ }));
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalledWith("The session is on a different revision of this model"));
+  });
+
   it("maps session errors to toasts", async () => {
     postMock.mockRejectedValue(new ApiError(409, "x", "session_other_model"));
     await openMenu(file(), session);

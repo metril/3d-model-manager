@@ -16,11 +16,14 @@ function errorKey(e: unknown): string | null {
     case "launcher_unreachable":
       return "orcaslicer.errLauncher";
     case "launcher_busy":
+    case "orcaslicer_busy":
       return "orcaslicer.errBusy";
     case "session_other_model":
       return "orcaslicer.errOtherModel";
     case "already_in_session":
       return "orcaslicer.errInSession";
+    case "session_other_revision":
+      return "orcaslicer.errOtherRevision";
     case "no_session":
       return "orcaslicer.errNoSession";
     default:

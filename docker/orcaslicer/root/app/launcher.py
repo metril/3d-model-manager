@@ -12,9 +12,11 @@ POST /stop -> kill OrcaSlicer
 /open kills the running instance (unsaved work is lost) and starts a fresh one.
 """
 
+import contextlib
 import hmac
 import json
 import os
+import signal
 import subprocess
 import threading
 import time
@@ -199,18 +201,22 @@ def add_file(raw) -> tuple[int, dict]:
             return 400, {"error": "path not in the running session"}
         subprocess.run(["chown", "abc:abc", reals[0]])
         try:
-            rc = subprocess.run(
+            p = subprocess.Popen(
                 ["s6-setuidgid", "abc", APPRUN, reals[0]],
                 env=ENV,
                 cwd="/config",
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                timeout=ADD_TIMEOUT,
                 start_new_session=True,
-            ).returncode
-        except subprocess.TimeoutExpired:
-            return 502, {"error": "handoff timed out"}  # run() kills the child on timeout
+            )
+            try:
+                rc = p.wait(timeout=ADD_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(OSError):
+                    os.killpg(p.pid, signal.SIGKILL)  # whole group, not just the direct child
+                p.wait()
+                return 502, {"error": "handoff timed out"}
         except OSError as e:
             return 502, {"error": str(e)}
         if rc in (0, 255):

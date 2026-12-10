@@ -148,15 +148,28 @@ def addenv(launcher, exroot, monkeypatch):
     calls = []
     rc = {"v": 255}
 
+    kills = []
+
     def run(argv, **kw):
         calls.append(argv)
-        if argv[0] == "chown":
-            return None
-        if rc["v"] == "timeout":
-            raise launcher.subprocess.TimeoutExpired(argv, 20)
-        return type("R", (), {"returncode": rc["v"]})()
+
+    class P:
+        pid = 4242
+
+        def __init__(self, argv, **kw):
+            calls.append(argv)
+            self.kw = kw
+            calls.append(kw)
+
+        def wait(self, timeout=None):
+            if rc["v"] == "timeout" and timeout is not None:
+                raise launcher.subprocess.TimeoutExpired("x", timeout)
+            return 0 if rc["v"] == "timeout" else rc["v"]
 
     monkeypatch.setattr(launcher.subprocess, "run", run)
+    monkeypatch.setattr(launcher.subprocess, "Popen", P)
+    monkeypatch.setattr(launcher.os, "killpg", lambda pid, sig: kills.append((pid, sig)))
+    rc["kills"] = kills
     return f, calls, rc
 
 
@@ -165,6 +178,7 @@ def test_add_handoff_rc_255_and_0(launcher, addenv) -> None:
     assert launcher.add_file(str(f)) == (202, {"mode": "handoff"})
     assert calls[0] == ["chown", "abc:abc", str(f)]
     assert calls[1][-2:] == [launcher.APPRUN, str(f)]
+    assert calls[2]["start_new_session"] is True
     rc["v"] = 0
     assert launcher.add_file(str(f)) == (202, {"mode": "handoff"})
     assert not launcher.lock.locked()
@@ -176,6 +190,7 @@ def test_add_failures(launcher, addenv, exroot) -> None:
     assert launcher.add_file(str(f))[0] == 502
     rc["v"] = "timeout"
     assert launcher.add_file(str(f))[0] == 502
+    assert rc["kills"] == [(4242, launcher.signal.SIGKILL)]  # whole process group
     assert not launcher.lock.locked()
 
 

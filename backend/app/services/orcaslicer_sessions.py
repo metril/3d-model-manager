@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import os
 import secrets
 import shutil
 from dataclasses import dataclass
@@ -35,6 +36,8 @@ SESSION_TTL_S = 24 * 3600
 ACTIVE_KEY = "tdmm:orcaslicer:active"
 ARRANGEABLE_EXTS = (".3mf", ".stl", ".obj", ".step", ".stp")
 LAUNCHER_TIMEOUT_S = 10.0
+# the launcher's /add waits up to 20s (ADD_TIMEOUT) for the handoff
+LAUNCHER_ADD_TIMEOUT_S = 25.0
 CREATE_LOCK_KEY = "tdmm:orcaslicer:create-lock"
 CREATE_LOCK_TTL_S = 120  # copy-in of a large file + launcher round trip
 _RELEASE_LUA = (
@@ -100,10 +103,12 @@ def _copy_in(backend, storage_path: str, dest: Path) -> None:
     dest.chmod(0o664)
 
 
-async def _launcher(cfg: ServerConfig, method: str, path: str, **kw) -> httpx.Response:
+async def _launcher(
+    cfg: ServerConfig, method: str, path: str, *, timeout: float = LAUNCHER_TIMEOUT_S, **kw
+) -> httpx.Response:
     headers = launcher_headers(cfg)
     try:
-        async with httpx.AsyncClient(timeout=LAUNCHER_TIMEOUT_S, follow_redirects=False) as c:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as c:
             return await c.request(
                 method, f"{cfg.orcaslicer_launcher_url.rstrip('/')}{path}", headers=headers, **kw
             )
@@ -211,12 +216,23 @@ async def add(
             raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "no_session"})
         if rec["model_id"] != model.id:
             raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "session_other_model"})
+        if file.revision_id != rec["revision_id"]:
+            raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "session_other_revision"})
         files = record_files(rec)
         if any(f["id"] == file.id for f in files):
             raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "already_in_session"})
         token = rec["token"]
-        (name,) = unique_basenames([file.rel_path], {f["name"] for f in files})
-        dest = settings.orcaslicer_exchange_dir / token / "in" / name
+        in_dir = settings.orcaslicer_exchange_dir / token / "in"
+
+        def _existing() -> set[str]:
+            try:
+                return set(os.listdir(in_dir))
+            except FileNotFoundError:
+                return set()
+
+        taken = {f["name"] for f in files} | await anyio.to_thread.run_sync(_existing)
+        (name,) = unique_basenames([file.rel_path], taken)
+        dest = in_dir / name
         backend = await resolve_backend_for_file(db, settings, file)
         await anyio.to_thread.run_sync(_copy_in, backend, file.storage_path, dest)
         files = [*files, {"id": file.id, "name": name, "source_hash": file.blob_hash}]
@@ -224,11 +240,14 @@ async def add(
         for legacy in ("file_id", "file_name", "source_hash"):
             new_rec.pop(legacy, None)
         new_rec["files"] = files
-        await r.set(session_key(token), json.dumps(new_rec), keepttl=True)
+        if not await r.set(session_key(token), json.dumps(new_rec), xx=True, keepttl=True):
+            raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "no_session"})
         lpath = f"/exchange/{token}/in/{name}"
         mode = "import"
         try:  # never fail the add because of the handoff (404 old launcher, 409, 5xx, network)
-            resp = await _launcher(cfg, "POST", "/add", json={"path": lpath})
+            resp = await _launcher(
+                cfg, "POST", "/add", json={"path": lpath}, timeout=LAUNCHER_ADD_TIMEOUT_S
+            )
             if resp.status_code == status.HTTP_202_ACCEPTED:
                 mode = "handoff"
         except HTTPException:
