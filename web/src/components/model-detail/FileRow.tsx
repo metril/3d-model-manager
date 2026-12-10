@@ -1,6 +1,7 @@
 import type { HTMLAttributes, ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 /** One file/doc row. Width-agnostic: every layout switch is a container
  * query on the enclosing `@container/files` list, never a viewport query,
@@ -51,9 +52,7 @@ export function FileRow({
       {hasLead ? <div className="row-span-2 flex items-center justify-center self-center">{leading}</div> : null}
       <div className={cn("row-span-2 self-center", nested && "ml-2")}>{thumb}</div>
       <div className="min-w-0">
-        <div className="min-w-0 truncate font-mono text-xs" title={pathTitle ?? path}>
-          {path}
-        </div>
+        <MiddleTruncate text={path} title={pathTitle ?? path} className="font-mono text-xs" />
         {meta ? (
           <div className="truncate text-[11px] text-muted-foreground" title={meta}>
             {meta}

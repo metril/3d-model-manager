@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { humanizeBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 function Column({
   path,
@@ -56,7 +57,7 @@ function Column({
               className={cn(item, selectedFile === f.id && "bg-muted font-medium")}
               onClick={() => onFile(f)}
             >
-              <span className="flex-1 truncate" title={f.name}>{f.name}</span>
+              <MiddleTruncate text={f.name} className="flex-1" />
               <span className="text-xs text-muted-foreground">{humanizeBytes(f.size)}</span>
             </button>
           ))}
@@ -90,9 +91,7 @@ export function ColumnView({ path, onNavigate }: { path: string; onNavigate: (pa
       ))}
       {file ? (
         <div className="w-80 shrink-0 space-y-2 p-3">
-          <p className="truncate text-sm font-medium" title={file.rel_path}>
-            {file.name}
-          </p>
+          <MiddleTruncate text={file.name} title={file.rel_path} className="text-sm font-medium" />
           <p className="text-xs text-muted-foreground">{humanizeBytes(file.size)}</p>
           <FilePreview key={file.id} file={file} />
         </div>

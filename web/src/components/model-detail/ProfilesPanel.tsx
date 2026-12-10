@@ -21,6 +21,7 @@ import { plainText } from "@/lib/plainText";
 import { cn } from "@/lib/utils";
 import type { StudioSelection } from "@/components/model-detail/studioSelection";
 import type { FileOut, ModelDetail, PlateOut } from "@/api/types";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 function PlateTile({ file, plate, selectable, onPick }: { file: FileOut; plate: PlateOut; selectable: boolean; onPick: () => void }) {
   const { t } = useTranslation();
@@ -119,7 +120,7 @@ export function ProfilesPanel({
                 }}
                 className="block w-full min-w-0 rounded text-left focus-visible:outline-2 focus-visible:outline-primary"
               >
-                <p className="truncate text-sm font-medium" title={file.rel_path}>{title}</p>
+                <MiddleTruncate text={title} title={file.rel_path} className="text-sm font-medium" />
                 <p className="text-xs text-muted-foreground">
                   {[author ? t("profiles.by", { author }) : null, plates.length >= 2 ? t("profiles.plateCount", { count: plates.length }) : null]
                     .filter(Boolean)

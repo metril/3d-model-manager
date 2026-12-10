@@ -16,6 +16,7 @@ import { formatDate, humanizeBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { FileOut, ModelDetail } from "@/api/types";
 import type { TreeNode } from "@/components/model-detail/explorer/tree";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 /** Selection checkbox: 18px with a >=3:1 unchecked border (the default `border-input` is too faint). */
 export const SELECT_CHECKBOX_CLASS = "size-[18px] border-[#7B8BA1] dark:border-[#8696AB] [&>span>svg]:size-3.5";
@@ -97,9 +98,7 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
           {checkbox}
           <FileThumb file={file} className="size-16 shrink-0" />
           <div className="min-w-0 flex-1">
-            <div className="truncate font-mono text-xs" title={file.rel_path}>
-              {label}
-            </div>
+            <MiddleTruncate text={label} title={file.rel_path} className="font-mono text-xs" />
             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
               <FormatChip file={file} />
               <span className="truncate">{[stat, humanizeBytes(file.size)].filter(Boolean).join(" · ")}</span>
@@ -144,7 +143,7 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
       }
       leading={checkbox}
       thumb={<FileThumb file={file} className="size-8" />}
-      name={label}
+      name={<MiddleTruncate text={label} title={file.rel_path} />}
       nameTitle={file.rel_path}
       meta={
         <>
@@ -242,7 +241,7 @@ export function FolderEntry({
         <button type="button" className="flex min-w-0 flex-1 items-center gap-3 text-left" onClick={() => onOpen(node.path)}>
           <FolderIcon className="size-8 shrink-0 text-primary/70" />
           <span className="min-w-0">
-            <span className="block truncate font-mono text-xs">{node.name}</span>
+            <MiddleTruncate text={node.name} className="font-mono text-xs" />
             <span className="block text-xs text-muted-foreground">{count}</span>
           </span>
         </button>
