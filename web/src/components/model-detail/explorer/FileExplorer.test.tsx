@@ -118,6 +118,12 @@ function renderExplorer(files: FileOut[], onViewIn3D?: (file: FileOut) => void) 
   );
 }
 
+/** Small models start with the sidebar collapsed to its rail; open it to reach Kinds/Tags. */
+function expandSidebar() {
+  const toggle = screen.queryByRole("button", { name: "Expand sidebar" });
+  if (toggle) fireEvent.click(toggle);
+}
+
 describe("FileExplorer", () => {
   beforeEach(() => {
     getMock.mockReset();
@@ -130,6 +136,10 @@ describe("FileExplorer", () => {
   // menu first (`pointerDown` on its trigger, same convention as
   // `OpenInSlicerButton.test.tsx`) is required before these actions are
   // reachable by role.
+  function showDetails(file: FileOut) {
+    fireEvent.click(screen.getByRole("button", { name: `Show details for ${file.rel_path}` }));
+  }
+
   function openActionsMenu(file: FileOut) {
     fireEvent.pointerDown(screen.getByRole("button", { name: `More actions for ${file.rel_path}` }), { button: 0 });
   }
@@ -150,7 +160,7 @@ describe("FileExplorer", () => {
     expect(downloadItem).toHaveAttribute("aria-disabled", "true");
     expect(downloadItem).toHaveAttribute("title", expect.stringMatching(/processing/i));
 
-    expect(screen.getByText("processing")).toBeInTheDocument();
+    expect(screen.getByRole("status", { name: "processing", hidden: true })).toBeInTheDocument();
   });
 
   it("renders a thumbnail image when the file's thumb is ready", () => {
@@ -203,6 +213,7 @@ describe("FileExplorer", () => {
       },
     ]);
 
+    showDetails(VERIFIED_FILE);
     expect(screen.getByText("1234 tris · 10.0 × 20.3 × 30.0 mm · 5.5 cm³")).toBeInTheDocument();
   });
 
@@ -233,6 +244,7 @@ describe("FileExplorer", () => {
       },
     ]);
 
+    showDetails(VERIFIED_FILE);
     expect(screen.getByText("12.0 cm³")).toBeInTheDocument();
   });
 
@@ -324,12 +336,14 @@ describe("FileExplorer", () => {
   it("keeps the compact hash copy button reachable by its accessible name", () => {
     renderExplorer([VERIFIED_FILE]);
 
+    showDetails(VERIFIED_FILE);
     expect(screen.getByRole("button", { name: `Copy hash ${VERIFIED_FILE.blob_hash}` })).toBeInTheDocument();
   });
 
-  it("lists doc-kind files alongside models (the Docs chip narrows to them)", () => {
+  it("lists doc-kind files alongside models (the Docs kind narrows to them)", () => {
     const docFile: FileOut = { ...VERIFIED_FILE, id: 5, rel_path: "README.md", format: "md", kind: "doc" };
     renderExplorer([VERIFIED_FILE, docFile]);
+    expandSidebar();
 
     expect(screen.getByText(VERIFIED_FILE.rel_path)).toBeInTheDocument();
     expect(screen.getByText(docFile.rel_path)).toBeInTheDocument();
@@ -405,11 +419,10 @@ describe("FileExplorer -- Add files", () => {
       </QueryClientProvider>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Add files" }));
     const file = selectFileForUpload("part.stl");
-    fireEvent.click(screen.getByRole("button", { name: /^Upload/ }));
 
     await waitFor(() => expect(uploadFileMock).toHaveBeenCalledTimes(1));
+    expect(await screen.findByLabelText("Uploading part.stl")).toBeInTheDocument();
     expect(uploadFileMock.mock.calls[0][0]).toEqual({
       modelId: model.id,
       revisionId: model.current_revision!.id,
@@ -434,9 +447,7 @@ describe("FileExplorer -- Add files", () => {
       </QueryClientProvider>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Add files" }));
     selectFileForUpload("part.stl");
-    fireEvent.click(screen.getByRole("button", { name: /^Upload/ }));
 
     await waitFor(() => expect(uploadFileMock).toHaveBeenCalledTimes(1));
     await waitFor(() =>
@@ -531,15 +542,16 @@ describe("FileExplorer -- folders, filters and view settings", () => {
     expect(screen.getByText("top.stl")).toBeInTheDocument();
   });
 
-  it("counts the whole subtree per chip, and clicking a chip lists exactly those files flat", () => {
+  it("counts the whole subtree per kind, and clicking a kind lists exactly those files flat", () => {
     renderExplorer(FILES);
-    expect(screen.getByRole("button", { name: /^All\s*5$/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Models\s*3$/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^All files\s*5$/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Meshes\s*3$/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Images\s*1$/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Docs\s*1$/ })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /^Misc\s*0$/ })).toBeInTheDocument();
+    // Kinds with no files aren't listed (no dead filters).
+    expect(screen.queryByRole("button", { name: /^CAD/ })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: /^Models/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Meshes/ }));
     expect(screen.getByText("top.stl")).toBeInTheDocument();
     expect(screen.getByText("parts/body.stl")).toBeInTheDocument();
     expect(screen.getByText("parts/inner/lid.stl")).toBeInTheDocument();
@@ -551,7 +563,7 @@ describe("FileExplorer -- folders, filters and view settings", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Images/ }));
     expect(screen.getByText("pics/shot.png")).toBeInTheDocument();
     expect(screen.queryByText("top.stl")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^All/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^All files/ }));
     expect(screen.getByRole("button", { name: "Open folder pics" })).toBeInTheDocument();
     expect(screen.getByText("top.stl")).toBeInTheDocument();
   });
@@ -559,8 +571,8 @@ describe("FileExplorer -- folders, filters and view settings", () => {
   it("scopes chip counts and the flat list to the current folder's subtree", () => {
     renderExplorer(FILES);
     fireEvent.click(screen.getByRole("button", { name: "Open folder parts" }));
-    expect(screen.getByRole("button", { name: /^All\s*2$/ })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^Models/ }));
+    expect(screen.getByRole("button", { name: /^All files\s*2$/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Meshes/ }));
     expect(screen.getByText("parts/inner/lid.stl")).toBeInTheDocument();
     expect(screen.queryByText("top.stl")).not.toBeInTheDocument();
   });
@@ -575,19 +587,21 @@ describe("FileExplorer -- folders, filters and view settings", () => {
   });
 
   it("drops selected files that a new filter hides", () => {
-    renderExplorer([nested("a.stl", 20), nested("b.stl", 21)]);
+    renderExplorer([nested("a.stl", 20), nested("b.stl", 21), nested("c.png", 22, { format: "png", kind: "image" })]);
+    expandSidebar();
     fireEvent.click(screen.getByRole("checkbox", { name: "Select a.stl" }));
     expect(screen.getByText("1 selected")).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("textbox", { name: "Search files…" }), { target: { value: "b.stl" } });
+    // The bulk bar replaces the search box; the sidebar's Kinds still filter.
+    fireEvent.click(screen.getByRole("button", { name: /^Images/ }));
     expect(screen.queryByText("1 selected")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByRole("textbox", { name: "Search files…" }), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: /^All files/ }));
     expect(screen.queryByText("1 selected")).not.toBeInTheDocument();
   });
 
   it("opens the doc preview pane and moves focus into it", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, text: () => Promise.resolve("hi") }));
     renderExplorer([nested("notes.txt", 30, { format: "txt", kind: "doc" })]);
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Preview/ }));
     const pane = await screen.findByRole("region", { name: "Preview of notes.txt" });
     await waitFor(() => expect(pane).toHaveFocus());
   });
@@ -595,7 +609,7 @@ describe("FileExplorer -- folders, filters and view settings", () => {
   it("shows the Preview label on grid cards", () => {
     renderExplorer([nested("notes.pdf", 31, { format: "pdf", kind: "doc" })]);
     fireEvent.click(screen.getByRole("button", { name: "Grid view" }));
-    expect(screen.getByRole("button", { name: "Preview" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Preview/ })).toBeInTheDocument();
   });
 
   it("searches across folders and shows full paths", () => {

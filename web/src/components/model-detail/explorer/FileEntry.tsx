@@ -1,25 +1,18 @@
-import { memo, type DragEvent, type HTMLAttributes, type ReactNode } from "react";
-import { FileTextIcon, FolderIcon } from "lucide-react";
+import { memo, useState, type DragEvent, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { ChevronRightIcon, DownloadIcon, FolderIcon, Trash2Icon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { EntityTags } from "@/components/tags/EntityTags";
-import { CopyableHash } from "@/components/model-detail/CopyableHash";
-import { useFileActionItems } from "@/components/model-detail/useFileActionItems";
-import { EmbeddedSettingsSummary } from "@/components/model-detail/EmbeddedSettingsSummary";
-import { FileRow } from "@/components/model-detail/FileRow";
+import { FileDetails } from "@/components/model-detail/explorer/FileDetails";
 import { FileThumb } from "@/components/model-detail/explorer/FileThumb";
-import { fileMetaLine, isPreviewable } from "@/components/model-detail/explorer/fileMeta";
-import { OrcaSlicerSplitButton } from "@/components/orcaslicer/OrcaSlicerSplitButton";
-import { OpenInSlicerButton } from "@/components/model-detail/OpenInSlicerButton";
-import { SendToPrinterButton } from "@/components/model-detail/SendToPrinterButton";
-import { SliceFileButton } from "@/components/slice/SliceFileButton";
-import { Badge } from "@/components/ui/badge";
+import { fileStat } from "@/components/model-detail/explorer/fileMeta";
+import { useFileRowActions } from "@/components/model-detail/explorer/useFileRowActions";
 import { Button } from "@/components/ui/button";
-import { FormatChip } from "@/components/ui/format-chip";
 import { Checkbox } from "@/components/ui/checkbox";
+import { DenseRow } from "@/components/ui/dense-row";
+import { FormatChip } from "@/components/ui/format-chip";
 import { OverflowMenu, type OverflowItem } from "@/components/ui/overflow-menu";
-import { formatDate, formatDateTime, humanizeBytes } from "@/lib/format";
-import { isSlicerEligible } from "@/lib/slicers";
+import { SplitButton } from "@/components/ui/split-button";
+import { formatDate, humanizeBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { FileOut, ModelDetail } from "@/api/types";
 import type { TreeNode } from "@/components/model-detail/explorer/tree";
@@ -40,91 +33,38 @@ export interface FileEntryProps {
   selected?: boolean;
   /** Callbacks take the file so the parent can pass one stable function to every row. */
   onSelectedChange?: (file: FileOut, on: boolean) => void;
-  previewOpen?: boolean;
+  /** The Preview primary action for docs toggles the explorer's side preview. */
   onTogglePreview?: (file: FileOut) => void;
   onViewIn3D?: (file: FileOut) => void;
   onArrange?: (file: FileOut) => void;
-  /** Extra per-file actions (rename, move). Rendered before the actions menu. Pass a stable
-   * function (not a node) so the memoized row isn't re-rendered by every parent render. */
-  renderActions?: (file: FileOut) => ReactNode;
   /** Organize-group items (rename, move) merged into the row's single overflow menu. */
   organizeItems?: (file: FileOut) => OverflowItem[];
+  /** Deletes the file with an Undo toast (trash icon, menu item and the Delete key). */
+  onDelete?: (file: FileOut) => void;
   /** Rendered as a child of an expanded group. */
   nested?: boolean;
-  /** Starts a drag-to-move of this file (PR 4); makes the row draggable when set. */
+  /** Starts a drag-to-move of this file; makes the row draggable when set. */
   onDragStartFile?: (event: DragEvent, file: FileOut) => void;
 }
 
-function FileFacts({ file, model, hash = true }: { file: FileOut; model: ModelDetail; hash?: boolean }) {
-  const { t } = useTranslation();
-  return (
-    <>
-      <FormatChip file={file} />
-      <span>{humanizeBytes(file.size)}</span>
-      <span className="@sm/files:hidden">{formatDate(file.mtime)}</span>
-      <span className="hidden @sm/files:inline">{formatDateTime(file.mtime)}</span>
-      <Badge variant={file.verified_at ? "secondary" : "outline"}>
-        {file.verified_at ? t("explorer.stored") : t("explorer.processing")}
-      </Badge>
-      {hash ? <CopyableHash hash={file.blob_hash} compact /> : null}
-      <EntityTags
-        target={{ kind: "file", modelId: model.id, relPath: file.rel_path }}
-        tags={file.tag_refs}
-        className="basis-full"
-      />
-    </>
-  );
-}
-
-function FileActions({
-  file,
-  model,
-  previewOpen,
-  onTogglePreview,
-  onViewIn3D,
-  onArrange,
-  renderActions,
-  organizeItems,
-}: Omit<FileEntryProps, "layout" | "label" | "selectable" | "selected" | "onSelectedChange" | "onDragStartFile" | "nested">) {
-  const { t } = useTranslation();
-  const isDoc = file.kind === "doc";
-  const { fileItems, dangerItems, dialogs } = useFileActionItems({ file, model, isDoc, onViewIn3D, onArrange });
-  return (
-    <>
-      {onTogglePreview && isPreviewable(file) ? (
-        <Button type="button" variant="outline" size="sm" aria-pressed={previewOpen} onClick={() => onTogglePreview(file)}>
-          <FileTextIcon className="size-4" />
-          <span className="sr-only @sm/files:not-sr-only">{previewOpen ? t("explorer.hidePreview") : t("explorer.preview")}</span>
-        </Button>
-      ) : null}
-      {!isDoc ? (
-        <>
-          <SliceFileButton file={file} modelSlug={model.slug} />
-          <SendToPrinterButton file={file} />
-          <OrcaSlicerSplitButton file={file} slug={model.slug} />
-          {file.verified_at && isSlicerEligible(file) ? <OpenInSlicerButton file={file} size="icon-sm" /> : null}
-        </>
-      ) : null}
-      {renderActions?.(file)}
-      <OverflowMenu
-        ariaLabel={t("common.moreActionsFor", { name: file.rel_path })}
-        groups={[
-          { label: t("common.groupFile"), items: fileItems },
-          { label: t("common.groupOrganize"), items: organizeItems?.(file) ?? [] },
-          { label: t("common.groupDanger"), items: dangerItems },
-        ]}
-      />
-      {dialogs}
-    </>
-  );
-}
+/** True when the click/key came from an interactive child (button, link, checkbox, menu). */
+const fromControl = (target: EventTarget) =>
+  target instanceof Element && !!target.closest("button, a, input, textarea, select, [role='checkbox'], [role='menuitem']");
 
 export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
-  const { file, model, layout, label, selectable, selected, nested, onSelectedChange, onDragStartFile } = props;
+  const { file, model, layout, label, selectable, selected, nested, onSelectedChange, onDragStartFile, onDelete, onTogglePreview } = props;
   const { t } = useTranslation();
-  const dragProps: HTMLAttributes<HTMLLIElement> = onDragStartFile
-    ? { draggable: true, onDragStart: (event) => onDragStartFile(event, file) }
-    : {};
+  const [open, setOpen] = useState(false);
+  const { primary, splitGroups, kebabGroups, dialogs } = useFileRowActions({
+    file,
+    model,
+    onViewIn3D: props.onViewIn3D,
+    onArrange: props.onArrange,
+    organizeItems: props.organizeItems,
+    onDelete,
+    onPreview: onTogglePreview,
+  });
+
   const checkbox =
     selectable && onSelectedChange ? (
       <Checkbox
@@ -134,7 +74,21 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
         aria-label={t("explorer.select", { path: file.rel_path })}
       />
     ) : null;
-  const actions = <FileActions {...props} />;
+  const stat = fileStat(file);
+  const split = (
+    <SplitButton
+      primaryLabel={primary?.label}
+      primaryIcon={primary?.icon}
+      primaryAriaLabel={primary?.ariaLabel}
+      onPrimary={primary?.onClick}
+      groups={splitGroups}
+      menuAriaLabel={t("explorer.moreWaysToOpen", { path: file.rel_path })}
+    />
+  );
+  const kebab = <OverflowMenu ariaLabel={t("common.moreActionsFor", { name: file.rel_path })} groups={kebabGroups} />;
+  const dragProps: HTMLAttributes<HTMLLIElement> = onDragStartFile
+    ? { draggable: true, onDragStart: (event) => onDragStartFile(event, file) }
+    : {};
 
   if (layout === "grid") {
     return (
@@ -146,37 +100,99 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
             <div className="truncate font-mono text-xs" title={file.rel_path}>
               {label}
             </div>
-            {fileMetaLine(file) ? <div className="truncate text-[11px] text-muted-foreground">{fileMetaLine(file)}</div> : null}
+            <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+              <FormatChip file={file} />
+              <span className="truncate">{[stat, humanizeBytes(file.size)].filter(Boolean).join(" · ")}</span>
+            </div>
           </div>
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          <FileFacts file={file} model={model} />
+        <div className="flex items-center justify-end gap-1">
+          {split}
+          {kebab}
         </div>
-        {file.embedded ? <EmbeddedSettingsSummary embedded={file.embedded} /> : null}
-        <div className="flex flex-wrap items-center gap-1">{actions}</div>
+        {dialogs}
       </li>
     );
   }
 
+  const rowClick = (event: MouseEvent<HTMLLIElement>) => {
+    if (!fromControl(event.target)) setOpen((prev) => !prev);
+  };
+  const rowKeyDown = (event: KeyboardEvent<HTMLLIElement>) => {
+    if (event.key === "Delete" && onDelete && !(event.target instanceof HTMLInputElement) && !(event.target instanceof HTMLTextAreaElement)) {
+      event.preventDefault();
+      onDelete(file);
+    }
+  };
+
   return (
-    <FileRow
-      liProps={dragProps}
-      thumb={<FileThumb file={file} />}
-      leading={checkbox}
+    <DenseRow
+      liProps={{ ...dragProps, onClick: rowClick, onKeyDown: rowKeyDown }}
       selected={selected}
       nested={nested}
-      path={label}
-      pathTitle={file.rel_path}
-      meta={fileMetaLine(file)}
-      facts={<FileFacts file={file} model={model} />}
-      actions={actions}
-      below={file.embedded ? <EmbeddedSettingsSummary embedded={file.embedded} /> : undefined}
+      expander={
+        <Button
+          type="button"
+          size="icon-xs"
+          variant="ghost"
+          aria-expanded={open}
+          aria-label={t(open ? "explorer.hideDetails" : "explorer.showDetails", { path: file.rel_path })}
+          onClick={() => setOpen((prev) => !prev)}
+        >
+          <ChevronRightIcon className={cn("size-3.5 transition-transform", open && "rotate-90")} />
+        </Button>
+      }
+      leading={checkbox}
+      thumb={<FileThumb file={file} className="size-8" />}
+      name={label}
+      nameTitle={file.rel_path}
+      meta={
+        <>
+          <FormatChip file={file} />
+          {stat ? <span className="truncate">{stat}</span> : null}
+        </>
+      }
+      columns={[
+        { key: "size", node: humanizeBytes(file.size), from: "md", className: "w-16" },
+        { key: "date", node: formatDate(file.mtime), from: "xl", className: "w-24" },
+      ]}
+      hoverActions={
+        <>
+          {file.verified_at ? (
+            <Button type="button" size="icon-sm" variant="ghost" asChild>
+              <a href={`/api/files/${file.id}/download`} aria-label={t("mdFileActions.downloadAria", { path: file.rel_path })} title={t("mdFileActions.download")}>
+                <DownloadIcon className="size-4" />
+              </a>
+            </Button>
+          ) : null}
+          {onDelete ? (
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              aria-label={t("mdFileActions.deleteAria", { path: file.rel_path })}
+              title={t("common.delete")}
+              onClick={() => onDelete(file)}
+            >
+              <Trash2Icon className="size-4" />
+            </Button>
+          ) : null}
+        </>
+      }
+      trailing={split}
+      kebab={
+        <>
+          {kebab}
+          {dialogs}
+        </>
+      }
+      below={open ? <FileDetails file={file} model={model} /> : undefined}
     />
   );
 });
 
-/** A subfolder entry in the current folder. `actionsSlot` holds rename/move; it can be
- * selected, dragged, and dropped onto. */
+/** A subfolder entry in the current folder; it can be selected, dragged, and dropped onto.
+ * `actionsSlot` holds the folder's menu. */
 export function FolderEntry({
   node,
   layout,
@@ -235,26 +251,24 @@ export function FolderEntry({
     );
   }
   return (
-    <FileRow
+    <DenseRow
       liProps={liProps}
-      leading={checkbox}
       selected={selected}
+      expander={null}
+      leading={checkbox}
       thumb={
-        <div className="flex size-10 items-center justify-center rounded bg-muted text-primary/70">
-          <FolderIcon className="size-5" />
+        <div className="flex size-8 items-center justify-center rounded bg-muted text-primary/70">
+          <FolderIcon className="size-4" />
         </div>
       }
-      path={`${node.name}/`}
-      pathTitle={node.path}
-      facts={<span>{count}</span>}
-      actions={
-        <>
-          <Button type="button" variant="ghost" size="sm" onClick={() => onOpen(node.path)} aria-label={t("explorer.openFolder", { name: node.name })}>
-            {t("explorer.open")}
-          </Button>
-          {actionsSlot}
-        </>
+      name={
+        <button type="button" className="max-w-full truncate text-left hover:underline" onClick={() => onOpen(node.path)} aria-label={t("explorer.openFolder", { name: node.name })}>
+          {node.name}/
+        </button>
       }
+      nameTitle={node.path}
+      columns={[{ key: "count", node: count, from: "sm", className: "w-16" }]}
+      kebab={actionsSlot}
     />
   );
 }

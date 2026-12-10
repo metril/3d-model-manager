@@ -1,6 +1,6 @@
 /** Rename / move / new folder / bulk delete / drag-and-drop for the explorer (all gated on `canUpload`). */
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type HTMLAttributes, type ReactNode } from "react";
-import { FolderInputIcon, FolderPlusIcon, PencilIcon, Trash2Icon } from "lucide-react";
+import { FolderInputIcon, PencilIcon, Trash2Icon, UploadIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -24,12 +24,13 @@ import {
   isExplorerDrag,
   itemsFromKeys,
 } from "@/components/model-detail/explorer/dnd";
-import { OverflowMenu, type OverflowItem } from "@/components/ui/overflow-menu";
+import { OverflowMenu, type OverflowGroup, type OverflowItem } from "@/components/ui/overflow-menu";
+import { hasFiles } from "@/hooks/useFileDrop";
+import { resolveDroppedFiles, type DroppedFile } from "@/lib/droppedFiles";
 import { MoveDialog, NameDialog } from "@/components/model-detail/explorer/manageDialogs";
 import type { ExplorerSelection } from "@/components/model-detail/explorer/selection";
 import { baseName, dirName, findNode, flattenFiles, isInside, type TreeNode } from "@/components/model-detail/explorer/tree";
 import { childNames, joinPath, rewriteFolders } from "@/components/model-detail/explorer/treeEdit";
-import { Button } from "@/components/ui/button";
 import type { FileOut, ModelDetail } from "@/api/types";
 
 type Dialog =
@@ -45,8 +46,12 @@ const errMsg = (e: unknown, fallback: string) =>
 export interface ExplorerManage {
   /** Organize-group overflow items (rename, move) for a file row. */
   fileItems: (file: FileOut) => OverflowItem[];
+  /** Kebab menu for a folder (null for the root or when read-only). */
   folderActions: (path: string) => ReactNode;
-  newFolderButton: ReactNode;
+  /** The folder's menu items, shared by the kebab and the right-click menu. */
+  folderGroups: (path: string) => OverflowGroup[];
+  /** Opens the "New folder" dialog (inside the current folder). */
+  openNewFolder: () => void;
   dialogs: ReactNode;
   busy: boolean;
   /** Bulk-bar actions over the current selection. */
@@ -67,7 +72,13 @@ export function useExplorerManage({
   currentFolder,
   setCurrentFolder,
   selection,
+  onUploadHere,
+  onFilesDrop,
 }: {
+  /** "Upload here" on a folder: opens the file picker targeting that folder. */
+  onUploadHere?: (path: string) => void;
+  /** OS files dropped straight onto a folder. */
+  onFilesDrop?: (path: string, files: DroppedFile[]) => void;
   model: ModelDetail;
   canUpload: boolean;
   allFiles: readonly FileOut[];
@@ -174,9 +185,10 @@ export function useExplorerManage({
       if (!canUpload) return {};
       return {
         onDragOver: (event) => {
-          if (!isExplorerDrag(event.dataTransfer)) return;
+          const internal = isExplorerDrag(event.dataTransfer);
+          if (!internal && !(onFilesDrop && hasFiles(event.dataTransfer))) return;
           event.preventDefault();
-          event.dataTransfer.dropEffect = "move";
+          event.dataTransfer.dropEffect = internal ? "move" : "copy";
           event.currentTarget.dataset.dropOver = "true";
         },
         onDragLeave: (event) => {
@@ -184,15 +196,25 @@ export function useExplorerManage({
         },
         onDrop: (event) => {
           delete event.currentTarget.dataset.dropOver;
-          if (!isExplorerDrag(event.dataTransfer)) return;
-          event.preventDefault();
-          event.stopPropagation();
-          const items = decodeDrag(event.dataTransfer.getData(DND_TYPE));
-          if (items) dropOn(path, items);
+          if (isExplorerDrag(event.dataTransfer)) {
+            event.preventDefault();
+            event.stopPropagation();
+            const items = decodeDrag(event.dataTransfer.getData(DND_TYPE));
+            if (items) dropOn(path, items);
+            return;
+          }
+          if (onFilesDrop && hasFiles(event.dataTransfer)) {
+            // Marks the drop as handled (the explorer's whole-panel drop target skips it) and
+            // uploads straight into this folder.
+            event.preventDefault();
+            void resolveDroppedFiles(event.dataTransfer).then((files) => {
+              if (files.length > 0) onFilesDrop(path, files);
+            });
+          }
         },
       };
     },
-    [canUpload, dropOn],
+    [canUpload, dropOn, onFilesDrop],
   );
 
   const startDrag = useCallback((event: DragEvent, item: Parameters<typeof dragItemsFor>[0]) => {
@@ -236,49 +258,52 @@ export function useExplorerManage({
     [canUpload, t],
   );
 
-  const folderActions = useCallback(
-    (path: string): ReactNode =>
-      canUpload && path !== "" ? (
-        <OverflowMenu
-          ariaLabel={t("common.moreActionsFor", { name: path })}
-          groups={[
+  const folderGroups = useCallback(
+    (path: string): OverflowGroup[] => {
+      if (!canUpload) return [];
+      const upload: OverflowGroup = {
+        items: [{ id: "upload-here", label: t("explorer.manage.uploadHere"), icon: UploadIcon, hidden: !onUploadHere, onSelect: () => onUploadHere?.(path) }],
+      };
+      if (path === "") return [upload];
+      return [
+        upload,
+        {
+          label: t("common.groupOrganize"),
+          items: [
+            { id: "rename", label: t("explorer.manage.rename"), icon: PencilIcon, onSelect: () => setDialog({ kind: "renameFolder", path }) },
             {
-              label: t("common.groupOrganize"),
-              items: [
-                { id: "rename", label: t("explorer.manage.rename"), icon: PencilIcon, onSelect: () => setDialog({ kind: "renameFolder", path }) },
-                {
-                  id: "move",
-                  label: t("explorer.manage.move"),
-                  icon: FolderInputIcon,
-                  onSelect: () => setDialog({ kind: "move", items: { fileIds: [], folders: [path] } }),
-                },
-              ],
+              id: "move",
+              label: t("explorer.manage.move"),
+              icon: FolderInputIcon,
+              onSelect: () => setDialog({ kind: "move", items: { fileIds: [], folders: [path] } }),
             },
+          ],
+        },
+        {
+          label: t("common.groupDanger"),
+          items: [
             {
-              label: t("common.groupDanger"),
-              items: [
-                {
-                  id: "delete",
-                  label: t("explorer.manage.delete"),
-                  icon: Trash2Icon,
-                  destructive: true,
-                  disabled: busy,
-                  onSelect: () => requestDelete({ fileIds: [], folders: [path] }),
-                },
-              ],
+              id: "delete",
+              label: t("explorer.manage.delete"),
+              icon: Trash2Icon,
+              destructive: true,
+              disabled: busy,
+              onSelect: () => requestDelete({ fileIds: [], folders: [path] }),
             },
-          ]}
-        />
-      ) : null,
-    [busy, canUpload, requestDelete, t],
+          ],
+        },
+      ];
+    },
+    [busy, canUpload, onUploadHere, requestDelete, t],
   );
 
-  const newFolderButton = canUpload ? (
-    <Button type="button" variant="outline" size="sm" onClick={() => setDialog({ kind: "newFolder" })}>
-      <FolderPlusIcon className="size-4" />
-      {t("explorer.manage.newFolder")}
-    </Button>
-  ) : null;
+  const folderActions = useCallback(
+    (path: string): ReactNode =>
+      canUpload && path !== "" ? <OverflowMenu ariaLabel={t("common.moreActionsFor", { name: path })} groups={folderGroups(path)} /> : null,
+    [canUpload, folderGroups, t],
+  );
+
+  const openNewFolder = useCallback(() => setDialog({ kind: "newFolder" }), []);
 
   let dialogs: ReactNode = null;
   if (canUpload && dialog) {
@@ -402,7 +427,8 @@ export function useExplorerManage({
   return {
     fileItems,
     folderActions,
-    newFolderButton,
+    folderGroups,
+    openNewFolder,
     dialogs,
     busy,
     selectionMove,

@@ -105,14 +105,14 @@ describe("FileExplorer", () => {
   it("offers no Preview button for non-doc files", () => {
     const meshFile = buildFile({ id: 2, rel_path: "part.stl", format: "stl", kind: "mesh" });
     renderExplorer([meshFile]);
-    expect(screen.queryByRole("button", { name: "Preview" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Preview/ })).not.toBeInTheDocument();
   });
 
   it("renders an inline iframe pointing at the ?inline=1 download URL for a pdf, once previewed", () => {
     const pdfFile = buildFile({ id: 3, rel_path: "manual.pdf", format: "pdf" });
     renderExplorer([pdfFile]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Preview/ }));
 
     const region = screen.getByTestId(`doc-preview-${pdfFile.id}`);
     const iframe = region.querySelector("iframe");
@@ -124,7 +124,7 @@ describe("FileExplorer", () => {
     const mdFile = buildFile({ id: 4, rel_path: "readme.md", format: "md" });
     renderExplorer([mdFile]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Preview/ }));
 
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(`/api/files/${mdFile.id}/download?inline=1`, { credentials: "include" }),
@@ -139,7 +139,7 @@ describe("FileExplorer", () => {
     const txtFile = buildFile({ id: 5, rel_path: "notes.txt", format: "txt" });
     renderExplorer([txtFile]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Preview/ }));
 
     const region = await screen.findByTestId(`doc-preview-${txtFile.id}`);
     await waitFor(() => expect(region.querySelector("pre")).toHaveTextContent("plain content here"));
@@ -149,7 +149,7 @@ describe("FileExplorer", () => {
     const docxFile = buildFile({ id: 6, rel_path: "spec.docx", format: "docx" });
     renderExplorer([docxFile]);
 
-    expect(screen.queryByRole("button", { name: "Preview" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Preview/ })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: `More actions for ${docxFile.rel_path}` })).toBeInTheDocument();
   });
 });

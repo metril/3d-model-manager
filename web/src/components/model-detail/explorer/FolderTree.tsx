@@ -3,6 +3,8 @@ import { ChevronRightIcon, FolderIcon, FolderOpenIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { isInside, type TreeNode } from "@/components/model-detail/explorer/tree";
+import { OverflowContextMenu } from "@/components/ui/overflow-context-menu";
+import type { OverflowGroup } from "@/components/ui/overflow-menu";
 import { cn } from "@/lib/utils";
 
 interface BranchProps {
@@ -15,10 +17,12 @@ interface BranchProps {
   onFocusItem: (path: string) => void;
   onSelect: (path: string) => void;
   folderSlot?: (path: string) => ReactNode;
+  /** Right-click menu items per folder (same groups as the kebab). */
+  folderMenu?: (path: string) => OverflowGroup[];
   dropProps?: (path: string) => HTMLAttributes<HTMLElement>;
 }
 
-function Branch({ node, depth, current, tabStop, isExpanded, setExpanded, onFocusItem, onSelect, folderSlot, dropProps }: BranchProps) {
+function Branch({ node, depth, current, tabStop, isExpanded, setExpanded, onFocusItem, onSelect, folderSlot, folderMenu, dropProps }: BranchProps) {
   const { t } = useTranslation();
   const hasChildren = node.folders.length > 0;
   const expanded = isExpanded(node);
@@ -38,11 +42,12 @@ function Branch({ node, depth, current, tabStop, isExpanded, setExpanded, onFocu
       }}
       className="outline-none focus-visible:[&>div]:ring-2 focus-visible:[&>div]:ring-ring"
     >
+      <OverflowContextMenu groups={folderMenu?.(node.path) ?? []}>
       <div
         {...(dropProps?.(node.path) as HTMLAttributes<HTMLDivElement> | undefined)}
         className={cn(
           "group flex items-center gap-1 rounded pr-1 text-sm hover:bg-muted data-[drop-over=true]:bg-primary/15 data-[drop-over=true]:ring-1 data-[drop-over=true]:ring-primary/50",
-          active && "bg-muted font-medium",
+          active && "bg-primary/15 font-medium text-primary",
         )}
         style={{ paddingLeft: `${depth * 0.75}rem` }}
       >
@@ -65,8 +70,11 @@ function Branch({ node, depth, current, tabStop, isExpanded, setExpanded, onFocu
           <span className="flex-1 truncate">{node.name || "/"}</span>
           <span className="text-xs text-muted-foreground tabular-nums">{node.total}</span>
         </button>
-        {folderSlot ? <span className="shrink-0">{folderSlot(node.path)}</span> : null}
+        {folderSlot ? (
+          <span className="shrink-0 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">{folderSlot(node.path)}</span>
+        ) : null}
       </div>
+      </OverflowContextMenu>
       {hasChildren && expanded ? (
         <ul role="group">
           {node.folders.map((child) => (
@@ -81,6 +89,7 @@ function Branch({ node, depth, current, tabStop, isExpanded, setExpanded, onFocu
               onFocusItem={onFocusItem}
               onSelect={onSelect}
               folderSlot={folderSlot}
+              folderMenu={folderMenu}
               dropProps={dropProps}
             />
           ))}
@@ -100,6 +109,7 @@ export function FolderTree({
   onSelect,
   rootLabel,
   folderSlot,
+  folderMenu,
   dropProps,
 }: {
   root: TreeNode;
@@ -107,6 +117,8 @@ export function FolderTree({
   onSelect: (path: string) => void;
   rootLabel: string;
   folderSlot?: (path: string) => ReactNode;
+  /** Right-click menu items per folder (same groups as the kebab). */
+  folderMenu?: (path: string) => OverflowGroup[];
   /** Drag-and-drop target attributes per folder (PR 4: move by dropping). */
   dropProps?: (path: string) => HTMLAttributes<HTMLElement>;
 }) {
@@ -188,6 +200,7 @@ export function FolderTree({
         onFocusItem={setFocusPath}
         onSelect={onSelect}
         folderSlot={folderSlot}
+        folderMenu={folderMenu}
         dropProps={dropProps}
       />
     </ul>

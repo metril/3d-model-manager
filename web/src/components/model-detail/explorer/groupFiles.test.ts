@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { groupFiles, pickGroupThumb, stemOf } from "@/components/model-detail/explorer/groupFiles";
+import {
+  collapseGroupsToVariant,
+  groupFiles,
+  otherOrcaVariants,
+  pickGroupThumb,
+  pickOrcaVariant,
+  stemOf,
+} from "@/components/model-detail/explorer/groupFiles";
 import { checkState } from "@/components/model-detail/explorer/selection";
 import type { FileOut } from "@/api/types";
 
@@ -70,6 +77,36 @@ describe("checkState", () => {
     expect(checkState(sel, ["a", "c"])).toBe("indeterminate");
     expect(checkState(sel, ["c"])).toBe(false);
     expect(checkState(sel, [])).toBe(false);
+  });
+});
+
+describe("OrcaSlicer variant selection", () => {
+  const v = (rel: string, format: string, kind = "mesh") => ({ ...f(rel, format, kind), verified_at: "2026-01-01T00:00:00Z" }) as FileOut;
+  const stl = v("x.stl", "stl");
+  const project = v("x.3mf", "3mf");
+  const sliced = v("x.gcode.3mf", "gcode_3mf", "sliced");
+  const step = v("x.step", "step", "cad");
+
+  it("picks the 3MF project, else the mesh/CAD file; never sliced output", () => {
+    expect(pickOrcaVariant([stl, project, sliced])).toBe(project);
+    expect(pickOrcaVariant([step, stl, sliced])).toBe(step);
+    expect(pickOrcaVariant([sliced])).toBeNull();
+    // An unverified 3MF is skipped.
+    expect(pickOrcaVariant([{ ...project, verified_at: null } as FileOut, stl])).toBe(stl);
+  });
+
+  it("lists the other openable variants for 'Add X instead'", () => {
+    expect(otherOrcaVariants([stl, project, sliced], project)).toEqual([stl]);
+  });
+
+  it("collapses a fully selected group to one variant, leaving partial groups and singles alone", () => {
+    const [item] = groupFiles([stl, project, sliced]);
+    if (item.type !== "group") throw new Error("expected a group");
+    const single = v("solo.stl", "stl");
+    const all = new Set([stl.id, project.id, sliced.id, single.id]);
+    expect(collapseGroupsToVariant([stl, project, single], all, [item.group])).toEqual([single, project]);
+    // Only the STL selected: the group is partial, so the file passes through.
+    expect(collapseGroupsToVariant([stl], new Set([stl.id]), [item.group])).toEqual([stl]);
   });
 });
 

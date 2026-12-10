@@ -1,3 +1,4 @@
+import { isOrcaSlicerOpenable } from "@/api/orcaslicer";
 import { baseName, dirName } from "@/components/model-detail/explorer/tree";
 import type { FileOut } from "@/api/types";
 
@@ -63,6 +64,39 @@ export function groupFiles(files: FileOut[]): FileItem[] {
       },
     ];
   });
+}
+
+const MESH_VARIANT_ORDER = ["step", "stp", "stl", "obj"];
+
+/** The one variant OrcaSlicer acts on for a group: the 3MF project if it is openable, otherwise
+ * the mesh/CAD file (STEP, STL, OBJ in that order). Sliced output and images never qualify. */
+export function pickOrcaVariant(files: FileOut[]): FileOut | null {
+  const openable = files.filter((file) => !!file.verified_at && isOrcaSlicerOpenable(file));
+  return (
+    openable.find((file) => file.format === "3mf") ??
+    MESH_VARIANT_ORDER.map((format) => openable.find((file) => file.format === format)).find(Boolean) ??
+    null
+  );
+}
+
+/** The group's other openable variants (for "Add X instead" menu items). */
+export function otherOrcaVariants(files: FileOut[], chosen: FileOut | null): FileOut[] {
+  return files.filter((file) => file !== chosen && !!file.verified_at && isOrcaSlicerOpenable(file));
+}
+
+/** Bulk "Open/Add selected": a group whose members are ALL selected collapses to its one
+ * OrcaSlicer variant instead of contributing every openable member (which would add the STL
+ * and the 3MF of the same part). Partially selected groups and ungrouped files pass through. */
+export function collapseGroupsToVariant(candidates: FileOut[], selectedIds: ReadonlySet<number>, groups: FileGroup[]): FileOut[] {
+  const dropped = new Set<number>();
+  const added: FileOut[] = [];
+  for (const group of groups) {
+    if (!group.files.every((file) => selectedIds.has(file.id))) continue;
+    for (const file of group.files) dropped.add(file.id);
+    const variant = pickOrcaVariant(group.files);
+    if (variant) added.push(variant);
+  }
+  return [...candidates.filter((file) => !dropped.has(file.id)), ...added];
 }
 
 /** Group row thumbnail: a ready image member (real render/photo), else the mesh/CAD file, else the first. */

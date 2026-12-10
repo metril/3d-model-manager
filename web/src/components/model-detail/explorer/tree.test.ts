@@ -85,21 +85,18 @@ describe("breadcrumbs", () => {
 });
 
 describe("type groups and filters", () => {
-  it("maps kinds to chip groups", () => {
-    expect(["mesh", "cad", "sliced", "gcode"].map((k) => typeGroupOf(k as FileOut["kind"]))).toEqual([
-      "models",
-      "models",
-      "models",
-      "models",
-    ]);
-    expect(typeGroupOf("image")).toBe("images");
-    expect(typeGroupOf("doc")).toBe("docs");
-    expect(typeGroupOf("video")).toBe("misc");
-    expect(typeGroupOf("other")).toBe("misc");
+  it("maps kinds to sidebar groups", () => {
+    const g = (kind: string, format?: string) => typeGroupOf({ kind: kind as FileOut["kind"], format });
+    expect(["mesh", "cad", "sliced", "gcode"].map((k) => g(k, "stl"))).toEqual(["mesh", "cad", "sliced", "sliced"]);
+    expect(g("mesh", "3mf")).toBe("project");
+    expect(g("image")).toBe("images");
+    expect(g("doc")).toBe("docs");
+    expect(g("video")).toBe("misc");
+    expect(g("other")).toBe("misc");
   });
 
   it("counts files per group", () => {
-    expect(countByGroup(FILES)).toEqual({ all: 6, models: 3, images: 1, docs: 1, misc: 1 });
+    expect(countByGroup(FILES)).toEqual({ all: 6, sliced: 0, project: 1, mesh: 2, cad: 0, docs: 1, images: 1, misc: 1 });
   });
 
   it("filters by type and by case-insensitive search over the path", () => {
