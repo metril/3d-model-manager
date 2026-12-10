@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import type { StorageTreeFile } from "@/api/types";
 import { useTranslation } from "react-i18next";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 const IMAGE_FORMATS = new Set(["png", "jpg", "webp"]);
 
@@ -53,7 +54,9 @@ export function FilePreview({ file }: { file: StorageTreeFile }) {
       </div>
       <Dialog open={full} onOpenChange={setFull}>
         <DialogContent className="h-[92vh] w-[96vw] max-w-none overflow-auto sm:max-w-none">
-          <DialogTitle className="truncate">{file.name}</DialogTitle>
+          <DialogTitle className="min-w-0">
+            <MiddleTruncate text={file.name} />
+          </DialogTitle>
           <DialogDescription className="sr-only">{t("filePreview.fullscreenPreview")}</DialogDescription>
           <img src={src} alt={t("filePreview.fullscreenAlt", { name: file.name })} className="mx-auto max-h-full max-w-full object-contain" />
         </DialogContent>

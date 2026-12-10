@@ -21,6 +21,7 @@ import { SplitButton } from "@/components/ui/split-button";
 import { formatDate, humanizeBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { FileOut } from "@/api/types";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 export interface FileGroupEntryProps extends Omit<FileEntryProps, "file" | "label" | "selected" | "onSelectedChange"> {
   group: FileGroup;
@@ -165,16 +166,14 @@ export const FileGroupEntry = memo(function FileGroupEntry({
           {checkbox}
           <FileThumb file={thumbFile} className="size-16 shrink-0" />
           <div className="min-w-0 flex-1 space-y-1">
-            <div className="truncate font-mono text-xs" title={groupLabel}>
-              {groupLabel}
-            </div>
+            <MiddleTruncate text={groupLabel} className="font-mono text-xs" />
             <span className="flex flex-wrap items-center gap-1">{chips}</span>
             <div className="text-[11px] text-muted-foreground">
               {t("explorer.variant", { count: files.length })} · {humanizeBytes(total)}
             </div>
           </div>
         </div>
-        {meta ? <div className="truncate text-[11px] text-muted-foreground">{meta}</div> : null}
+        {meta ? <div className="truncate text-[11px] text-muted-foreground" title={meta}>{meta}</div> : null}
         <div className="flex items-center gap-1">
           {split}
           {toggle}
@@ -190,7 +189,7 @@ export const FileGroupEntry = memo(function FileGroupEntry({
       expander={toggle}
       leading={checkbox}
       thumb={<FileThumb file={thumbFile} className="size-8" />}
-      name={groupLabel}
+      name={<MiddleTruncate text={groupLabel} />}
       nameTitle={groupLabel}
       meta={
         <>

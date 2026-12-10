@@ -553,15 +553,15 @@ describe("FileExplorer -- folders, filters and view settings", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /^Meshes/ }));
     expect(screen.getByText("top.stl")).toBeInTheDocument();
-    expect(screen.getByText("parts/body.stl")).toBeInTheDocument();
-    expect(screen.getByText("parts/inner/lid.stl")).toBeInTheDocument();
+    expect(screen.getByLabelText("parts/body.stl")).toBeInTheDocument();
+    expect(screen.getByLabelText("parts/inner/lid.stl")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open folder parts" })).not.toBeInTheDocument();
   });
 
   it("lists images living only in subfolders when the Images chip is chosen", () => {
     renderExplorer(FILES);
     fireEvent.click(screen.getByRole("button", { name: /^Images/ }));
-    expect(screen.getByText("pics/shot.png")).toBeInTheDocument();
+    expect(screen.getByLabelText("pics/shot.png")).toBeInTheDocument();
     expect(screen.queryByText("top.stl")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^All files/ }));
     expect(screen.getByRole("button", { name: "Open folder pics" })).toBeInTheDocument();
@@ -573,7 +573,7 @@ describe("FileExplorer -- folders, filters and view settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open folder parts" }));
     expect(screen.getByRole("button", { name: /^All files\s*2$/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Meshes/ }));
-    expect(screen.getByText("parts/inner/lid.stl")).toBeInTheDocument();
+    expect(screen.getByLabelText("parts/inner/lid.stl")).toBeInTheDocument();
     expect(screen.queryByText("top.stl")).not.toBeInTheDocument();
   });
 
@@ -615,7 +615,7 @@ describe("FileExplorer -- folders, filters and view settings", () => {
   it("searches across folders and shows full paths", () => {
     renderExplorer(FILES);
     fireEvent.change(screen.getByRole("textbox", { name: "Search files…" }), { target: { value: "lid" } });
-    expect(screen.getByText("parts/inner/lid.stl")).toBeInTheDocument();
+    expect(screen.getByLabelText("parts/inner/lid.stl")).toBeInTheDocument();
     expect(screen.queryByText("top.stl")).not.toBeInTheDocument();
   });
 

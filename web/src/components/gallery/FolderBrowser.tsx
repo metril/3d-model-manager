@@ -22,6 +22,7 @@ import { FormatIcon } from "@/components/FormatIcon";
 import { tagColorClass } from "@/lib/tagColors";
 import { cn } from "@/lib/utils";
 import type { ModelSummary, StorageTreeFile } from "@/api/types";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 /** Splits a `path` search param (`"figures/dnd/goblins"`) into its named
  * segments for the breadcrumb -- an empty/undefined path is the root, with
@@ -44,9 +45,7 @@ function FileRow({ file }: { file: StorageTreeFile }) {
         <FormatIcon format={file.format} className="size-4" />
       </div>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium" title={file.rel_path}>
-          {file.name}
-        </p>
+        <MiddleTruncate text={file.name} title={file.rel_path} className="text-sm font-medium" />
         <p className="truncate text-xs text-muted-foreground" title={humanizeBytes(file.size)}>{humanizeBytes(file.size)}</p>
       </div>
       <Link

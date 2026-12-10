@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import type { PartColors } from "@/components/viewer/partColors";
 import type { FileOut } from "@/api/types";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 /** One part's visibility checkbox + color swatch + reset button -- the exact
  * row markup the old `ViewerStage` right panel's Parts checklist used
@@ -44,9 +45,7 @@ export function PartRow({
           className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
         />
       </label>
-      <span className="min-w-0 flex-1 truncate text-sm" title={file.rel_path}>
-        {file.rel_path}
-      </span>
+      <MiddleTruncate text={file.rel_path} className="flex-1 text-sm" />
       {file.tag_refs && file.tag_refs.length > 0 && <TagChips tags={file.tag_refs} max={2} className="shrink-0 flex-nowrap" />}
       {color && (
         <Tooltip>

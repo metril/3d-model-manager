@@ -4,6 +4,7 @@ import { SpecRow } from "@/components/ui/spec-row";
 import { FORMAT_LABELS } from "@/lib/formatMeta";
 import { humanizeBytes } from "@/lib/format";
 import type { ModelDetail } from "@/api/types";
+import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 /** Datasheet view of the current revision's per-file specs (Phase 4 studio
  * side panel) -- one `SpecRow` per file with a mesh/CAD or sliced-file
@@ -35,9 +36,7 @@ export function SpecsTab({ model }: { model: ModelDetail }) {
       {withSpecs.map(({ file, items }) => (
         <div key={file.id} className="space-y-1 border-b border-border pb-3 last:border-0 last:pb-0">
           <div className="flex items-center justify-between gap-2">
-            <span className="min-w-0 truncate font-mono text-xs" title={file.rel_path}>
-              {file.rel_path}
-            </span>
+            <MiddleTruncate text={file.rel_path} className="font-mono text-xs" />
             <span className="shrink-0 text-xs text-muted-foreground">
               {FORMAT_LABELS[file.format]} · {humanizeBytes(file.size)}
             </span>
