@@ -22,8 +22,9 @@ export interface UndoDelete<K> {
   hidden: ReadonlySet<K>;
   /** Hides `keys` immediately and shows an Undo toast; the DELETE runs when it expires. */
   remove: (keys: K[], message: string) => void;
-  /** Commits every pending delete now (also runs on unmount and on page hide). */
-  flush: () => void;
+  /** Commits every pending delete now (also runs on unmount and on page hide).
+   * Resolves once every commit settled, with the keys whose commit failed (restored to the list). */
+  flush: () => Promise<K[]>;
 }
 
 /**
@@ -53,12 +54,14 @@ export function useUndoDelete<K>({ commit, undoLabel, delayMs = UNDO_DELAY_MS, o
       pending.current.delete(entry);
       clearTimeout(entry.timer);
       toast.dismiss(entry.toastId);
-      void (async () => {
+      return (async (): Promise<K[]> => {
         try {
           await latest.current.commit(entry.keys);
+          return [];
         } catch (error) {
           unhide(entry.keys);
           latest.current.onError?.(error, entry.keys);
+          return entry.keys;
         }
       })();
     },
@@ -81,22 +84,23 @@ export function useUndoDelete<K>({ commit, undoLabel, delayMs = UNDO_DELAY_MS, o
           },
         },
       });
-      entry.timer = setTimeout(() => run(entry), delayMs);
+      entry.timer = setTimeout(() => void run(entry), delayMs);
       pending.current.add(entry);
     },
     [delayMs, run, undoLabel, unhide],
   );
 
-  const flush = useCallback(() => {
-    for (const entry of [...pending.current]) run(entry);
+  const flush = useCallback(async (): Promise<K[]> => {
+    const failed = await Promise.all([...pending.current].map((entry) => run(entry)));
+    return failed.flat();
   }, [run]);
 
   useEffect(() => {
-    const onHide = () => flush();
+    const onHide = () => void flush();
     window.addEventListener("pagehide", onHide);
     return () => {
       window.removeEventListener("pagehide", onHide);
-      flush();
+      void flush();
     };
   }, [flush]);
 

@@ -17,15 +17,15 @@
  * /files/{id}`), so the UI shouldn't promise their deletion.
  */
 import { useTranslation } from "react-i18next";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronDownIcon, ChevronRightIcon, CopyCheckIcon, Trash2Icon } from "lucide-react";
 import type { TFunction } from "i18next";
 import { toast } from "sonner";
 
-import { ApiError } from "@/api/client";
-import { useDeleteFile } from "@/api/library";
+import { ApiError, api } from "@/api/client";
+import { modelQueryOptions } from "@/api/library";
 import { duplicatesReportQueryOptions, useDuplicatesReport, useResolveDuplicates } from "@/api/reports";
 import type { DuplicateFile, DuplicateGroup, KeepChoice } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -47,27 +47,38 @@ function copyCount(t: TFunction, n: number): string {
   return t("duplicatesPage.copies", { count: n });
 }
 
-/** Default keeper for a group is its lowest-model-id file (the report
+/** Copies of a group the user hasn't trashed (pending or committed). */
+function visibleFiles(group: DuplicateGroup, hidden: ReadonlySet<number>): DuplicateFile[] {
+  return group.files.filter((file) => !hidden.has(file.file_id));
+}
+
+/** Default keeper for a group is its lowest-model-id VISIBLE file (the report
  * already sorts `group.files` by `(model_id, file_id)`) unless the user
  * picked a different one -- purely derived from `keepers` + `group` so a
  * refetch with changed groups re-defaults sanely without an effect. A
- * stored choice that is no longer IN the group (its row was deleted, e.g.
- * via the per-row trash, and the report refetched) falls back to the
- * default -- honoring it would leave no radio checked, promise an inflated
- * delete count, and 404 the resolve request. */
-function keeperFor(group: DuplicateGroup, keepers: Record<string, number>): number {
+ * stored choice that is no longer IN the group, or is hidden (trashed,
+ * undo pending or committed), falls back to the default -- honoring it
+ * would leave no radio checked, promise an inflated delete count, and
+ * delete every copy. Returns undefined when no visible copy is left. */
+function keeperFor(
+  group: DuplicateGroup,
+  keepers: Record<string, number>,
+  hidden: ReadonlySet<number>,
+): number | undefined {
+  const visible = visibleFiles(group, hidden);
   const stored = keepers[group.blob_hash];
-  return stored !== undefined && group.files.some((file) => file.file_id === stored)
+  return stored !== undefined && visible.some((file) => file.file_id === stored)
     ? stored
-    : group.files[0].file_id;
+    : visible[0]?.file_id;
 }
 
-/** Deletable copies in a group: current-revision files other than the
- * keeper. Old-revision copies are never counted -- the server would skip
+/** Deletable copies in a group: visible current-revision files other than
+ * the keeper. Old-revision copies are never counted -- the server would skip
  * them (file ops are current-revision-only), so the UI shouldn't promise
  * their deletion. */
-function deletableCount(group: DuplicateGroup, keeper: number): number {
-  return group.files.filter((file) => file.is_current_revision && file.file_id !== keeper).length;
+function deletableCount(group: DuplicateGroup, keeper: number | undefined, hidden: ReadonlySet<number>): number {
+  if (keeper === undefined) return 0;
+  return visibleFiles(group, hidden).filter((file) => file.is_current_revision && file.file_id !== keeper).length;
 }
 
 export function DuplicatesPage() {
@@ -76,14 +87,45 @@ export function DuplicatesPage() {
   const groups = reportQuery.data?.groups ?? [];
   const [keepers, setKeepers] = useState<Record<string, number>>({});
   const resolve = useResolveDuplicates();
+  const queryClient = useQueryClient();
+  // One undo instance for the whole page (keyed by file_id) so keeper and
+  // count logic sees pending deletes, and collapsing a group (which unmounts
+  // its rows) never flushes them early.
+  const slugByFile = new Map(groups.flatMap((g) => g.files.map((f) => [f.file_id, f.model_slug] as const)));
+  const slugRef = useRef(slugByFile);
+  useEffect(() => {
+    slugRef.current = slugByFile;
+  });
+  const undo = useUndoDelete<number>({
+    commit: async ([id]) => {
+      await api.delete<void>(`/files/${id}`);
+      const slug = slugRef.current.get(id);
+      if (slug) void queryClient.invalidateQueries({ queryKey: modelQueryOptions(slug).queryKey });
+      void queryClient.invalidateQueries({ queryKey: duplicatesReportQueryOptions.queryKey });
+    },
+    undoLabel: t("common.undo"),
+    onError: (e) => toast.error(e instanceof ApiError ? e.detail : t("duplicatesPage.deleteError")),
+  });
+  const { hidden } = undo;
   const { isOpen, toggle, openAll, closeAll, allOpen, allClosed } = useOpenMap(
     groups.map((group) => group.blob_hash),
     true,
   );
 
-  const totalDeletable = groups.reduce((sum, group) => sum + deletableCount(group, keeperFor(group, keepers)), 0);
+  const totalDeletable = groups.reduce((sum, group) => sum + deletableCount(group, keeperFor(group, keepers, hidden), hidden), 0);
 
-  function handleResolve(choices: KeepChoice[]) {
+  async function handleResolve(blobHashes: string[]) {
+    // Settle pending trash deletes first, then recompute from the settled
+    // state: committed keys stay hidden, failed ones come back as visible.
+    const failed = new Set(await undo.flush());
+    const settled: ReadonlySet<number> = new Set([...hidden].filter((id) => !failed.has(id)));
+    const choices: KeepChoice[] = [];
+    for (const group of groups) {
+      if (!blobHashes.includes(group.blob_hash)) continue;
+      const file_id = keeperFor(group, keepers, settled);
+      if (file_id !== undefined) choices.push({ blob_hash: group.blob_hash, file_id });
+    }
+    if (choices.length === 0) return;
     // No local onError: queryClient.ts's global MutationCache.onError
     // already toasts the ApiError detail for every failed mutation.
     resolve.mutate(choices, {
@@ -141,9 +183,7 @@ export function DuplicatesPage() {
               confirmLabel={t("common.delete")}
               destructive
               onConfirm={() =>
-                handleResolve(
-                  groups.map((group) => ({ blob_hash: group.blob_hash, file_id: keeperFor(group, keepers) })),
-                )
+                void handleResolve(groups.map((group) => group.blob_hash))
               }
             />
           </div>
@@ -172,7 +212,11 @@ export function DuplicatesPage() {
             <DuplicateGroupCard
               key={group.blob_hash}
               group={group}
-              keeper={keeperFor(group, keepers)}
+              keeper={keeperFor(group, keepers, hidden)}
+              hidden={hidden}
+              onTrash={(file) =>
+                undo.remove([file.file_id], t("duplicatesPage.copyDeleted", { file: file.file_name }))
+              }
               onKeeperChange={(fileId) => setKeepers((prev) => ({ ...prev, [group.blob_hash]: fileId }))}
               resolvePending={resolve.isPending}
               onResolve={handleResolve}
@@ -189,6 +233,8 @@ export function DuplicatesPage() {
 function DuplicateGroupCard({
   group,
   keeper,
+  hidden,
+  onTrash,
   onKeeperChange,
   resolvePending,
   onResolve,
@@ -196,15 +242,17 @@ function DuplicateGroupCard({
   onToggle,
 }: {
   group: DuplicateGroup;
-  keeper: number;
+  keeper: number | undefined;
+  hidden: ReadonlySet<number>;
+  onTrash: (file: DuplicateFile) => void;
   onKeeperChange: (fileId: number) => void;
   resolvePending: boolean;
-  onResolve: (choices: KeepChoice[]) => void;
+  onResolve: (blobHashes: string[]) => void;
   open: boolean;
   onToggle: () => void;
 }) {
   const { t } = useTranslation();
-  const deletable = deletableCount(group, keeper);
+  const deletable = deletableCount(group, keeper, hidden);
 
   return (
     <Card>
@@ -241,7 +289,7 @@ function DuplicateGroupCard({
           description={t("duplicatesPage.resolveDesc")}
           confirmLabel={t("common.delete")}
           destructive
-          onConfirm={() => onResolve([{ blob_hash: group.blob_hash, file_id: keeper }])}
+          onConfirm={() => onResolve([group.blob_hash])}
         />
       </CardHeader>
       {open ? (
@@ -249,12 +297,12 @@ function DuplicateGroupCard({
           <RadioGroup
             asChild
             className="gap-1.5"
-            value={String(keeper)}
+            value={keeper === undefined ? "" : String(keeper)}
             onValueChange={(value) => onKeeperChange(Number(value))}
           >
             <ul>
-              {group.files.map((file) => (
-                <DuplicateFileRow key={file.file_id} file={file} />
+              {visibleFiles(group, hidden).map((file) => (
+                <DuplicateFileRow key={file.file_id} file={file} onTrash={() => onTrash(file)} />
               ))}
             </ul>
           </RadioGroup>
@@ -264,25 +312,9 @@ function DuplicateGroupCard({
   );
 }
 
-function DuplicateFileRow({ file }: { file: DuplicateFile }) {
+function DuplicateFileRow({ file, onTrash }: { file: DuplicateFile; onTrash: () => void }) {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
-  // Same mutation the model's Files tab uses (`useDeleteFile`, keyed to
-  // THIS file's own model -- duplicates by definition span different
-  // models, so each row needs its own hook instance/slug).
-  const deleteFile = useDeleteFile(file.model_slug);
   const radioId = `keeper-${file.file_id}`;
-
-  // Single-copy delete hides the row at once and DELETEs after the Undo window.
-  const undo = useUndoDelete<number>({
-    commit: async ([id]) => {
-      await deleteFile.mutateAsync(id);
-      void queryClient.invalidateQueries({ queryKey: duplicatesReportQueryOptions.queryKey });
-    },
-    undoLabel: t("common.undo"),
-    onError: (e) => toast.error(e instanceof ApiError ? e.detail : t("duplicatesPage.deleteError")),
-  });
-  if (undo.hidden.has(file.file_id)) return null;
 
   return (
     <li className="flex items-center justify-between gap-2 text-sm">
@@ -307,11 +339,6 @@ function DuplicateFileRow({ file }: { file: DuplicateFile }) {
               {t("duplicatesPage.oldRevision")}
             </Badge>
           )}
-          {deleteFile.isError ? (
-            <p role="alert" className="text-xs text-destructive">
-              {deleteFile.error instanceof ApiError ? deleteFile.error.detail : t("duplicatesPage.deleteError")}
-            </p>
-          ) : null}
         </div>
       </div>
       <Button
@@ -319,8 +346,7 @@ function DuplicateFileRow({ file }: { file: DuplicateFile }) {
         variant="destructive"
         size="icon-sm"
         aria-label={t("duplicatesPage.deleteFile", { file: file.file_name })}
-        disabled={deleteFile.isPending}
-        onClick={() => undo.remove([file.file_id], t("duplicatesPage.copyDeleted", { file: file.file_name }))}
+        onClick={onTrash}
       >
         <Trash2Icon />
       </Button>
