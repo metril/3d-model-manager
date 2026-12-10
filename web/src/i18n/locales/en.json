@@ -16,6 +16,17 @@
     "revoke": "Revoke",
     "retry": "Retry"
   },
+  "saveBar": {
+    "label": "Unsaved changes",
+    "unsaved_one": "{{count}} unsaved change",
+    "unsaved_other": "{{count}} unsaved changes",
+    "discard": "Discard",
+    "save": "Save"
+  },
+  "sidePane": {
+    "label": "Details",
+    "close": "Close"
+  },
   "formDialog": {
     "discardTitle": "Discard changes?",
     "discardDesc": "You have unsaved changes that will be lost.",
@@ -1885,11 +1896,58 @@
       "type": "Type"
     },
     "type": {
-      "all": "All",
-      "models": "Models",
-      "images": "Images",
+      "all": "All files",
+      "sliced": "Printable",
+      "project": "Projects",
+      "mesh": "Meshes",
+      "cad": "CAD",
       "docs": "Docs",
-      "misc": "Misc"
+      "images": "Images",
+      "misc": "Other"
+    },
+    "kinds": "Kinds",
+    "tags": "Tags",
+    "browse": "Browse files",
+    "collapseSidebar": "Collapse sidebar",
+    "expandSidebar": "Expand sidebar",
+    "resizeSidebar": "Resize sidebar",
+    "clearFilter": "Clear filter",
+    "undo": "Undo",
+    "dropTitle": "Drop to add to rev {{rev}}",
+    "dropHint": "Files go into {{path}}. Or drop onto a folder in the sidebar.",
+    "dropHintEmpty": "Drop files here or use Add files.",
+    "showDetails": "Show details for {{path}}",
+    "hideDetails": "Hide details for {{path}}",
+    "moreWaysToOpen": "More ways to open {{path}}",
+    "sliceAndPrint": "Slice and print…",
+    "primary": {
+      "print": "Print",
+      "slice": "Slice",
+      "preview": "Preview",
+      "aria": "{{action}} {{path}}"
+    },
+    "details": {
+      "path": "Path",
+      "status": "Status",
+      "size": "Size · modified",
+      "hash": "SHA-256",
+      "info": "Details",
+      "tags": "Tags",
+      "settings": "Embedded settings"
+    },
+    "group": {
+      "openVariant": "Open {{name}} in OrcaSlicer",
+      "addVariant": "Add {{name}} to session",
+      "addInstead": "Add {{name}} instead"
+    },
+    "upload": {
+      "row": "Uploading {{path}}",
+      "progress": "Upload progress for {{path}}",
+      "duplicateOf": "Already in your library: {{name}}",
+      "anyway": "Upload anyway",
+      "retry": "Retry {{path}}",
+      "cancel": "Cancel upload of {{path}}",
+      "dismiss": "Dismiss {{path}}"
     },
     "stored": "stored",
     "processing": "processing",
@@ -1965,6 +2023,8 @@
       "deletePartial_one": "Deleted some files; {{failed}} of {{total}} failed: {{reason}}",
       "deletePartial_other": "Deleted some files; {{failed}} of {{total}} failed: {{reason}}",
       "deleteFailed": "Delete failed",
+      "deletedFile": "Deleted {{name}}",
+      "uploadHere": "Upload here",
       "moveSlow": "The move is still running in the background. Check the Jobs page for progress.",
       "moveSlowPartial": "A move is still running and the remaining files were not submitted yet. Retry once it finishes."
     }

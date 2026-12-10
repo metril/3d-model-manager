@@ -275,12 +275,22 @@
   }
   input[type="checkbox"]:not([data-slot]):disabled, input[type="radio"]:not([data-slot]):disabled { opacity: .5; cursor: not-allowed; }
 
-  /* Slim, token-aware scrollbars. */
-  * { scrollbar-width: thin; scrollbar-color: color-mix(in oklch, var(--muted-foreground) 35%, transparent) transparent; }
-  ::-webkit-scrollbar { width: 10px; height: 10px; }
-  ::-webkit-scrollbar-thumb { background: color-mix(in oklch, var(--muted-foreground) 35%, transparent); border-radius: 9999px; border: 2px solid transparent; background-clip: content-box; }
-  ::-webkit-scrollbar-thumb:hover { background: color-mix(in oklch, var(--muted-foreground) 55%, transparent); background-clip: content-box; }
+  /* Overlay-style, token-aware scrollbars: 8px pill thumb, no arrow buttons, transparent track,
+     thumb hidden until the scrolling area is hovered (darker on thumb hover and drag).
+     Chromium 121+ ignores ::-webkit-scrollbar once scrollbar-width/-color are set (it draws its
+     native thin bar with arrows), so Chromium/Safari get ONLY the webkit rules and Firefox gets
+     the standard properties, fenced behind a Firefox-only @supports. */
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
   ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb { background-color: transparent; border-radius: 9999px; border: 2px solid transparent; background-clip: content-box; min-height: 32px; min-width: 32px; }
+  :hover::-webkit-scrollbar-thumb { background-color: color-mix(in oklch, var(--muted-foreground) 35%, transparent); }
+  ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in oklch, var(--muted-foreground) 60%, transparent); }
+  ::-webkit-scrollbar-thumb:active { background-color: color-mix(in oklch, var(--muted-foreground) 75%, transparent); }
+  @supports (-moz-appearance: none) {
+    * { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+    *:hover { scrollbar-color: color-mix(in oklch, var(--muted-foreground) 40%, transparent) transparent; }
+  }
 }
 
 /* Numeric/tabular metadata (spec rows, print times, model counts, the

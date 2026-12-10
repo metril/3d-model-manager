@@ -1,20 +1,24 @@
 import { memo, useState } from "react";
-import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { BoxesIcon, ChevronRightIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { FileRow } from "@/components/model-detail/FileRow";
+import { canAddToSession, useOrcaSlicerEnabled, useOrcaSlicerSession } from "@/api/orcaslicer";
 import { FileEntry, SELECT_CHECKBOX_CLASS, type FileEntryProps } from "@/components/model-detail/explorer/FileEntry";
 import { FileThumb } from "@/components/model-detail/explorer/FileThumb";
 import { fileMetaLine } from "@/components/model-detail/explorer/fileMeta";
-import { pickGroupThumb, type FileGroup } from "@/components/model-detail/explorer/groupFiles";
+import { otherOrcaVariants, pickGroupThumb, pickOrcaVariant, type FileGroup } from "@/components/model-detail/explorer/groupFiles";
 import { checkState, fileKey } from "@/components/model-detail/explorer/selection";
-import { SendToPrinterButton } from "@/components/model-detail/SendToPrinterButton";
-import { SliceFileButton } from "@/components/slice/SliceFileButton";
+import { useFileRowActions } from "@/components/model-detail/explorer/useFileRowActions";
+import { baseName } from "@/components/model-detail/explorer/tree";
 import { pickSliceableFile } from "@/components/slice/sliceable";
+import { useOrcaSlicerLauncher } from "@/components/orcaslicer/useOrcaSlicerLauncher";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { DenseRow } from "@/components/ui/dense-row";
 import { FormatChip } from "@/components/ui/format-chip";
-import { humanizeBytes } from "@/lib/format";
+import type { OverflowGroup } from "@/components/ui/overflow-menu";
+import { SplitButton } from "@/components/ui/split-button";
+import { formatDate, humanizeBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { FileOut } from "@/api/types";
 
@@ -56,10 +60,48 @@ export const FileGroupEntry = memo(function FileGroupEntry({
   const keys = files.map((file) => fileKey(file.id));
   const state = checkState(selectedKeys, keys);
   const sliced = files.find((file) => file.format === "gcode_3mf");
-  const sliceSource = pickSliceableFile(files);
+  // The group's one primary action follows its most advanced member: sliced -> Print, else Slice.
+  const leadFile = sliced ?? pickSliceableFile(files) ?? files[0];
+  const lead = useFileRowActions({
+    file: leadFile,
+    model,
+    onViewIn3D: entry.onViewIn3D,
+    onArrange: entry.onArrange,
+    organizeItems: undefined,
+    onDelete: undefined,
+    onPreview: undefined,
+  });
   const total = files.reduce((sum, file) => sum + file.size, 0);
   const meta = groupMeta(files);
   const thumbFile = pickGroupThumb(files);
+
+  // OrcaSlicer acts on ONE variant of the group: the 3MF project, else the mesh/CAD file.
+  const orcaEnabled = useOrcaSlicerEnabled();
+  const orca = useOrcaSlicerLauncher(model.slug, orcaEnabled);
+  const session = useOrcaSlicerSession({ enabled: orcaEnabled }).data;
+  const variant = pickOrcaVariant(files);
+  const others = otherOrcaVariants(files, variant);
+  const orcaGroup: OverflowGroup = {
+    items: variant
+      ? [
+          { id: "orca-open", label: t("explorer.group.openVariant", { name: baseName(variant.rel_path) }), icon: BoxesIcon, hidden: !orcaEnabled, onSelect: () => orca.launch([variant]) },
+          {
+            id: "orca-add",
+            label: t("explorer.group.addVariant", { name: baseName(variant.rel_path) }),
+            icon: BoxesIcon,
+            hidden: !orcaEnabled || !canAddToSession(session, model.slug, variant.id),
+            onSelect: () => orca.add([variant]),
+          },
+          ...others.map((other) => ({
+            id: `orca-instead-${other.id}`,
+            label: t("explorer.group.addInstead", { name: baseName(other.rel_path) }),
+            icon: BoxesIcon,
+            hidden: !orcaEnabled || !canAddToSession(session, model.slug, other.id),
+            onSelect: () => orca.add([other]),
+          })),
+        ]
+      : [],
+  };
 
   const checkbox =
     selectable && onGroupSelectedChange ? (
@@ -70,32 +112,25 @@ export const FileGroupEntry = memo(function FileGroupEntry({
         aria-label={t("explorer.selectGroup", { name: groupLabel })}
       />
     ) : null;
-  const chips = (
-    <span className="flex flex-wrap items-center gap-1">
-      {files.map((file) => (
-        <FormatChip key={file.id} file={file} />
-      ))}
-    </span>
-  );
-  const primary = sliced ? (
-    <SendToPrinterButton file={sliced} />
-  ) : sliceSource ? (
-    <SliceFileButton file={sliceSource} modelSlug={model.slug} />
-  ) : null;
-  const toggle = (
-    <Button
-      type="button"
-      size="icon-sm"
-      variant="ghost"
-      aria-expanded={open}
-      aria-label={t(open ? "explorer.collapse" : "explorer.expand", { name: groupLabel })}
-      onClick={() => setOpen((prev) => !prev)}
-    >
-      {open ? <ChevronDownIcon className="size-4" /> : <ChevronRightIcon className="size-4" />}
-    </Button>
+  const chips = files.map((file) => <FormatChip key={file.id} file={file} />);
+  const split = (
+    <SplitButton
+      primaryLabel={lead.primary?.label}
+      primaryIcon={lead.primary?.icon}
+      primaryAriaLabel={lead.primary ? t("explorer.primary.aria", { action: lead.primary.label, path: leadFile.rel_path }) : undefined}
+      onPrimary={lead.primary?.onClick}
+      groups={[orcaGroup, ...lead.splitGroups.slice(1)]}
+      menuAriaLabel={t("explorer.moreWaysToOpen", { path: groupLabel })}
+      dialogs={
+        <>
+          {lead.dialogs}
+          {orca.dialog}
+        </>
+      }
+    />
   );
   const children = open ? (
-    <ul role="list" className={cn("@container/files divide-y", layout === "grid" ? "mt-1 rounded-md border bg-card" : "mt-2 border-t")}>
+    <ul role="list" className={cn("@container/files", layout === "grid" ? "mt-1 rounded-md border bg-card" : "border-t")}>
       {files.map((file) => (
         <FileEntry
           key={file.id}
@@ -110,6 +145,18 @@ export const FileGroupEntry = memo(function FileGroupEntry({
       ))}
     </ul>
   ) : null;
+  const toggle = (
+    <Button
+      type="button"
+      size="icon-xs"
+      variant="ghost"
+      aria-expanded={open}
+      aria-label={t(open ? "explorer.collapse" : "explorer.expand", { name: groupLabel })}
+      onClick={() => setOpen((prev) => !prev)}
+    >
+      <ChevronRightIcon className={cn("size-3.5 transition-transform", open && "rotate-90")} />
+    </Button>
+  );
 
   if (layout === "grid") {
     return (
@@ -121,7 +168,7 @@ export const FileGroupEntry = memo(function FileGroupEntry({
             <div className="truncate font-mono text-xs" title={groupLabel}>
               {groupLabel}
             </div>
-            {chips}
+            <span className="flex flex-wrap items-center gap-1">{chips}</span>
             <div className="text-[11px] text-muted-foreground">
               {t("explorer.variant", { count: files.length })} · {humanizeBytes(total)}
             </div>
@@ -129,7 +176,7 @@ export const FileGroupEntry = memo(function FileGroupEntry({
         </div>
         {meta ? <div className="truncate text-[11px] text-muted-foreground">{meta}</div> : null}
         <div className="flex items-center gap-1">
-          {primary}
+          {split}
           {toggle}
         </div>
         {children}
@@ -138,25 +185,24 @@ export const FileGroupEntry = memo(function FileGroupEntry({
   }
 
   return (
-    <FileRow
+    <DenseRow
       selected={state !== false}
-      thumb={<FileThumb file={thumbFile} />}
+      expander={toggle}
       leading={checkbox}
-      path={groupLabel}
-      meta={meta}
-      facts={
+      thumb={<FileThumb file={thumbFile} className="size-8" />}
+      name={groupLabel}
+      nameTitle={groupLabel}
+      meta={
         <>
-          {chips}
-          <span>{t("explorer.variant", { count: files.length })}</span>
-          <span>{humanizeBytes(total)}</span>
+          <span className="flex shrink-0 items-center gap-1">{chips}</span>
+          {meta ? <span className="truncate">{meta}</span> : null}
         </>
       }
-      actions={
-        <>
-          {primary}
-          {toggle}
-        </>
-      }
+      columns={[
+        { key: "size", node: humanizeBytes(total), from: "md", className: "w-16" },
+        { key: "date", node: formatDate(files.reduce((latest, f) => (f.mtime && (!latest || f.mtime > latest) ? f.mtime : latest), null as string | null)), from: "xl", className: "w-24" },
+      ]}
+      trailing={split}
       below={children ?? undefined}
     />
   );

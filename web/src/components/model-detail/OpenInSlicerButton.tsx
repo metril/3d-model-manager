@@ -16,10 +16,9 @@
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import { ChevronDownIcon, ExternalLinkIcon, ScissorsIcon } from "lucide-react";
-import { toast } from "sonner";
 
-import { api, ApiError } from "@/api/client";
 import type { FileOut } from "@/api/types";
+import { useOpenInSlicer } from "@/components/model-detail/useOpenInSlicer";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -27,17 +26,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import {
-  readLastSlicer,
-  rememberLastSlicer,
-  SLICER_OPTIONS,
-  type SlicerOption,
-} from "@/lib/slicers";
-
-interface SlicerLinkResponse {
-  url: string;
-  expires_at: string;
-}
+import { readLastSlicer, SLICER_OPTIONS, type SlicerOption } from "@/lib/slicers";
 
 export function OpenInSlicerButton({
   file,
@@ -52,24 +41,12 @@ export function OpenInSlicerButton({
   onSlice?: () => void;
 }) {
   const [lastSlicer, setLastSlicer] = useState<SlicerOption>(readLastSlicer);
-  const [pending, setPending] = useState(false);
   const { t } = useTranslation();
+  const { openIn: open, pending } = useOpenInSlicer(file);
 
   async function openIn(slicer: SlicerOption) {
     setLastSlicer(slicer);
-    rememberLastSlicer(slicer.id);
-    setPending(true);
-    try {
-      const { url } = await api.post<SlicerLinkResponse>(`/files/${file.id}/slicer-link`);
-      toast(t("mdSlicer.opening", { slicer: slicer.label }), {
-        description: t("mdSlicer.hint", { slicer: slicer.label }),
-      });
-      window.location.assign(`${slicer.scheme}://open?file=${encodeURIComponent(url)}`);
-    } catch (error) {
-      toast.error(error instanceof ApiError ? error.detail : t("mdSlicer.couldNotOpen", { path: file.rel_path }));
-    } finally {
-      setPending(false);
-    }
+    await open(slicer);
   }
 
   return (

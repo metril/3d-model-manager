@@ -29,7 +29,10 @@ export function useFileActionItems({
   onViewIn3D,
   onArrange,
   isDoc = false,
+  onDelete,
 }: {
+  /** Replaces the confirm-then-delete flow (the explorer deletes with an Undo toast instead). */
+  onDelete?: (file: FileOut) => void;
   file: FileOut;
   model: ModelDetail;
   /** R13c "View in 3D" hand-off -- see `FilesTab.tsx`. Never applicable for
@@ -134,6 +137,7 @@ export function useFileActionItems({
       destructive: true,
       ariaLabel: t("mdFileActions.deleteAria", { path: file.rel_path }),
       onSelect: (event) => {
+        if (onDelete) return onDelete(file);
         event.preventDefault();
         setConfirmDeleteOpen(true);
       },

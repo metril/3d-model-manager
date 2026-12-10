@@ -287,14 +287,17 @@ describe("drag and drop", () => {
     await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/files/1", { rel_path: "sub/a.stl" }));
   });
 
-  it("moves a dragged folder onto a tree node and ignores OS file drops", async () => {
+  it("moves a dragged folder onto a tree node, and uploads OS file drops into that folder instead of moving", async () => {
     postMock.mockResolvedValue(DONE_JOB);
     renderExplorer([file(1, "a/x.stl"), file(2, "a/y.stl"), file(3, "b/z.stl")]);
     const dt = fakeDataTransfer();
     fireEvent.dragStart(screen.getByText("a/").closest("li")!, { dataTransfer: dt });
     const tree = screen.getByRole("tree");
     const node = within(tree).getByText("b").closest("div")!;
-    fireEvent.drop(node, { dataTransfer: { ...fakeDataTransfer(), types: ["Files"] } });
+    uploadFileMock.mockResolvedValue({ file_id: 9, blob_hash: "h", size: 5, job_id: "job-1" });
+    fireEvent.drop(node, { dataTransfer: { ...fakeDataTransfer(), types: ["Files"], files: [new File(["b"], "new.stl")] } });
+    await waitFor(() => expect(uploadFileMock).toHaveBeenCalledTimes(1));
+    expect(uploadFileMock.mock.calls[0][0].relPath).toBe("b/new.stl");
     expect(postMock).not.toHaveBeenCalled();
     fireEvent.drop(node, { dataTransfer: dt });
     await waitFor(() =>
@@ -330,11 +333,8 @@ describe("new folder", () => {
     expect(patchMock).not.toHaveBeenCalled();
     expect(postMock).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Add files" }));
-    expect(screen.getByText("Files you add go into fresh")).toBeInTheDocument();
     const input = document.querySelector('input[type="file"]') as HTMLInputElement;
     fireEvent.change(input, { target: { files: [new File(["b"], "part.stl")] } });
-    fireEvent.click(screen.getByRole("button", { name: /^Upload/ }));
     await waitFor(() => expect(uploadFileMock).toHaveBeenCalledTimes(1));
     expect(uploadFileMock.mock.calls[0][0].relPath).toBe("fresh/part.stl");
   });

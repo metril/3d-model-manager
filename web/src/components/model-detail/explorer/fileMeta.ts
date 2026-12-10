@@ -48,6 +48,14 @@ export function fileMetaLine(file: FileOut): string | null {
   return [baseMetaLine(file), profileMetaLine(file)].filter(Boolean).join(" · ") || null;
 }
 
+/** The one key stat shown inline on a one-line row: triangles for meshes/CAD, plates · time · grams
+ * for sliced output. Dimensions, volume and printer compat live in the details drawer. */
+export function fileStat(file: FileOut): string | null {
+  if ((file.kind === "mesh" || file.kind === "cad") && file.meta?.triangle_count != null) return `${file.meta.triangle_count} tris`;
+  if (file.kind === "sliced" && file.meta) return slicedMetaLine(file.meta);
+  return null;
+}
+
 /** STL/OBJ/3MF meshes that finished storing can be laid out on one plate. */
 export function isCombinable(file: FileOut): boolean {
   return file.verified_at !== null && (file.format === "stl" || file.format === "obj" || file.format === "3mf");

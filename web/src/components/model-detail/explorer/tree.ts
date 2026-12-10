@@ -82,18 +82,21 @@ export function flattenFiles(node: TreeNode): FileOut[] {
   return [...node.files, ...node.folders.flatMap(flattenFiles)];
 }
 
-export type TypeGroup = "models" | "images" | "docs" | "misc";
+/** Sidebar "Kinds": printable (sliced) output, 3MF projects, meshes, CAD, docs, images. */
+export type TypeGroup = "sliced" | "project" | "mesh" | "cad" | "docs" | "images" | "misc";
 export type TypeFilter = TypeGroup | "all";
 
-export const TYPE_GROUPS: TypeGroup[] = ["models", "images", "docs", "misc"];
+export const TYPE_GROUPS: TypeGroup[] = ["sliced", "project", "mesh", "cad", "docs", "images", "misc"];
 
-export function typeGroupOf(kind: BlobKind): TypeGroup {
-  switch (kind) {
-    case "mesh":
-    case "cad":
+export function typeGroupOf(file: { kind: BlobKind; format?: string }): TypeGroup {
+  switch (file.kind) {
     case "sliced":
     case "gcode":
-      return "models";
+      return "sliced";
+    case "mesh":
+      return file.format === "3mf" ? "project" : "mesh";
+    case "cad":
+      return "cad";
     case "image":
       return "images";
     case "doc":
@@ -104,8 +107,8 @@ export function typeGroupOf(kind: BlobKind): TypeGroup {
 }
 
 export function countByGroup(files: FileOut[]): Record<TypeFilter, number> {
-  const counts: Record<TypeFilter, number> = { all: files.length, models: 0, images: 0, docs: 0, misc: 0 };
-  for (const file of files) counts[typeGroupOf(file.kind)] += 1;
+  const counts: Record<TypeFilter, number> = { all: files.length, sliced: 0, project: 0, mesh: 0, cad: 0, docs: 0, images: 0, misc: 0 };
+  for (const file of files) counts[typeGroupOf(file)] += 1;
   return counts;
 }
 
@@ -126,7 +129,7 @@ export function applySearch(files: FileOut[], filters: Pick<ExplorerFilters, "qu
 }
 
 export function applyFilters(files: FileOut[], filters: ExplorerFilters): FileOut[] {
-  return applySearch(files, filters).filter((file) => filters.type === "all" || typeGroupOf(file.kind) === filters.type);
+  return applySearch(files, filters).filter((file) => filters.type === "all" || typeGroupOf(file) === filters.type);
 }
 
 export type SortKey = "name" | "size" | "mtime" | "type";
