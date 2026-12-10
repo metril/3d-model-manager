@@ -3,13 +3,14 @@ import type { HTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
 /** Container-query breakpoint at which a right-hand column appears. */
-export type ColumnFrom = "sm" | "md" | "lg" | "xl";
+export type ColumnFrom = "sm" | "md" | "lg" | "xl" | "2xl";
 
 const FROM: Record<ColumnFrom, string> = {
   sm: "@sm/files:block",
   md: "@md/files:block",
   lg: "@lg/files:block",
   xl: "@xl/files:block",
+  "2xl": "@2xl/files:block",
 };
 
 export interface DenseColumn {

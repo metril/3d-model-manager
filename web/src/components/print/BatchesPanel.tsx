@@ -3,6 +3,7 @@
  * dialog (`sm:max-w-lg`), Dispatch / Ungroup / Delete row actions and a
  * detail drawer listing the batch's queue entries (`GET /queue?batch_id=`).
  */
+import { ChevronDownIcon, ChevronRightIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -32,7 +33,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { DenseRow } from "@/components/ui/dense-row";
+import { SplitButton } from "@/components/ui/split-button";
+import type { OverflowItem } from "@/components/ui/overflow-menu";
 import { Textarea } from "@/components/ui/textarea";
 import { useDebouncedValue } from "@/lib/format";
 import { draftToFields, EMPTY_SCHEDULE, type ScheduleDraft } from "@/lib/schedule";
@@ -367,6 +370,114 @@ function BatchDetailSheet({ batchId, onClose }: { batchId: number | null; onClos
   );
 }
 
+function BatchRow({
+  batch: b,
+  canReview,
+  dispatchPending,
+  onOpen,
+  onDispatch,
+  onEdit,
+  onUngroup,
+  onDelete,
+}: {
+  batch: Batch;
+  canReview: boolean;
+  dispatchPending: boolean;
+  onOpen: () => void;
+  onDispatch: () => void;
+  onEdit: () => void;
+  onUngroup: () => void;
+  onDelete: () => void;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const source =
+    b.model_name ??
+    b.file_name ??
+    (b.model_id != null
+      ? t("queueSched.batches.modelId", { id: b.model_id })
+      : b.file_id != null
+        ? t("queueSched.batches.fileId", { id: b.file_id })
+        : "-");
+  // One primary per status; Edit and Delete live in the menu (Edit is primary only when nothing else is).
+  const primary =
+    b.status === "draft"
+      ? { label: t("queueSched.batches.dispatch"), run: onDispatch, disabled: dispatchPending }
+      : b.status === "active"
+        ? { label: t("queueSched.batches.ungroup"), run: onUngroup, disabled: false }
+        : { label: t("queueSched.batches.edit"), run: onEdit, disabled: false };
+  const items: OverflowItem[] = [];
+  if (primary.run !== onEdit) items.push({ id: "edit", label: t("queueSched.batches.edit"), onSelect: onEdit });
+  const drawerFields: [string, string][] = [
+    [t("queueSched.batches.cols.source"), source],
+    [t("queueSched.batches.cols.qty"), String(b.quantity)],
+    [t("queueSched.batches.cols.due"), b.due_date ?? "-"],
+  ];
+  return (
+    <DenseRow
+      expander={
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-label={t(open ? "queuePage.hideDetails" : "queuePage.showDetails", { name: b.name })}
+          className="text-muted-foreground hover:text-foreground"
+          onClick={() => setOpen((v) => !v)}
+        >
+          {open ? <ChevronDownIcon className="size-4" /> : <ChevronRightIcon className="size-4" />}
+        </button>
+      }
+      name={
+        <button type="button" className="hover:underline" onClick={onOpen}>
+          {b.name}
+        </button>
+      }
+      nameTitle={b.name}
+      meta={
+        <Badge variant="outline" className="shrink-0">
+          {t(`queueSched.batches.status.${b.status}`)}
+        </Badge>
+      }
+      columns={[
+        { key: "qty", node: `${b.progress.done}/${b.quantity}`, from: "sm", className: "w-12" },
+        { key: "progress", node: <BatchProgressBar batch={b} />, from: "md", className: "w-40" },
+        { key: "due", node: b.due_date ?? "-", from: "lg", className: "w-24" },
+      ]}
+      kebab={
+        canReview ? (
+          <SplitButton
+            primaryLabel={primary.label}
+            onPrimary={primary.run}
+            primaryDisabled={primary.disabled}
+            menuAriaLabel={t("common.moreActions")}
+            groups={[
+              { items },
+              { items: [{ id: "delete", label: t("queueSched.batches.delete"), icon: Trash2Icon, destructive: true, onSelect: onDelete }] },
+            ]}
+          />
+        ) : null
+      }
+      below={
+        open ? (
+          <dl className="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-x-6 gap-y-2 border-t border-border/50 bg-muted/30 px-3 py-2 pl-10 text-xs">
+            {drawerFields.map(([k, v]) => (
+              <div key={k} className="min-w-0">
+                <dt className="text-muted-foreground uppercase">{k}</dt>
+                <dd className="truncate text-sm">{v}</dd>
+              </div>
+            ))}
+            {b.notes ? (
+              <div className="col-span-full">
+                <dt className="text-muted-foreground uppercase">{t("queueSched.batches.notes")}</dt>
+                <dd className="text-sm">{b.notes}</dd>
+              </div>
+            ) : null}
+          </dl>
+        ) : null
+      }
+    />
+  );
+}
+
 export function BatchesPanel({ openBatchId = null }: { openBatchId?: number | null }) {
   const { t } = useTranslation();
   const { can } = useAuth();
@@ -420,78 +531,21 @@ export function BatchesPanel({ openBatchId = null }: { openBatchId?: number | nu
       {rows.length === 0 ? (
         <p className="py-6 text-center text-sm text-muted-foreground">{t("queueSched.batches.empty")}</p>
       ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t("queueSched.batches.cols.name")}</TableHead>
-              <TableHead>{t("queueSched.batches.cols.source")}</TableHead>
-              <TableHead>{t("queueSched.batches.cols.qty")}</TableHead>
-              <TableHead>{t("queueSched.batches.cols.progress")}</TableHead>
-              <TableHead>{t("queueSched.batches.cols.due")}</TableHead>
-              <TableHead>{t("queueSched.batches.cols.status")}</TableHead>
-              <TableHead>{t("queueSched.batches.cols.actions")}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.map((b) => (
-              <TableRow key={b.id}>
-                <TableCell>
-                  <button type="button" className="font-medium hover:underline" onClick={() => setDetail(b.id)}>
-                    {b.name}
-                  </button>
-                </TableCell>
-                <TableCell className="text-muted-foreground">
-                  {b.model_name ??
-                    b.file_name ??
-                    (b.model_id != null
-                      ? t("queueSched.batches.modelId", { id: b.model_id })
-                      : b.file_id != null
-                        ? t("queueSched.batches.fileId", { id: b.file_id })
-                        : "-")}
-                </TableCell>
-                <TableCell>{b.quantity}</TableCell>
-                <TableCell>
-                  <BatchProgressBar batch={b} />
-                  <span className="text-xs text-muted-foreground">
-                    {b.progress.done}/{b.quantity}
-                  </span>
-                </TableCell>
-                <TableCell>{b.due_date ?? "-"}</TableCell>
-                <TableCell>
-                  <Badge variant="outline">{t(`queueSched.batches.status.${b.status}`)}</Badge>
-                </TableCell>
-                <TableCell>
-                  {canReview ? (
-                    <div className="flex flex-wrap gap-1">
-                      {b.status === "draft" ? (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          disabled={dispatch.isPending}
-                          onClick={() => dispatchBatch(b)}
-                        >
-                          {t("queueSched.batches.dispatch")}
-                        </Button>
-                      ) : null}
-                      {b.status === "active" ? (
-                        <Button type="button" size="sm" variant="outline" onClick={() => setConfirm({ kind: "ungroup", batch: b })}>
-                          {t("queueSched.batches.ungroup")}
-                        </Button>
-                      ) : null}
-                      <Button type="button" size="sm" variant="ghost" onClick={() => setDialog({ batch: b })}>
-                        {t("queueSched.batches.edit")}
-                      </Button>
-                      <Button type="button" size="sm" variant="ghost" onClick={() => setConfirm({ kind: "delete", batch: b })}>
-                        {t("queueSched.batches.delete")}
-                      </Button>
-                    </div>
-                  ) : null}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+        <ul className="@container/files rounded-lg border border-border">
+          {rows.map((b) => (
+            <BatchRow
+              key={b.id}
+              batch={b}
+              canReview={canReview}
+              dispatchPending={dispatch.isPending}
+              onOpen={() => setDetail(b.id)}
+              onDispatch={() => dispatchBatch(b)}
+              onEdit={() => setDialog({ batch: b })}
+              onUngroup={() => setConfirm({ kind: "ungroup", batch: b })}
+              onDelete={() => setConfirm({ kind: "delete", batch: b })}
+            />
+          ))}
+        </ul>
       )}
 
       <BatchDialog open={dialog != null} onOpenChange={(o) => !o && setDialog(null)} batch={dialog?.batch ?? null} />

@@ -55,7 +55,7 @@ vi.mock("@/api/collections", async (importOriginal) => {
     useApprovePending: () => ({ ...idle, mutate: approveMock }),
     useDismissPending: () => ({ ...idle, mutate: dismissMock }),
     useFollowCollection: () => ({ ...idle, mutate: followMock }),
-    useUnfollowCollection: () => ({ ...idle, mutate: unfollowMock }),
+    useUnfollowCollection: () => ({ ...idle, mutate: unfollowMock, mutateAsync: unfollowMock }),
     useSetCollectionMode: () => ({ ...idle, mutate: setModeMock }),
   };
 });
@@ -165,7 +165,7 @@ describe("FollowedCard", () => {
 
   it("lists a followed collection and switches its sync mode", async () => {
     followedBox.current = { data: [fakeFollowed()], isLoading: false };
-    renderCard(FollowedCard);
+    const { unmount } = renderCard(FollowedCard);
 
     expect(await screen.findByText("Desk stuff")).toBeInTheDocument();
     expect(screen.getByText(/never synced/)).toBeInTheDocument();
@@ -173,9 +173,11 @@ describe("FollowedCard", () => {
     fireEvent.change(screen.getByLabelText("Sync mode"), { target: { value: "auto" } });
     expect(setModeMock).toHaveBeenCalledWith({ id: 1, mode: "auto" });
 
+    // Unfollow hides the row at once; the request only fires after the undo window (or on unmount).
     fireEvent.click(screen.getByRole("button", { name: "Unfollow" }));
+    expect(screen.queryByText("Desk stuff")).not.toBeInTheDocument();
     expect(unfollowMock).not.toHaveBeenCalled();
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Unfollow" }));
+    unmount();
     expect(unfollowMock).toHaveBeenCalledWith(1);
   });
 

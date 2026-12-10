@@ -3,7 +3,7 @@
  * distinct from the print queue's worklist (`api/queue.ts`) and print-jobs'
  * live send-to-printer telemetry (M4). Shape mirrors `NotesTab.tsx`
  * (composer at top, list below) and `NoteItem.tsx` (inline edit/delete,
- * delete gated behind `ConfirmDialog`).
+ * delete is undoable).
  */
 import { useTranslation } from "react-i18next";
 import { useId, useState, type FormEvent } from "react";
@@ -23,7 +23,7 @@ import type {
   PrintResult,
   PrinterOut,
 } from "@/api/types";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useUndoDelete } from "@/hooks/useUndoDelete";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -314,12 +314,14 @@ function PrintRow({
   materials: MaterialOut[];
   isSaving: boolean;
   onSave: (patch: PrintPatchIn, onSuccess: () => void) => void;
-  onDelete: () => void;
+  /** Performs the real delete; runs after the Undo window. Rejecting restores the row. */
+  onDelete: () => Promise<unknown> | void;
 }) {
   const [editing, setEditing] = useState(false);
   const { t } = useTranslation();
   const [draft, setDraft] = useState<PrintDraft>(() => draftFromEntry(entry));
   const [touched, setTouched] = useState<Partial<Record<keyof PrintDraft, true>>>({});
+  const undo = useUndoDelete<number>({ commit: () => onDelete(), undoLabel: t("common.undo") });
 
   function handleFieldChange<K extends keyof PrintDraft>(key: K, value: PrintDraft[K]) {
     setDraft((prev) => ({ ...prev, [key]: value }));
@@ -364,6 +366,7 @@ function PrintRow({
     );
   }
 
+  if (undo.hidden.has(entry.id)) return null;
   const badge = RESULT_BADGE[entry.result];
 
   return (
@@ -394,17 +397,9 @@ function PrintRow({
           <button type="button" className="hover:underline" onClick={() => setEditing(true)}>
             {t("common.edit")}
           </button>
-          <ConfirmDialog
-            trigger={
-              <button type="button" className="hover:underline">
-                {t("common.delete")}
-              </button>
-            }
-            title={t("mdPrints.deleteTitle")}
-            confirmLabel={t("common.delete")}
-            destructive
-            onConfirm={onDelete}
-          />
+          <button type="button" className="hover:underline" onClick={() => undo.remove([entry.id], t("mdPrints.deleted"))}>
+            {t("common.delete")}
+          </button>
         </div>
       </div>
       {entry.notes ? <p className="mt-1 text-sm text-muted-foreground">{entry.notes}</p> : null}
@@ -485,7 +480,7 @@ export function PrintsTab({ model }: { model: ModelDetail }) {
               materials={materials}
               isSaving={patchPrint.isPending}
               onSave={(patch, onSuccess) => patchPrint.mutate({ id: entry.id, patch }, { onSuccess })}
-              onDelete={() => deletePrint.mutate(entry.id)}
+              onDelete={() => deletePrint.mutateAsync(entry.id)}
             />
           ))}
         </ul>
