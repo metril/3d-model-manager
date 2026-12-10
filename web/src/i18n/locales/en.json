@@ -4404,7 +4404,10 @@
     "saveFailed": "Could not save this spool",
     "saving": "Saving...",
     "saveChanges": "Save changes",
-    "add": "Add spool"
+    "add": "Add spool",
+    "cardFilament": "Filament",
+    "cardWeight": "Weight",
+    "cardStorage": "Storage"
   },
   "settingsScan": {
     "seen": "Seen",

@@ -1,5 +1,5 @@
 /**
- * Create/edit dialog for a spool (P5 Task 9). Fully controlled (`open`/
+ * Create/edit side pane for a spool (P5 Task 9). Fully controlled (`open`/
  * `onOpenChange`) rather than owning its own `DialogTrigger` -- both
  * `SpoolsPage`'s "Add spool" button and `SlotAssignPopover`'s "New spool
  * from this tray" (Task 10) need to open it from elsewhere, the latter
@@ -10,7 +10,7 @@
  * hand -- it only activates once `empty_weight_g` is set, since the math
  * is meaningless without it.
  */
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ApiError } from "@/api/client";
@@ -24,16 +24,11 @@ import { SupplierListEditor } from "@/components/inventory/SupplierListEditor";
 import { useAuth } from "@/api/auth";
 import { SpoolKProfilesSection } from "@/components/inventory/SpoolKProfilesSection";
 import { Button } from "@/components/ui/button";
-import { FormDialog } from "@/components/ui/form-dialog";
-import {
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { ColorField } from "@/components/ui/color-field";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { SettingsCard } from "@/components/ui/settings-card";
+import { SettingsRow } from "@/components/ui/settings-row";
+import { SidePane } from "@/components/ui/side-pane";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const MATERIAL_KINDS: MaterialKind[] = ["PLA", "PETG", "ABS", "ASA", "TPU", "Resin", "Other"];
@@ -71,6 +66,8 @@ function fieldsFor(spool: SpoolOut | undefined, prefill: SpoolFormPrefill | unde
   };
 }
 
+type Fields = ReturnType<typeof fieldsFor>;
+
 export function SpoolForm({
   open,
   onOpenChange,
@@ -100,7 +97,6 @@ export function SpoolForm({
   const putSuppliers = usePutSpoolSuppliers();
   const snap = (f: unknown, g: string, s: unknown) => JSON.stringify([f, g, s]);
   const [baseline, setBaseline] = useState(() => snap(fieldsFor(spool, prefill), "", spool?.suppliers ?? []));
-  const dirty = snap(fields, grossWeight, suppliers) !== baseline;
 
   useOnOpen(open, () => {
     setBaseline(snap(fieldsFor(spool, prefill), "", spool?.suppliers ?? []));
@@ -142,8 +138,7 @@ export function SpoolForm({
     }));
   }
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  function submit() {
     const payload: SpoolCreate = {
       material_id: fields.materialId,
       material_type: fields.materialType,
@@ -203,27 +198,63 @@ export function SpoolForm({
   }
 
   const rfidLocked = Boolean(spool?.tray_uuid) && isEdit;
+  const base = useMemo(() => JSON.parse(baseline)[0] as Fields, [baseline]);
+  const baseSuppliers = useMemo(() => JSON.parse(baseline)[2] as SpoolSupplierLink[], [baseline]);
+  const resetLabel = t("editorPage.reset");
+  const dash = (v: string) => v || "-";
+  /** Changed / was / reset props for a row (saved spools only). */
+  function track<K extends keyof Fields>(key: K, fmt: (v: Fields[K]) => ReactNode = (v) => dash(String(v ?? ""))) {
+    return {
+      changed: isEdit && JSON.stringify(fields[key]) !== JSON.stringify(base[key]),
+      was: fmt(base[key]),
+      resetLabel,
+      onReset: () => setFields((f) => ({ ...f, [key]: base[key] })),
+    };
+  }
+  const dirtyCount =
+    (Object.keys(fields) as (keyof Fields)[]).filter((k) => JSON.stringify(fields[k]) !== JSON.stringify(base[k])).length +
+    (grossWeight !== "" ? 1 : 0) +
+    (JSON.stringify(suppliers) !== JSON.stringify(baseSuppliers) ? 1 : 0);
 
   return (
-    <FormDialog open={open} onOpenChange={onOpenChange} dirty={dirty} busy={mutation.isPending || putSuppliers.isPending} className="sm:max-w-xl">
-        <form onSubmit={handleSubmit}>
-          <DialogHeader>
-            <DialogTitle>{isEdit ? t("spoolForm.edit") : t("spoolForm.new")}</DialogTitle>
-            <DialogDescription>
-              {t("spoolForm.desc")}
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="flex max-h-[60vh] flex-col gap-4 overflow-y-auto py-2">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="spool-material">{t("spoolForm.fromMaterialOpt")}</Label>
+    <SidePane
+      open={open}
+      onOpenChange={onOpenChange}
+      title={isEdit ? t("spoolForm.edit") : t("spoolForm.new")}
+      description={t("spoolForm.desc")}
+      dirtyCount={canWrite ? (isEdit ? dirtyCount : Math.max(dirtyCount, 1)) : 0}
+      saving={mutation.isPending || putSuppliers.isPending}
+      onSave={() => submit()}
+      onDiscard={() => {
+        if (!isEdit) return onOpenChange(false);
+        setFields(base);
+        setGrossWeight("");
+        setSuppliers(baseSuppliers);
+      }}
+      saveLabel={mutation.isPending ? t("spoolForm.saving") : isEdit ? t("spoolForm.saveChanges") : t("spoolForm.add")}
+    >
+      <form
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (canWrite) submit();
+        }}
+      >
+        <SettingsCard title={t("spoolForm.cardFilament")}>
+          <SettingsRow
+            label={t("spoolForm.fromMaterialOpt")}
+            width="full"
+            controlId="spool-material"
+            {...track("materialId", (v) => (v == null ? t("spoolForm.none") : ((materials.data ?? []).find((m) => m.id === v)?.name ?? `#${v}`)))}
+          >
+            {(id) => (
               <Select
                 aria-label={t("spoolForm.fromMaterial")}
                 value={fields.materialId != null ? String(fields.materialId) : "none"}
                 onValueChange={handleMaterialChange}
                 disabled={!canWrite}
               >
-                <SelectTrigger id="spool-material" aria-label={t("spoolForm.fromMaterial")} className="w-full">
+                <SelectTrigger id={id} aria-label={t("spoolForm.fromMaterial")} className="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -235,207 +266,153 @@ export function SpoolForm({
                   ))}
                 </SelectContent>
               </Select>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="spool-type">{t("spoolForm.type")}</Label>
-                <Select
-                  aria-label={t("spoolForm.type")}
-                  value={fields.materialType}
-                  onValueChange={(v) => setFields((f) => ({ ...f, materialType: v }))}
-                  disabled={!canWrite}
-                >
-                  <SelectTrigger id="spool-type" aria-label={t("spoolForm.type")} className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {MATERIAL_KINDS.map((kind) => (
-                      <SelectItem key={kind} value={kind}>
-                        {kind}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="spool-brand">{t("spoolForm.brand")}</Label>
-                <Input
-                  id="spool-brand"
-                  value={fields.brand}
-                  onChange={(e) => setFields((f) => ({ ...f, brand: e.target.value }))}
-                  disabled={!canWrite}
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="spool-color">{t("spoolForm.colour")}</Label>
-              <div className="flex items-center gap-2">
-                <ColorField
-                  id="spool-color"
-                  label={t("spoolForm.colour")}
-                  value={fields.colorHex}
-                  onChange={(hex) => setFields((f) => ({ ...f, colorHex: hex }))}
-                  catalog
-                  onCatalogPick={applyCatalog}
-                  disabled={!canWrite}
-                  className="w-36 shrink-0"
-                />
-                <Input
-                  aria-label={t("spoolForm.colourName")}
-                  placeholder={t("spoolForm.colourName")}
-                  value={fields.colorName}
-                  onChange={(e) => setFields((f) => ({ ...f, colorName: e.target.value }))}
-                  disabled={!canWrite}
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="spool-label-weight">{t("spoolForm.labelWeight")}</Label>
-                <Input
-                  id="spool-label-weight"
-                  type="number"
-                  value={fields.labelWeight}
-                  onChange={(e) => setFields((f) => ({ ...f, labelWeight: e.target.value }))}
-                  disabled={!canWrite}
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="spool-empty-weight">{t("spoolForm.emptyWeight")}</Label>
-                <Input
-                  id="spool-empty-weight"
-                  type="number"
-                  value={fields.emptyWeight}
-                  onChange={(e) => setFields((f) => ({ ...f, emptyWeight: e.target.value }))}
-                  disabled={!canWrite}
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="spool-used-weight">{t("spoolForm.used")}</Label>
+            )}
+          </SettingsRow>
+          <SettingsRow label={t("spoolForm.type")} controlId="spool-type" {...track("materialType")}>
+            {(id) => (
+              <Select
+                aria-label={t("spoolForm.type")}
+                value={fields.materialType}
+                onValueChange={(v) => setFields((f) => ({ ...f, materialType: v }))}
+                disabled={!canWrite}
+              >
+                <SelectTrigger id={id} aria-label={t("spoolForm.type")} className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {MATERIAL_KINDS.map((kind) => (
+                    <SelectItem key={kind} value={kind}>
+                      {kind}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </SettingsRow>
+          <SettingsRow label={t("spoolForm.brand")} width="full" controlId="spool-brand" {...track("brand")}>
+            {(id) => <Input id={id} value={fields.brand} onChange={(e) => setFields((f) => ({ ...f, brand: e.target.value }))} disabled={!canWrite} />}
+          </SettingsRow>
+          <SettingsRow label={t("spoolForm.colour")} controlId="spool-color" {...track("colorHex")}>
+            {(id) => (
+              <ColorField
+                id={id}
+                label={t("spoolForm.colour")}
+                value={fields.colorHex}
+                onChange={(hex) => setFields((f) => ({ ...f, colorHex: hex }))}
+                catalog
+                onCatalogPick={applyCatalog}
+                disabled={!canWrite}
+                className="w-full"
+              />
+            )}
+          </SettingsRow>
+          <SettingsRow label={t("spoolForm.colourName")} width="full" {...track("colorName")}>
+            {(id) => (
               <Input
-                id="spool-used-weight"
-                type="number"
-                value={fields.usedWeight}
-                onChange={(e) => setFields((f) => ({ ...f, usedWeight: e.target.value }))}
+                id={id}
+                aria-label={t("spoolForm.colourName")}
+                value={fields.colorName}
+                onChange={(e) => setFields((f) => ({ ...f, colorName: e.target.value }))}
                 disabled={!canWrite}
               />
-            </div>
+            )}
+          </SettingsRow>
+        </SettingsCard>
 
-            <div className="flex flex-col gap-1.5 rounded-[6px] border p-2.5">
-              <Label htmlFor="spool-gross-weight">{t("spoolForm.weigh")}</Label>
+        <SettingsCard title={t("spoolForm.cardWeight")}>
+          <SettingsRow label={t("spoolForm.labelWeight")} controlId="spool-label-weight" {...track("labelWeight")}>
+            {(id) => (
+              <Input id={id} type="number" value={fields.labelWeight} onChange={(e) => setFields((f) => ({ ...f, labelWeight: e.target.value }))} disabled={!canWrite} />
+            )}
+          </SettingsRow>
+          <SettingsRow label={t("spoolForm.emptyWeight")} controlId="spool-empty-weight" {...track("emptyWeight")}>
+            {(id) => (
+              <Input id={id} type="number" value={fields.emptyWeight} onChange={(e) => setFields((f) => ({ ...f, emptyWeight: e.target.value }))} disabled={!canWrite} />
+            )}
+          </SettingsRow>
+          <SettingsRow label={t("spoolForm.used")} controlId="spool-used-weight" {...track("usedWeight")}>
+            {(id) => (
+              <Input id={id} type="number" value={fields.usedWeight} onChange={(e) => setFields((f) => ({ ...f, usedWeight: e.target.value }))} disabled={!canWrite} />
+            )}
+          </SettingsRow>
+          <SettingsRow label={t("spoolForm.weigh")} width="full" controlId="spool-gross-weight">
+            {(id) => (
               <div className="flex items-center gap-2">
                 <Input
-                  id="spool-gross-weight"
+                  id={id}
                   type="number"
                   value={grossWeight}
                   onChange={(e) => setGrossWeight(e.target.value)}
                   disabled={!canWrite || empty == null}
-                  className="w-32"
+                  className="w-[110px] shrink-0"
                   placeholder={empty == null ? t("spoolForm.setEmptyFirst") : t("spoolForm.example")}
                 />
-                <span className="font-mono text-xs tabular-nums text-muted-foreground">
+                <span className="min-w-0 truncate font-mono text-xs tabular-nums text-muted-foreground">
                   {weighedUsed != null ? t("spoolForm.weighedUsed", { g: weighedUsed.toFixed(1) }) : ""}
                 </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={!canWrite || weighedUsed == null}
-                  onClick={applyWeighed}
-                >
+                <Button type="button" size="sm" variant="outline" className="ml-auto" disabled={!canWrite || weighedUsed == null} onClick={applyWeighed}>
                   {t("spoolForm.apply")}
                 </Button>
               </div>
-            </div>
+            )}
+          </SettingsRow>
+          <SettingsRow label={t("spoolForm.cost")} controlId="spool-cost" {...track("costPerKg")}>
+            {(id) => (
+              <Input id={id} type="number" value={fields.costPerKg} onChange={(e) => setFields((f) => ({ ...f, costPerKg: e.target.value }))} disabled={!canWrite} />
+            )}
+          </SettingsRow>
+          <SettingsRow label={t("spoolForm.lowStock")} controlId="spool-low-stock" {...track("lowStockG")}>
+            {(id) => (
+              <Input id={id} type="number" value={fields.lowStockG} onChange={(e) => setFields((f) => ({ ...f, lowStockG: e.target.value }))} disabled={!canWrite} />
+            )}
+          </SettingsRow>
+        </SettingsCard>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="spool-cost">{t("spoolForm.cost")}</Label>
-                <Input
-                  id="spool-cost"
-                  type="number"
-                  value={fields.costPerKg}
-                  onChange={(e) => setFields((f) => ({ ...f, costPerKg: e.target.value }))}
-                  disabled={!canWrite}
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="spool-low-stock">{t("spoolForm.lowStock")}</Label>
-                <Input
-                  id="spool-low-stock"
-                  type="number"
-                  value={fields.lowStockG}
-                  onChange={(e) => setFields((f) => ({ ...f, lowStockG: e.target.value }))}
-                  disabled={!canWrite}
-                />
-              </div>
-            </div>
-
-            {isEdit ? (
-              <div className="flex flex-col gap-1.5">
-                <Label htmlFor="spool-last-dried">{t("spoolForm.lastDried")}</Label>
-                <Input
-                  id="spool-last-dried"
-                  type="datetime-local"
-                  value={fields.lastDried}
-                  onChange={(e) => setFields((f) => ({ ...f, lastDried: e.target.value }))}
-                  disabled={!canWrite}
-                />
-              </div>
-            ) : null}
-
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="spool-location">{t("spoolForm.location")}</Label>
-              <LocationCombobox
-                initialName={spool?.location}
-                onChange={(locationId) => setFields((f) => ({ ...f, locationId }))}
-                disabled={!canWrite}
-              />
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <Label>{t("spoolAdmin.sup.title")}</Label>
-              <SupplierListEditor value={suppliers} onChange={setSuppliers} disabled={!canWrite} />
-            </div>
-
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="spool-tray-uuid">{t("spoolForm.trayUuid")}</Label>
+        <SettingsCard title={t("spoolForm.cardStorage")}>
+          <SettingsRow label={t("spoolForm.location")} width="full" controlId="spool-location">
+            <LocationCombobox
+              initialName={spool?.location}
+              onChange={(locationId) => setFields((f) => ({ ...f, locationId }))}
+              disabled={!canWrite}
+            />
+          </SettingsRow>
+          {isEdit ? (
+            <SettingsRow label={t("spoolForm.lastDried")} width="full" controlId="spool-last-dried" {...track("lastDried")}>
+              {(id) => (
+                <Input id={id} type="datetime-local" value={fields.lastDried} onChange={(e) => setFields((f) => ({ ...f, lastDried: e.target.value }))} disabled={!canWrite} />
+              )}
+            </SettingsRow>
+          ) : null}
+          <SettingsRow label={t("spoolForm.trayUuid")} width="full" controlId="spool-tray-uuid" {...track("trayUuid")}>
+            {(id) => (
               <Input
-                id="spool-tray-uuid"
+                id={id}
                 value={fields.trayUuid}
                 onChange={(e) => setFields((f) => ({ ...f, trayUuid: e.target.value }))}
                 disabled={!canWrite || rfidLocked}
                 readOnly={rfidLocked}
               />
-            </div>
-
-            {spool ? <SpoolKProfilesSection spoolId={spool.id} canWrite={canWrite} /> : null}
-
-            {putSuppliers.isError ? (
-              <p role="alert" className="text-sm text-destructive">
-                {putSuppliers.error instanceof ApiError ? putSuppliers.error.detail : t("spoolAdmin.sup.saveFailed")}
-              </p>
-            ) : null}
-            {mutation.isError ? (
-              <p role="alert" className="text-sm text-destructive">
-                {mutation.error instanceof ApiError ? mutation.error.detail : t("spoolForm.saveFailed")}
-              </p>
-            ) : null}
+            )}
+          </SettingsRow>
+          <div className="col-span-2 flex flex-col gap-1.5 py-2">
+            <span className="text-[13px]">{t("spoolAdmin.sup.title")}</span>
+            <SupplierListEditor value={suppliers} onChange={setSuppliers} disabled={!canWrite} />
           </div>
+        </SettingsCard>
 
-          {canWrite ? (
-            <DialogFooter>
-              <Button type="submit" disabled={mutation.isPending}>
-                {mutation.isPending ? t("spoolForm.saving") : isEdit ? t("spoolForm.saveChanges") : t("spoolForm.add")}
-              </Button>
-            </DialogFooter>
-          ) : null}
-        </form>
-    </FormDialog>
+        {spool ? <SpoolKProfilesSection spoolId={spool.id} canWrite={canWrite} /> : null}
+
+        {putSuppliers.isError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {putSuppliers.error instanceof ApiError ? putSuppliers.error.detail : t("spoolAdmin.sup.saveFailed")}
+          </p>
+        ) : null}
+        {mutation.isError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {mutation.error instanceof ApiError ? mutation.error.detail : t("spoolForm.saveFailed")}
+          </p>
+        ) : null}
+      </form>
+    </SidePane>
   );
 }
