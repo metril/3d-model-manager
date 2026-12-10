@@ -347,32 +347,23 @@ describe("LibraryPage", () => {
     await waitFor(() => expect(lastModelsCall()).not.toContain("format="));
   });
 
-  it("Type multi-select sends a comma-joined format; chips still replace it", async () => {
-    mockGalleryOk();
-    renderLibraryPage();
-    await screen.findByText("No models yet");
-
-    fireEvent.click(screen.getByRole("button", { name: /^Type/ }));
-    fireEvent.click(await screen.findByRole("checkbox", { name: "STL" }));
-    fireEvent.click(await screen.findByRole("checkbox", { name: "OBJ" }));
-    await waitFor(() => expect(decodeURIComponent(lastModelsCall())).toContain("format=stl,obj"));
-
-    fireEvent.click(screen.getByRole("button", { name: "3MF" }));
-    await waitFor(() => expect(lastModelsCall()).toContain("format=3mf"));
-    expect(lastModelsCall()).not.toContain("obj");
-  });
-
-  it("only lets one format be active at a time (single-select chips)", async () => {
+  it("formats are multi-select toggles that send a comma-joined format; All clears them", async () => {
     mockGalleryOk();
     renderLibraryPage();
     await screen.findByText("No models yet");
 
     fireEvent.click(screen.getByRole("button", { name: "STL" }));
     await waitFor(() => expect(lastModelsCall()).toContain("format=stl"));
+    fireEvent.click(screen.getByRole("button", { name: "OBJ" }));
+    await waitFor(() => expect(decodeURIComponent(lastModelsCall())).toContain("format=stl,obj"));
+    expect(screen.getByRole("button", { name: "STL" })).toHaveAttribute("aria-pressed", "true");
 
-    fireEvent.click(screen.getByRole("button", { name: "3MF" }));
-    await waitFor(() => expect(lastModelsCall()).toContain("format=3mf"));
-    expect(lastModelsCall()).not.toContain("format=stl");
+    fireEvent.click(screen.getByRole("button", { name: "STL" }));
+    await waitFor(() => expect(decodeURIComponent(lastModelsCall())).toContain("format=obj"));
+    expect(lastModelsCall()).not.toContain("stl");
+
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    await waitFor(() => expect(lastModelsCall()).not.toContain("format="));
   });
 
   it("adds has_sliced=true to the gallery query when 'Sliced only' is checked", async () => {
@@ -380,10 +371,10 @@ describe("LibraryPage", () => {
     renderLibraryPage();
     await screen.findByText("No models yet");
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Sliced only" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sliced only" }));
     await waitFor(() => expect(lastModelsCall()).toContain("has_sliced=true"));
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Sliced only" }));
+    fireEvent.click(screen.getByRole("button", { name: "Sliced only" }));
     await waitFor(() => expect(lastModelsCall()).not.toContain("has_sliced"));
   });
 
@@ -392,7 +383,7 @@ describe("LibraryPage", () => {
     renderLibraryPage();
     await screen.findByText("No models yet");
 
-    expect(await screen.findByText("Cool Prints (thingiverse)")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Cool Prints" })).toBeInTheDocument();
   });
 
   it("filters by a followed collection via the facet, and clears back on a second click", async () => {
@@ -400,12 +391,11 @@ describe("LibraryPage", () => {
     renderLibraryPage();
     await screen.findByText("No models yet");
 
-    const chip = await screen.findByText("Cool Prints (thingiverse)");
-    fireEvent.click(chip);
+    fireEvent.click(await screen.findByRole("button", { name: "Cool Prints" }));
     await waitFor(() => expect(lastModelsCall()).toContain("collection=5"));
-    expect(await screen.findByRole("button", { name: "Collection: Cool Prints" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cool Prints" })).toHaveAttribute("aria-pressed", "true"));
 
-    fireEvent.click(screen.getByText("Cool Prints (thingiverse)"));
+    fireEvent.click(screen.getByRole("button", { name: "Cool Prints" }));
     await waitFor(() => expect(lastModelsCall()).not.toContain("collection="));
   });
 
@@ -414,7 +404,7 @@ describe("LibraryPage", () => {
     renderLibraryPage(["/library?collection=5"]);
 
     await waitFor(() => expect(lastModelsCall()).toContain("collection=5"));
-    expect(await screen.findByRole("button", { name: "Collection: Cool Prints" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Cool Prints" })).toHaveAttribute("aria-pressed", "true");
   });
 
   // Sidebar collection links only change `?collection=` on the already-mounted
@@ -429,7 +419,7 @@ describe("LibraryPage", () => {
     });
 
     await waitFor(() => expect(lastModelsCall()).toContain("collection=6"));
-    expect(await screen.findByRole("button", { name: "Collection: Other Prints" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Other Prints" })).toHaveAttribute("aria-pressed", "true"));
   });
 
   it("adds favorite=true to the gallery query when the Favorites facet is toggled on, and clears it back off", async () => {
@@ -652,7 +642,7 @@ describe("LibraryPage", () => {
   });
 
   function cardLink(name: string): HTMLElement {
-    const link = screen.getByText(name).closest("a");
+    const link = screen.getByText(name).closest("button");
     if (!link) throw new Error(`no card link found for "${name}"`);
     return link;
   }
@@ -683,6 +673,48 @@ describe("LibraryPage", () => {
     fireEvent.click(cardLink("Test Model"), { ctrlKey: true });
     await waitFor(() => expect(screen.queryByText(/selected/)).not.toBeInTheDocument());
     expect(router.state.location.pathname).toBe("/library");
+  });
+});
+
+describe("LibraryPage -- preview pane", () => {
+  it("clicking a card opens the preview pane; Escape and the close button dismiss it", async () => {
+    mockGalleryOkWithModels([GALLERY_MODEL, GALLERY_MODEL_2]);
+    const { router } = renderLibraryPage();
+    await screen.findByText("Test Model");
+    expect(screen.queryByTestId("library-preview")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Test Model" }));
+    const pane = await screen.findByTestId("library-preview");
+    expect(within(pane).getByRole("heading", { name: "Test Model" })).toBeInTheDocument();
+    expect(within(pane).getByRole("link", { name: "Open page" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/library");
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByTestId("library-preview")).not.toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "Test Model" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Close preview" }));
+    await waitFor(() => expect(screen.queryByTestId("library-preview")).not.toBeInTheDocument());
+  });
+
+  it("double-clicking a card opens the model page", async () => {
+    mockGalleryOkWithModels([GALLERY_MODEL]);
+    const { router } = renderLibraryPage();
+    await screen.findByText("Test Model");
+
+    fireEvent.doubleClick(screen.getByRole("button", { name: "Test Model" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/models/test-model"));
+  });
+
+  it("selecting a model swaps the toolbar for the bulk bar", async () => {
+    mockGalleryOkWithModels([GALLERY_MODEL]);
+    renderLibraryPage();
+    await screen.findByText("Test Model");
+    expect(screen.getByLabelText("Search models")).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select Test Model" }));
+    expect(await screen.findByRole("toolbar", { name: "1 selected" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Search models")).not.toBeInTheDocument();
   });
 });
 

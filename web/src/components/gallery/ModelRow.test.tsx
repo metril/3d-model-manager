@@ -49,6 +49,8 @@ function renderRow(
     onSelectChange?: (id: number, next: boolean) => void;
     index?: number;
     onModifiedClick?: (event: React.MouseEvent, index: number) => void;
+    onOpen?: (model: ModelSummary) => void;
+    onDelete?: (model: ModelSummary) => void;
   } = {},
 ) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -56,7 +58,11 @@ function renderRow(
   const rowRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/",
-    component: () => <ModelRow model={model} {...rowProps} />,
+    component: () => (
+      <ul className="@container/files">
+        <ModelRow model={model} {...rowProps} />
+      </ul>
+    ),
   });
   const detailRoute = createRoute({ getParentRoute: () => rootRoute, path: "/models/$slug", component: () => null });
   const router = createRouter({
@@ -83,10 +89,9 @@ describe("ModelRow", () => {
     renderRow(MODEL);
 
     expect(await screen.findByText("Articulated Dragon")).toBeInTheDocument();
-    expect(screen.getByText("fantasy")).toBeInTheDocument();
-    expect(screen.getByText("dragon")).toBeInTheDocument();
+    expect(screen.getByText("fantasy, dragon")).toBeInTheDocument();
     expect(screen.getByText("3 files")).toBeInTheDocument();
-    expect(screen.getByText(/Updated/)).toBeInTheDocument();
+    expect(screen.getByTitle(/Updated/)).toBeInTheDocument();
   });
 
   it("shows a category badge when the model has one", async () => {
@@ -130,25 +135,50 @@ describe("ModelRow", () => {
     expect(router.state.location.pathname).toBe("/");
   });
 
-  it("calls onModifiedClick with the index and prevents navigation on a shift-click", async () => {
+  it("calls onModifiedClick with the index on a shift-click and does not open", async () => {
     const onModifiedClick = vi.fn();
-    const { router } = renderRow(MODEL, { index: 3, onModifiedClick });
-    const link = await screen.findByRole("link");
+    const onOpen = vi.fn();
+    renderRow(MODEL, { index: 3, onModifiedClick, onOpen });
 
-    fireEvent.click(link, { shiftKey: true });
+    fireEvent.click(await screen.findByRole("button", { name: "Articulated Dragon" }), { shiftKey: true });
 
     expect(onModifiedClick).toHaveBeenCalledTimes(1);
     expect(onModifiedClick.mock.calls[0][1]).toBe(3);
+    expect(onOpen).not.toHaveBeenCalled();
+  });
+
+  it("a plain click opens the preview once and does not navigate", async () => {
+    const onModifiedClick = vi.fn();
+    const onOpen = vi.fn();
+    const { router } = renderRow(MODEL, { index: 0, onModifiedClick, onOpen });
+
+    fireEvent.click(await screen.findByRole("button", { name: "Articulated Dragon" }));
+
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(MODEL);
+    expect(onModifiedClick).not.toHaveBeenCalled();
     expect(router.state.location.pathname).toBe("/");
   });
 
-  it("plain clicks navigate normally and don't call onModifiedClick", async () => {
-    const onModifiedClick = vi.fn();
-    renderRow(MODEL, { index: 0, onModifiedClick });
-    const link = await screen.findByRole("link");
+  it("clicking row whitespace opens the preview; double-click opens the model page", async () => {
+    const onOpen = vi.fn();
+    const { router } = renderRow(MODEL, { onOpen });
+    const row = (await screen.findByRole("checkbox", { name: "Select Articulated Dragon" })).closest("li")!;
 
-    fireEvent.click(link);
+    fireEvent.click(row);
+    expect(onOpen).toHaveBeenCalledTimes(1);
 
-    expect(onModifiedClick).not.toHaveBeenCalled();
+    fireEvent.doubleClick(row);
+    await waitFor(() => expect(router.state.location.pathname).toBe("/models/articulated-dragon"));
+  });
+
+  it("the kebab offers Delete only when onDelete is given and calls it", async () => {
+    const onDelete = vi.fn();
+    renderRow(MODEL, { onDelete });
+
+    const kebab = await screen.findByRole("button", { name: "More actions for Articulated Dragon" });
+    fireEvent.pointerDown(kebab, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+
+    expect(onDelete).toHaveBeenCalledExactlyOnceWith(MODEL);
   });
 });

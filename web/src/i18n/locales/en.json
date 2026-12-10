@@ -995,7 +995,31 @@
     "addToQueue": "Add to queue",
     "addToProject": "Add to project",
     "trashDesc": "The selected models are hidden from the library and can be restored from the trash until it is emptied or the retention period ends.",
-    "moveToTrash": "Move to trash"
+    "moveToTrash": "Move to trash",
+    "show": "Show",
+    "categories": "Categories",
+    "formats": "Formats",
+    "moreFormats": "More formats",
+    "fewerFormats": "Fewer formats",
+    "collapseFilters": "Collapse filters",
+    "expandFilters": "Expand filters",
+    "resizeFilters": "Resize filters",
+    "preview": {
+      "label": "Model preview",
+      "close": "Close preview",
+      "source": "Source",
+      "creator": "Creator",
+      "files": "Files",
+      "plates": "Plates",
+      "time": "Print time",
+      "filament": "Filament",
+      "printCount": "Prints",
+      "lastPrinted": "Last printed",
+      "never": "Never",
+      "updated": "Updated",
+      "category": "Category",
+      "openPage": "Open page"
+    }
   },
   "dash": {
     "status": {
