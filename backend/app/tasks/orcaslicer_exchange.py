@@ -164,9 +164,11 @@ def _ingest(
 
 
 def _scan_input_saves(settings: Settings, client: Redis, token_dir: Path, now: float) -> None:
-    """Ctrl+S in OrcaSlicer rewrites ``in/<name>`` in place: ingest it when its
-    content differs from the copied-in original, once per change, and leave
-    it where it is."""
+    """Saves OrcaSlicer writes into ``in/``: ingest each file once per change
+    and leave it where it is. A copied-in input (Ctrl+S rewrites it in place)
+    counts only when its content differs from its own original; any other
+    name (e.g. ``pod.3mf`` saved beside ``pod.stl``) is a new save. Content
+    already in the revision is deduped on import."""
     in_dir = token_dir / INPUT_DIRNAME
     if not in_dir.is_dir():
         return
@@ -177,9 +179,7 @@ def _scan_input_saves(settings: Settings, client: Redis, token_dir: Path, now: f
     hashes = {f["name"]: f.get("source_hash") for f in record_files(json.loads(raw))}
     seen_key = SEEN_KEY.format(token=token)
     for entry in sorted(p for p in in_dir.iterdir() if p.is_file()):
-        if entry.name not in hashes:
-            continue  # stray / unknown name
-        source_hash = hashes[entry.name]
+        source_hash = hashes.get(entry.name)  # None: a new file saved into in/
         st = _stable(settings, entry, now)
         if st is None:
             continue

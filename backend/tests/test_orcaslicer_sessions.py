@@ -567,9 +567,23 @@ async def test_multi_file_input_save_ingests_only_changed(
     rds.set(ss.session_key(tok), json.dumps(rec), ex=3600)
     _drop(exchange / tok / "in" / "part.stl", b"solid x\nendsolid x\n")
     _drop(exchange / tok / "in" / "two.stl", b"solid 2\nendsolid 2\n")
-    _drop(exchange / tok / "in" / "stray.stl", b"solid z\nendsolid z\n")
     scan_orcaslicer_exchange()
     assert await _names(db_session, rev) == {"part.stl", "two.stl"}
     _drop(exchange / tok / "in" / "two.stl", b"solid 2 edited\nendsolid\n")
     scan_orcaslicer_exchange()
     assert await _names(db_session, rev) == {"part.stl", "two.stl", "two (orcaslicer).stl"}
+    # A project saved beside the inputs (new name in in/) is ingested once and kept.
+    saved = _drop(exchange / tok / "in" / "plate.3mf", b"PK-plate-project")
+    scan_orcaslicer_exchange()
+    scan_orcaslicer_exchange()
+    assert saved.exists()
+    assert await _names(db_session, rev) == {
+        "part.stl",
+        "two.stl",
+        "two (orcaslicer).stl",
+        "plate.3mf",
+    }
+    # A copy of content already in the revision is deduped, not re-imported.
+    _drop(exchange / tok / "in" / "copy.stl", b"solid 2\nendsolid 2\n")
+    scan_orcaslicer_exchange()
+    assert len(await _names(db_session, rev)) == 4
