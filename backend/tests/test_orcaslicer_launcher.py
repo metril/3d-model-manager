@@ -124,3 +124,75 @@ def test_relaunch_passes_all_paths_and_sets_folders(launcher, exroot, monkeypatc
     for sec in ("app", "recent"):
         assert c[sec]["last_opened_folder"] == str(exroot / "tok/in")
         assert c[sec]["last_export_path"] == str(exroot / "tok")
+
+
+def test_prepare_session_enables_single_instance(launcher, exroot, monkeypatch) -> None:
+    import json
+
+    a = exroot / "tok/in/a.stl"
+    a.write_text("x")
+    conf = exroot / "OrcaSlicer.conf"
+    conf.write_text("{}")
+    monkeypatch.setattr(launcher, "CONF", str(conf))
+    monkeypatch.setattr(launcher.subprocess, "run", lambda *a, **k: None)
+    launcher.prepare_session([str(a)])
+    assert json.loads(conf.read_text())["app"]["single_instance"] is True
+
+
+@pytest.fixture
+def addenv(launcher, exroot, monkeypatch):
+    f = exroot / "tok/in/b.stl"
+    f.write_text("x")
+    launcher.child_session = str(exroot / "tok")
+    launcher.running = lambda: True
+    calls = []
+    rc = {"v": 255}
+
+    def run(argv, **kw):
+        calls.append(argv)
+        if argv[0] == "chown":
+            return None
+        if rc["v"] == "timeout":
+            raise launcher.subprocess.TimeoutExpired(argv, 20)
+        return type("R", (), {"returncode": rc["v"]})()
+
+    monkeypatch.setattr(launcher.subprocess, "run", run)
+    return f, calls, rc
+
+
+def test_add_handoff_rc_255_and_0(launcher, addenv) -> None:
+    f, calls, rc = addenv
+    assert launcher.add_file(str(f)) == (202, {"mode": "handoff"})
+    assert calls[0] == ["chown", "abc:abc", str(f)]
+    assert calls[1][-2:] == [launcher.APPRUN, str(f)]
+    rc["v"] = 0
+    assert launcher.add_file(str(f)) == (202, {"mode": "handoff"})
+    assert not launcher.lock.locked()
+
+
+def test_add_failures(launcher, addenv, exroot) -> None:
+    f, _, rc = addenv
+    rc["v"] = 1
+    assert launcher.add_file(str(f))[0] == 502
+    rc["v"] = "timeout"
+    assert launcher.add_file(str(f))[0] == 502
+    assert not launcher.lock.locked()
+
+
+def test_add_validation_not_running_and_wrong_session(launcher, addenv, exroot) -> None:
+    f, calls, _ = addenv
+    assert launcher.add_file("/etc/passwd")[0] == 400
+    assert launcher.add_file(None)[0] == 400
+    other = exroot / "other/in/c.stl"
+    other.parent.mkdir(parents=True)
+    other.write_text("x")
+    assert launcher.add_file(str(other))[0] == 400  # not the running session
+    launcher.running = lambda: False
+    assert launcher.add_file(str(f)) == (409, {"error": "not running"})
+    launcher.running = lambda: True
+    launcher.lock.acquire()
+    try:
+        assert launcher.add_file(str(f))[0] == 409  # relaunch in progress
+    finally:
+        launcher.lock.release()
+    assert calls == []

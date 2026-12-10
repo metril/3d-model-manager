@@ -199,11 +199,10 @@ async def add(
     file: File,
 ) -> dict:
     """Add ``file`` to the active session (same model only). Returns
-    ``{"mode": "import", "file": {"id", "name"}, "token", "files"}``.
+    ``{"mode": "handoff"|"import", "file": {"id", "name"}, "token", "files"}``.
 
-    TODO(orca-spike): if the single-instance handoff spike passes (plan step 0),
-    branch on it here and call launcher ``POST /add {path}`` returning mode
-    "handoff"; otherwise the user imports from ``in/`` (File -> Import).
+    "handoff": the launcher forwarded the file to the running OrcaSlicer (single_instance).
+    "import": any launcher failure; the user imports from ``in/`` (File -> Import).
     """
     lock_token = await _locked(r)
     try:
@@ -226,11 +225,20 @@ async def add(
             new_rec.pop(legacy, None)
         new_rec["files"] = files
         await r.set(session_key(token), json.dumps(new_rec), keepttl=True)
-        # best-effort: let OrcaSlicer's user read the new file (older launchers 404)
-        with contextlib.suppress(HTTPException):
-            await _launcher(cfg, "POST", "/chown", json={"path": f"/exchange/{token}/in/{name}"})
+        lpath = f"/exchange/{token}/in/{name}"
+        mode = "import"
+        try:  # never fail the add because of the handoff (404 old launcher, 409, 5xx, network)
+            resp = await _launcher(cfg, "POST", "/add", json={"path": lpath})
+            if resp.status_code == status.HTTP_202_ACCEPTED:
+                mode = "handoff"
+        except HTTPException:
+            pass
+        if mode == "import":
+            # best-effort: let OrcaSlicer's user read the new file (older launchers 404)
+            with contextlib.suppress(HTTPException):
+                await _launcher(cfg, "POST", "/chown", json={"path": lpath})
         return {
-            "mode": "import",
+            "mode": mode,
             "token": token,
             "file": {"id": file.id, "name": name},
             "files": [{"id": f["id"], "name": f["name"]} for f in files],

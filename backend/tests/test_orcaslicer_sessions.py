@@ -428,16 +428,14 @@ async def test_add_to_session(authenticated_client, db_session, seed_file, excha
     add_url = f"/api/models/{model.slug}/files/{f2.id}/orcaslicer/add"
     assert (await authenticated_client.post(add_url)).status_code == 409  # no_session
     respx.post(f"{LAUNCHER}/open").respond(202, json={})
-    chown = respx.post(f"{LAUNCHER}/chown").respond(404)  # older launcher: ignored
+    add = respx.post(f"{LAUNCHER}/add").respond(202, json={"mode": "handoff"})
     tok = (
         await authenticated_client.post(f"/api/models/{model.slug}/files/{f1.id}/orcaslicer")
     ).json()["token"]
     r = await authenticated_client.post(add_url)
     assert r.status_code == 200, r.text
-    assert r.json() == {"mode": "import", "file": {"id": f2.id, "name": "second.stl"}}
-    assert json.loads(chown.calls.last.request.content) == {
-        "path": f"/exchange/{tok}/in/second.stl"
-    }
+    assert r.json() == {"mode": "handoff", "file": {"id": f2.id, "name": "second.stl"}}
+    assert json.loads(add.calls.last.request.content) == {"path": f"/exchange/{tok}/in/second.stl"}
     assert (exchange / tok / "in" / "second.stl").exists()
     rec = json.loads(rds.get(ss.session_key(tok)))
     assert [x["id"] for x in rec["files"]] == [f1.id, f2.id]
@@ -450,6 +448,29 @@ async def test_add_to_session(authenticated_client, db_session, seed_file, excha
 
     s = (await authenticated_client.get("/api/orcaslicer/session")).json()
     assert [x["name"] for x in s["files"]] == ["part.stl", "second.stl"] and "file" not in s
+
+
+@respx.mock
+@pytest.mark.parametrize("code", [404, 409, 502])
+async def test_add_falls_back_to_import(
+    authenticated_client, db_session, seed_file, exchange, rds, code
+) -> None:
+    model, rev, f1 = await _model(db_session, seed_file, f"st-fb-{code}")
+    f2 = await _extra(db_session, seed_file, model, rev, "second.stl")
+    await _enable()
+    respx.post(f"{LAUNCHER}/open").respond(202, json={})
+    respx.post(f"{LAUNCHER}/add").respond(code, json={})
+    chown = respx.post(f"{LAUNCHER}/chown").respond(200, json={})
+    tok = (
+        await authenticated_client.post(f"/api/models/{model.slug}/files/{f1.id}/orcaslicer")
+    ).json()["token"]
+    r = await authenticated_client.post(f"/api/models/{model.slug}/files/{f2.id}/orcaslicer/add")
+    assert r.status_code == 200, r.text
+    assert r.json()["mode"] == "import"
+    assert json.loads(chown.calls.last.request.content) == {
+        "path": f"/exchange/{tok}/in/second.stl"
+    }
+    assert (exchange / tok / "in" / "second.stl").exists()
 
 
 async def test_add_without_session_code(authenticated_client, db_session, seed_file, exchange):
