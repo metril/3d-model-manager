@@ -222,7 +222,8 @@ export function SpoolForm({
       onOpenChange={onOpenChange}
       title={isEdit ? t("spoolForm.edit") : t("spoolForm.new")}
       description={t("spoolForm.desc")}
-      dirtyCount={canWrite ? (isEdit ? dirtyCount : Math.max(dirtyCount, 1)) : 0}
+      dirtyCount={canWrite ? dirtyCount : 0}
+      alwaysSave={canWrite && !isEdit}
       saving={mutation.isPending || putSuppliers.isPending}
       onSave={() => submit()}
       onDiscard={() => {

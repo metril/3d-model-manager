@@ -21,6 +21,8 @@ export function SidePane({
   onSave,
   onDiscard,
   saveLabel,
+  saveDisabled,
+  alwaysSave,
   children,
 }: {
   open: boolean;
@@ -34,6 +36,9 @@ export function SidePane({
   /** Resets the form to the saved values (defaults to closing the pane). */
   onDiscard?: () => void;
   saveLabel?: string;
+  saveDisabled?: boolean;
+  /** Create forms: show a plain Save button while nothing has changed yet. */
+  alwaysSave?: boolean;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -41,7 +46,7 @@ export function SidePane({
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") requestChange(false);
+      if (event.key === "Escape" && !event.defaultPrevented) requestChange(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -64,7 +69,14 @@ export function SidePane({
         </Button>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto p-4">{children}</div>
-      {onSave ? <SaveBar count={dirtyCount} saving={saving} onSave={onSave} onDiscard={onDiscard ?? (() => onOpenChange(false))} saveLabel={saveLabel} className="static" /> : null}
+      {onSave && alwaysSave && dirtyCount === 0 ? (
+        <div className="flex justify-end border-t bg-card px-4 py-2.5">
+          <Button type="button" size="sm" disabled={saving || saveDisabled} onClick={onSave}>
+            {saveLabel ?? t("saveBar.save")}
+          </Button>
+        </div>
+      ) : null}
+      {onSave ? <SaveBar count={dirtyCount} saving={saving} onSave={onSave} onDiscard={onDiscard ?? (() => onOpenChange(false))} saveLabel={saveLabel} saveDisabled={saveDisabled} className="static" /> : null}
       {confirm}
     </aside>
   );

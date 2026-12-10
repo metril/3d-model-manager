@@ -3628,7 +3628,11 @@
     "genericError": "Something went wrong.",
     "empty": "No categories yet.",
     "colModels": "Models",
-    "colActions": "Actions"
+    "colActions": "Actions",
+    "paneCategory": "Category",
+    "deletedToast_one": "Deleted \"{{name}}\" · {{count}} model becomes uncategorized",
+    "deletedToast_other": "Deleted \"{{name}}\" · {{count}} models become uncategorized",
+    "deletedToastNone": "Deleted \"{{name}}\""
   },
   "settingsMaterials": {
     "editTitle": "Edit \"{{name}}\"",
@@ -3654,7 +3658,11 @@
     "genericError": "Something went wrong.",
     "empty": "No materials yet.",
     "colPrints": "Prints",
-    "colActions": "Actions"
+    "colActions": "Actions",
+    "paneMaterial": "Material",
+    "deletedToast_one": "Deleted \"{{name}}\" · {{count}} print loses its material reference",
+    "deletedToast_other": "Deleted \"{{name}}\" · {{count}} prints lose their material reference",
+    "deletedToastNone": "Deleted \"{{name}}\""
   },
   "settingsPrintables": {
     "title": "Printables account",
