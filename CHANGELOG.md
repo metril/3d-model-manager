@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.35.0](https://github.com/metril/3d-model-manager/compare/v0.34.2...v0.35.0) (2026-12-11)
+
+
+### Features
+
+* **api-keys:** rotate keys in place; move API keys to their own settings tab ([#414](https://github.com/metril/3d-model-manager/issues/414)) ([8e68768](https://github.com/metril/3d-model-manager/commit/8e68768dd123d4d18cbe68518adc649a46fc0aa5))
+
 ## [0.34.2](https://github.com/metril/3d-model-manager/compare/v0.34.1...v0.34.2) (2026-12-11)
 
 
