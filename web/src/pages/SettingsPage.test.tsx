@@ -255,7 +255,7 @@ describe("SettingsPage tabs", () => {
     renderSettingsPage();
 
     const tabs = await screen.findAllByRole("tab");
-    expect(tabs.map((tab) => tab.textContent)).toEqual(["General", "Tags", "Storage", "Printer", "Notifications", "Accounts", "Access", "Server"]);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["General", "Tags", "Storage", "Printer", "Notifications", "Accounts", "API", "Access", "Server"]);
     expect(screen.queryByRole("tab", { name: "Scan" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Imports" })).not.toBeInTheDocument();
   });

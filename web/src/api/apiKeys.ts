@@ -59,3 +59,11 @@ export function useRevokeApiKey() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: apiKeysQueryOptions.queryKey }),
   });
 }
+
+export function useRotateApiKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api.post<ApiKeyMintOut>("/settings/api-keys/" + id + "/rotate"),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: apiKeysQueryOptions.queryKey }),
+  });
+}

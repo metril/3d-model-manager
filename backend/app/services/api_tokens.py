@@ -68,6 +68,10 @@ def scope_perms(scopes: list[str] | None) -> frozenset[str]:
     return frozenset(out)
 
 
+def _new_key() -> str:
+    return KEY_PREFIX + secrets.token_urlsafe(TOKEN_BYTES)
+
+
 async def mint_key(
     db: AsyncSession,
     *,
@@ -80,7 +84,7 @@ async def mint_key(
 ) -> tuple[str, ApiToken]:
     """Mint a scoped API key. Plaintext is returned once; only the hash and a
     short display prefix are stored."""
-    key = KEY_PREFIX + secrets.token_urlsafe(TOKEN_BYTES)
+    key = _new_key()
     row = ApiToken(
         token_hash=_hash(key),
         user_id=user_id,
@@ -92,6 +96,27 @@ async def mint_key(
         key_prefix=key[:10],
     )
     db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return key, row
+
+
+async def rotate_key(
+    db: AsyncSession, key_id: int, *, user_id: int | None = None
+) -> tuple[str, ApiToken] | None:
+    """Issue a new secret for an existing scoped key in place: the old secret
+    stops verifying at once (lookup is by hash). Returns ``None`` for an
+    unknown / not-owned / legacy-token id."""
+    stmt = select(ApiToken).where(ApiToken.id == key_id, ApiToken.scopes.is_not(None))
+    if user_id is not None:
+        stmt = stmt.where(ApiToken.user_id == user_id)
+    row = (await db.execute(stmt)).scalar_one_or_none()
+    if row is None:
+        return None
+    key = _new_key()
+    row.token_hash = _hash(key)
+    row.key_prefix = key[:10]
+    row.last_used_at = None
     await db.commit()
     await db.refresh(row)
     return key, row

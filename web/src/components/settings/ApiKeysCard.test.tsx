@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiKeysCard } from "@/components/settings/ApiKeysCard";
+import { ApiReferenceCard } from "@/components/settings/ApiReferenceCard";
 import { ENDPOINTS, curlFor } from "@/components/settings/apiKeysDocs";
 
 const { getMock, postMock, deleteMock } = vi.hoisted(() => ({
@@ -23,6 +24,7 @@ function renderCard() {
   return render(
     <QueryClientProvider client={queryClient}>
       <ApiKeysCard />
+      <ApiReferenceCard />
     </QueryClientProvider>,
   );
 }
@@ -60,16 +62,19 @@ describe("ApiKeysCard", () => {
     expect(screen.getByText(/tdmm_abcde/)).toBeInTheDocument();
   });
 
-  it("creates a key with chosen scopes/allowlist and shows the secret once", async () => {
+  it("creates a key in a dialog, shows the secret once, and Done closes it", async () => {
     postMock.mockResolvedValue({ ...KEY, id: 2, label: "CI", key: "tdmm_SECRETVALUE" });
     renderCard();
     await screen.findByText("Home Assistant");
+    expect(screen.queryByLabelText("Key label")).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText("Key label"), { target: { value: "CI" } });
-    fireEvent.click(screen.getByLabelText(/Manage queue/));
-    fireEvent.click(await screen.findByLabelText("A1 mini"));
-    fireEvent.change(screen.getByLabelText("Expires"), { target: { value: "30" } });
     fireEvent.click(screen.getByRole("button", { name: "Create key" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Key label"), { target: { value: "CI" } });
+    fireEvent.click(within(dialog).getByLabelText(/Manage queue/));
+    fireEvent.click(await within(dialog).findByLabelText("A1 mini"));
+    fireEvent.change(within(dialog).getByLabelText("Expires"), { target: { value: "30" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create key" }));
 
     await waitFor(() => expect(postMock).toHaveBeenCalled());
     expect(postMock.mock.calls[0][0]).toBe("/settings/api-keys");
@@ -81,7 +86,32 @@ describe("ApiKeysCard", () => {
     });
     expect(await screen.findByLabelText("New API key")).toHaveTextContent("tdmm_SECRETVALUE");
     fireEvent.click(screen.getByRole("button", { name: /Done/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.queryByText("tdmm_SECRETVALUE")).not.toBeInTheDocument();
+  });
+
+  it("rotates a key after confirming and shows the new secret", async () => {
+    postMock.mockResolvedValue({ ...KEY, key: "tdmm_ROTATEDSECRET" });
+    renderCard();
+    await screen.findByText("Home Assistant");
+    fireEvent.click(screen.getByRole("button", { name: "Rotate" }));
+    expect(postMock).not.toHaveBeenCalled();
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Rotate" }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/settings/api-keys/1/rotate"));
+    expect(await screen.findByLabelText("New API key")).toHaveTextContent("tdmm_ROTATEDSECRET");
+    fireEvent.click(screen.getByRole("button", { name: /Done/ }));
+    await waitFor(() => expect(screen.queryByLabelText("New API key")).not.toBeInTheDocument());
+  });
+
+  it("offers no Rotate on an expired key", async () => {
+    getMock.mockImplementation((path: string) =>
+      Promise.resolve(path === "/printers" ? [] : [{ ...KEY, expires_at: "2020-01-01T00:00:00Z" }]),
+    );
+    renderCard();
+    await screen.findByText("Home Assistant");
+    expect(screen.queryByRole("button", { name: "Rotate" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revoke" })).toBeInTheDocument();
   });
 
   it("revokes a key", async () => {
