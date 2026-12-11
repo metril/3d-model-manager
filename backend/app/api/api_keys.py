@@ -136,3 +136,22 @@ async def revoke_api_key(
     )
     if not ok:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"api key {key_id} not found")
+
+
+@router.post("/api-keys/{key_id}/rotate", response_model=ApiKeyMintOut)
+async def rotate_api_key(
+    key_id: int,
+    db: AsyncSession = Depends(get_db),
+    auth: AuthContext = Depends(require_session),
+) -> ApiKeyMintOut:
+    """Owner-only, admins included: rotating hands out a live secret that acts
+    as the owner, so nobody else may mint one."""
+    try:
+        result = await api_tokens.rotate_key(db, key_id, user_id=auth.user.id)
+    except api_tokens.KeyExpiredError:
+        raise HTTPException(status.HTTP_409_CONFLICT, "key expired; create a new one") from None
+    if result is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"api key {key_id} not found")
+    key, row = result
+    out = ApiKeyOut.from_model(row, auth.user.username)
+    return ApiKeyMintOut(**out.model_dump(), key=key)

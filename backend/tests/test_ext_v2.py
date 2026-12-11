@@ -160,6 +160,74 @@ async def test_revoke_key(authenticated_client, client):
     assert (await authenticated_client.delete("/api/settings/api-keys/9999")).status_code == 404
 
 
+async def test_rotate_key(authenticated_client, client):
+    minted = await _mint(
+        authenticated_client,
+        label="ha",
+        scopes=["read", "queue"],
+        expires_in_days=30,
+        rate_limit_per_min=77,
+    )
+    await client.get("/api/ext/v2/ping", headers=_h(minted["key"]))
+    r = await authenticated_client.post(f"/api/settings/api-keys/{minted['id']}/rotate")
+    assert r.status_code == 200, r.text
+    new = r.json()
+    assert new["id"] == minted["id"] and new["label"] == "ha"
+    assert new["scopes"] == minted["scopes"] and new["created_at"] == minted["created_at"]
+    assert new["key"] != minted["key"] and new["key_prefix"] == new["key"][:10]
+    assert new["last_used_at"] is None
+    for f in ("printer_ids", "expires_at", "rate_limit_per_min"):
+        assert new[f] == minted[f]
+    assert new["rate_limit_per_min"] == 77 and new["expires_at"] is not None
+    assert (await client.get("/api/ext/v2/ping", headers=_h(minted["key"]))).status_code == 401
+    assert (await client.get("/api/ext/v2/ping", headers=_h(new["key"]))).status_code == 200
+
+
+async def test_rotate_key_not_found_and_ownership(authenticated_client, member_client, client):
+    assert (
+        await authenticated_client.post("/api/settings/api-keys/9999/rotate")
+    ).status_code == 404
+    admin_key = await _mint(authenticated_client)
+    # a member cannot rotate someone else's key
+    r = await member_client.post(f"/api/settings/api-keys/{admin_key['id']}/rotate")
+    assert r.status_code == 404
+    assert (await client.get("/api/ext/v2/ping", headers=_h(admin_key["key"]))).status_code == 200
+
+
+async def test_rotate_key_admin_cannot_rotate_members_key(
+    authenticated_client, member_client, client
+):
+    mk = await _mint(member_client)
+    r = await authenticated_client.post(f"/api/settings/api-keys/{mk['id']}/rotate")
+    assert r.status_code == 404
+    assert (await client.get("/api/ext/v2/ping", headers=_h(mk["key"]))).status_code == 200
+
+
+async def test_rotate_key_member_rotates_own(member_client, member, client):
+    mk = await _mint(member_client)
+    r = await member_client.post(f"/api/settings/api-keys/{mk['id']}/rotate")
+    assert r.status_code == 200
+    assert r.json()["username"] == member.username and r.json()["key"] != mk["key"]
+
+
+async def test_rotate_key_expired_409(authenticated_client, db_session):
+    minted = await _mint(authenticated_client, expires_in_days=1)
+    row = (await db_session.execute(select(ApiToken))).scalar_one()
+    row.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    await db_session.commit()
+    r = await authenticated_client.post(f"/api/settings/api-keys/{minted['id']}/rotate")
+    assert r.status_code == 409
+
+
+async def test_rotate_key_rejects_legacy_token(authenticated_client):
+    r = await authenticated_client.post("/api/settings/api-tokens", json={"label": "ext"})
+    assert r.status_code == 201, r.text
+    tid = r.json()["id"]
+    assert (
+        await authenticated_client.post(f"/api/settings/api-keys/{tid}/rotate")
+    ).status_code == 404
+
+
 async def test_ping_carries_echo_hold(authenticated_client, client):
     from app.printers.bambu import ECHO_HOLD_S
 

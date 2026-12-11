@@ -33,6 +33,7 @@ VIEWER_ALLOWLIST: set[tuple[str, str]] = {
     ("DELETE", "/api/settings/api-tokens/{token_id}"),
     ("POST", "/api/settings/api-keys"),
     ("DELETE", "/api/settings/api-keys/{key_id}"),
+    ("POST", "/api/settings/api-keys/{key_id}/rotate"),
     # Mints a signed download link for a file the viewer can already read.
     ("POST", "/api/files/{file_id}/slicer-link"),
     # P5 spool tray plan: a plan preview mutates nothing -- per-printer

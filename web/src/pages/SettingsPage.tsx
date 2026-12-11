@@ -18,6 +18,7 @@ import { ConfirmOutcomeCard } from "@/components/settings/ConfirmOutcomeCard";
 import { BackupsCard } from "@/components/settings/BackupsCard";
 import { UpdatesCard } from "@/components/settings/UpdatesCard";
 import { ApiKeysCard } from "@/components/settings/ApiKeysCard";
+import { ApiReferenceCard } from "@/components/settings/ApiReferenceCard";
 import { BrowserExtensionCard } from "@/components/settings/BrowserExtensionCard";
 import { CategoriesSection } from "@/components/settings/CategoriesSection";
 import { TagManager } from "@/components/settings/tags/TagManager";
@@ -320,7 +321,16 @@ export function SettingsPage() {
             <SlicerIntegrationCard />
           </div>
           <MakerWorldProfilesCard />
+        </div>
+      ),
+    },
+    {
+      id: "api",
+      visible: true,
+      body: (
+        <div className="space-y-6">
           <ApiKeysCard />
+          <ApiReferenceCard />
         </div>
       ),
     },
