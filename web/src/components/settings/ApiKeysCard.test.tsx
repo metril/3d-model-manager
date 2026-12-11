@@ -87,6 +87,9 @@ describe("ApiKeysCard", () => {
       expires_in_days: 30,
     });
     expect(await screen.findByLabelText("New API key")).toHaveTextContent("tdmm_SECRETVALUE");
+    // The secret is shown once: Escape must not discard it.
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(await screen.findByLabelText("New API key")).toHaveTextContent("tdmm_SECRETVALUE");
     fireEvent.click(screen.getByRole("button", { name: /Done/ }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(screen.queryByText("tdmm_SECRETVALUE")).not.toBeInTheDocument();
@@ -101,6 +104,8 @@ describe("ApiKeysCard", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Rotate" }));
     await waitFor(() => expect(postMock).toHaveBeenCalledWith("/settings/api-keys/1/rotate"));
+    expect(await screen.findByLabelText("New API key")).toHaveTextContent("tdmm_ROTATEDSECRET");
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(await screen.findByLabelText("New API key")).toHaveTextContent("tdmm_ROTATEDSECRET");
     fireEvent.click(screen.getByRole("button", { name: /Done/ }));
     await waitFor(() => expect(screen.queryByLabelText("New API key")).not.toBeInTheDocument());

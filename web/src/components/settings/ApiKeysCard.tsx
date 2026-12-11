@@ -356,7 +356,7 @@ function KeyRow({ apiKey, onRotated }: { apiKey: ApiKeyOut; onRotated: (v: { lab
   const expired = expiresAt !== null && (firedFor === expiresAt || new Date(expiresAt).getTime() <= mountedAt);
   return (
     <li className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
-      <div>
+      <div className="min-w-0 break-words">
         <p className="text-sm font-medium text-foreground">
           {apiKey.label}{" "}
           {apiKey.key_prefix && <code className="text-xs text-muted-foreground">{apiKey.key_prefix}…</code>}
