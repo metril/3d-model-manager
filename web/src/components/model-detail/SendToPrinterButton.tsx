@@ -21,7 +21,16 @@ import type { FileOut } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { PrintDialog } from "@/components/print/PrintDialog";
 
-export function SendToPrinterButton({ file }: { file: FileOut }) {
+/** `size`/`variant` let a toolbar match its neighbours (rows: icon-sm ghost). */
+export function SendToPrinterButton({
+  file,
+  size = "icon-sm",
+  variant = "ghost",
+}: {
+  file: FileOut;
+  size?: "icon-sm" | "icon";
+  variant?: "ghost" | "outline";
+}) {
   const { t } = useTranslation();
   const features = useFeatures();
   const enabled = !!features.data?.printer_enabled;
@@ -37,8 +46,8 @@ export function SendToPrinterButton({ file }: { file: FileOut }) {
     <>
       <Button
         type="button"
-        variant="ghost"
-        size="icon-sm"
+        variant={variant}
+        size={size}
         aria-label={sliced ? t("mdSend.print", { path: file.rel_path }) : t("mdSend.slicePrint", { path: file.rel_path })}
         onClick={() => setOpen(true)}
       >

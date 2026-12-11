@@ -3,9 +3,9 @@ import type { DockviewApi } from "dockview-react";
 
 import { useLayoutLocked } from "@/lib/layoutLock";
 
-/** Tab context-menu entries: none while locked (no close/popout/maximize). */
+/** Tab context-menu entries: pop-out only while locked (no close/maximize). */
 export function tabMenuItems(locked: boolean) {
-  return locked ? [] : (["popout", "maximize", "separator", "close"] as const).slice();
+  return locked ? (["popout"] as const).slice() : (["popout", "maximize", "separator", "close"] as const).slice();
 }
 
 /** Applies the lock live (no remount): disables drag/drop/split/float and
