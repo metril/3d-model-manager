@@ -134,7 +134,7 @@ export function ModelPreviewPane({ model, onClose }: { model: ModelSummary; onCl
       <footer className="flex flex-wrap items-center gap-1.5 border-t p-2">
         <Button
           type="button"
-          size="sm"
+          size="icon"
           variant="outline"
           aria-pressed={model.favorite}
           aria-label={model.favorite ? t("modelCard.unfavorite") : t("modelCard.favorite")}
@@ -142,11 +142,11 @@ export function ModelPreviewPane({ model, onClose }: { model: ModelSummary; onCl
         >
           <StarIcon className={model.favorite ? "size-4 fill-warning text-warning" : "size-4"} />
         </Button>
-        {printFile ? <SendToPrinterButton file={printFile} /> : null}
+        {printFile ? <SendToPrinterButton file={printFile} size="icon" variant="outline" /> : null}
         {slicerFile ? <OpenInSlicerButton file={slicerFile} size="default" /> : null}
         {orcaFile ? <OrcaSlicerSplitButton file={orcaFile} slug={model.slug} showLabel /> : null}
         <span className="flex-1" />
-        <Button asChild size="sm">
+        <Button asChild>
           <Link to="/models/$slug" params={{ slug: model.slug }}>
             {t("library.preview.openPage")}
           </Link>

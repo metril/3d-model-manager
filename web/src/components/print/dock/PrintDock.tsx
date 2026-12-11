@@ -7,7 +7,6 @@ import { syncThemeInto } from "@/components/model-detail/dock/popoutTheme";
 import { LockableTab } from "@/components/dock/lockGating";
 import { tabMenuItems, useDockLock } from "@/components/dock/lockGatingHooks";
 import { LayoutEditBanner } from "@/components/dock/LayoutEditBanner";
-import { useLayoutLocked } from "@/lib/layoutLock";
 import { RelocateContext, createRelocateEmitter } from "@/lib/windowRelocate";
 import { addPanelAtDefault, buildDefaultLayout } from "./defaultLayout";
 import { flushLayout, loadLayout, resetLayout, saveLayout } from "./layoutStore";
@@ -32,9 +31,7 @@ const DOCK_THEME = { name: "tdmm", className: "dockview-theme-tdmm", gap: 6 };
  * pop-out) close the window, which docks the panels back. */
 function PopoutAction({ group, api, containerApi }: IDockviewHeaderActionsProps) {
   const { t } = useTranslation();
-  const locked = useLayoutLocked();
   const inPopout = api.location.type === "popout";
-  if (locked && !inPopout) return null;
   return (
     <button
       type="button"
