@@ -17,6 +17,8 @@ vi.mock("@/api/client", async (importOriginal) => {
   return { ...actual, api: { ...actual.api, get: getMock, post: postMock, delete: deleteMock } };
 });
 
+vi.mock("@/api/auth", () => ({ useAuth: () => ({ data: { id: 1 } }) }));
+
 const writeText = vi.fn().mockResolvedValue(undefined);
 
 function renderCard() {
@@ -102,6 +104,16 @@ describe("ApiKeysCard", () => {
     expect(await screen.findByLabelText("New API key")).toHaveTextContent("tdmm_ROTATEDSECRET");
     fireEvent.click(screen.getByRole("button", { name: /Done/ }));
     await waitFor(() => expect(screen.queryByLabelText("New API key")).not.toBeInTheDocument());
+  });
+
+  it("offers no Rotate on another user's key", async () => {
+    getMock.mockImplementation((path: string) =>
+      Promise.resolve(path === "/printers" ? [] : [{ ...KEY, user_id: 2, username: "bob" }]),
+    );
+    renderCard();
+    await screen.findByText("Home Assistant");
+    expect(screen.queryByRole("button", { name: "Rotate" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revoke" })).toBeInTheDocument();
   });
 
   it("offers no Rotate on an expired key", async () => {

@@ -101,18 +101,30 @@ async def mint_key(
     return key, row
 
 
-async def rotate_key(
-    db: AsyncSession, key_id: int, *, user_id: int | None = None
-) -> tuple[str, ApiToken] | None:
-    """Issue a new secret for an existing scoped key in place: the old secret
+class KeyExpiredError(Exception):
+    """Raised by ``rotate_key`` for a key past its ``expires_at``."""
+
+
+async def rotate_key(db: AsyncSession, key_id: int, *, user_id: int) -> tuple[str, ApiToken] | None:
+    """Issue a new secret for the owner's scoped key in place: the old secret
     stops verifying at once (lookup is by hash). Returns ``None`` for an
-    unknown / not-owned / legacy-token id."""
-    stmt = select(ApiToken).where(ApiToken.id == key_id, ApiToken.scopes.is_not(None))
-    if user_id is not None:
-        stmt = stmt.where(ApiToken.user_id == user_id)
+    unknown / not-owned / legacy-token id; raises ``KeyExpiredError`` if the
+    key has expired."""
+    stmt = (
+        select(ApiToken)
+        .where(
+            ApiToken.id == key_id,
+            ApiToken.user_id == user_id,
+            ApiToken.scopes.is_not(None),
+        )
+        .with_for_update()
+    )
     row = (await db.execute(stmt)).scalar_one_or_none()
     if row is None:
         return None
+    if row.expires_at is not None and row.expires_at <= datetime.now(UTC):
+        await db.rollback()
+        raise KeyExpiredError
     key = _new_key()
     row.token_hash = _hash(key)
     row.key_prefix = key[:10]

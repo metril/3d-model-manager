@@ -17,6 +17,7 @@ import {
   type ApiKeyOut,
   type ApiKeyScope,
 } from "@/api/apiKeys";
+import { useAuth } from "@/api/auth";
 import { usePrinters } from "@/api/printers";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
@@ -74,6 +75,7 @@ export function ApiKeysCard() {
         onOpenChange={(o) => {
           if (!o) setRotated(null);
         }}
+        busy
         showCloseButton={false}
         className="sm:max-w-lg"
       >
@@ -101,6 +103,7 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
     if (!next) {
       setMinted(null);
       setDirty(false);
+      setBusy(false);
     }
     onOpenChange(next);
   }
@@ -330,6 +333,7 @@ function KeyRow({ apiKey, onRotated }: { apiKey: ApiKeyOut; onRotated: (v: { lab
   const { t } = useTranslation();
   const [confirming, setConfirming] = useState(false);
   const [rotating, setRotating] = useState(false);
+  const me = useAuth().data?.id;
   const revoke = useRevokeApiKey();
   const rotate = useRotateApiKey();
   const rotatePending = rotate.isPending && rotate.variables === apiKey.id;
@@ -384,7 +388,7 @@ function KeyRow({ apiKey, onRotated }: { apiKey: ApiKeyOut; onRotated: (v: { lab
         )}
       </div>
       <div className="flex shrink-0 gap-2">
-        {!expired && (
+        {!expired && apiKey.user_id === me && (
           <Button
             type="button"
             size="sm"

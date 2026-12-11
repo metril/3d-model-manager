@@ -144,28 +144,14 @@ async def rotate_api_key(
     db: AsyncSession = Depends(get_db),
     auth: AuthContext = Depends(require_session),
 ) -> ApiKeyMintOut:
-    owner = None if auth.is_admin else auth.user.id
-    row = (
-        await db.execute(
-            select(ApiToken).where(
-                ApiToken.id == key_id,
-                ApiToken.scopes.is_not(None),
-                *([ApiToken.user_id == owner] if owner is not None else []),
-            )
-        )
-    ).scalar_one_or_none()
-    if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"api key {key_id} not found")
-    if row.expires_at is not None and row.expires_at <= datetime.now(UTC):
-        raise HTTPException(status.HTTP_409_CONFLICT, "key expired; create a new one")
-    result = await api_tokens.rotate_key(db, key_id, user_id=owner)
+    """Owner-only, admins included: rotating hands out a live secret that acts
+    as the owner, so nobody else may mint one."""
+    try:
+        result = await api_tokens.rotate_key(db, key_id, user_id=auth.user.id)
+    except api_tokens.KeyExpiredError:
+        raise HTTPException(status.HTTP_409_CONFLICT, "key expired; create a new one") from None
     if result is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"api key {key_id} not found")
     key, row = result
-    username = (
-        auth.user.username
-        if row.user_id == auth.user.id
-        else (await db.execute(select(User.username).where(User.id == row.user_id))).scalar_one()
-    )
-    out = ApiKeyOut.from_model(row, username)
+    out = ApiKeyOut.from_model(row, auth.user.username)
     return ApiKeyMintOut(**out.model_dump(), key=key)
