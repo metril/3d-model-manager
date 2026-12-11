@@ -28,7 +28,7 @@ export function ApiReferenceCard() {
             </p>
             <ul className="space-y-3">
               {ENDPOINTS.map((e) => (
-                <li key={`${e.method} ${e.path}`}>
+                <li key={`${e.method} ${e.path}`} className="min-w-0 [overflow-wrap:anywhere]">
                   <p className="text-foreground">
                     <span className="font-mono font-semibold">{e.method}</span>{" "}
                     <span className="font-mono">/api/ext/v2{e.path.split("?")[0]}</span>{" "}
