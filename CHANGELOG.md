@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.34.2](https://github.com/metril/3d-model-manager/compare/v0.34.1...v0.34.2) (2026-12-11)
+
+
+### Bug Fixes
+
+* **web:** pop out dock panels while layout is locked; align library preview actions ([#412](https://github.com/metril/3d-model-manager/issues/412)) ([0829dd7](https://github.com/metril/3d-model-manager/commit/0829dd77976fa4f6490cb824863d86d214f4be04))
+
 ## [0.34.1](https://github.com/metril/3d-model-manager/compare/v0.34.0...v0.34.1) (2026-12-10)
 
 
