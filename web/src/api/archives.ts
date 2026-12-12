@@ -289,8 +289,13 @@ export function useArchivePurgeSettings() {
 export function useUpdateArchivePurgeSettings() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: ArchivePurgeSettings) => api.put<ArchivePurgeSettings>("/settings/archive_purge", body),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["settings", "archive_purge"] }),
+    // Partial: only the fields sent change (the server merges them).
+    mutationFn: (body: Partial<ArchivePurgeSettings>) => api.put<ArchivePurgeSettings>("/settings/archive_purge", body),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["settings", "archive_purge"] });
+      void qc.invalidateQueries({ queryKey: ["admin", "schedules"] });
+      void qc.invalidateQueries({ queryKey: ["archives", "purge", "stats"] });
+    },
   });
 }
 
@@ -313,10 +318,11 @@ export function useRunPurge() {
   });
 }
 
-export function useLeftoverBlobs() {
+export function useLeftoverBlobs(enabled = true) {
   return useQuery({
     queryKey: ["admin", "blobs", "leftovers"] as const,
     queryFn: () => api.get<LeftoverBlobs>("/admin/blobs/leftovers"),
+    enabled,
   });
 }
 

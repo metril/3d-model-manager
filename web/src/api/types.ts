@@ -2710,9 +2710,12 @@ export interface PurgeRunOut {
 }
 export interface LeftoverBlobs {
   count: number;
+  ready: number;
+  recent: number;
   last_run_at: string | null;
   last_deleted: number;
   last_bytes: number;
+  error?: string | null;
 }
 export interface LeftoverCleanupOut {
   deleted: number;
@@ -3181,4 +3184,49 @@ export interface SpoolKProfile {
   name: string | null;
   cali_idx: number | null;
   setting_id: string | null;
+}
+
+export interface ScheduleField {
+  key: string;
+  unit: "days" | "hours" | "count";
+  min: number;
+  max: number;
+  value: number;
+}
+export interface ScheduleJob {
+  id: string;
+  kind: "daily" | "interval";
+  always_on: boolean;
+  external: boolean;
+  enabled: boolean;
+  days: number[];
+  time: string;
+  every_min: number;
+  min_every: number;
+  max_every: number;
+  fields: ScheduleField[];
+  next_run: string | null;
+  last_run_at: string | null;
+  last_status: string | null;
+  last_result: string | null;
+  running: boolean;
+  /** Invalid stored settings: a deleting job will not run until fixed. */
+  error: string | null;
+}
+export interface ScheduleTimezone {
+  timezone: string;
+  effective: string;
+  server_default: string;
+  error?: string | null;
+}
+export interface SchedulesOut {
+  timezone: ScheduleTimezone;
+  jobs: ScheduleJob[];
+}
+export interface ScheduleJobIn {
+  enabled?: boolean;
+  days?: number[];
+  time?: string;
+  every_min?: number;
+  extra?: Record<string, number>;
 }

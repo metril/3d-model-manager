@@ -12,7 +12,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { useAppSettings, useLatestAppSettings, useUpdateAppSettings } from "@/api/appSettings";
+import { useAppSettings, useUpdateAppSettings } from "@/api/appSettings";
 import type { TFunction } from "i18next";
 
 import { ApiError } from "@/api/client";
@@ -72,7 +72,6 @@ export function AutomationCard() {
   const settings = useAppSettings();
   const features = useFeatures();
   const update = useUpdateAppSettings();
-  const latest = useLatestAppSettings();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [errors, setErrors] = useState<DraftErrors>({});
 
@@ -85,7 +84,6 @@ export function AutomationCard() {
     save: () => {
       if (!settings.data || !draft || !validate(draft)) return undefined;
       return update.mutateAsync({
-        ...(latest() ?? settings.data),
         scan_interval_s: Number(draft.scan_interval_s),
         collection_sync_interval_s: Number(draft.collection_sync_interval_s),
         watch_interval_s: Number(draft.watch_interval_s),
@@ -132,7 +130,6 @@ export function AutomationCard() {
     if (!settings.data || !draft) return;
     if (!validate(draft)) return;
     update.mutate({
-      ...(latest() ?? settings.data),
       scan_interval_s: Number(draft.scan_interval_s),
       collection_sync_interval_s: Number(draft.collection_sync_interval_s),
       watch_interval_s: Number(draft.watch_interval_s),

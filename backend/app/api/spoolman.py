@@ -10,9 +10,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, require_perm, require_session
+from app.config import get_settings as app_settings
 from app.db import get_db
 from app.models import Spool, SpoolmanSyncState
-from app.services import spoolman
+from app.services import schedules, spoolman
 from app.tasks import base
 
 router = APIRouter(
@@ -131,10 +132,15 @@ async def sync_now(db: AsyncSession = Depends(get_db)) -> dict:
         raise HTTPException(status.HTTP_409_CONFLICT, "Spoolman is not enabled")
 
     def _go() -> dict:
-        with base.sync_session() as s:
+        with schedules.job_lock(app_settings(), "spoolman_reconcile"), base.sync_session() as s:
             return spoolman.reconcile(s)
 
-    return await anyio.to_thread.run_sync(_go)
+    try:
+        return await anyio.to_thread.run_sync(_go)
+    except schedules.JobBusy:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "a Spoolman sync is already running"
+        ) from None
 
 
 @router.get("/status")

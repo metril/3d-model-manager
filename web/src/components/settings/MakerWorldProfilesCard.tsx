@@ -30,7 +30,7 @@ export function MakerWorldProfilesCard() {
           checked={initial.makerworld_profiles === "owned"}
           disabled={update.isPending}
           onCheckedChange={(on) =>
-            update.mutate({ ...initial, makerworld_profiles: on ? "owned" : "all" })
+            update.mutate({ makerworld_profiles: on ? "owned" : "all" })
           }
         />
         {update.isError && (

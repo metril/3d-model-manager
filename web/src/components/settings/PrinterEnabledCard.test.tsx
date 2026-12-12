@@ -98,7 +98,7 @@ describe("PrinterEnabledCard", () => {
     await waitFor(() =>
       expect(putMock).toHaveBeenCalledWith(
         "/settings/app",
-        expect.objectContaining({ printer_enabled: true, scan_interval_s: 3600 }),
+        { printer_enabled: true },
       ),
     );
     expect(await screen.findByText("printer_enabled: true")).toBeInTheDocument();

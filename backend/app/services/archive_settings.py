@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -20,6 +20,15 @@ class PurgeConfig(BaseModel):
     older_than_days: int = Field(365, ge=1, le=3650)
     keep_failed: bool = False
     keep_with_verdict: bool = True
+
+
+class PurgePatch(BaseModel):
+    """Partial update: only the fields sent change."""
+
+    enabled: bool | None = None
+    older_than_days: int | None = Field(None, ge=1, le=3650)
+    keep_failed: bool | None = None
+    keep_with_verdict: bool | None = None
 
 
 class ConfirmConfig(BaseModel):
@@ -41,8 +50,16 @@ _STAT_FIELDS = set(PurgeStats.model_fields)
 
 
 def _purge(value: dict | None) -> PurgeConfig:
+    """For display and saving: an invalid stored field shows its default (a save
+    then repairs it). Deletion never uses this; it reads strictly through
+    ``schedules.require``, which refuses until the value is repaired."""
     v = value or {}
-    return PurgeConfig(**{k: v[k] for k in _PURGE_FIELDS if k in v})
+    data = {k: v[k] for k in _PURGE_FIELDS if k in v}
+    try:
+        return PurgeConfig(**data)
+    except ValidationError as exc:
+        bad = {str(e["loc"][0]) for e in exc.errors() if e["loc"]}
+        return PurgeConfig(**{k: x for k, x in data.items() if k not in bad})
 
 
 def _confirm(value: dict | None) -> ConfirmConfig:
@@ -66,14 +83,32 @@ async def set_purge_async(db: AsyncSession, cfg: PurgeConfig) -> PurgeConfig:
     return cfg
 
 
+async def patch_purge_async(db: AsyncSession, patch: PurgePatch) -> PurgeConfig:
+    """Merge the sent fields into the stored row under a row lock (stats and
+    every field not sent are preserved)."""
+    from app.services import schedules  # local: schedules imports this module
+
+    sent = patch.model_dump(exclude_unset=True, exclude_none=True)
+    if "enabled" in sent:  # lock order: the job's own row, then this row
+        await schedules.alock(db, "archive_purge")
+    row = await store.lock_row(db, PURGE_KEY)
+    old = dict(row.value or {}) if row else {}
+    was_on = old.get("enabled", False) is True
+    new = {**old, **sent}  # only the keys sent change; stats and others stay
+    await store.put_value(db, PURGE_KEY, new)
+    if sent.get("enabled") is True and not was_on:
+        await schedules.arearm(db, "archive_purge")  # no catch-up for passed slots
+    await db.commit()
+    return _purge(new)
+
+
 async def get_purge_stats_async(db: AsyncSession) -> PurgeStats:
     v = await store.get_value(db, PURGE_KEY) or {}
     return PurgeStats(**{k: v[k] for k in _STAT_FIELDS if k in v})
 
 
 def set_purge_stats(session: Session, stats: PurgeStats) -> None:
-    old = store.get_value_sync(session, PURGE_KEY) or {}
-    store.put_value_sync(session, PURGE_KEY, {**old, **stats.model_dump()})
+    store.patch_value_sync(session, PURGE_KEY, stats.model_dump())
     session.commit()
 
 

@@ -1,5 +1,5 @@
 """Nightly balance recompute (P7 review/billing plan Task 7): beat ticks
-``recompute_balances`` at 00:05 UTC. Reconciles ``cost_centers.balance``
+``recompute_balances`` at 00:05 server-local time (``TZ``). Reconciles ``cost_centers.balance``
 against the ledger (``app.services.billing.recompute`` -- a no-op when no
 cost center exists), logs a warning for every center whose cached balance
 had drifted, and then re-attempts every ``over_budget``-held item

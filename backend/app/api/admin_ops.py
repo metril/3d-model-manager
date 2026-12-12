@@ -32,7 +32,7 @@ from app.schemas.ops import (
     UpdateOut,
 )
 from app.services import backup as backup_svc
-from app.services import blob_sweep, service_status, updates
+from app.services import blob_sweep, schedules, service_status, updates
 from app.services.log_stream import redact_line
 from app.services.ops_settings import get_ops_config, get_update_cache, set_ops_config
 from app.services.redis_pool import get_async_redis
@@ -70,12 +70,22 @@ def redact(value: object) -> object:
 def _leftover_stats() -> LeftoverBlobsOut:
     with base.sync_session() as s:
         st = blob_sweep.get_stats(s)
-        return LeftoverBlobsOut(count=blob_sweep.count_leftovers(s), **st)
+        try:
+            keep_h, error = schedules.keep_hours(s, get_settings()), None
+        except schedules.InvalidSettings as e:
+            # Counts still work (shown against the default window); the error is
+            # exposed and nothing will be deleted until it is repaired.
+            keep_h, error = schedules.BY_ID["blob_sweep"].fields[0].default, str(e)
+        ready, recent = blob_sweep.count_split(s, timedelta(hours=keep_h))
+        return LeftoverBlobsOut(count=ready + recent, ready=ready, recent=recent, error=error, **st)
 
 
 def _leftover_cleanup(settings: Settings) -> blob_sweep.SweepResult | None:
-    with base.sync_session() as s:
-        return blob_sweep.run_locked(s, settings)
+    with schedules.job_lock(settings, "blob_sweep"), base.sync_session() as s:
+        res = blob_sweep.run_locked(s, settings)
+        if res is not None:
+            schedules.record_manual(s, "blob_sweep", "ok", f"removed {res.deleted}")
+        return res
 
 
 @router.get("/blobs/leftovers", response_model=LeftoverBlobsOut)
@@ -88,8 +98,13 @@ async def leftover_blobs() -> LeftoverBlobsOut:
 async def cleanup_leftover_blobs(
     settings: Settings = Depends(get_settings),
 ) -> LeftoverCleanupOut:
-    """Run the nightly leftover-blob sweep now (same grace period and checks)."""
-    res = await run_in_threadpool(_leftover_cleanup, settings)
+    """Run the leftover-blob cleanup now (configured keep time, even when the schedule is off)."""
+    try:
+        res = await run_in_threadpool(_leftover_cleanup, settings)
+    except schedules.JobBusy:
+        raise HTTPException(status.HTTP_409_CONFLICT, "a cleanup is already running") from None
+    except schedules.InvalidSettings as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from None
     if res is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "a cleanup is already running")
     return LeftoverCleanupOut(
@@ -244,6 +259,7 @@ async def put_ops_settings(
         "backup_enabled",
         "backup_interval_hours",
         "backup_retention",
+        "update_check_enabled",
         "git_branch",
         "git_push_dump",
     ):
@@ -303,10 +319,15 @@ async def check_update_now(
     """Admin "Check now": fetch the latest release immediately."""
 
     def _run() -> dict:
-        with base.sync_session() as s:
+        with schedules.job_lock(settings, "updates_check"), base.sync_session() as s:
             return updates.check(s, settings)
 
-    await run_in_threadpool(_run)
+    try:
+        await run_in_threadpool(_run)
+    except schedules.JobBusy:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "an update check is already running"
+        ) from None
     db.expire_all()
     return await get_update(db=db, settings=settings)
 

@@ -72,7 +72,13 @@ from app.schemas.archives import (
     TimelapseThumbsOut,
     TimeOut,
 )
-from app.services import archive_confirm, archive_purge, archive_settings, archive_sources
+from app.services import (
+    archive_confirm,
+    archive_purge,
+    archive_settings,
+    archive_sources,
+    schedules,
+)
 from app.services.app_config import get_app_config
 from app.services.archive import _ensure_blob, archive_path
 from app.services.archive_blobs import blob_ext, release_blobs, unlink_all
@@ -102,9 +108,10 @@ async def get_purge_settings(db: AsyncSession = Depends(get_db)) -> archive_sett
 
 @settings_router.put("/archive_purge", response_model=archive_settings.PurgeConfig)
 async def put_purge_settings(
-    body: archive_settings.PurgeConfig, db: AsyncSession = Depends(get_db)
+    body: archive_settings.PurgePatch, db: AsyncSession = Depends(get_db)
 ) -> archive_settings.PurgeConfig:
-    return await archive_settings.set_purge_async(db, body)
+    """Partial: only the fields sent change."""
+    return await archive_settings.patch_purge_async(db, body)
 
 
 @settings_router.get("/confirm", response_model=archive_settings.ConfirmConfig)
@@ -256,21 +263,31 @@ async def calendar(
 # --- purge --------------------------------------------------------------------
 
 
-def _preview() -> tuple[int, int]:
+def _purge_cfg(s, settings: Settings) -> archive_settings.PurgeConfig:
+    job_cfg = schedules.require(s, settings, "archive_purge")  # strict, no default
+    return archive_settings.get_purge(s).model_copy(
+        update={"older_than_days": job_cfg.extra["days"]}
+    )
+
+
+def _preview(settings: Settings) -> tuple[int, int]:
     with sync_session() as s:
-        return archive_purge.preview(s, archive_settings.get_purge(s))
+        return archive_purge.preview(s, _purge_cfg(s, settings))
 
 
 def _run(settings: Settings) -> tuple[int, int]:
-    with sync_session() as s:
-        return archive_purge.run_purge(s, settings, archive_settings.get_purge(s))
+    with schedules.job_lock(settings, "archive_purge"), sync_session() as s:
+        return archive_purge.run_purge(s, settings, _purge_cfg(s, settings))
 
 
 @router.post(
     "/purge/preview", response_model=PurgeCountOut, dependencies=[Depends(require_perm("admin"))]
 )
-async def purge_preview() -> PurgeCountOut:
-    count, size = await run_in_threadpool(_preview)
+async def purge_preview(settings: Settings = Depends(get_settings)) -> PurgeCountOut:
+    try:
+        count, size = await run_in_threadpool(_preview, settings)
+    except schedules.InvalidSettings as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from None
     return PurgeCountOut(count=count, bytes=size)
 
 
@@ -282,7 +299,12 @@ async def purge_run(
     ctx: AuthContext = Depends(require_session),
     settings: Settings = Depends(get_settings),
 ) -> PurgeRunOut:
-    deleted, size = await run_in_threadpool(_run, settings)
+    try:
+        deleted, size = await run_in_threadpool(_run, settings)
+    except schedules.JobBusy:
+        raise HTTPException(status.HTTP_409_CONFLICT, "a purge is already running") from None
+    except schedules.InvalidSettings as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from None
     db.add(
         AuditLog(
             user_id=ctx.user.id,
@@ -321,13 +343,25 @@ async def reprice(
     )
 
 
+def _purge_next_run() -> str | None:
+    """The real next scheduled purge, in the app time zone (None when off)."""
+    from app.services import tz as tzmod
+
+    with sync_session() as s:
+        job = schedules.BY_ID["archive_purge"]
+        v = schedules.read_row(s, job)
+        cfg = schedules.parse_cfg(job, v, s, get_settings())
+        zone = tzmod.effective_tz(s)
+        nxt = schedules.next_run(job, cfg, v, datetime.now(UTC), zone, s)
+    return nxt.astimezone(zone).strftime("%Y-%m-%d %H:%M %Z") if nxt else None
+
+
 @router.get("/purge/stats", response_model=PurgeStatsOut)
 async def purge_stats(
     db: AsyncSession = Depends(get_db), _ctx: AuthContext = Depends(require_session)
 ) -> PurgeStatsOut:
-    cfg = await archive_settings.get_purge_async(db)
     st = await archive_settings.get_purge_stats_async(db)
-    return PurgeStatsOut(**st.model_dump(), next_run="03:30 daily" if cfg.enabled else None)
+    return PurgeStatsOut(**st.model_dump(), next_run=await run_in_threadpool(_purge_next_run))
 
 
 # --- outcome confirm (public) -------------------------------------------------

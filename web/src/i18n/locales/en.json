@@ -266,7 +266,8 @@
       "api": "API",
       "access": "Access",
       "server": "Server",
-      "tags": "Tags"
+      "tags": "Tags",
+      "schedules": "Schedules"
     },
     "server": {
       "loadError": "Couldn't load server settings",
@@ -1263,7 +1264,7 @@
     },
     "leftovers": {
       "title": "Leftover records",
-      "desc": "Records left behind when library files are replaced or deleted. Cleaned up daily at 04:10. Removes only records that nothing uses and that are over 24 hours old.",
+      "desc": "Records left behind when library files are replaced or deleted. Cleaned up on a schedule; only records that nothing uses and that are older than the keep time are removed.",
       "count_one": "{{count}} leftover record",
       "count_other": "{{count}} leftover records",
       "lastRun_one": "Last run {{when}}: {{count}} removed",
@@ -1273,7 +1274,12 @@
       "done_one": "Removed {{count}} record",
       "done_other": "Removed {{count}} records",
       "skipped": "{{n}} kept (still in use)",
-      "failed": "Cleanup failed"
+      "failed": "Cleanup failed",
+      "split": "{{ready}} ready to remove · {{recent}} too recent",
+      "next": "Next cleanup {{when}} ({{tz}})",
+      "scheduleOff": "Scheduled cleanup is off",
+      "keep": "keeps records for {{hours}} h",
+      "edit": "Edit schedule"
     },
     "confirm": {
       "title": "Outcome confirmation",
@@ -5345,5 +5351,147 @@
     "setting": "Setting",
     "thisProfile": "This profile",
     "noDifferences": "No differences"
+  },
+  "schedules": {
+    "title": "Schedules",
+    "desc": "When maintenance jobs run. Changes apply right away.",
+    "tz": {
+      "label": "Time zone",
+      "serverDefault": "Server default ({{tz}})",
+      "search": "Search time zones",
+      "none": "No match",
+      "saved": "Time zone saved",
+      "failed": "Couldn't save the time zone"
+    },
+    "col": {
+      "job": "Job",
+      "schedule": "Schedule",
+      "next": "Next run"
+    },
+    "daily": "Every day",
+    "every": {
+      "minutes": "Every {{n}} minutes",
+      "hours": "Every {{n}} hours",
+      "days": "Every {{n}} days"
+    },
+    "units": {
+      "minutes": "minutes",
+      "hours": "hours",
+      "days": "days",
+      "count": "backups"
+    },
+    "off": "Off",
+    "running": "Running",
+    "alwaysOn": "Always on",
+    "lastFailed": "Last run failed",
+    "enableJob": "Turn {{job}} on or off",
+    "editJob": "Edit {{job}}",
+    "enabled": "Enabled",
+    "days": "Days",
+    "time": "Time",
+    "everyLabel": "Run every",
+    "unit": "Unit",
+    "range": "{{min}} to {{max}} {{unit}}.",
+    "rangeHours": "{{min}} hours to {{max}} days.",
+    "notScheduled": "Not scheduled",
+    "tzInvalid": "{{why}}. Purges will not run until the time zone is fixed.",
+    "lastRun": "Last run {{when}}",
+    "neverRun": "Never run",
+    "runNow": "Run now",
+    "runQueued": "Started",
+    "runFailed": "Couldn't start the job",
+    "saved": "Schedule saved",
+    "saveFailed": "Couldn't save the schedule",
+    "jobs": {
+      "billing_recompute": {
+        "name": "Billing recompute",
+        "desc": "Reconciles cost-centre balances.",
+        "alwaysOn": "Always on: balances and over-budget holds depend on it."
+      },
+      "sensors_prune": {
+        "name": "Sensor history purge",
+        "desc": "Permanently deletes old printer sensor samples.",
+        "field": {
+          "days": "Keep history for"
+        },
+        "fieldHint": {
+          "days": "Samples older than this are deleted."
+        }
+      },
+      "archive_purge": {
+        "name": "Print history purge",
+        "desc": "Deletes old print runs and their files.",
+        "alwaysOn": "Also needs the purge to be enabled under Storage.",
+        "field": {
+          "days": "Delete runs older than"
+        },
+        "fieldHint": {
+          "days": "Applies when the purge is enabled."
+        }
+      },
+      "obico_prune": {
+        "name": "Failure-detection purge",
+        "desc": "Deletes old failure-detection frames.",
+        "field": {
+          "days": "Keep detections for"
+        },
+        "fieldHint": {
+          "days": "Older detections and frames are deleted."
+        }
+      },
+      "trash_purge": {
+        "name": "Trash purge",
+        "desc": "Permanently deletes trashed models.",
+        "field": {
+          "days": "Keep trashed models for"
+        },
+        "fieldHint": {
+          "days": "0 keeps them forever."
+        }
+      },
+      "blob_sweep": {
+        "name": "Leftover records cleanup",
+        "desc": "Removes records nothing uses any more.",
+        "field": {
+          "keep_hours": "Keep leftover records for"
+        },
+        "fieldHint": {
+          "keep_hours": "Younger records may still belong to a running upload or import."
+        }
+      },
+      "updates_check": {
+        "name": "Update check",
+        "desc": "Looks for a newer release."
+      },
+      "firmware_check": {
+        "name": "Firmware check",
+        "desc": "Looks for new printer firmware."
+      },
+      "stock_forecast": {
+        "name": "Stock forecast alerts",
+        "desc": "Raises reorder and stock-break alerts."
+      },
+      "spoolman_reconcile": {
+        "name": "Spoolman sync",
+        "desc": "Reconciles spools with Spoolman."
+      },
+      "backups": {
+        "name": "Scheduled backups",
+        "desc": "Backs up the database; also set under Storage.",
+        "field": {
+          "keep": "Backups to keep"
+        },
+        "fieldHint": {
+          "keep": "Older backups are deleted."
+        }
+      }
+    },
+    "everyOne": {
+      "minutes": "Every minute",
+      "hours": "Every hour",
+      "days": "Every day"
+    },
+    "invalid": "Invalid settings",
+    "invalidNote": "This job will not run until these settings are fixed: {{why}}"
   }
 }

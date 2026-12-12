@@ -177,9 +177,12 @@ class UpdateOut(BaseModel):
 
 class LeftoverBlobsOut(BaseModel):
     count: int
+    ready: int = 0  # older than the keep time: a cleanup removes these
+    recent: int = 0  # still inside the keep window
     last_run_at: datetime | None = None
     last_deleted: int = 0
     last_bytes: int = 0
+    error: str | None = None  # invalid keep setting: a cleanup will not run
 
 
 class LeftoverCleanupOut(BaseModel):

@@ -10,7 +10,7 @@ from sqlalchemy import delete
 
 from app.config import get_settings
 from app.models.sensors import PrinterSensorSample
-from app.services.app_config import get_app_config_sync
+from app.services import schedules
 from app.tasks import base
 from app.tasks.celery_app import celery_app
 
@@ -52,7 +52,7 @@ def record(printer_id: int, snapshot: dict) -> int | None:
 @celery_app.task(name="app.tasks.sensors.prune")
 def prune() -> int:
     with base.sync_session() as s:
-        days = get_app_config_sync(s, get_settings()).sensor_history_days
+        days = schedules.require(s, get_settings(), "sensors_prune").extra["days"]
         cutoff = datetime.now(UTC) - timedelta(days=days)
         res = s.execute(delete(PrinterSensorSample).where(PrinterSensorSample.ts < cutoff))
         s.commit()

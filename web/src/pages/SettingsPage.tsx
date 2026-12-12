@@ -38,6 +38,7 @@ import { QueuePreheatCard } from "@/components/settings/QueuePreheatCard";
 import { PrinterSetupCard } from "@/components/settings/PrinterSetupCard";
 import { PrintablesAccountCard } from "@/components/settings/PrintablesAccountCard";
 import { PrintCostCard } from "@/components/settings/PrintCostCard";
+import { SchedulesCard } from "@/components/settings/schedules/SchedulesCard";
 import { ScanReport } from "@/components/settings/ScanReport";
 import { SettingsFormProvider, SettingsSection } from "@/components/settings/settingsForm";
 import { useSettingsFormState } from "@/components/settings/useSettingsForm";
@@ -267,6 +268,11 @@ export function SettingsPage() {
           <ScanReport />
         </div>
       ),
+    },
+    {
+      id: "schedules",
+      visible: isAdmin,
+      body: <SchedulesCard />,
     },
     {
       id: "printer",

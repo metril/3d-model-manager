@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useAuth } from "@/api/auth";
+import { useAdoptServer } from "@/components/settings/useAdoptServer";
 import { ApiError } from "@/api/client";
 import { useBackups, useOpsSettings, useRestoreSettings, useRunBackup, useSaveOpsSettings } from "@/api/ops";
 import type { BackupRun, GitProvider } from "@/api/types";
@@ -87,11 +88,17 @@ export function BackupsCard() {
     setBranch(d.git_branch);
   }
 
+  // Adopt a server change (Schedules edited it) while the draft is untouched.
+  useAdoptServer(d?.backup_enabled ?? false, enabled, setEnabled);
+  useAdoptServer(String(d?.backup_interval_hours ?? 24), interval, setIntervalH);
+
   function onSave() {
+    const hours = Number(interval) || 24;
     save.mutate(
       {
-        backup_enabled: enabled,
-        backup_interval_hours: Number(interval) || 24,
+        // Only what was edited, so a stale form cannot undo a Schedules change.
+        ...(d && enabled !== d.backup_enabled ? { backup_enabled: enabled } : {}),
+        ...(d && hours !== d.backup_interval_hours ? { backup_interval_hours: hours } : {}),
         git_provider: provider === NONE ? null : (provider as GitProvider),
         git_base_url: baseUrl.trim() || null,
         git_repo: repo.trim() || null,

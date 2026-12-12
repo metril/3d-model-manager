@@ -496,14 +496,16 @@ async def put_app_settings(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> AppSettingsOut:
-    """Persist all five fields as a full replace; every field is required
-    and independently validated (``ge=0``) at the schema boundary, so
-    there's no partial-submit case to merge unlike ``PUT /settings/import-
-    tokens``."""
-    config = await app_config.set_app_config(
-        db, settings, app_config.AppConfig(**payload.model_dump())
-    )
-    return AppSettingsOut.from_config(config)
+    """Persist the fields that were sent; everything else keeps its stored value
+    (a stale form or another tab can no longer overwrite settings it did not
+    edit, e.g. a retention changed under Schedules). Each field is validated at
+    the schema boundary. The row is locked while merging."""
+    changes = payload.model_dump(exclude_unset=True, exclude_none=True)
+    # Locked patch of the raw row: only the keys sent change; every other stored
+    # value (even an invalid one) stays exactly as it was.
+    await store.patch_value(db, app_config.SETTINGS_KEY, changes)
+    await db.commit()
+    return AppSettingsOut.from_config(await app_config.get_app_config(db, settings))
 
 
 # ---------------------------------------------------------------------------

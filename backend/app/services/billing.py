@@ -21,12 +21,11 @@ without this module importing it.
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import and_, case, func, select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -35,6 +34,7 @@ from sqlalchemy.orm import Session
 from app.models import CostCenter, GroupMember, LedgerEntry, Print, PrintQueueEntry, User
 from app.models.enums import LedgerKind
 from app.models.printing import PrintJob
+from app.services.tz import default_name, effective_tz
 
 HOLD_OVER_BUDGET = "over_budget"
 BALANCE_KINDS = (LedgerKind.DEPOSIT, LedgerKind.ADJUSTMENT, LedgerKind.CHARGE)
@@ -59,17 +59,14 @@ class Figures:
     available: Decimal | None
 
 
-def _local_tz() -> ZoneInfo:
-    """The deployment's configured zone (``TZ`` env; there is no per-app tz setting)."""
-    try:
-        return ZoneInfo(os.environ.get("TZ") or "UTC")
-    except (ZoneInfoNotFoundError, ValueError, OSError):
-        return ZoneInfo("UTC")
+def _local_tz(s: Session | None = None) -> ZoneInfo:
+    """The app time zone (Settings -> Schedules; server ``TZ`` by default)."""
+    return effective_tz(s) if s is not None else ZoneInfo(default_name())
 
 
 def figures(s: Session, cc: CostCenter, *, now: datetime) -> Figures:
     # Budget months roll over at local midnight, not UTC midnight.
-    month_start = now.astimezone(_local_tz()).replace(
+    month_start = now.astimezone(_local_tz(s)).replace(
         day=1, hour=0, minute=0, second=0, microsecond=0
     )
     amt = LedgerEntry.amount

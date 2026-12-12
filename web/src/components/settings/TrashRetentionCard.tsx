@@ -2,9 +2,10 @@
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
 
-import { useAppSettings, useLatestAppSettings, useUpdateAppSettings } from "@/api/appSettings";
+import { useAppSettings, useUpdateAppSettings } from "@/api/appSettings";
 import { ApiError } from "@/api/client";
 import type { AppSettings } from "@/api/types";
+import { useAdoptServer } from "@/components/settings/useAdoptServer";
 import { useSettingsFormEntry } from "@/components/settings/useSettingsForm";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,15 +23,15 @@ export function TrashRetentionCard() {
 function Form({ initial }: { initial: AppSettings }) {
   const { t } = useTranslation();
   const update = useUpdateAppSettings();
-  const latest = useLatestAppSettings();
   const baseline = String(initial.trash_retention_days);
   const [days, setDays] = useState(baseline);
+  useAdoptServer(baseline, days, setDays);
   const n = Number(days);
   const invalid = days.trim() === "" || !Number.isInteger(n) || n < 0 || n > 3650;
   const dirty = days !== baseline;
   const { managed } = useSettingsFormEntry("trash-retention", {
     count: dirty ? 1 : 0,
-    save: () => (invalid ? undefined : update.mutateAsync({ ...(latest() ?? initial), trash_retention_days: n })),
+    save: () => (invalid ? undefined : update.mutateAsync({ trash_retention_days: n })),
     discard: () => setDays(baseline),
   });
 
@@ -55,7 +56,7 @@ function Form({ initial }: { initial: AppSettings }) {
       ) : null}
       {!managed ? (
         <div className="col-span-2 flex items-center gap-3 py-2">
-          <Button type="button" disabled={invalid || update.isPending} onClick={() => update.mutate({ ...initial, trash_retention_days: n })}>
+          <Button type="button" disabled={invalid || update.isPending} onClick={() => update.mutate({ trash_retention_days: n })}>
             {update.isPending ? t("settingsTrash.saving") : t("common.save")}
           </Button>
           {update.isSuccess && <p className="text-sm text-success">{t("settingsTrash.saved")}</p>}

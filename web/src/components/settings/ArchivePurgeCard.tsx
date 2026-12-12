@@ -24,6 +24,13 @@ import { formatDateTime, humanizeBytes } from "@/lib/format";
 
 const errText = (e: unknown, fb: string) => (e instanceof ApiError ? e.detail : fb);
 
+/** Only the fields the user changed: a stale form cannot overwrite a setting it did not edit. */
+function changedFields(draft: ArchivePurgeSettings, base: ArchivePurgeSettings): Partial<ArchivePurgeSettings> {
+  return Object.fromEntries(
+    (Object.keys(draft) as (keyof ArchivePurgeSettings)[]).filter((k) => draft[k] !== base[k]).map((k) => [k, draft[k]]),
+  );
+}
+
 export function ArchivePurgeCard() {
   const q = useArchivePurgeSettings();
   if (q.isLoading) return <Skeleton className="h-56 w-full rounded-xl" />;
@@ -39,6 +46,16 @@ function Form({ initial }: { initial: ArchivePurgeSettings }) {
   const run = useRunPurge();
   const stats = usePurgeStats();
   const [draft, setDraft] = useState(initial);
+  // Adopt server changes field by field while that field is untouched (Schedules or another tab).
+  const [prev, setPrev] = useState(initial);
+  if (prev !== initial) {
+    setPrev(initial);
+    setDraft((d) =>
+      Object.fromEntries(
+        (Object.keys(initial) as (keyof ArchivePurgeSettings)[]).map((k) => [k, d[k] === prev[k] ? initial[k] : d[k]]),
+      ) as unknown as ArchivePurgeSettings,
+    );
+  }
   const [confirmOpen, setConfirmOpen] = useState(false);
   const set = <K extends keyof ArchivePurgeSettings>(k: K, v: ArchivePurgeSettings[K]) =>
     setDraft((d) => ({ ...d, [k]: v }));
@@ -72,7 +89,7 @@ function Form({ initial }: { initial: ArchivePurgeSettings }) {
           <Button
             disabled={invalid || save.isPending}
             onClick={() =>
-              save.mutate(draft, {
+              save.mutate(changedFields(draft, initial), {
                 onSuccess: () => toast.success(t("archiveX.saved")),
                 onError: (e) => toast.error(errText(e, t("archiveX.saveFailed"))),
               })

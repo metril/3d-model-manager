@@ -11,7 +11,7 @@ pytestmark = pytest.mark.usefixtures("library_root", "data_dir")
     "role,group_perms,method,path,expected",
     [
         ("viewer", [], "PUT", "/api/settings/app", 403),
-        ("viewer", ["settings:write"], "PUT", "/api/settings/app", 422),
+        ("viewer", ["settings:write"], "PUT", "/api/settings/app", 200),
         ("member", [], "POST", "/api/materials", 422),
         ("viewer", [], "POST", "/api/queue", 403),
         ("member", [], "GET", "/api/settings/app", 200),

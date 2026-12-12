@@ -20,6 +20,7 @@ from app.config import get_settings  # noqa: E402
 from app.services import backup as backup_svc  # noqa: E402
 from app.services import (  # noqa: E402
     drying_tick,
+    schedules,  # noqa: E402
     service_status,  # noqa: E402
     updates,
 )
@@ -104,6 +105,11 @@ def backup_scheduled() -> int | None:
 
 @celery_app.task(name="app.tasks.updates.check", soft_time_limit=30, time_limit=40)
 def updates_check() -> dict:
+    """The deploy-time / stale-cache refresh; shares the scheduled job's run lock
+    (the scheduler itself calls ``updates.check`` directly)."""
     settings = get_settings()
-    with base.sync_session() as s:
-        return updates.check(s, settings)
+    try:
+        with schedules.job_lock(settings, "updates_check"), base.sync_session() as s:
+            return updates.check(s, settings)
+    except schedules.JobBusy:
+        return {"skipped": "busy"}

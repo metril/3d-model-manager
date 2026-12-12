@@ -29,17 +29,13 @@ export function useAppSettings() {
 export function useUpdateAppSettings() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: AppSettings) => api.put<AppSettings>("/settings/app", body),
+    // Partial: send only the fields this form owns, so a stale form cannot undo another tab or
+    // the Schedules page (the server merges just these fields).
+    mutationFn: (body: Partial<AppSettings>) => api.put<AppSettings>("/settings/app", body),
     onSuccess: (data) => {
       queryClient.setQueryData(appSettingsQueryOptions.queryKey, data);
       void queryClient.invalidateQueries({ queryKey: featuresQueryOptions.queryKey });
+      void queryClient.invalidateQueries({ queryKey: ["admin", "schedules"] });
     },
   });
-}
-
-/** Getter for the newest cached settings: page-level saves run several cards in sequence, and a
- * card's render-time copy would overwrite an earlier card's PUT (the endpoint is a full replace). */
-export function useLatestAppSettings() {
-  const queryClient = useQueryClient();
-  return () => queryClient.getQueryData<AppSettings>(appSettingsQueryOptions.queryKey);
 }

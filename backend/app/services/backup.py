@@ -21,7 +21,8 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.models import BackupRun, Setting
-from app.services import git_backup
+from app.services import git_backup, schedules
+from app.services import settings_store as store
 from app.services.ops_settings import OpsConfig, get_ops_config_sync
 from app.services.storage_config import resolve_backend_sync
 from app.storage.base import StorageBackend
@@ -93,7 +94,9 @@ def _prune(backend: StorageBackend, session: Session, keep: int) -> None:
         .where(BackupRun.status == "ok", BackupRun.location.is_not(None))
         .order_by(BackupRun.id.desc())
     ).all()
-    for run in runs[max(keep, 1) :]:
+    if keep < 1:
+        raise ValueError(f"keep must be at least 1, got {keep}")
+    for run in runs[keep:]:
         try:
             for entry in list(backend.walk(run.location)):
                 backend.delete(entry.key)
@@ -185,7 +188,14 @@ def run_backup(session: Session, settings: Settings, run_id: int) -> BackupRun:
                     run.git_pushed = False
                     run.error = "git push failed (see logs)"
         try:
-            _prune(backend, session, cfg.backup_retention)
+            # Strict read of the keep count, right before deleting. A bad value
+            # never stops a backup being made; it only skips (and reports) pruning.
+            try:
+                keep = schedules.require_field(session, settings, "backups", "keep")
+            except schedules.InvalidSettings as exc:
+                run.error = run.error or f"old backups were not pruned: {exc}"[:500]
+            else:
+                _prune(backend, session, keep)
         except Exception:  # noqa: BLE001 -- pruning never fails a stored backup
             log.exception("backup run %s: prune failed", run.id)
             session.rollback()
@@ -221,15 +231,22 @@ def restore_settings(session: Session, settings: Settings, run: BackupRun) -> in
     if not isinstance(data, dict):
         raise BackupError("settings.json is malformed")
     n = 0
+    schedules.lock_all_sched(session)  # lock order: job rows before the rows they adapt
     for key, value in data.items():
         if key in _NO_RESTORE or not isinstance(value, dict):
             continue
-        row = session.get(Setting, key)
+        if key.startswith("sched:"):  # job settings only; never the old run state
+            value = schedules.strip_server_state(value)
+        row = store.lock_row_sync(session, key)  # locked, freshly loaded
         if row is None:
             session.add(Setting(key=key, value=value))
         else:
             row.value = value
         n += 1
+    # Re-arm every schedule in the same transaction: a restore must never make a
+    # purge due immediately because the restored (or kept) state looks overdue.
+    session.flush()
+    schedules.rearm_all(session)
     session.commit()
     return n
 
@@ -250,6 +267,15 @@ def expire_stale(session: Session, now: datetime | None = None) -> int:
 def due(session: Session, settings: Settings, now: datetime | None = None) -> bool:
     """Scheduled-backup gate: enabled and the last non-failed run is older
     than ``backup_interval_hours`` (or none exists)."""
+    raw = store.get_value_sync(session, "ops") or {}
+    on, hours = raw.get("backup_enabled"), raw.get("backup_interval_hours")
+    if (on is not None and not isinstance(on, bool)) or (
+        hours is not None
+        and not (isinstance(hours, int) and not isinstance(hours, bool) and hours >= 1)
+    ):
+        # An unreadable schedule value: make no backup rather than guess one.
+        log.warning("scheduled backup skipped: invalid backup settings (%r, %r)", on, hours)
+        return False
     cfg = get_ops_config_sync(session, settings)
     if not cfg.backup_enabled:
         return False

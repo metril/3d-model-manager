@@ -59,29 +59,32 @@ class ConnectionTestOut(BaseModel):
 
 
 class AppSettingsIn(BaseModel):
+    """Partial: only the fields sent change (a client that sends all of them behaves
+    as the old full replace). A stale form can therefore only overwrite what it edited."""
+
     # Legacy clients may still send slicer_url/slice_timeout_s (moved to the
     # `server` settings); they are silently dropped.
     model_config = ConfigDict(extra="ignore")
 
-    printer_enabled: bool
-    scan_interval_s: int = Field(ge=0)
-    collection_sync_interval_s: int = Field(ge=0)
-    watch_interval_s: int = Field(ge=0)
-    watch_stable_s: float = Field(ge=0)
-    filament_cost_per_kg: float = Field(default=20.0, ge=0)
-    machine_cost_per_hour: float = Field(default=0.0, ge=0)
-    energy_cost_per_kwh: float = Field(default=0.0, ge=0)
-    energy_price_source: Literal["fixed", "homeassistant"] = "fixed"
-    energy_price_ha_entity: str = Field(default="", max_length=255)
-    sensor_history_days: int = Field(default=30, ge=1, le=3650)
-    trash_retention_days: int = Field(default=30, ge=0, le=3650)
-    makerworld_profiles: Literal["all", "owned"] = "all"
-    currency: str = Field(default="", pattern=r"^([A-Za-z]{3})?$")
+    printer_enabled: bool | None = None
+    scan_interval_s: int | None = Field(default=None, ge=0)
+    collection_sync_interval_s: int | None = Field(default=None, ge=0)
+    watch_interval_s: int | None = Field(default=None, ge=0)
+    watch_stable_s: float | None = Field(default=None, ge=0)
+    filament_cost_per_kg: float | None = Field(default=None, ge=0)
+    machine_cost_per_hour: float | None = Field(default=None, ge=0)
+    energy_cost_per_kwh: float | None = Field(default=None, ge=0)
+    energy_price_source: Literal["fixed", "homeassistant"] | None = None
+    energy_price_ha_entity: str | None = Field(default=None, max_length=255)
+    sensor_history_days: int | None = Field(default=None, ge=1, le=3650)
+    trash_retention_days: int | None = Field(default=None, ge=0, le=3650)
+    makerworld_profiles: Literal["all", "owned"] | None = None
+    currency: str | None = Field(default=None, pattern=r"^([A-Za-z]{3})?$")
 
     @field_validator("currency")
     @classmethod
-    def _upper_currency(cls, v: str) -> str:
-        return v.upper()
+    def _upper_currency(cls, v: str | None) -> str | None:
+        return v.upper() if v is not None else None
 
 
 class AppSettingsOut(BaseModel):

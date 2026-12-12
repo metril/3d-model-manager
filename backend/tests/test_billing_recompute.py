@@ -108,8 +108,8 @@ def test_rollover_unholds(make_cost_center, make_queue_item) -> None:
 def test_beat_entry_routes_to_io() -> None:
     from app.tasks.celery_app import celery_app
 
-    entry = celery_app.conf.beat_schedule["billing-recompute"]
-    assert entry["task"] == "app.tasks.billing.recompute_balances"
+    # Scheduled by the schedules gate (job "billing_recompute"), not its own beat entry.
+    assert celery_app.conf.beat_schedule["schedules-gate"]["task"] == "app.tasks.schedules.gate"
 
     route = celery_app.amqp.router.route({}, "app.tasks.billing.recompute_balances")
     assert route["queue"].name == "io"

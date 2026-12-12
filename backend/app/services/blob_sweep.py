@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.models import File, Model, PrintArchive
 from app.models.library import Blob
+from app.services import schedules
 from app.services import settings_store as store
 from app.services.archive import archive_path
 from app.services.archive_blobs import blob_ext, referenced_hashes
@@ -34,7 +35,7 @@ from app.services.redis_pool import get_sync_redis
 
 log = logging.getLogger(__name__)
 
-GRACE = timedelta(hours=24)
+GRACE = timedelta(hours=24)  # fallback only; the configured keep time wins
 BATCH = 500
 LOCK_KEY = "tdmm:blob-sweep:lock"
 LOCK_TTL_S = 3600
@@ -77,6 +78,21 @@ def _unreferenced():
 
 def count_leftovers(session: Session) -> int:
     return int(session.scalar(select(func.count()).select_from(Blob).where(*_unreferenced())) or 0)
+
+
+def count_split(session: Session, keep: timedelta) -> tuple[int, int]:
+    """``(ready, recent)``: leftovers older than ``keep`` (a cleanup removes
+    these) and the ones still inside the keep window."""
+    cutoff = datetime.now(UTC) - keep
+    ready = int(
+        session.scalar(
+            select(func.count())
+            .select_from(Blob)
+            .where(Blob.first_seen_at < cutoff, *_unreferenced())
+        )
+        or 0
+    )
+    return ready, count_leftovers(session) - ready
 
 
 def _derivative_files(settings: Settings, blob_hash: str) -> list[Path]:
@@ -146,9 +162,14 @@ def get_stats(session: Session) -> dict:
     return store.get_value_sync(session, STATS_KEY) or {}
 
 
-def run_locked(session: Session, settings: Settings) -> SweepResult | None:
+def run_locked(
+    session: Session, settings: Settings, *, keep: timedelta | None = None
+) -> SweepResult | None:
     """One sweep under a Redis lock; ``None`` when another is running (or Redis
-    is unreachable: fail closed). Logs one summary line and records the stats."""
+    is unreachable: fail closed). Keeps records younger than ``keep`` (default:
+    the configured keep time). Logs one summary line and records the stats."""
+    if keep is None:
+        keep = timedelta(hours=schedules.keep_hours(session, settings))
     try:
         lock = get_sync_redis(settings.redis_url).lock(LOCK_KEY, timeout=LOCK_TTL_S)
         if not lock.acquire(blocking=False):
@@ -157,7 +178,7 @@ def run_locked(session: Session, settings: Settings) -> SweepResult | None:
         log.warning("blob sweep skipped: lock unavailable", exc_info=True)
         return None
     try:
-        res = sweep(session, settings)
+        res = sweep(session, settings, grace=keep)
         store.put_value_sync(
             session,
             STATS_KEY,
