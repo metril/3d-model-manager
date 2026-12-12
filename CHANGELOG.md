@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.36.1](https://github.com/metril/3d-model-manager/compare/v0.36.0...v0.36.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **settings:** two first-time saves at once no longer fail ([#422](https://github.com/metril/3d-model-manager/issues/422)) ([1f2b33a](https://github.com/metril/3d-model-manager/commit/1f2b33a83713238bf1eedd9f8b81ac72a300d1ae))
+
 ## [0.36.0](https://github.com/metril/3d-model-manager/compare/v0.35.2...v0.36.0) (2026-12-12)
 
 
