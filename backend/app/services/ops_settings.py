@@ -76,8 +76,8 @@ async def set_ops_config(db: AsyncSession, settings: Settings, patch: dict) -> O
     gated = "update_check_enabled" in patch  # lock order: the job's row, then this one
     if gated:
         await schedules.alock(db, "updates_check")
-    row = await store.lock_row(db, OPS_KEY)
-    value: dict = dict(row.value or {}) if row else {}
+    row = await store.lock_or_create(db, OPS_KEY)
+    value: dict = dict(row.value or {})
     was_on = value.get("update_check_enabled", True) is True
     for field in _PLAIN:
         if field in patch:
@@ -85,7 +85,7 @@ async def set_ops_config(db: AsyncSession, settings: Settings, patch: dict) -> O
     token = patch.get("git_token", KEEP)
     if not store.is_keep(token):
         value["git_token_enc"] = encrypt_secret(settings, token) if token else None
-    await store.put_value(db, OPS_KEY, value)
+    row.value = value
     if gated and patch["update_check_enabled"] is True and not was_on:
         await schedules.arearm(db, "updates_check")
     await db.commit()

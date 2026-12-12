@@ -434,6 +434,35 @@ async def test_concurrent_saves_through_both_paths_never_deadlock(authenticated_
         assert card.status_code == 200 and ops.status_code == 200
 
 
+@pytest.mark.parametrize("key", ["ops", "sched:updates_check"])
+def test_two_writers_creating_the_same_row_both_succeed(key):
+    """The second writer waits for the first one's insert, then patches its row."""
+    import threading
+
+    errors: list[BaseException] = []
+
+    def second() -> None:
+        try:
+            with sync_session() as s2:
+                store.patch_value_sync(s2, key, {"b": 2})
+                s2.commit()
+        except BaseException as e:  # noqa: BLE001
+            errors.append(e)
+
+    with sync_session() as s:
+        store.patch_value_sync(s, key, {"a": 1})
+        s.flush()  # inserted, not committed
+        t = threading.Thread(target=second)
+        t.start()
+        t.join(1)
+        assert t.is_alive()  # waiting on the first writer
+        s.commit()
+    t.join(10)
+    assert not errors
+    with sync_session() as s:
+        assert store.get_value_sync(s, key) == {"a": 1, "b": 2}
+
+
 # --- invalid stored values: display, gating and repair ----------------------------------
 
 
