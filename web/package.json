@@ -41,7 +41,7 @@
     "react": "^19.3.1",
     "react-colorful": "5.8.2",
     "react-dom": "^19.3.1",
-    "react-i18next": "^17.1.5",
+    "react-i18next": "^18.0.3",
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.1",
     "tailwindcss": "^4.3.2",
