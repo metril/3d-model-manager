@@ -2715,6 +2715,7 @@ export interface LeftoverBlobs {
   last_run_at: string | null;
   last_deleted: number;
   last_bytes: number;
+  error?: string | null;
 }
 export interface LeftoverCleanupOut {
   deleted: number;
@@ -3216,6 +3217,7 @@ export interface ScheduleTimezone {
   timezone: string;
   effective: string;
   server_default: string;
+  error?: string | null;
 }
 export interface SchedulesOut {
   timezone: ScheduleTimezone;

@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 
 import { formatDateTime } from "@/lib/format";
 
-import { joinEvery, splitEvery, weekdayName, type EveryUnit } from "./format";
+import { joinEvery, rangeText, splitEvery, weekdayName, type EveryUnit } from "./format";
 
 const errText = (e: unknown, fb: string) => (e instanceof ApiError ? e.detail : fb);
 
@@ -25,18 +25,23 @@ const toUnit = (n: number, u: Unit) => (u === "days" ? n / 24 : n);
 
 export function JobDialog({ job, zone, onClose }: { job: ScheduleJob; zone: string; onClose: () => void }) {
   const { t } = useTranslation();
+  // The values this form was opened with: the draft is compared to THIS, never to the live job,
+  // so a refetch while the dialog is open cannot turn an untouched field into a stale write.
+  const [base] = useState(job);
+  // Stored values that are invalid show their default here; saving must send them so they get repaired.
+  const repair = Boolean(base.error);
   const save = useSaveJob();
   const run = useRunJob();
-  const [enabled, setEnabled] = useState(job.enabled);
-  const [days, setDays] = useState(job.days);
-  const [time, setTime] = useState(job.time);
-  const ev = splitEvery(job.every_min);
+  const [enabled, setEnabled] = useState(base.enabled);
+  const [days, setDays] = useState(base.days);
+  const [time, setTime] = useState(base.time);
+  const ev = splitEvery(base.every_min);
   const [everyN, setEveryN] = useState(String(ev.n));
   const [everyUnit, setEveryUnit] = useState<EveryUnit>(ev.unit);
   // Hour-based fields (keep time) can be edited in days when they divide evenly.
   const [vals, setVals] = useState(() =>
     Object.fromEntries(
-      job.fields.map((f) => [f.key, { n: String(f.unit === "hours" && f.value >= 48 && f.value % 24 === 0 ? f.value / 24 : f.value), unit: (f.unit === "hours" && f.value >= 48 && f.value % 24 === 0 ? "days" : f.unit) as Unit }]),
+      base.fields.map((f) => [f.key, { n: String(f.unit === "hours" && f.value >= 48 && f.value % 24 === 0 ? f.value / 24 : f.value), unit: (f.unit === "hours" && f.value >= 48 && f.value % 24 === 0 ? "days" : f.unit) as Unit }]),
     ),
   );
 
@@ -55,22 +60,25 @@ export function JobDialog({ job, zone, onClose }: { job: ScheduleJob; zone: stri
     return vals[f.key].n.trim() !== "" && Number.isInteger(n) && n >= f.min && n <= f.max;
   };
   const valid = everyOk && daysOk && timeOk && job.fields.every(fieldOk);
+  const changedField = (f: ScheduleJob["fields"][number]) =>
+    repair || fieldHours(f) !== base.fields.find((b) => b.key === f.key)?.value;
   const dirty =
-    enabled !== job.enabled ||
-    time !== job.time ||
-    days.join() !== job.days.join() ||
-    (job.kind === "interval" && everyMin !== job.every_min) ||
-    job.fields.some((f) => fieldHours(f) !== f.value);
+    repair ||
+    enabled !== base.enabled ||
+    time !== base.time ||
+    days.join() !== base.days.join() ||
+    (job.kind === "interval" && everyMin !== base.every_min) ||
+    job.fields.some(changedField);
 
   // Send only what changed, so an old form of a shared setting cannot overwrite a newer value.
   const body = (): ScheduleJobIn => {
     const out: ScheduleJobIn = {};
-    if (!job.always_on && enabled !== job.enabled) out.enabled = enabled;
+    if (!job.always_on && (repair || enabled !== base.enabled)) out.enabled = enabled;
     if (job.kind === "daily") {
-      if (days.join() !== job.days.join()) out.days = days;
-      if (time !== job.time) out.time = time;
-    } else if (everyMin !== job.every_min) out.every_min = everyMin;
-    const extra = Object.fromEntries(job.fields.filter((f) => fieldHours(f) !== f.value).map((f) => [f.key, fieldHours(f)]));
+      if (repair || days.join() !== base.days.join()) out.days = days;
+      if (repair || time !== base.time) out.time = time;
+    } else if (repair || everyMin !== base.every_min) out.every_min = everyMin;
+    const extra = Object.fromEntries(job.fields.filter(changedField).map((f) => [f.key, fieldHours(f)]));
     if (Object.keys(extra).length) out.extra = extra;
     return out;
   };
@@ -189,7 +197,7 @@ export function JobDialog({ job, zone, onClose }: { job: ScheduleJob; zone: stri
               )}
             </div>
             <p className="text-xs text-muted-foreground">
-              {t("schedules.range", { min: f.min, max: f.max, unit: t(`schedules.units.${f.unit}`) })}
+              {rangeText(t, f)}
               {` ${t(`schedules.jobs.${job.id}.fieldHint.${f.key}`)}`}
             </p>
           </div>

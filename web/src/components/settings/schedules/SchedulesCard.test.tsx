@@ -37,16 +37,37 @@ beforeEach(() => {
 });
 
 describe("SchedulesCard", () => {
-  it("lists jobs with summaries and the effective zone; always-on jobs have no switch", async () => {
+  it("lists jobs with summaries; the zone is shown once, by the picker; always-on jobs have no switch", async () => {
     renderQ(<SchedulesCard />);
-    expect(await screen.findByTestId("tz-effective")).toHaveTextContent("Schedules use America/New_York.");
-    const blob = screen.getByTestId("job-blob_sweep");
+    const blob = await screen.findByTestId("job-blob_sweep");
+    expect(screen.queryByText(/Schedules use/)).toBeNull();
     // One time format everywhere: the schedule and the next run both read "4:10 AM".
     expect(blob).toHaveTextContent("Every day · 4:10 AM");
     expect(blob).toHaveTextContent("4:10 AM EST");
     expect(screen.getByTestId("job-spoolman_reconcile")).toHaveTextContent("Every 5 minutes");
     expect(within(screen.getByTestId("job-billing_recompute")).queryByRole("switch")).toBeNull();
     expect(within(blob).getByRole("switch")).toBeChecked();
+  });
+
+  it("a dialog opened before a refetch does not resend an unedited keep time", async () => {
+    let cur = 24;
+    m.get.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.endsWith("timezones") ? [] : { ...DATA, jobs: [job({ id: "blob_sweep", fields: [{ key: "keep_hours", unit: "hours", min: 12, max: 2160, value: cur }] })] },
+      ),
+    );
+    renderQ(<SchedulesCard />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Leftover records cleanup" }));
+    await screen.findByRole("button", { name: "Save" });
+    cur = 720; // another tab raised the keep time; the next refetch brings it in
+    const n = m.get.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Run now" }));
+    await waitFor(() => expect(m.get.mock.calls.length).toBeGreaterThan(n));
+    await new Promise((r) => setTimeout(r, 100));
+    fireEvent.change(screen.getByLabelText("Time"), { target: { value: "02:30" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(m.put).toHaveBeenCalled());
+    expect(m.put.mock.calls[0][1]).toEqual({ time: "02:30" });
   });
 
   it("reads naturally: Every day, purge wording, invalid settings shown, mobile labels, no stray divider", async () => {
@@ -96,6 +117,44 @@ describe("SchedulesCard", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Edit Leftover records cleanup" }));
     fireEvent.click(await screen.findByRole("button", { name: "Run now" }));
     await waitFor(() => expect(m.post).toHaveBeenCalledWith("/admin/schedules/jobs/blob_sweep/run"));
+  });
+
+  it("shows no next run for a job with invalid settings", async () => {
+    renderQ(<SchedulesCard />);
+    const row = await screen.findByTestId("job-sensors_prune");
+    expect(row).toHaveTextContent("Not scheduled");
+    expect(row).not.toHaveTextContent(/\d:\d\d [AP]M [A-Z]{2,4}$/);
+  });
+
+  it("shows an invalid saved time zone", async () => {
+    m.get.mockImplementation((url: string) =>
+      Promise.resolve(url.endsWith("timezones") ? [] : { ...DATA, timezone: { ...DATA.timezone, timezone: "Mars/Base", error: "time zone 'Mars/Base' is not valid" } }),
+    );
+    renderQ(<SchedulesCard />);
+    expect(await screen.findByTestId("tz-error")).toHaveTextContent("Mars/Base");
+  });
+
+  it("states an hour range as hours to days", async () => {
+    renderQ(<SchedulesCard />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Leftover records cleanup" }));
+    expect(await screen.findByText(/12 hours to 90 days/)).toBeInTheDocument();
+  });
+
+  it("repairs invalid settings: Save is enabled and sends the shown values", async () => {
+    m.get.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.endsWith("timezones")
+          ? []
+          : { ...DATA, jobs: [job({ id: "trash_purge", error: "days 'abc' is invalid", fields: [{ key: "days", unit: "days", min: 0, max: 3650, value: 30 }] })] },
+      ),
+    );
+    renderQ(<SchedulesCard />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Trash purge" }));
+    const save = await screen.findByRole("button", { name: "Save" });
+    expect(save).toBeEnabled();
+    fireEvent.click(save);
+    await waitFor(() => expect(m.put).toHaveBeenCalled());
+    expect(m.put.mock.calls[0][1]).toMatchObject({ extra: { days: 30 } });
   });
 
   it("hides for non-admins", () => {

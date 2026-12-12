@@ -5,8 +5,13 @@ import type { ScheduleJob, ScheduleJobIn, ScheduleTimezone, SchedulesOut } from 
 
 const KEY = ["admin", "schedules"] as const;
 
-export function useSchedules() {
-  return useQuery({ queryKey: KEY, queryFn: () => api.get<SchedulesOut>("/admin/schedules"), refetchInterval: 30_000 });
+export function useSchedules(enabled = true) {
+  return useQuery({
+    queryKey: KEY,
+    queryFn: () => api.get<SchedulesOut>("/admin/schedules"),
+    refetchInterval: 30_000,
+    enabled,
+  });
 }
 
 export function useTimezones() {

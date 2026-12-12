@@ -61,7 +61,26 @@ describe("LeftoverBlobsCard", () => {
   it("renders nothing for non-admins", async () => {
     m.can.mockReturnValue(false);
     renderQ(<LeftoverBlobsCard />);
-    await waitFor(() => expect(m.get).toHaveBeenCalled());
     expect(screen.queryByTestId("leftover-count")).toBeNull();
+  });
+
+  it("does not poll the admin endpoints for a non-admin", async () => {
+    m.can.mockReturnValue(false);
+    renderQ(<LeftoverBlobsCard />);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(m.get).not.toHaveBeenCalled();
+  });
+
+  it("shows an invalid keep setting and blocks the cleanup", async () => {
+    m.get.mockImplementation((url: string) =>
+      Promise.resolve(
+        url.includes("schedules")
+          ? SCHED
+          : { count: 5, ready: 5, recent: 0, last_run_at: null, last_deleted: 0, last_bytes: 0, error: "keep_hours 0 is outside 12 to 2160" },
+      ),
+    );
+    renderQ(<LeftoverBlobsCard />);
+    expect(await screen.findByTestId("leftover-error")).toHaveTextContent("keep_hours 0");
+    expect(screen.getByRole("button", { name: "Clean up now" })).toBeDisabled();
   });
 });

@@ -18,6 +18,12 @@ export function splitEvery(min: number): { n: number; unit: EveryUnit } {
 }
 export const joinEvery = (n: number, unit: EveryUnit) => n * MIN[unit];
 
+/** "12 hours to 90 days" for an hour field whose top end is whole days; else "1 to 3650 days". */
+export function rangeText(t: TFunction, f: ScheduleJob["fields"][number]): string {
+  if (f.unit === "hours" && f.max % 24 === 0) return t("schedules.rangeHours", { min: f.min, max: f.max / 24 });
+  return t("schedules.range", { min: f.min, max: f.max, unit: t(`schedules.units.${f.unit}`) });
+}
+
 export function scheduleSummary(t: TFunction, j: ScheduleJob): string {
   if (j.kind === "interval") {
     const { n, unit } = splitEvery(j.every_min);

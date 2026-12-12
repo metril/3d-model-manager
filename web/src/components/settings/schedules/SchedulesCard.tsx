@@ -28,7 +28,7 @@ const ROW =
 export function SchedulesCard() {
   const { t } = useTranslation();
   const isAdmin = useAuth().can("admin");
-  const q = useSchedules();
+  const q = useSchedules(isAdmin);
   const tz = useSaveTimezone();
   const saveJob = useSaveJob();
   const [editing, setEditing] = useState<string | null>(null);
@@ -64,9 +64,11 @@ export function SchedulesCard() {
               })
             }
           />
-          <span className="text-xs text-muted-foreground" data-testid="tz-effective">
-            {t("schedules.tz.using", { tz: timezone.effective })}
-          </span>
+          {timezone.error ? (
+            <span role="alert" className="text-xs text-destructive" data-testid="tz-error">
+              {t("schedules.tzInvalid", { why: timezone.error })}
+            </span>
+          ) : null}
         </div>
         <ul className="divide-y border-t" data-testid="schedule-list">
           <li className={`${ROW} hidden py-2 text-xs font-medium text-muted-foreground md:grid`} aria-hidden>
@@ -113,7 +115,9 @@ export function SchedulesCard() {
                     <span className="mr-2 text-xs text-muted-foreground md:hidden">{t("schedules.col.next")}</span>
                     {j.running
                       ? t("schedules.running")
-                      : j.enabled && j.next_run
+                      : j.error
+                        ? t("schedules.notScheduled")
+                        : j.enabled && j.next_run
                         ? formatDateTime(j.next_run, { timeZone: timezone.effective, zoneName: true })
                         : t("schedules.off")}
                   </div>

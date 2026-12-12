@@ -318,10 +318,11 @@ export function useRunPurge() {
   });
 }
 
-export function useLeftoverBlobs() {
+export function useLeftoverBlobs(enabled = true) {
   return useQuery({
     queryKey: ["admin", "blobs", "leftovers"] as const,
     queryFn: () => api.get<LeftoverBlobs>("/admin/blobs/leftovers"),
+    enabled,
   });
 }
 

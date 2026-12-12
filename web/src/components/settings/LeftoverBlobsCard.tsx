@@ -15,8 +15,8 @@ import { formatDateTime } from "@/lib/format";
 export function LeftoverBlobsCard() {
   const { t } = useTranslation();
   const isAdmin = useAuth().can("admin");
-  const q = useLeftoverBlobs();
-  const sched = useSchedules();
+  const q = useLeftoverBlobs(isAdmin); // admin-only endpoints: never poll them as anyone else
+  const sched = useSchedules(isAdmin);
   const run = useCleanupLeftoverBlobs();
   if (!isAdmin || !q.data) return null;
   const s = q.data;
@@ -38,7 +38,7 @@ export function LeftoverBlobsCard() {
           </span>
           <Button
             variant="outline"
-            disabled={run.isPending}
+            disabled={run.isPending || Boolean(s.error)}
             onClick={() =>
               run.mutate(undefined, {
                 onSuccess: (r) =>
@@ -53,6 +53,11 @@ export function LeftoverBlobsCard() {
             {t("archiveX.leftovers.run")}
           </Button>
         </div>
+        {s.error ? (
+          <p role="alert" className="text-xs text-destructive" data-testid="leftover-error">
+            {s.error}
+          </p>
+        ) : null}
         <p className="text-xs text-muted-foreground" data-testid="leftover-stats">
           {s.last_run_at
             ? t("archiveX.leftovers.lastRun", { when: formatDateTime(s.last_run_at), count: s.last_deleted })
