@@ -2710,6 +2710,8 @@ export interface PurgeRunOut {
 }
 export interface LeftoverBlobs {
   count: number;
+  ready: number;
+  recent: number;
   last_run_at: string | null;
   last_deleted: number;
   last_bytes: number;
@@ -3181,4 +3183,46 @@ export interface SpoolKProfile {
   name: string | null;
   cali_idx: number | null;
   setting_id: string | null;
+}
+
+export interface ScheduleField {
+  key: string;
+  unit: "days" | "hours";
+  min: number;
+  max: number;
+  value: number;
+}
+export interface ScheduleJob {
+  id: string;
+  kind: "daily" | "interval";
+  always_on: boolean;
+  external: boolean;
+  enabled: boolean;
+  days: number[];
+  time: string;
+  every_min: number;
+  min_every: number;
+  max_every: number;
+  fields: ScheduleField[];
+  next_run: string | null;
+  last_run_at: string | null;
+  last_status: string | null;
+  last_result: string | null;
+  running: boolean;
+}
+export interface ScheduleTimezone {
+  timezone: string;
+  effective: string;
+  server_default: string;
+}
+export interface SchedulesOut {
+  timezone: ScheduleTimezone;
+  jobs: ScheduleJob[];
+}
+export interface ScheduleJobIn {
+  enabled?: boolean;
+  days?: number[];
+  time?: string;
+  every_min?: number;
+  extra?: Record<string, number>;
 }
