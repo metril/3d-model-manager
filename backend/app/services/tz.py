@@ -64,6 +64,17 @@ def configured_name(session) -> str:
     return str(v.get("timezone") or "")
 
 
+def problem(session) -> str | None:
+    """Why the saved zone cannot be used (invalid or unreadable), else ``None``."""
+    try:
+        name = configured_name(session)
+    except Exception:  # noqa: BLE001
+        return "the time-zone setting could not be read"
+    if name and not valid_zone(name):
+        return f"time zone {name!r} is not valid"
+    return None
+
+
 def effective_name(session) -> str:
     """The zone in force: the saved one when valid, else the server default."""
     try:

@@ -182,6 +182,7 @@ class LeftoverBlobsOut(BaseModel):
     last_run_at: datetime | None = None
     last_deleted: int = 0
     last_bytes: int = 0
+    error: str | None = None  # invalid keep setting: a cleanup will not run
 
 
 class LeftoverCleanupOut(BaseModel):

@@ -54,6 +54,7 @@ class TimezoneOut(BaseModel):
     timezone: str  # "" = server default
     effective: str
     server_default: str
+    error: str | None = None  # the saved zone is not valid: deleting jobs will not run
 
 
 class SchedulesOut(BaseModel):
@@ -78,6 +79,7 @@ def _tz_out(s) -> TimezoneOut:
         timezone=tz.configured_name(s),
         effective=tz.effective_name(s),
         server_default=tz.server_tz_name(),
+        error=tz.problem(s),
     )
 
 
@@ -113,7 +115,8 @@ def _job_out(s, settings: Settings, job: schedules.Job, now: datetime, zone) -> 
             FieldOut(key=f.key, unit=f.unit, min=f.lo, max=f.hi, value=cfg.extra[f.key])
             for f in job.fields
         ],
-        next_run=schedules.next_run(job, cfg, v, now, zone, s),
+        # No next run for a job that cannot run: its settings are invalid.
+        next_run=None if cfg.problems else schedules.next_run(job, cfg, v, now, zone, s),
         last_run_at=last,
         last_status=status_,
         last_result=result,
@@ -144,8 +147,10 @@ async def timezones() -> list[str]:
 
 def _put_tz(name: str) -> None:
     with base.sync_session() as s:
+        schedules.lock_all_sched(s)  # lock order: every job row first, then rewrite
         old = tz.configured_name(s)
         if name == old:
+            s.rollback()
             return
         store.put_value_sync(s, tz.TZ_KEY, {"timezone": name})
         schedules.rearm_all(s)
@@ -181,6 +186,22 @@ async def put_job(job_id: str, body: JobIn, settings: Settings = Depends(get_set
     return await run_in_threadpool(_put_job, settings, job_id, body)
 
 
+def _check_runnable(job: schedules.Job) -> None:
+    """Run now must say why it will not run instead of silently doing nothing."""
+    settings = get_settings()
+    with base.sync_session() as s:
+        cfg = schedules.parse_cfg(job, schedules.read_row(s, job), s, settings)
+    if job.enabled_get and not cfg.enabled:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "this job is turned off; turn it on to run it"
+        )
+    if job.deleting and cfg.problems:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "invalid settings, nothing was run: " + "; ".join(cfg.problems),
+        )
+
+
 @router.post("/jobs/{job_id}/run", status_code=status.HTTP_202_ACCEPTED)
 async def run_job_now(job_id: str) -> dict:
     from app.tasks.schedules import is_running, send_run
@@ -190,6 +211,7 @@ async def run_job_now(job_id: str) -> dict:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown job")
     if job.external:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "use the backups page to run this job")
+    await run_in_threadpool(_check_runnable, job)
     if await run_in_threadpool(is_running, job_id):
         raise HTTPException(status.HTTP_409_CONFLICT, "this job is already running")
     send_run(job_id, "", True)

@@ -70,9 +70,14 @@ def redact(value: object) -> object:
 def _leftover_stats() -> LeftoverBlobsOut:
     with base.sync_session() as s:
         st = blob_sweep.get_stats(s)
-        keep = timedelta(hours=schedules.keep_hours(s, get_settings()))
-        ready, recent = blob_sweep.count_split(s, keep)
-        return LeftoverBlobsOut(count=ready + recent, ready=ready, recent=recent, **st)
+        try:
+            keep_h, error = schedules.keep_hours(s, get_settings()), None
+        except schedules.InvalidSettings as e:
+            # Counts still work (shown against the default window); the error is
+            # exposed and nothing will be deleted until it is repaired.
+            keep_h, error = schedules.BY_ID["blob_sweep"].fields[0].default, str(e)
+        ready, recent = blob_sweep.count_split(s, timedelta(hours=keep_h))
+        return LeftoverBlobsOut(count=ready + recent, ready=ready, recent=recent, error=error, **st)
 
 
 def _leftover_cleanup(settings: Settings) -> blob_sweep.SweepResult | None:
@@ -98,6 +103,8 @@ async def cleanup_leftover_blobs(
         res = await run_in_threadpool(_leftover_cleanup, settings)
     except schedules.JobBusy:
         raise HTTPException(status.HTTP_409_CONFLICT, "a cleanup is already running") from None
+    except schedules.InvalidSettings as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from None
     if res is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "a cleanup is already running")
     return LeftoverCleanupOut(

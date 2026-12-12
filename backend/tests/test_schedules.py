@@ -376,6 +376,7 @@ async def test_api_get_put_and_permissions(authenticated_client, viewer_client, 
         "timezone": "",
         "effective": "America/New_York",
         "server_default": "America/New_York",
+        "error": None,
     }
     jobs = {x["id"]: x for x in j["jobs"]}
     assert jobs["blob_sweep"]["time"] == "04:10" and jobs["blob_sweep"]["fields"][0]["value"] == 24

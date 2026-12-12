@@ -9,7 +9,6 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from app.models import Setting
 from app.services import settings_store as store
 
 PURGE_KEY = "archive_purge"
@@ -79,13 +78,20 @@ async def set_purge_async(db: AsyncSession, cfg: PurgeConfig) -> PurgeConfig:
 async def patch_purge_async(db: AsyncSession, patch: PurgePatch) -> PurgeConfig:
     """Merge the sent fields into the stored row under a row lock (stats and
     every field not sent are preserved)."""
-    row = await db.get(Setting, PURGE_KEY, with_for_update=True)
+    from app.services import schedules  # local: schedules imports this module
+
+    sent = patch.model_dump(exclude_unset=True, exclude_none=True)
+    if "enabled" in sent:  # lock order: the job's own row, then this row
+        await schedules.alock(db, "archive_purge")
+    row = await store.lock_row(db, PURGE_KEY)
     old = dict(row.value or {}) if row else {}
-    new = {**old, **patch.model_dump(exclude_unset=True, exclude_none=True)}
-    cfg = _purge(new)
-    await store.put_value(db, PURGE_KEY, {**new, **cfg.model_dump()})
+    was_on = old.get("enabled", False) is True
+    new = {**old, **sent}  # only the keys sent change; stats and others stay
+    await store.put_value(db, PURGE_KEY, new)
+    if sent.get("enabled") is True and not was_on:
+        await schedules.arearm(db, "archive_purge")  # no catch-up for passed slots
     await db.commit()
-    return cfg
+    return _purge(new)
 
 
 async def get_purge_stats_async(db: AsyncSession) -> PurgeStats:
@@ -94,8 +100,7 @@ async def get_purge_stats_async(db: AsyncSession) -> PurgeStats:
 
 
 def set_purge_stats(session: Session, stats: PurgeStats) -> None:
-    old = store.get_value_sync(session, PURGE_KEY) or {}
-    store.put_value_sync(session, PURGE_KEY, {**old, **stats.model_dump()})
+    store.patch_value_sync(session, PURGE_KEY, stats.model_dump())
     session.commit()
 
 

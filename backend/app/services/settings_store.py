@@ -6,6 +6,7 @@ decrypt-with-raw-fallback for values stored before encryption existed)."""
 from __future__ import annotations
 
 from cryptography.fernet import InvalidToken
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -30,14 +31,52 @@ def decrypt_or_raw(settings: Settings, token: str) -> str:
         return token
 
 
+def _fresh(key: str, *, lock: bool = False):
+    """A SELECT that always reloads the row (never the identity-map copy), and
+    optionally takes the row lock."""
+    stmt = select(Setting).where(Setting.key == key).execution_options(populate_existing=True)
+    return stmt.with_for_update() if lock else stmt
+
+
 async def get_value(db: AsyncSession, key: str) -> dict | None:
-    row = await db.get(Setting, key)
+    row = await db.scalar(_fresh(key))
     return row.value if row else None
 
 
 def get_value_sync(session: Session, key: str) -> dict | None:
-    row = session.get(Setting, key)
+    row = session.scalar(_fresh(key))
     return row.value if row else None
+
+
+async def lock_row(db: AsyncSession, key: str) -> Setting | None:
+    """``SELECT ... FOR UPDATE`` with a fresh load; ``None`` when absent."""
+    return await db.scalar(_fresh(key, lock=True))
+
+
+def lock_row_sync(session: Session, key: str) -> Setting | None:
+    return session.scalar(_fresh(key, lock=True))
+
+
+async def patch_value(db: AsyncSession, key: str, patch: dict) -> dict:
+    """Locked read-modify-write: only the keys in ``patch`` change, every other
+    raw value stays exactly as stored (caller commits)."""
+    row = await lock_row(db, key)
+    value = {**(row.value if row else {}), **patch}
+    if row is None:
+        db.add(Setting(key=key, value=value))
+    else:
+        row.value = value
+    return value
+
+
+def patch_value_sync(session: Session, key: str, patch: dict) -> dict:
+    row = lock_row_sync(session, key)
+    value = {**(row.value if row else {}), **patch}
+    if row is None:
+        session.add(Setting(key=key, value=value))
+    else:
+        row.value = value
+    return value
 
 
 async def put_value(db: AsyncSession, key: str, value: dict) -> None:

@@ -247,13 +247,17 @@ def archive_sweep() -> int:
 @celery_app.task(name="app.tasks.archive.purge")
 def purge() -> str:
     """Nightly retention purge (T7); a no-op unless ``archive_purge.enabled``."""
-    from app.services import archive_purge, archive_settings
+    from app.services import archive_purge, archive_settings, schedules
 
     settings = get_settings()
     with base.sync_session() as session:
-        cfg = archive_settings.get_purge(session)
-        if not cfg.enabled:
+        # The strict read, right before deleting (raises on any invalid value).
+        job_cfg = schedules.require(session, settings, "archive_purge")
+        if not job_cfg.enabled:
             return "disabled"
+        cfg = archive_settings.get_purge(session).model_copy(
+            update={"older_than_days": job_cfg.extra["days"]}
+        )
         n, size = archive_purge.run_purge(session, settings, cfg)
     return f"purged {n} ({size} bytes)"
 

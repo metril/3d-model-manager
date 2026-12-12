@@ -25,7 +25,7 @@ from app.models.library import Blob, File, Model, PrintQueueEntry, Revision
 from app.models.storage import FileLocation
 from app.schemas.trash import TrashItemOut, TrashListOut
 from app.services import layout, library, pending_deletes
-from app.services.app_config import get_app_config, get_app_config_sync
+from app.services.app_config import get_app_config
 from app.services.storage_backends import (
     backend_for_id_sync,
     resolve_backend_for_file_sync,
@@ -253,7 +253,10 @@ def purge_model_sync(session: SyncSession, settings: Settings, model: Model) -> 
 
 def auto_purge_sync(session: SyncSession, settings: Settings) -> int:
     """Purge trashed models older than the retention window (0 = keep forever)."""
-    days = get_app_config_sync(session, settings).trash_retention_days
+    from app.services import schedules  # local: avoids an import cycle
+
+    # The strict read, right before deleting: invalid settings raise, no default.
+    days = schedules.require(session, settings, "trash_purge").extra["days"]
     if days <= 0:
         return 0
     cutoff = datetime.now(UTC) - timedelta(days=days)

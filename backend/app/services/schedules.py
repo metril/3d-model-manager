@@ -36,7 +36,8 @@ from app.config import Settings
 from app.models import Setting
 from app.services import archive_settings, ops_settings
 from app.services import settings_store as store
-from app.services.app_config import get_app_config_sync, set_app_config_sync
+from app.services import tz as tzmod
+from app.services.app_config import AppConfig
 from app.services.redis_pool import get_sync_redis
 from app.services.tz import effective_tz
 
@@ -89,6 +90,8 @@ class Job:
     external: bool = False  # scheduled by its own feature gate (backups)
     # A job that deletes data never runs on settings it cannot read as written.
     deleting: bool = False
+    # Extra validity checks of values the job depends on (problems, [] = fine).
+    check: Callable[[Session, Settings], list[str]] | None = None
     # Task limits (the pre-scheduler per-task values); soft < hard < lock TTL.
     soft_s: int = 3600
     hard_s: int = 3900
@@ -102,24 +105,28 @@ class Job:
 
 
 def _app_field(name: str) -> tuple[Callable, Callable]:
-    def get(s: Session, st: Settings) -> int:
-        return int(getattr(get_app_config_sync(s, st), name))
+    """Adapter onto the ``app`` row. Reads the RAW stored value (never the
+    validated ``AppConfig``) so an invalid value is seen, not defaulted."""
+    default = AppConfig.model_fields[name].default
+
+    def get(s: Session, st: Settings):
+        v = store.get_value_sync(s, "app") or {}
+        return v.get(name, default)
 
     def set_(s: Session, st: Settings, v: int) -> None:
-        # No commit: the caller holds the job row lock until its own commit.
-        set_app_config_sync(
-            s, st, get_app_config_sync(s, st).model_copy(update={name: v}), commit=False
-        )
+        # Locked, patches only this key; the caller commits.
+        store.patch_value_sync(s, "app", {name: v})
 
     return get, set_
 
 
 def _row_field(key: str, name: str, fallback: dict) -> tuple[Callable, Callable]:
-    def get(s: Session, st: Settings) -> int:
-        return int({**fallback, **(store.get_value_sync(s, key) or {})}[name])
+    def get(s: Session, st: Settings):
+        v = store.get_value_sync(s, key) or {}
+        return v.get(name, fallback[name])
 
-    def set_(s: Session, st: Settings, v: int) -> None:
-        store.put_value_sync(s, key, {**(store.get_value_sync(s, key) or {}), name: v})
+    def set_(s: Session, st: Settings, v) -> None:
+        store.patch_value_sync(s, key, {name: v})
 
     return get, set_
 
@@ -157,6 +164,12 @@ JOBS: tuple[Job, ...] = (
         "daily",
         "03:30",
         deleting=True,
+        check=lambda s, st: [
+            f"{k} {v[k]!r} is invalid"
+            for v in [store.get_value_sync(s, archive_settings.PURGE_KEY) or {}]
+            for k in ("keep_failed", "keep_with_verdict")
+            if k in v and not isinstance(v[k], bool)
+        ],
         enabled_get=_purge_on_get,
         enabled_set=_purge_on_set,
         fields=(Field("days", "days", 1, 3650, 365, _purge_age_get, _purge_age_set),),
@@ -276,10 +289,11 @@ def parse_cfg(
     every = 0
     if job.kind == "interval":
         if job.external and s is not None:
-            try:
-                every = _bk_hours_get(s, st) * 60
-            except Exception as e:  # noqa: BLE001
-                problems.append(f"backup interval unreadable ({e})")
+            hours = _bk_hours_get(s, st)
+            if _int_ok(hours, 1, job.max_every // 60):
+                every = hours * 60
+            else:
+                problems.append(f"backup interval {hours!r} is invalid")
                 every = job.every_min
         else:
             e = v.get("every_min")
@@ -316,9 +330,20 @@ def parse_cfg(
         extra[f.key] = val if _int_ok(val, f.lo, f.hi) else f.default
     if job.enabled_get and s is not None:
         try:
-            enabled = bool(job.enabled_get(s, st))
+            ev = job.enabled_get(s, st)
         except Exception as e:  # noqa: BLE001
             problems.append(f"enabled unreadable ({type(e).__name__})")
+        else:
+            if isinstance(ev, bool):
+                enabled = ev
+            else:
+                problems.append(f"enabled {ev!r} is invalid")
+    if job.check and s is not None:
+        problems.extend(job.check(s, st))
+    if job.deleting and s is not None:
+        zone_problem = tzmod.problem(s)
+        if zone_problem:
+            problems.append(zone_problem)
     if problems:
         log.warning("schedule %s: %s", job.id, "; ".join(problems))
     return JobCfg(enabled, sorted(set(days)), t, every, extra, problems)
@@ -366,10 +391,15 @@ def next_slot(cfg: JobCfg, now: datetime, tz: ZoneInfo) -> datetime | None:
 
 def _lost_slot(job: Job, v: dict, now: datetime, lock_held: Callable[[str], bool]) -> str | None:
     """A claimed slot whose run never finished: not done, no lock held and the
-    claim is older than the job's hard limit (the run was killed or dropped)."""
+    claim is older than the job's hard limit (the run was killed or dropped).
+    A slot at or before ``armed_at`` is stale (the job was turned off and on,
+    retimed, or the zone changed since) and never fires."""
     ls = v.get("last_slot")
     claimed = _dt(v.get("claimed_at"))
     if not ls or v.get("done_slot") == ls or claimed is None:
+        return None
+    slot_at, armed = _dt(ls), _dt(v.get("armed_at"))
+    if slot_at is None or armed is None or slot_at <= armed:
         return None
     if now - claimed <= timedelta(seconds=job.hard_s + LOST_GRACE_S) or lock_held(job.id):
         return None
@@ -474,8 +504,7 @@ def _fresh(job: Job, now: datetime) -> dict:
 
 
 def read_row(s: Session, job: Job) -> dict:
-    row = s.get(Setting, row_key(job.id))
-    return dict(row.value or {}) if row else {}
+    return dict(store.get_value_sync(s, row_key(job.id)) or {})
 
 
 def ensure_rows(s: Session, now: datetime) -> None:
@@ -491,8 +520,10 @@ def ensure_rows(s: Session, now: datetime) -> None:
             s.add(Setting(key=row_key(job.id), value=_fresh(job, now)))
             changed = True
         elif _dt((row.value or {}).get("armed_at")) is None:
-            row.value = {**(row.value or {}), "armed_at": now.isoformat()}
-            changed = True
+            locked = store.lock_row_sync(s, row.key)  # re-read under the row lock
+            if locked is not None and _dt((locked.value or {}).get("armed_at")) is None:
+                locked.value = {**(locked.value or {}), "armed_at": now.isoformat()}
+                changed = True
     if changed:
         try:
             s.commit()
@@ -501,7 +532,7 @@ def ensure_rows(s: Session, now: datetime) -> None:
 
 
 def _locked(s: Session, job: Job) -> Setting:
-    row = s.scalar(select(Setting).where(Setting.key == row_key(job.id)).with_for_update())
+    row = store.lock_row_sync(s, row_key(job.id))
     if row is None:
         row = Setting(key=row_key(job.id), value={})
         s.add(row)
@@ -578,8 +609,9 @@ def begin_run(s: Session, job: Job, slot: str, now: datetime) -> bool:
     """Mark a run started; ``False`` when this slot already finished."""
     row = _locked(s, job)
     v = dict(row.value or {})
-    if slot and v.get("done_slot") == slot:
-        s.rollback()
+    done, this = _dt(v.get("done_slot")), _dt(slot)
+    if slot and (v.get("done_slot") == slot or (done and this and this <= done)):
+        s.rollback()  # this slot, or an older one, already finished
         return False
     row.value = {**v, "running": {"slot": slot, "started_at": now.isoformat()}}
     s.commit()
@@ -596,10 +628,12 @@ def finish_run(
     *,
     scheduled: bool,
     consume: bool = True,
+    clear_running: bool = True,
 ) -> None:
     row = _locked(s, job)
     v = dict(row.value or {})
-    v.pop("running", None)
+    if clear_running:  # a run that is still active keeps its marker
+        v.pop("running", None)
     v.update(last_run_at=now.isoformat(), last_status=status, last_result=result[:300])
     if scheduled and consume:
         v["done_slot"] = slot
@@ -621,95 +655,169 @@ class InvalidSchedule(ValueError):
     pass
 
 
+class InvalidSettings(ValueError):
+    """A retention/keep/enabled value (or the time zone) is present but invalid:
+    a deleting job must not run on it."""
+
+
 def apply_update(
     s: Session, settings: Settings, job: Job, body: dict, now: datetime | None = None
 ) -> None:
     """Validate and save a partial update; commits exactly once, at the end, so
-    the job row lock holds throughout (adapters write without committing).
-    Timing changes (enabled off->on, days, time, interval) re-arm the job;
-    other edits (keep times) never drop a pending slot."""
+    the locks hold throughout. Lock order: the job's own row first, then the
+    shared settings row it adapts. Only the keys sent are written (anything
+    else, even an invalid stored value, is left exactly as it was). Timing
+    changes (off->on, days, time, interval) re-arm the job in the same
+    transaction; other edits (keep times) never drop a pending slot."""
     now = now or datetime.now(UTC)
     row = _locked(s, job)
     v = dict(row.value or {})
     old = parse_cfg(job, v, s, settings)
-    new = JobCfg(old.enabled, list(old.days), old.time, old.every_min, dict(old.extra))
-    if "enabled" in body and body["enabled"] is not None:
-        if not isinstance(body["enabled"], bool):
+    enabled = body.get("enabled")
+    if enabled is not None:
+        if not isinstance(enabled, bool):
             raise InvalidSchedule("enabled must be true or false")
-        if job.always_on and not body["enabled"]:
+        if job.always_on and not enabled:
             raise InvalidSchedule("this job cannot be turned off")
-        new.enabled = body["enabled"]
-    if body.get("days") is not None:
-        d = body["days"]
+    days = body.get("days")
+    if days is not None:
         if (
             job.kind != "daily"
-            or not isinstance(d, list)
-            or not d
-            or not all(_int_ok(x, 0, 6) for x in d)
+            or not isinstance(days, list)
+            or not days
+            or not all(_int_ok(x, 0, 6) for x in days)
         ):
             raise InvalidSchedule("days must be a non-empty list of 0 (Monday) to 6 (Sunday)")
-        new.days = sorted(set(d))
-    if body.get("time") is not None:
-        if (
-            job.kind != "daily"
-            or not isinstance(body["time"], str)
-            or not _TIME.match(body["time"])
-        ):
-            raise InvalidSchedule("time must be HH:MM (24 h)")
-        new.time = body["time"]
-    if body.get("every_min") is not None:
-        e = body["every_min"]
-        if job.kind != "interval" or not _int_ok(e, job.min_every, job.max_every):
+        days = sorted(set(days))
+    at = body.get("time")
+    if at is not None and (job.kind != "daily" or not isinstance(at, str) or not _TIME.match(at)):
+        raise InvalidSchedule("time must be HH:MM (24 h)")
+    every = body.get("every_min")
+    if every is not None:
+        if job.kind != "interval" or not _int_ok(every, job.min_every, job.max_every):
             raise InvalidSchedule(f"every_min must be {job.min_every} to {job.max_every}")
-        new.every_min = e
+        if job.external and every % 60:
+            raise InvalidSchedule("backups run every whole number of hours")
     fields = {f.key: f for f in job.fields}
-    for k, val in (body.get("extra") or {}).items():
+    extra = body.get("extra") or {}
+    for k, val in extra.items():
         f = fields.get(k)
         if f is None or not _int_ok(val, f.lo, f.hi):
             raise InvalidSchedule(f"{k} is out of range")
-        new.extra[k] = val
-    own = dict(v.get("extra") or {}) if isinstance(v.get("extra"), dict) else {}
-    for k, f in fields.items():
-        if k in (body.get("extra") or {}):
-            if f.set:
-                f.set(s, settings, new.extra[k])
-            else:
-                own[k] = new.extra[k]
-    if job.enabled_set and new.enabled != old.enabled:
-        job.enabled_set(s, settings, new.enabled)
-    if job.external and new.every_min != old.every_min:
-        _bk_hours_set(s, settings, max(1, new.every_min // 60))
-    nv = {
-        **v,
-        "enabled": new.enabled,
-        "days": new.days,
-        "time": new.time,
-        "every_min": new.every_min,
-        "extra": own,
-    }
-    timing_changed = (
-        (new.enabled and not old.enabled)
-        or new.days != old.days
-        or new.time != old.time
-        or new.every_min != old.every_min
-    )
-    if timing_changed:
+    # --- writes (everything validated) ---
+    nv = dict(v)
+    if enabled is not None:
+        nv["enabled"] = enabled
+        if job.enabled_set:
+            job.enabled_set(s, settings, enabled)
+    if days is not None:
+        nv["days"] = days
+    if at is not None:
+        nv["time"] = at
+    if every is not None:
+        nv["every_min"] = every
+        if job.external:
+            _bk_hours_set(s, settings, every // 60)
+    own = None
+    for k, val in extra.items():
+        f = fields[k]
+        if f.set:
+            f.set(s, settings, val)
+        else:
+            if own is None:
+                own = dict(v["extra"]) if isinstance(v.get("extra"), dict) else {}
+            own[k] = val
+    if own is not None:
+        nv["extra"] = own
+    was_on = old.enabled and not any(p.startswith("enabled") for p in old.problems)
+    if (
+        (enabled is True and not was_on)
+        or (days is not None and days != old.days)
+        or (at is not None and at != old.time)
+        or (every is not None and every != old.every_min)
+    ):
         nv["armed_at"] = now.isoformat()
         nv.pop("anchor", None)
     row.value = nv
     s.commit()
 
 
+# --- re-arming and locking helpers ---------------------------------------------------
+
+
+def _armed(value: dict | None, now: datetime) -> dict:
+    v = {k: x for k, x in (value or {}).items() if k != "anchor"}
+    v["armed_at"] = now.isoformat()
+    return v
+
+
+async def alock(db, job_id: str) -> Setting:
+    """Lock (creating when absent) a job's row; async twin of ``_locked``."""
+    row = await store.lock_row(db, row_key(job_id))
+    if row is None:
+        row = Setting(key=row_key(job_id), value={})
+        db.add(row)
+        await db.flush()
+    return row
+
+
+async def arearm(db, job_id: str, now: datetime | None = None) -> None:
+    """Re-arm one job inside the caller's transaction (an off->on made by
+    another writer): the slot that passed while it was off never fires."""
+    row = await alock(db, job_id)
+    row.value = _armed(row.value, now or datetime.now(UTC))
+
+
+def rearm(s: Session, job_id: str, now: datetime | None = None) -> None:
+    row = _locked(s, BY_ID[job_id])
+    row.value = _armed(row.value, now or datetime.now(UTC))
+
+
+def lock_all_sched(s: Session) -> list[Setting]:
+    """Lock every ``sched:*`` row in key order (a restore does this first)."""
+    return list(
+        s.scalars(
+            select(Setting)
+            .where(Setting.key.like("sched:%"))
+            .order_by(Setting.key)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+
+
 def rearm_all(s: Session, now: datetime | None = None) -> None:
     """A time-zone change or a settings restore re-arms every job (no
     already-past slot fires). The caller commits."""
-    now = (now or datetime.now(UTC)).isoformat()
-    for row in s.scalars(
-        select(Setting)
-        .where(Setting.key.like("sched:%"), Setting.key != "sched:tz")
-        .with_for_update()
-    ):
-        row.value = {**(row.value or {}), "armed_at": now}
+    now = now or datetime.now(UTC)
+    for row in lock_all_sched(s):
+        if row.key != tzmod.TZ_KEY:
+            row.value = _armed(row.value, now)
+
+
+def keep_armed(s: Session, settings: Settings, now: datetime) -> None:
+    """While a job is turned off or its settings are invalid, keep ``armed_at``
+    current so that turning it on, or repairing it, can never catch up on a slot
+    that passed in the meantime."""
+    for job in JOBS:
+        if job.always_on or job.external:
+            continue
+        try:
+            cfg = parse_cfg(job, read_row(s, job), s, settings)
+            if cfg.enabled and not cfg.problems:
+                s.rollback()
+                continue
+            row = _locked(s, job)
+            v = dict(row.value or {})
+            cfg = parse_cfg(job, v, s, settings)
+            if cfg.enabled and not cfg.problems:
+                s.rollback()
+                continue
+            row.value = {**v, "armed_at": now.isoformat()}
+            s.commit()
+        except Exception:  # noqa: BLE001
+            log.exception("schedule %s: could not keep it armed", job.id)
+            s.rollback()
 
 
 def strip_server_state(value: dict) -> dict:
@@ -717,11 +825,31 @@ def strip_server_state(value: dict) -> dict:
     return {k: v for k, v in value.items() if k not in SERVER_FIELDS}
 
 
+def require(s: Session, settings: Settings, job_id: str) -> JobCfg:
+    """THE strict read for anything that deletes: reloads every involved value
+    and raises ``InvalidSettings`` when any is present but invalid (including
+    the time zone). Call it inside the job, right before deleting."""
+    job = BY_ID[job_id]
+    cfg = parse_cfg(job, read_row(s, job), s, settings)
+    if cfg.problems:
+        raise InvalidSettings("invalid settings, nothing was deleted: " + "; ".join(cfg.problems))
+    return cfg
+
+
+def require_field(s: Session, settings: Settings, job_id: str, key: str) -> int:
+    """Like ``require`` for one field only (backups: a bad keep count must not
+    stop a backup being made, only its pruning)."""
+    job = BY_ID[job_id]
+    cfg = parse_cfg(job, read_row(s, job), s, settings)
+    bad = [p for p in cfg.problems if p.startswith(f"{key} ")]
+    if bad:
+        raise InvalidSettings("; ".join(bad))
+    return cfg.extra[key]
+
+
 def keep_hours(s: Session, settings: Settings) -> int:
-    job = BY_ID["blob_sweep"]
-    return parse_cfg(job, read_row(s, job), s, settings).extra["keep_hours"]
+    return require(s, settings, "blob_sweep").extra["keep_hours"]
 
 
 def retention_days(s: Session, settings: Settings, job_id: str) -> int:
-    job = BY_ID[job_id]
-    return parse_cfg(job, read_row(s, job), s, settings).extra["days"]
+    return require(s, settings, job_id).extra["days"]

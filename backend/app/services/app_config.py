@@ -33,13 +33,14 @@ import logging
 import os
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.models import Setting
+from app.services import settings_store as store
 
 SETTINGS_KEY = "app"
 
@@ -114,12 +115,22 @@ def _resolve(settings: Settings, value: dict | None) -> AppConfig:
     five fields, then overlay any of those keys present in the row's JSONB
     (see module docstring) -- a missing row, or a row missing some of the
     keys, degrades that field to env/default rather than erroring."""
-    data = _env_config(settings).model_dump()
+    base = _env_config(settings).model_dump()
+    data = dict(base)
     if value:
         for field in data:
             if field in value:
                 data[field] = value[field]
-    return AppConfig(**data)
+    try:
+        return AppConfig(**data)
+    except ValidationError as exc:
+        # A stored value that fails validation must not take every reader down
+        # (or block repairing it): show that field's default. Anything that
+        # DELETES on such a value reads the raw row strictly instead (see
+        # ``app.services.schedules.require``).
+        bad = {str(e["loc"][0]) for e in exc.errors() if e["loc"]}
+        logging.getLogger(__name__).warning("app settings %s are invalid; using defaults", bad)
+        return AppConfig(**{**data, **{k: base[k] for k in bad if k in base}})
 
 
 async def get_app_config(db: AsyncSession, settings: Settings) -> AppConfig:
@@ -133,7 +144,9 @@ def get_app_config_sync(session: Session, settings: Settings) -> AppConfig:
 
 
 async def set_app_config(db: AsyncSession, settings: Settings, config: AppConfig) -> AppConfig:
-    row = await db.get(Setting, SETTINGS_KEY)
+    # Whole-config replace (tests and seeding helpers; production writers patch
+    # single keys via ``settings_store.patch_value``). Locked and freshly loaded.
+    row = await store.lock_row(db, SETTINGS_KEY)
     value = config.model_dump()
     if row is None:
         db.add(Setting(key=SETTINGS_KEY, value=value))
@@ -149,7 +162,7 @@ async def set_app_config(db: AsyncSession, settings: Settings, config: AppConfig
 def set_app_config_sync(
     session: Session, settings: Settings, config: AppConfig, *, commit: bool = True
 ) -> AppConfig:
-    row = session.get(Setting, SETTINGS_KEY)
+    row = store.lock_row_sync(session, SETTINGS_KEY)
     value = config.model_dump()
     if row is None:
         session.add(Setting(key=SETTINGS_KEY, value=value))

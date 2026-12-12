@@ -263,21 +263,31 @@ async def calendar(
 # --- purge --------------------------------------------------------------------
 
 
-def _preview() -> tuple[int, int]:
+def _purge_cfg(s, settings: Settings) -> archive_settings.PurgeConfig:
+    job_cfg = schedules.require(s, settings, "archive_purge")  # strict, no default
+    return archive_settings.get_purge(s).model_copy(
+        update={"older_than_days": job_cfg.extra["days"]}
+    )
+
+
+def _preview(settings: Settings) -> tuple[int, int]:
     with sync_session() as s:
-        return archive_purge.preview(s, archive_settings.get_purge(s))
+        return archive_purge.preview(s, _purge_cfg(s, settings))
 
 
 def _run(settings: Settings) -> tuple[int, int]:
     with schedules.job_lock(settings, "archive_purge"), sync_session() as s:
-        return archive_purge.run_purge(s, settings, archive_settings.get_purge(s))
+        return archive_purge.run_purge(s, settings, _purge_cfg(s, settings))
 
 
 @router.post(
     "/purge/preview", response_model=PurgeCountOut, dependencies=[Depends(require_perm("admin"))]
 )
-async def purge_preview() -> PurgeCountOut:
-    count, size = await run_in_threadpool(_preview)
+async def purge_preview(settings: Settings = Depends(get_settings)) -> PurgeCountOut:
+    try:
+        count, size = await run_in_threadpool(_preview, settings)
+    except schedules.InvalidSettings as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from None
     return PurgeCountOut(count=count, bytes=size)
 
 
@@ -293,6 +303,8 @@ async def purge_run(
         deleted, size = await run_in_threadpool(_run, settings)
     except schedules.JobBusy:
         raise HTTPException(status.HTTP_409_CONFLICT, "a purge is already running") from None
+    except schedules.InvalidSettings as e:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from None
     db.add(
         AuditLog(
             user_id=ctx.user.id,

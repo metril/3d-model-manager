@@ -71,7 +71,14 @@ def get_ops_config_sync(session: Session, settings: Settings) -> OpsConfig:
 
 
 async def set_ops_config(db: AsyncSession, settings: Settings, patch: dict) -> OpsConfig:
-    value: dict = dict(await store.get_value(db, OPS_KEY) or {})
+    from app.services import schedules  # local: schedules imports this module
+
+    gated = "update_check_enabled" in patch  # lock order: the job's row, then this one
+    if gated:
+        await schedules.alock(db, "updates_check")
+    row = await store.lock_row(db, OPS_KEY)
+    value: dict = dict(row.value or {}) if row else {}
+    was_on = value.get("update_check_enabled", True) is True
     for field in _PLAIN:
         if field in patch:
             value[field] = patch[field]
@@ -79,6 +86,8 @@ async def set_ops_config(db: AsyncSession, settings: Settings, patch: dict) -> O
     if not store.is_keep(token):
         value["git_token_enc"] = encrypt_secret(settings, token) if token else None
     await store.put_value(db, OPS_KEY, value)
+    if gated and patch["update_check_enabled"] is True and not was_on:
+        await schedules.arearm(db, "updates_check")
     await db.commit()
     return _to_config(settings, value)
 

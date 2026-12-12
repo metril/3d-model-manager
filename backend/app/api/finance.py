@@ -37,7 +37,8 @@ from app.schemas.finance import (
     LedgerEntryOut,
 )
 from app.services import billing
-from app.services.app_config import get_app_config, set_app_config
+from app.services import settings_store as store
+from app.services.app_config import SETTINGS_KEY, get_app_config
 
 router = APIRouter(prefix="/finance", tags=["finance"])
 
@@ -112,9 +113,8 @@ async def put_config(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> FinanceConfigOut:
-    cfg = await get_app_config(db, settings)
-    new_cfg = cfg.model_copy(update={"billing_enabled": payload.billing_enabled})
-    await set_app_config(db, settings, new_cfg)
+    await store.patch_value(db, SETTINGS_KEY, {"billing_enabled": payload.billing_enabled})
+    await db.commit()
     if not payload.billing_enabled:
 
         def _clear_holds(s: Session) -> None:

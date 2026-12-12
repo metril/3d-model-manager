@@ -25,7 +25,7 @@ from app.api.deps import AuthContext, require_perm, require_perm_on_write, requi
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.importers.printables import fetch_identity
-from app.models import Setting, User
+from app.models import User
 from app.schemas.imports import ImportTokensIn, ImportTokensOut
 from app.schemas.jobs import JobOut
 from app.schemas.settings import (
@@ -500,14 +500,12 @@ async def put_app_settings(
     (a stale form or another tab can no longer overwrite settings it did not
     edit, e.g. a retention changed under Schedules). Each field is validated at
     the schema boundary. The row is locked while merging."""
-    row = await db.get(Setting, app_config.SETTINGS_KEY, with_for_update=True)
-    current = await app_config.get_app_config(db, settings)
     changes = payload.model_dump(exclude_unset=True, exclude_none=True)
-    config = await app_config.set_app_config(
-        db, settings, app_config.AppConfig(**{**current.model_dump(), **changes})
-    )
-    del row
-    return AppSettingsOut.from_config(config)
+    # Locked patch of the raw row: only the keys sent change; every other stored
+    # value (even an invalid one) stays exactly as it was.
+    await store.patch_value(db, app_config.SETTINGS_KEY, changes)
+    await db.commit()
+    return AppSettingsOut.from_config(await app_config.get_app_config(db, settings))
 
 
 # ---------------------------------------------------------------------------

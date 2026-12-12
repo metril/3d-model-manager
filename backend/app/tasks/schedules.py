@@ -91,6 +91,7 @@ def gate() -> str | None:
         except Exception:  # noqa: BLE001
             log.exception("schedules: could not arm rows")
             s.rollback()
+        schedules.keep_armed(s, settings, now)
         for _, job in schedules.most_overdue(s, settings, now, is_running):
             try:
                 if schedules.claim(s, settings, job, now, _publish(job.id), is_running):
@@ -135,7 +136,15 @@ def run_job(job_id: str, slot: str = "", manual: bool = False, attempt: int = 0)
             if attempt >= MAX_BUSY_RETRIES:
                 msg = "still running; this scheduled run could not start"
                 schedules.finish_run(
-                    s, job, slot, datetime.now(UTC), "error", msg, scheduled=True, consume=False
+                    s,
+                    job,
+                    slot,
+                    datetime.now(UTC),
+                    "error",
+                    msg,
+                    scheduled=True,
+                    consume=False,
+                    clear_running=False,  # the run that is still active keeps its marker
                 )
                 return None
         send_run(job_id, slot, False, attempt + 1, countdown=RETRY_DELAY_S)
