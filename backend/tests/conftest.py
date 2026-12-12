@@ -431,3 +431,13 @@ def corpus(tmp_path_factory: pytest.TempPathFactory) -> CorpusPaths:
         red_png=red_png,
         red_webp=red_webp,
     )
+
+
+@pytest.fixture(autouse=True)
+def _reset_tz_cache() -> Iterator[None]:
+    """``tz.default_name`` caches the app time zone for 30 s per process."""
+    from app.services import tz
+
+    tz.reset_cache()
+    yield
+    tz.reset_cache()

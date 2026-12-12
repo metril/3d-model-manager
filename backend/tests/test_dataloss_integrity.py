@@ -235,6 +235,9 @@ def test_month_start_uses_configured_timezone(monkeypatch) -> None:
     monkeypatch.setenv("TZ", "Pacific/Auckland")
     tz = billing._local_tz()
     assert str(tz) == "Pacific/Auckland"
+    from app.services import tz as tz_mod
+
+    tz_mod.reset_cache()
     monkeypatch.setenv("TZ", "Not/AZone")
     assert str(billing._local_tz()) == "UTC"
     assert Decimal("0") == 0
