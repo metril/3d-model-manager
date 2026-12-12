@@ -13,7 +13,7 @@ import blake3
 import httpx
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import false, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Blob, File, Job, Model, Revision
@@ -437,14 +437,15 @@ async def test_upload_finalize_blob_race_maps_integrity_error_to_409(
     db_session.add(Blob(hash=content_hash, size=14, kind=BlobKind.MESH, format=BlobFormat.STL))
     await db_session.commit()
 
-    original_get = AsyncSession.get
+    original_execute = AsyncSession.execute
 
-    async def _miss_once(self, entity, ident, *args, **kwargs):
-        if entity is Blob and ident == content_hash:
-            return None
-        return await original_get(self, entity, ident, *args, **kwargs)
+    async def _miss_once(self, stmt, *args, **kwargs):
+        # finalize_upload's blob lookup (a FOR KEY SHARE select) misses
+        if getattr(stmt, "_for_update_arg", None) is not None and "FROM blobs" in str(stmt):
+            return await original_execute(self, select(Blob).where(false()), *args, **kwargs)
+        return await original_execute(self, stmt, *args, **kwargs)
 
-    monkeypatch.setattr(AsyncSession, "get", _miss_once)
+    monkeypatch.setattr(AsyncSession, "execute", _miss_once)
 
     with pytest.raises(HTTPException) as exc_info:
         await library.finalize_upload(

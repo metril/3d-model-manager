@@ -24,13 +24,15 @@ from app.logging_config import RING
 from app.models import BackupRun, Setting
 from app.schemas.ops import (
     BackupRunOut,
+    LeftoverBlobsOut,
+    LeftoverCleanupOut,
     OpsSettingsIn,
     OpsSettingsOut,
     RestoreSettingsOut,
     UpdateOut,
 )
 from app.services import backup as backup_svc
-from app.services import service_status, updates
+from app.services import blob_sweep, service_status, updates
 from app.services.log_stream import redact_line
 from app.services.ops_settings import get_ops_config, get_update_cache, set_ops_config
 from app.services.redis_pool import get_async_redis
@@ -63,6 +65,38 @@ def redact(value: object) -> object:
 
 
 # --- backups -----------------------------------------------------------
+
+
+def _leftover_stats() -> LeftoverBlobsOut:
+    with base.sync_session() as s:
+        st = blob_sweep.get_stats(s)
+        return LeftoverBlobsOut(count=blob_sweep.count_leftovers(s), **st)
+
+
+def _leftover_cleanup(settings: Settings) -> blob_sweep.SweepResult | None:
+    with base.sync_session() as s:
+        return blob_sweep.run_locked(s, settings)
+
+
+@router.get("/blobs/leftovers", response_model=LeftoverBlobsOut)
+async def leftover_blobs() -> LeftoverBlobsOut:
+    """Blob rows nothing references any more, plus when the sweep last ran."""
+    return await run_in_threadpool(_leftover_stats)
+
+
+@router.post("/blobs/leftovers/cleanup", response_model=LeftoverCleanupOut)
+async def cleanup_leftover_blobs(
+    settings: Settings = Depends(get_settings),
+) -> LeftoverCleanupOut:
+    """Run the nightly leftover-blob sweep now (same grace period and checks)."""
+    res = await run_in_threadpool(_leftover_cleanup, settings)
+    if res is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "a cleanup is already running")
+    return LeftoverCleanupOut(
+        deleted=res.deleted,
+        bytes=res.bytes,
+        skipped=res.skipped_archive + res.skipped_locked + res.skipped_referenced,
+    )
 
 
 @router.post("/backups/run", response_model=BackupRunOut, status_code=status.HTTP_202_ACCEPTED)

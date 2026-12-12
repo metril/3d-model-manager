@@ -14,6 +14,7 @@ import { MakerWorldProfilesCard } from "@/components/settings/MakerWorldProfiles
 import { BambuAccountCard } from "@/components/settings/BambuAccountCard";
 import { TrashRetentionCard } from "@/components/settings/TrashRetentionCard";
 import { ArchivePurgeCard } from "@/components/settings/ArchivePurgeCard";
+import { LeftoverBlobsCard } from "@/components/settings/LeftoverBlobsCard";
 import { ConfirmOutcomeCard } from "@/components/settings/ConfirmOutcomeCard";
 import { BackupsCard } from "@/components/settings/BackupsCard";
 import { UpdatesCard } from "@/components/settings/UpdatesCard";
@@ -261,6 +262,7 @@ export function SettingsPage() {
           <StorageBackendsCard />
           <BackupsCard />
           <ArchivePurgeCard />
+          <LeftoverBlobsCard />
           <TrashRetentionCard />
           <ScanReport />
         </div>

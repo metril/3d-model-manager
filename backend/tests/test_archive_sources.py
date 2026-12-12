@@ -11,8 +11,9 @@ import pytest
 from app.config import get_settings
 from app.models import File, Model
 from app.models.enums import BlobFormat, BlobKind
-from app.models.library import Blob, Revision
-from app.models.printing import PrintArchive
+from app.models.library import Blob, PrintQueueEntry, Revision
+from app.models.printing import PrintArchive, PrintJob
+from app.models.slicing import SliceJob
 from app.services import archive_sources
 from app.services.archive import archive_path
 from app.tasks.base import sync_session
@@ -216,3 +217,311 @@ async def test_resync_failure_does_not_fail_patch(authenticated_client, db_sessi
     monkeypatch.setattr(archive_sources, "link_from_model", boom)
     r = await authenticated_client.patch(f"/api/archives/{aid}", json={"model_id": alpha})
     assert r.status_code == 200 and r.json()["model_id"] == alpha
+
+
+# --- which file was printed (recorded relations, never "first .3mf") --------
+
+LONG_AGO = datetime(2020, 1, 1, tzinfo=UTC)
+
+
+def _files(s, name: str, rels: list[str], *, meta: dict | None = None) -> dict[str, File]:
+    m = Model(slug=name, name=name)
+    s.add(m)
+    s.flush()
+    rev = Revision(model_id=m.id, number=1, dir_name="rev-001")
+    s.add(rev)
+    s.flush()
+    m.current_revision_id = rev.id
+    out: dict[str, File] = {}
+    for i, rel in enumerate(rels):
+        h = f"{name}{i:02d}".ljust(64, "0")
+        s.add(Blob(hash=h, size=9, kind=BlobKind.CAD, format=BlobFormat.THREEMF))
+        s.flush()
+        f = File(revision_id=rev.id, blob_hash=h, rel_path=rel, storage_path=f"{name}/{rel}")
+        s.add(f)
+        s.flush()
+        out[rel] = f
+    s.commit()
+    return out
+
+
+def _set_arc(s, aid: int, files: dict[str, File], printed: File | None, *, started=None):
+    arc = s.get(PrintArchive, aid)
+    f0 = next(iter(files.values()))
+    arc.model_id = s.get(Revision, f0.revision_id).model_id
+    arc.revision_id = f0.revision_id
+    job = s.get(PrintJob, arc.print_job_id)
+    job.file_id = printed.id if printed else None
+    if started is not None:
+        job.started_at = started
+    s.commit()
+    return arc
+
+
+def _old(s, files):
+    for f in files.values():
+        f.created_at = LONG_AGO
+    s.commit()
+
+
+async def _link(db_session, monkeypatch, build, *, explicit=False):
+    """build(s) -> (files, printed, extra) ; returns the linked source name."""
+    _fake_stage(monkeypatch)
+    a = await _arc(db_session, await _printer(db_session))
+    aid = a.id
+    with sync_session() as s:
+        files, printed = build(s)
+        _old(s, files)
+        arc = _set_arc(s, aid, files, printed, started=datetime(2026, 1, 1, tzinfo=UTC))
+        archive_sources.link_from_model(s, get_settings(), arc, explicit=explicit)
+        s.commit()
+        return arc.source_name
+
+
+RELS = ["frame_L.3mf", "frame_R.3mf", "frame_R - file settings (q26 p1).gcode.3mf"]
+
+
+def _ids(s, name):
+    files = _files(s, name, RELS)
+    return files, files[RELS[2]]
+
+
+async def test_queue_relation_picks_printed_source_not_lowest_id(db_session, monkeypatch):
+    def build(s):
+        files, sliced = _ids(s, "q1")
+        s.add(
+            PrintQueueEntry(
+                model_id=sliced.revision_id and s.get(Revision, sliced.revision_id).model_id,
+                position=1,
+                file_id=files["frame_R.3mf"].id,
+                sliced_file_id=sliced.id,
+            )
+        )
+        s.commit()
+        return files, sliced
+
+    assert await _link(db_session, monkeypatch, build) == "frame_R.3mf"
+
+
+async def test_slice_job_relation(db_session, monkeypatch):
+    def build(s):
+        files, sliced = _ids(s, "sj1")
+        s.add(SliceJob(file_id=files["frame_R.3mf"].id, sliced_file_id=sliced.id, state="done"))
+        s.commit()
+        return files, sliced
+
+    assert await _link(db_session, monkeypatch, build) == "frame_R.3mf"
+
+
+async def test_recorded_slice_hash_relation_and_replacement(db_session, monkeypatch):
+    def build(s):
+        files, sliced = _ids(s, "rec1")
+        src = files["frame_R.3mf"]
+        sliced.source_meta = {"sliced_from": {"file_id": src.id, "blob_hash": src.blob_hash}}
+        s.commit()
+        return files, sliced
+
+    assert await _link(db_session, monkeypatch, build) == "frame_R.3mf"
+
+    def replaced(s):
+        files, sliced = _ids(s, "rec2")
+        src = files["frame_R.3mf"]
+        sliced.source_meta = {"sliced_from": {"file_id": src.id, "blob_hash": "z" * 64}}
+        s.commit()
+        return files, sliced
+
+    # scanner changed the source's blob in place after slicing: nothing attached
+    assert await _link(db_session, monkeypatch, replaced) is None
+
+
+async def test_source_modified_after_legacy_slice_attaches_nothing(db_session, monkeypatch):
+    def build(s):
+        files, sliced = _ids(s, "mod1")
+        files["frame_R.3mf"].mtime = datetime.now(UTC)  # rewritten in place later
+        s.add(
+            SliceJob(
+                file_id=files["frame_R.3mf"].id,
+                sliced_file_id=sliced.id,
+                state="done",
+                created_at=datetime(2026, 1, 1, tzinfo=UTC),
+            )
+        )
+        s.commit()
+        return files, sliced
+
+    assert await _link(db_session, monkeypatch, build) is None
+
+
+async def test_slice_source_deleted_does_not_fall_back_to_siblings(db_session, monkeypatch):
+    def build(s):
+        files, sliced = _ids(s, "del1")
+        # relation recorded, source file gone (FK nulled): must not guess L or R
+        sliced.source_meta = {"sliced_from": {"file_id": 10**9, "blob_hash": "a" * 64}}
+        s.commit()
+        return files, sliced
+
+    assert await _link(db_session, monkeypatch, build) is None
+
+
+async def test_direct_plain_3mf_print(db_session, monkeypatch):
+    def build(s):
+        files = _files(s, "dir1", ["a.3mf", "b.3mf"])
+        return files, files["b.3mf"]
+
+    assert await _link(db_session, monkeypatch, build) == "b.3mf"
+
+
+async def test_ambiguous_untraceable_attaches_nothing(db_session, monkeypatch):
+    def build(s):
+        files = _files(s, "amb1", ["a.3mf", "b.3mf"])
+        return files, None
+
+    assert await _link(db_session, monkeypatch, build) is None
+
+
+async def test_lone_candidate_fallback_and_late_file(db_session, monkeypatch):
+    def build(s):
+        files = _files(s, "one1", ["a.3mf", "a.gcode.3mf"])
+        return files, None
+
+    assert await _link(db_session, monkeypatch, build) == "a.3mf"
+
+    def late(s):
+        files = _files(s, "one2", ["a.3mf"])
+        return files, None
+
+    _fake_stage(monkeypatch)
+    a = await _arc(db_session, await _printer(db_session))
+    aid = a.id
+    with sync_session() as s:
+        files, _ = late(s)  # created now, after the 2026-01-01 print
+        arc = _set_arc(s, aid, files, None)
+        assert archive_sources.link_from_model(s, get_settings(), arc) == []
+        # explicit user action relaxes the time check for the lone candidate
+        assert archive_sources.link_from_model(s, get_settings(), arc, explicit=True) == ["source"]
+
+
+async def test_f3d_needs_exactly_one(db_session, monkeypatch):
+    _fake_stage(monkeypatch)
+    a = await _arc(db_session, await _printer(db_session))
+    aid = a.id
+    with sync_session() as s:
+        files = _files(s, "f3", ["x.f3d", "y.f3d"])
+        _old(s, files)
+        arc = _set_arc(s, aid, files, None, started=datetime(2026, 1, 1, tzinfo=UTC))
+        assert archive_sources.link_from_model(s, get_settings(), arc) == []
+
+
+# --- review fixes: self-referencing entries, clone timing ----------------------
+
+
+def _qentry(s, files, src: File | None, sliced: File, **cols):
+    mid = s.get(Revision, sliced.revision_id).model_id
+    s.add(
+        PrintQueueEntry(
+            model_id=mid,
+            position=cols.pop("position", 1),
+            file_id=src.id if src else sliced.id,
+            sliced_file_id=sliced.id,
+            **cols,
+        )
+    )
+    s.commit()
+
+
+async def test_pre_sliced_gcode_queued_directly_is_not_its_own_source(db_session, monkeypatch):
+    def build(s):
+        files, sliced = _ids(s, "pre1")
+        _qentry(s, files, None, sliced)  # file_id == sliced_file_id
+        return files, sliced
+
+    # no real relation: two plain candidates -> ambiguous -> nothing
+    assert await _link(db_session, monkeypatch, build) is None
+
+
+async def test_real_source_survives_a_later_requeue_of_the_gcode(db_session, monkeypatch):
+    def build(s):
+        files, sliced = _ids(s, "pre2")
+        _qentry(s, files, files["frame_R.3mf"], sliced)
+        _qentry(s, files, None, sliced, position=2)  # gcode queued again as-is
+        return files, sliced
+
+    assert await _link(db_session, monkeypatch, build) == "frame_R.3mf"
+
+
+T0 = datetime(2026, 12, 10, 19, 19, 56, tzinfo=UTC)
+
+
+def _timeline(s, tag, *, mtime, entries):
+    files, sliced = _ids(s, tag)
+    src = files["frame_R.3mf"]
+    src.created_at, src.mtime = T0, mtime
+    sliced.created_at = datetime(2026, 12, 10, 19, 20, 18, tzinfo=UTC)
+    for kw in entries:
+        _qentry(s, files, src, sliced, **kw)
+    return files, sliced
+
+
+async def _link_at(db_session, monkeypatch, build, started):
+    _fake_stage(monkeypatch)
+    a = await _arc(db_session, await _printer(db_session))
+    aid = a.id
+    with sync_session() as s:
+        files, printed = build(s)
+        s.commit()
+        arc = _set_arc(s, aid, files, printed, started=started)
+        archive_sources.link_from_model(s, get_settings(), arc)
+        s.commit()
+        return arc.source_name
+
+
+JOB = datetime(2026, 12, 10, 19, 20, 26, tzinfo=UTC)
+
+
+async def test_source_queued_before_its_store_finished_is_attached(db_session, monkeypatch):
+    # prod timeline; ingest writes mtime when the store job ends, after queueing
+    def build(s):
+        return _timeline(
+            s,
+            "tl1",
+            mtime=datetime(2026, 12, 10, 19, 19, 58, tzinfo=UTC),
+            entries=[{"added_at": datetime(2026, 12, 10, 19, 19, 57, tzinfo=UTC)}],
+        )
+
+    assert await _link_at(db_session, monkeypatch, build, JOB) == "frame_R.3mf"
+
+
+async def test_prod_timeline_attaches(db_session, monkeypatch):
+    def build(s):
+        return _timeline(
+            s,
+            "tl2",
+            mtime=datetime(2026, 12, 10, 19, 19, 55, 820000, tzinfo=UTC),
+            entries=[
+                {"added_at": datetime(2026, 12, 10, 19, 19, 57, tzinfo=UTC)},
+                {  # dispatcher clone queued later
+                    "added_at": datetime(2026, 12, 10, 19, 20, 20, tzinfo=UTC),
+                    "position": 2,
+                },
+            ],
+        )
+
+    assert await _link_at(db_session, monkeypatch, build, JOB) == "frame_R.3mf"
+
+
+async def test_source_rewritten_between_entry_and_clone_attaches_nothing(db_session, monkeypatch):
+    def build(s):
+        return _timeline(
+            s,
+            "tl3",
+            mtime=datetime(2026, 12, 10, 19, 21, 0, tzinfo=UTC),  # rewritten after slicing began
+            entries=[
+                {
+                    "added_at": datetime(2026, 12, 10, 19, 19, 57, tzinfo=UTC),
+                    "slicing_started_at": datetime(2026, 12, 10, 19, 20, 5, tzinfo=UTC),
+                },
+                {"added_at": datetime(2026, 12, 10, 19, 22, 0, tzinfo=UTC), "position": 2},
+            ],
+        )
+
+    assert await _link_at(db_session, monkeypatch, build, JOB) is None

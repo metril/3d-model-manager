@@ -173,3 +173,16 @@ class UpdateOut(BaseModel):
     checked_at: datetime | None
     error: str | None
     checking: bool = False
+
+
+class LeftoverBlobsOut(BaseModel):
+    count: int
+    last_run_at: datetime | None = None
+    last_deleted: int = 0
+    last_bytes: int = 0
+
+
+class LeftoverCleanupOut(BaseModel):
+    deleted: int
+    bytes: int
+    skipped: int

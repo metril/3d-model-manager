@@ -90,6 +90,7 @@ celery_app.conf.update(
         "app.tasks.location_sensors",
         "app.tasks.mail",
         "app.tasks.auth",
+        "app.tasks.blobs",
     ),
 )
 
@@ -197,6 +198,10 @@ from app.tasks import trash as _trash  # noqa: E402,F401
 celery_app.conf.beat_schedule["trash-purge"] = {
     "task": "app.tasks.trash.purge_expired",
     "schedule": crontab(hour=3, minute=45),
+}
+celery_app.conf.beat_schedule["blob-sweep"] = {
+    "task": "app.tasks.blobs.sweep_leftover_blobs",
+    "schedule": crontab(hour=4, minute=10),
 }
 celery_app.conf.beat_schedule["reap-unverified-files"] = {
     "task": "app.tasks.trash.reap_unverified_files",

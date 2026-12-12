@@ -1264,7 +1264,14 @@ def backfill_sliced_sniff(after: str = "") -> int:
         rows = (
             session.execute(
                 select(Blob.hash)
-                .where(Blob.format == BlobFormat.THREEMF, Blob.hash > after)
+                .where(
+                    Blob.format == BlobFormat.THREEMF,
+                    Blob.hash > after,
+                    # archive-only / leftover blobs have no readable library copy
+                    select(File.id)
+                    .where(File.blob_hash == Blob.hash, File.verified_at.is_not(None))
+                    .exists(),
+                )
                 .order_by(Blob.hash)
                 .limit(BACKFILL_BATCH * 4)
             )

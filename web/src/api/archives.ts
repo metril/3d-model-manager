@@ -15,6 +15,8 @@ import type {
   CalendarDay,
   CompareOut,
   ConfirmSettings,
+  LeftoverBlobs,
+  LeftoverCleanupOut,
   PrintEntry,
   PrintPatchIn,
   PurgePreview,
@@ -308,6 +310,21 @@ export function useRunPurge() {
   return useMutation({
     mutationFn: () => api.post<PurgeRunOut>("/archives/purge/run"),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["archives"] }),
+  });
+}
+
+export function useLeftoverBlobs() {
+  return useQuery({
+    queryKey: ["admin", "blobs", "leftovers"] as const,
+    queryFn: () => api.get<LeftoverBlobs>("/admin/blobs/leftovers"),
+  });
+}
+
+export function useCleanupLeftoverBlobs() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<LeftoverCleanupOut>("/admin/blobs/leftovers/cleanup"),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["admin", "blobs", "leftovers"] }),
   });
 }
 

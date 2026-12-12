@@ -284,3 +284,26 @@ def test_media_routes_to_cpu_queue():
 
     route = celery_app.amqp.router.route({}, "app.tasks.media.transcode_timelapse")
     assert route["queue"].name == "cpu"
+
+
+def test_transcode_keeps_the_avi_blob_a_photo_still_references(fake_adapter, seed, monkeypatch):
+    from app.models.library import Blob
+    from app.services.archive import archive_path
+    from app.tasks import media as media_mod
+
+    archive_id, arc = _stored_avi_archive(seed, fake_adapter)
+    old_sha = arc.timelapse_blob
+    arc.photos = [{"filename": "a.jpg", "blob": old_sha, "kind": "photo"}]
+    seed.s.commit()
+    monkeypatch.setattr(media_mod.shutil, "which", lambda name: "/usr/bin/ffmpeg")
+
+    def fake_run(cmd, **kwargs):
+        with open(cmd[-1], "wb") as fh:
+            fh.write(b"mp4-bytes")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(media_mod.subprocess, "run", fake_run)
+    assert media_mod.transcode_timelapse.apply(args=[archive_id]).get() == "transcoded"
+    seed.s.expire_all()
+    assert seed.s.get(Blob, old_sha) is not None
+    assert archive_path(get_settings(), old_sha, "avi").exists()

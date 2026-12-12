@@ -15,6 +15,7 @@ import hashlib
 import logging
 import os
 import tempfile
+from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
@@ -22,9 +23,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.models import File, Model, PrintArchive
+from app.models import File, Model, PrintArchive, PrintJob
 from app.models.enums import BlobFormat, BlobKind
-from app.models.library import Blob, Revision
+from app.models.library import Blob, PrintQueueEntry, Revision
+from app.models.slicing import SliceJob
 from app.services.archive import _ensure_blob, archive_path
 from app.services.archive_blobs import blob_ext, release_blobs, unlink_all
 from app.services.derivatives import publish_bytes, publish_file
@@ -211,10 +213,144 @@ def _stage_library_file(
     return tmp, h.hexdigest(), size
 
 
-def link_from_model(session: Session, settings: Settings, arc: PrintArchive) -> list[Slot]:
+def _is_gcode3mf(f: File) -> bool:
+    return f.rel_path.lower().endswith(".gcode.3mf")
+
+
+def _is_plain3mf(f: File) -> bool:
+    n = f.rel_path.lower()
+    return n.endswith(".3mf") and not n.endswith(".gcode.3mf")
+
+
+def _changed_after(f: File, ref: datetime | None) -> bool:
+    """True when ``f`` was created or rewritten (scanner updates ``mtime`` in
+    place) after ``ref``. Unknown ``ref`` counts as changed: unprovable."""
+    if ref is None:
+        return True
+    return f.created_at > ref or (f.mtime is not None and f.mtime > ref)
+
+
+def _printed_file(session: Session, arc: PrintArchive, job: PrintJob | None) -> File | None:
+    if job is not None and job.file_id is not None:
+        return session.get(File, job.file_id)
+    if arc.archive_blob:
+        return session.scalars(
+            select(File).where(File.blob_hash == arc.archive_blob).order_by(File.id).limit(1)
+        ).first()
+    return None
+
+
+def _traced_source(
+    session: Session, printed: File, model_id: int, job: PrintJob | None
+) -> tuple[File | None, bool]:
+    """``(source, traced)``: the plain 3MF behind the printed file via a recorded
+    relation. ``traced`` is True when a relation exists (even if its source is
+    gone or changed -- then ``source`` is None and nothing may be guessed).
+
+    Library ``blob_hash`` is blake3, never comparable with the archive store's
+    sha256; recorded and current library hashes are the same kind."""
+    if _is_plain3mf(printed):
+        ref = (job.started_at or job.created_at) if job is not None else None
+        return (None if _changed_after(printed, ref) else printed), True
+    if not _is_gcode3mf(printed):
+        return None, False
+    rec = (printed.source_meta or {}).get("sliced_from")
+    if isinstance(rec, dict) and rec.get("file_id") is not None:
+        src = session.get(File, rec["file_id"])
+        ok = src is not None and rec.get("blob_hash") == src.blob_hash
+        return (src if ok else None), True
+    # Pre-record data: queue entries / slice jobs that produced the printed file.
+    # Entries naming the gcode as its own source (pre-sliced files queued as-is)
+    # are no relation. Per source file keep the EARLIEST reference time across
+    # dispatcher clones: a rewrite between the original and a clone must not hide
+    # behind the clone's later time.
+    refs: dict[int, datetime | None] = {}
+    strict: dict[int, bool] = {}
+
+    def note(fid: int | None, ref: datetime | None, started: bool) -> None:
+        if fid is None or fid == printed.id:
+            return
+        if fid not in refs or (ref is not None and (refs[fid] is None or ref < refs[fid])):
+            refs[fid], strict[fid] = ref, started
+
+    for e in session.scalars(
+        select(PrintQueueEntry).where(PrintQueueEntry.sliced_file_id == printed.id)
+    ):
+        note(e.file_id, e.slicing_started_at or e.added_at, e.slicing_started_at is not None)
+    for j in session.scalars(select(SliceJob).where(SliceJob.sliced_file_id == printed.id)):
+        note(j.file_id, j.created_at, False)
+    if not refs:
+        return None, False
+    if len(refs) > 1:
+        return None, True
+    ((fid, ref),) = refs.items()
+    src = session.get(File, fid)
+    if src is None or _rewritten_after(src, ref, strict[fid]):
+        return None, True
+    return src, True
+
+
+# Ingest stamps ``mtime`` when the store job finishes, which can be just after the
+# file was queued; the scanner stamps the on-disk mtime of a rewrite. A slice
+# can only start once the store finished (it needs a verified copy), so against a
+# ``slicing_started_at`` reference ``mtime`` must not be later at all; against a
+# bare queue time allow the store to finish within this window.
+_STORE_GRACE = timedelta(minutes=2)
+
+
+def _rewritten_after(f: File, ref: datetime | None, strict: bool) -> bool:
+    if ref is None:
+        return True
+    if f.mtime is None:
+        return False
+    return f.mtime > (ref if strict else ref + _STORE_GRACE)
+
+
+def pick_sources(
+    session: Session, arc: PrintArchive, model: Model, rev_id: int, explicit: bool = False
+) -> dict[Slot, File | None]:
+    """The files to link into each empty slot, or None where it can't be
+    decided. Recorded relations first (printed file -> slice/queue); otherwise
+    only a lone candidate in the revision that was not created or rewritten
+    after the print started (``explicit``: the user chose the model, so the
+    time check is skipped). Never guesses between several."""
+    job = session.get(PrintJob, arc.print_job_id)
+    files = list(session.scalars(select(File).where(File.revision_id == rev_id).order_by(File.id)))
+    wanted: dict[Slot, File | None] = {"source": None, "f3d": None}
+    ref = (job.started_at or job.created_at) if job is not None else None
+
+    def lone(cand: list[File]) -> File | None:
+        if len(cand) != 1:
+            return None
+        return cand[0] if explicit or not _changed_after(cand[0], ref) else None
+
+    if arc.source_blob is None:
+        printed = _printed_file(session, arc, job)
+        traced = False
+        if printed is not None:
+            prev = session.get(Revision, printed.revision_id)
+            if prev is not None and prev.model_id == model.id:
+                src, traced = _traced_source(session, printed, model.id, job)
+                if traced:
+                    wanted["source"] = src
+        if not traced:
+            cand = [f for f in files if _is_plain3mf(f)] or [
+                f for f in files if f.rel_path.lower().endswith((".step", ".stp"))
+            ]
+            wanted["source"] = lone(cand)
+    if arc.f3d_blob is None:
+        wanted["f3d"] = lone(
+            [f for f in files if PurePosixPath(f.rel_path).suffix.lower() in _F3D_EXTS]
+        )
+    return wanted
+
+
+def link_from_model(
+    session: Session, settings: Settings, arc: PrintArchive, *, explicit: bool = False
+) -> list[Slot]:
     """Fill empty slots from the archive's library model (current revision when
-    the archive names none). Trashed models are ignored. Never raises; returns
-    the slots filled. The caller commits."""
+    the archive names none), see :func:`pick_sources`. Trashed models are
+    ignored. Never raises; returns the slots filled. The caller commits."""
     filled: list[Slot] = []
     try:
         if arc.model_id is None:
@@ -225,24 +361,7 @@ def link_from_model(session: Session, settings: Settings, arc: PrintArchive) -> 
         rev_id = arc.revision_id or model.current_revision_id
         if rev_id is None or session.get(Revision, rev_id) is None:
             return filled
-        files = list(
-            session.scalars(select(File).where(File.revision_id == rev_id).order_by(File.id))
-        )
-        wanted: dict[Slot, File | None] = {"source": None, "f3d": None}
-        if arc.source_blob is None:
-            cand = [
-                f
-                for f in files
-                if f.rel_path.lower().endswith(".3mf")
-                and not f.rel_path.lower().endswith(".gcode.3mf")
-            ]
-            if not cand:
-                cand = [f for f in files if f.rel_path.lower().endswith((".step", ".stp"))]
-            wanted["source"] = next((f for f in cand if f.blob_hash != arc.archive_blob), None)
-        if arc.f3d_blob is None:
-            wanted["f3d"] = next(
-                (f for f in files if PurePosixPath(f.rel_path).suffix.lower() in _F3D_EXTS), None
-            )
+        wanted = pick_sources(session, arc, model, rev_id, explicit)
         for slot in SLOTS:
             f = wanted[slot]
             if f is None:

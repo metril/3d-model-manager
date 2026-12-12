@@ -697,9 +697,10 @@ async def upload_photo(
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "photo exceeds 15 MB")
     out, ext, bfmt = await anyio.to_thread.run_sync(_reencode, data)
     sha = await anyio.to_thread.run_sync(_publish_photo, out, settings, ext)
-    await db.run_sync(lambda s: _ensure_blob(s, sha, len(out), BlobKind.IMAGE, bfmt))
-    # Lock the row so concurrent uploads/deletes don't lose each other's writes.
+    # Lock the archive row first (same order as delete_photo: archive, then blob) so
+    # concurrent uploads/deletes don't lose each other's writes.
     await db.refresh(arc, with_for_update=True)
+    await db.run_sync(lambda s: _ensure_blob(s, sha, len(out), BlobKind.IMAGE, bfmt))
     item = {
         "filename": f"{secrets.token_hex(6)}.{ext}",
         "blob": sha,
@@ -889,7 +890,7 @@ def _relink(archive_id: int, settings: Settings) -> list[str]:
         arc = s.get(PrintArchive, archive_id)
         if arc is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "archive not found")
-        filled = archive_sources.link_from_model(s, settings, arc)
+        filled = archive_sources.link_from_model(s, settings, arc, explicit=True)
         s.commit()
         return list(filled)
 
@@ -908,5 +909,7 @@ async def link_sources_from_model(
     await db.rollback()
     filled = await anyio.to_thread.run_sync(lambda: _relink(archive_id, settings))
     if not filled:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "no source found on the library model")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "no unambiguous source found on the library model"
+        )
     return archive_out(await _get_visible(db, ctx, archive_id))

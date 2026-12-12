@@ -73,7 +73,9 @@ def archive_path(settings: Settings, sha: str, ext: str) -> Path:
 
 
 def _ensure_blob(session: Session, sha: str, size: int, kind: BlobKind, fmt: BlobFormat) -> None:
-    if session.get(Blob, sha) is None:
+    from app.services.archive_blobs import lock_existing_blob
+
+    if lock_existing_blob(session, sha) is None:
         session.add(Blob(hash=sha, size=size, kind=kind, format=fmt))
         session.flush()
 
