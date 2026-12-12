@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import type { ComponentType } from "react";
 import type { IDockviewPanelProps } from "dockview-react";
 
 import { RelatedModels } from "@/components/model-detail/RelatedModels";
@@ -14,7 +14,7 @@ import { RevisionsCard } from "@/components/model-detail/cards/RevisionsCard";
 import { SpecsCard } from "@/components/model-detail/cards/SpecsCard";
 import { TagsLinksCard } from "@/components/model-detail/cards/TagsLinksCard";
 import { PortalContainerContext } from "@/lib/portalContainer";
-import { useRelocateEmitter } from "@/lib/windowRelocate";
+import { usePanelPortalContainer } from "@/lib/usePanelPortalContainer";
 import { useModelDetail } from "./ModelDetailContext";
 import type { PanelId } from "./panelMeta";
 
@@ -105,21 +105,7 @@ export function PanelContent({ id, fill }: { id: PanelId; fill?: boolean }) {
  * it and publishes that window's <body> so Radix overlays opened from inside
  * the panel render in the same window (a pop-out), not behind it. */
 function PanelFrame({ api, fill, children }: { api: IDockviewPanelProps["api"]; fill?: boolean; children: React.ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [container, setContainer] = useState<HTMLElement | undefined>(undefined);
-  const relocated = useRelocateEmitter();
-
-  useEffect(() => {
-    const sync = () => {
-      const body = ref.current?.ownerDocument.body;
-      setContainer(body && body !== document.body ? body : undefined);
-      relocated?.emit();
-    };
-    sync();
-    // Fires after the panel has settled in its new group/window.
-    const sub = api.onDidLocationChange(sync);
-    return () => sub.dispose();
-  }, [api, relocated]);
+  const [ref, container] = usePanelPortalContainer(api);
 
   return (
     <PortalContainerContext.Provider value={container}>

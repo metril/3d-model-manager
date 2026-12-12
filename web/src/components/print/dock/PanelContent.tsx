@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import type { ComponentType } from "react";
 import type { IDockviewPanelProps } from "dockview-react";
 
 import { PortalContainerContext } from "@/lib/portalContainer";
-import { useRelocateEmitter } from "@/lib/windowRelocate";
+import { usePanelPortalContainer } from "@/lib/usePanelPortalContainer";
 import { PrintersPanel } from "./PrintersPanel";
 import { ArchivesPanel, CameraPanel, ForecastPanel, QueuePanel, StatsPanel } from "./RailPanels";
 import type { PanelId } from "./panelMeta";
@@ -20,20 +20,7 @@ const CONTENT: Record<PanelId, ComponentType> = {
  * hosting it so Radix overlays opened inside render in the same window (a
  * pop-out) rather than behind it. */
 function PanelFrame({ api, children }: { api: IDockviewPanelProps["api"]; children: React.ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [container, setContainer] = useState<HTMLElement | undefined>(undefined);
-  const relocated = useRelocateEmitter();
-
-  useEffect(() => {
-    const sync = () => {
-      const body = ref.current?.ownerDocument.body;
-      setContainer(body && body !== document.body ? body : undefined);
-      relocated?.emit();
-    };
-    sync();
-    const sub = api.onDidLocationChange(sync);
-    return () => sub.dispose();
-  }, [api, relocated]);
+  const [ref, container] = usePanelPortalContainer(api);
 
   return (
     <PortalContainerContext.Provider value={container}>

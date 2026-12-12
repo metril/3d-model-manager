@@ -16,13 +16,21 @@ export function FilesDocsCard({
   fill?: boolean;
 }) {
   const { t } = useTranslation();
+  // Docked: the tab and the explorer breadcrumb already say "Files", so skip the card frame.
+  if (fill)
+    return (
+      <div className="h-full min-h-64">
+        <h2 className="sr-only">{t("mdCards.files")}</h2>
+        <FileExplorer model={model} onViewIn3D={onViewIn3D} fill />
+      </div>
+    );
   return (
-    <Card className={fill ? "h-full min-h-64" : undefined}>
+    <Card>
       <CardHeader>
         <CardTitle>{t("mdCards.files")}</CardTitle>
       </CardHeader>
-      <CardContent className={fill ? "min-h-0 flex-1" : undefined}>
-        <FileExplorer model={model} onViewIn3D={onViewIn3D} fill={fill} />
+      <CardContent>
+        <FileExplorer model={model} onViewIn3D={onViewIn3D} />
       </CardContent>
     </Card>
   );

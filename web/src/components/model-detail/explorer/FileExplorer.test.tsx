@@ -663,14 +663,26 @@ describe("FileExplorer -- folders, filters and view settings", () => {
     expect(cls).not.toContain("clamp(");
   });
 
-  it("makes the files card fill its panel", () => {
+  it("keeps the card frame when stacked", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <FilesDocsCard model={buildModel([VERIFIED_FILE])} />
+      </QueryClientProvider>,
+    );
+    expect(container.querySelector("[data-slot=card]")).not.toBeNull();
+  });
+
+  it("drops the card frame when filling a panel, keeping an sr-only heading", () => {
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const { container } = render(
       <QueryClientProvider client={queryClient}>
         <FilesDocsCard model={buildModel([VERIFIED_FILE])} fill />
       </QueryClientProvider>,
     );
-    expect(container.querySelector("[data-slot=card]")?.className).toContain("h-full");
-    expect(container.querySelector("[data-slot=card-content]")?.className).toContain("flex-1");
+    expect(container.querySelector("[data-slot=card]")).toBeNull();
+    expect(container.firstElementChild?.className).toContain("min-h-64");
+    expect(screen.getByRole("heading", { name: "Files" }).className).toContain("sr-only");
+    expect(screen.getByTestId("file-explorer").className).toContain("h-full");
   });
 });
