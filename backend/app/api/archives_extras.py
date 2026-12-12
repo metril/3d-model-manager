@@ -697,9 +697,10 @@ async def upload_photo(
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "photo exceeds 15 MB")
     out, ext, bfmt = await anyio.to_thread.run_sync(_reencode, data)
     sha = await anyio.to_thread.run_sync(_publish_photo, out, settings, ext)
-    await db.run_sync(lambda s: _ensure_blob(s, sha, len(out), BlobKind.IMAGE, bfmt))
-    # Lock the row so concurrent uploads/deletes don't lose each other's writes.
+    # Lock the archive row first (same order as delete_photo: archive, then blob) so
+    # concurrent uploads/deletes don't lose each other's writes.
     await db.refresh(arc, with_for_update=True)
+    await db.run_sync(lambda s: _ensure_blob(s, sha, len(out), BlobKind.IMAGE, bfmt))
     item = {
         "filename": f"{secrets.token_hex(6)}.{ext}",
         "blob": sha,

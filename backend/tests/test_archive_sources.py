@@ -410,3 +410,118 @@ async def test_f3d_needs_exactly_one(db_session, monkeypatch):
         _old(s, files)
         arc = _set_arc(s, aid, files, None, started=datetime(2026, 1, 1, tzinfo=UTC))
         assert archive_sources.link_from_model(s, get_settings(), arc) == []
+
+
+# --- review fixes: self-referencing entries, clone timing ----------------------
+
+
+def _qentry(s, files, src: File | None, sliced: File, **cols):
+    mid = s.get(Revision, sliced.revision_id).model_id
+    s.add(
+        PrintQueueEntry(
+            model_id=mid,
+            position=cols.pop("position", 1),
+            file_id=src.id if src else sliced.id,
+            sliced_file_id=sliced.id,
+            **cols,
+        )
+    )
+    s.commit()
+
+
+async def test_pre_sliced_gcode_queued_directly_is_not_its_own_source(db_session, monkeypatch):
+    def build(s):
+        files, sliced = _ids(s, "pre1")
+        _qentry(s, files, None, sliced)  # file_id == sliced_file_id
+        return files, sliced
+
+    # no real relation: two plain candidates -> ambiguous -> nothing
+    assert await _link(db_session, monkeypatch, build) is None
+
+
+async def test_real_source_survives_a_later_requeue_of_the_gcode(db_session, monkeypatch):
+    def build(s):
+        files, sliced = _ids(s, "pre2")
+        _qentry(s, files, files["frame_R.3mf"], sliced)
+        _qentry(s, files, None, sliced, position=2)  # gcode queued again as-is
+        return files, sliced
+
+    assert await _link(db_session, monkeypatch, build) == "frame_R.3mf"
+
+
+T0 = datetime(2026, 12, 10, 19, 19, 56, tzinfo=UTC)
+
+
+def _timeline(s, tag, *, mtime, entries):
+    files, sliced = _ids(s, tag)
+    src = files["frame_R.3mf"]
+    src.created_at, src.mtime = T0, mtime
+    sliced.created_at = datetime(2026, 12, 10, 19, 20, 18, tzinfo=UTC)
+    for kw in entries:
+        _qentry(s, files, src, sliced, **kw)
+    return files, sliced
+
+
+async def _link_at(db_session, monkeypatch, build, started):
+    _fake_stage(monkeypatch)
+    a = await _arc(db_session, await _printer(db_session))
+    aid = a.id
+    with sync_session() as s:
+        files, printed = build(s)
+        s.commit()
+        arc = _set_arc(s, aid, files, printed, started=started)
+        archive_sources.link_from_model(s, get_settings(), arc)
+        s.commit()
+        return arc.source_name
+
+
+JOB = datetime(2026, 12, 10, 19, 20, 26, tzinfo=UTC)
+
+
+async def test_source_queued_before_its_store_finished_is_attached(db_session, monkeypatch):
+    # prod timeline; ingest writes mtime when the store job ends, after queueing
+    def build(s):
+        return _timeline(
+            s,
+            "tl1",
+            mtime=datetime(2026, 12, 10, 19, 19, 58, tzinfo=UTC),
+            entries=[{"added_at": datetime(2026, 12, 10, 19, 19, 57, tzinfo=UTC)}],
+        )
+
+    assert await _link_at(db_session, monkeypatch, build, JOB) == "frame_R.3mf"
+
+
+async def test_prod_timeline_attaches(db_session, monkeypatch):
+    def build(s):
+        return _timeline(
+            s,
+            "tl2",
+            mtime=datetime(2026, 12, 10, 19, 19, 55, 820000, tzinfo=UTC),
+            entries=[
+                {"added_at": datetime(2026, 12, 10, 19, 19, 57, tzinfo=UTC)},
+                {  # dispatcher clone queued later
+                    "added_at": datetime(2026, 12, 10, 19, 20, 20, tzinfo=UTC),
+                    "position": 2,
+                },
+            ],
+        )
+
+    assert await _link_at(db_session, monkeypatch, build, JOB) == "frame_R.3mf"
+
+
+async def test_source_rewritten_between_entry_and_clone_attaches_nothing(db_session, monkeypatch):
+    def build(s):
+        return _timeline(
+            s,
+            "tl3",
+            mtime=datetime(2026, 12, 10, 19, 21, 0, tzinfo=UTC),  # rewritten after slicing began
+            entries=[
+                {
+                    "added_at": datetime(2026, 12, 10, 19, 19, 57, tzinfo=UTC),
+                    "slicing_started_at": datetime(2026, 12, 10, 19, 20, 5, tzinfo=UTC),
+                },
+                {"added_at": datetime(2026, 12, 10, 19, 22, 0, tzinfo=UTC), "position": 2},
+            ],
+        )
+
+    assert await _link_at(db_session, monkeypatch, build, JOB) is None

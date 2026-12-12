@@ -86,7 +86,15 @@ def release_blobs(session: Session, settings: Settings, hashes: set[str]) -> tup
 
     if not hashes:
         return 0, []
-    blobs = {b.hash: b for b in session.scalars(select(Blob).where(Blob.hash.in_(list(hashes))))}
+    # Lock the rows first (ordered, so two releases can't deadlock) and WAIT: a
+    # writer that holds one of them has an uncommitted reference we must see, and
+    # the FKs are ON DELETE SET NULL, so deleting unlocked could blank it.
+    blobs = {
+        b.hash: b
+        for b in session.scalars(
+            select(Blob).where(Blob.hash.in_(list(hashes))).order_by(Blob.hash).with_for_update()
+        )
+    }
     if not blobs:
         return 0, []
     candidates = list(blobs)

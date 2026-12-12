@@ -168,3 +168,114 @@ async def test_sniff_skips_fileless_blobs_and_marks_done(monkeypatch, db_session
     pipeline.backfill_sliced_sniff()
     assert orphan not in seen  # file-less blob never read
     assert R.marked is True  # nothing unreadable -> done
+
+
+# --- real concurrent writers ---------------------------------------------------
+
+
+def _bg(fn):
+    import threading
+
+    out: dict = {}
+
+    def run():
+        try:
+            out["v"] = fn()
+        except BaseException as e:  # noqa: BLE001
+            out["e"] = e
+
+    t = threading.Thread(target=run)
+    t.start()
+    return t, out
+
+
+async def test_release_blobs_waits_for_a_writers_uncommitted_reference(db_session):
+    from app.services.archive_blobs import release_blobs, unlink_all
+
+    a = await _arc(db_session, await _printer(db_session))
+    aid = a.id
+    with sync_session() as s:
+        h = _blob(s, "relw")
+        s.commit()
+    dest = archive_path(get_settings(), h, "3mf")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(b"keep")
+
+    writer = get_sync_sessionmaker()()
+    writer.get(PrintArchive, aid).source_blob = h  # real archive writer, uncommitted
+    writer.flush()
+
+    def release():
+        with sync_session() as s:
+            _freed, paths = release_blobs(s, get_settings(), {h})
+            s.commit()
+            return paths
+
+    t, out = _bg(release)
+    t.join(1.5)
+    assert t.is_alive(), "release_blobs must wait for the writer, not race it"
+    writer.commit()
+    writer.close()
+    t.join(20)
+    assert "e" not in out, out.get("e")
+    unlink_all(out["v"])
+    assert out["v"] == []
+    assert dest.read_bytes() == b"keep"
+    with sync_session() as s:
+        assert s.get(PrintArchive, aid).source_blob == h
+        assert s.get(Blob, h) is not None
+
+
+def test_sweep_cannot_blank_a_blob_an_ensure_blob_writer_holds():
+    from app.services.archive import _ensure_blob
+
+    with sync_session() as s:
+        h = _blob(s, "ens1", fmt=BlobFormat.MP4)
+        s.commit()
+    writer = get_sync_sessionmaker()()
+    try:
+        _ensure_blob(
+            writer, h, 10, BlobKind.VIDEO, BlobFormat.MP4
+        )  # real archive path, uncommitted
+        res = _sweep()
+        assert res.deleted == 0 and res.skipped_locked >= 1
+        assert _alive([h]) == {h}
+    finally:
+        writer.rollback()
+        writer.close()
+
+
+async def test_sweep_during_a_real_upload_finalize_keeps_the_blob(authenticated_client, db_session):
+    """finalize_upload deduping onto an old leftover blob: a sweep that runs
+    between its blob lookup and its File insert must not delete the row."""
+    import blake3
+
+    from app.services import library
+
+    created = (await authenticated_client.post("/api/models", json={"name": "Sweep Target"})).json()
+    model = await db_session.get(Model, created["id"])
+    revision = await db_session.get(Revision, created["current_revision"]["id"])
+    h = blake3.blake3(b"old-leftover").hexdigest()
+    db_session.add(
+        Blob(hash=h, size=12, kind=BlobKind.MESH, format=BlobFormat.STL, first_seen_at=OLD)
+    )
+    await db_session.commit()
+    seen: list[blob_sweep.SweepResult] = []
+
+    def sweep_now():  # runs on its own connection, mid-finalize
+        seen.append(_sweep())
+
+    f = await library.finalize_upload(
+        db_session,
+        model=model,
+        revision=revision,
+        rel_path="old.stl",
+        blob_hash=h,
+        size=12,
+        kind=BlobKind.MESH,
+        format_=BlobFormat.STL,
+        replace=False,
+        after_blob_flush=sweep_now,
+    )
+    assert seen and seen[0].deleted == 0 and seen[0].skipped_locked >= 1
+    assert f is not None and _alive([h]) == {h}

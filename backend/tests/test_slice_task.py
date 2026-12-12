@@ -748,3 +748,33 @@ def test_plate_zero_uses_lowest_output_plate(
         refreshed = session.get(PrintQueueEntry, entry_id)
         assert refreshed.sliced_file_id is not None, refreshed.last_error
         assert "p3)" in session.get(File, refreshed.sliced_file_id).rel_path
+
+
+@pytest.mark.usefixtures("migrated_db")
+def test_sliced_from_recorded_and_pins_hash_read_before_slicing(
+    monkeypatch: pytest.MonkeyPatch, sliced_3mf_bytes: bytes
+):
+    """The slice-time source (id + library hash) is stored on the sliced file,
+    and a source rewritten while the slicer runs keeps the ORIGINAL hash."""
+    from app.models.library import Blob
+
+    with base.sync_session() as session:
+        entry = _seed(session)
+        entry_id, src_id = entry.id, entry.file_id
+        original = session.get(File, src_id).blob_hash
+
+    class Rewriting(FakeSlicerClient):
+        def slice(self, **kwargs):
+            with base.sync_session() as s:  # scanner-style in-place change mid-slice
+                s.add(Blob(hash="b" * 64, size=1, kind=BlobKind.MESH, format=BlobFormat.THREEMF))
+                s.flush()
+                s.get(File, src_id).blob_hash = "b" * 64
+                s.commit()
+            return super().slice(**kwargs)
+
+    monkeypatch.setattr(slicing, "client_from_config", lambda cfg: Rewriting(sliced_3mf_bytes))
+    slicing.slice_file(entry_id)
+
+    with base.sync_session() as session:
+        sliced = session.get(File, session.get(PrintQueueEntry, entry_id).sliced_file_id)
+        assert sliced.source_meta["sliced_from"] == {"file_id": src_id, "blob_hash": original}

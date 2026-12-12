@@ -557,6 +557,9 @@ def slice_source(
     file = session.get(File, file_id)
     if file is None:
         raise ValueError("queue entry has no source file")
+    # Pinned now: keep()'s rollback later expires ``file``, and a scanner may
+    # rewrite its blob mid-slice -- the recorded hash must be what was sliced.
+    src_id, src_hash = file.id, file.blob_hash
     revision = session.get(Revision, file.revision_id)
     if revision is None:
         raise ValueError("source file's revision is missing")
@@ -612,9 +615,7 @@ def slice_source(
         tmp_path = Path(tmp)
         suffix = Path(file.rel_path).suffix or ".3mf"
         try:
-            src_path = derivatives.fetch_blob_to_temp(
-                session, settings, file.blob_hash, tmp_path, suffix
-            )
+            src_path = derivatives.fetch_blob_to_temp(session, settings, src_hash, tmp_path, suffix)
         except LookupError as exc:
             raise ValueError(str(exc)) from exc
 
@@ -717,7 +718,7 @@ def slice_source(
         digest = blake3(out_bytes).hexdigest()
         # Which source was sliced (library hash at slice time) so an archive can
         # tell later whether that file was replaced in place.
-        truth = {**truth, "sliced_from": {"file_id": file.id, "blob_hash": file.blob_hash}}
+        truth = {**truth, "sliced_from": {"file_id": src_id, "blob_hash": src_hash}}
 
         # C1: never delete an existing sliced File -- a PrintJob (or
         # another queue entry) may already reference it. A re-slice that

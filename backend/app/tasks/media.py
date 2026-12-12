@@ -15,13 +15,12 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from sqlalchemy import select
-
 from app.config import get_settings
 from app.models.enums import BlobFormat, BlobKind
 from app.models.library import Blob
 from app.models.printing import PrintArchive
 from app.services.archive import _ensure_blob, archive_path
+from app.services.archive_blobs import release_blobs, unlink_all
 from app.services.archive_lookup import archive_for_job
 from app.services.derivatives import publish_path, sha256_file
 from app.services.redis_pool import get_sync_redis
@@ -95,18 +94,10 @@ def transcode_timelapse(archive_id: int) -> str:
         arc.timelapse_blob = new_sha
         session.commit()
         # Only drop the old .avi (file + blob row) once nothing else points
-        # at it -- a blob is content-addressed and could, in principle, be
-        # shared by another archive row.
-        still_used = session.scalars(
-            select(PrintArchive).where(PrintArchive.timelapse_blob == old_sha)
-        ).first()
-        if still_used is None:
-            old_blob = session.get(Blob, old_sha)
-            if old_blob is not None:
-                session.delete(old_blob)
-            session.commit()
-    if still_used is None:
-        archive_path(settings, old_sha, "avi").unlink(missing_ok=True)
+        # at it (any archive column, photo, cover or file): the shared check.
+        _freed, paths = release_blobs(session, settings, {old_sha})
+        session.commit()
+    unlink_all(paths)
     return "transcoded"
 
 

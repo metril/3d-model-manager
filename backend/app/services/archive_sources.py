@@ -15,7 +15,7 @@ import hashlib
 import logging
 import os
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
@@ -259,24 +259,51 @@ def _traced_source(
         src = session.get(File, rec["file_id"])
         ok = src is not None and rec.get("blob_hash") == src.blob_hash
         return (src if ok else None), True
-    # Pre-record data: queue / slice job relations; the source must predate the slice.
-    rels: list[tuple[int | None, datetime | None]] = []
-    q = session.scalars(
+    # Pre-record data: queue entries / slice jobs that produced the printed file.
+    # Entries naming the gcode as its own source (pre-sliced files queued as-is)
+    # are no relation. Per source file keep the EARLIEST reference time across
+    # dispatcher clones: a rewrite between the original and a clone must not hide
+    # behind the clone's later time.
+    refs: dict[int, datetime | None] = {}
+    strict: dict[int, bool] = {}
+
+    def note(fid: int | None, ref: datetime | None, started: bool) -> None:
+        if fid is None or fid == printed.id:
+            return
+        if fid not in refs or (ref is not None and (refs[fid] is None or ref < refs[fid])):
+            refs[fid], strict[fid] = ref, started
+
+    for e in session.scalars(
         select(PrintQueueEntry).where(PrintQueueEntry.sliced_file_id == printed.id)
-    ).all()
-    rels += [(e.file_id, e.slicing_started_at or e.added_at) for e in q]
-    sj = session.scalars(select(SliceJob).where(SliceJob.sliced_file_id == printed.id)).all()
-    rels += [(j.file_id, j.created_at) for j in sj]
-    srcs = {fid: ref for fid, ref in rels if fid is not None}
-    if not srcs:
+    ):
+        note(e.file_id, e.slicing_started_at or e.added_at, e.slicing_started_at is not None)
+    for j in session.scalars(select(SliceJob).where(SliceJob.sliced_file_id == printed.id)):
+        note(j.file_id, j.created_at, False)
+    if not refs:
         return None, False
-    if len(srcs) > 1:
+    if len(refs) > 1:
         return None, True
-    ((fid, ref),) = srcs.items()
+    ((fid, ref),) = refs.items()
     src = session.get(File, fid)
-    if src is None or _changed_after(src, ref):
+    if src is None or _rewritten_after(src, ref, strict[fid]):
         return None, True
     return src, True
+
+
+# Ingest stamps ``mtime`` when the store job finishes, which can be just after the
+# file was queued; the scanner stamps the on-disk mtime of a rewrite. A slice
+# can only start once the store finished (it needs a verified copy), so against a
+# ``slicing_started_at`` reference ``mtime`` must not be later at all; against a
+# bare queue time allow the store to finish within this window.
+_STORE_GRACE = timedelta(minutes=2)
+
+
+def _rewritten_after(f: File, ref: datetime | None, strict: bool) -> bool:
+    if ref is None:
+        return True
+    if f.mtime is None:
+        return False
+    return f.mtime > (ref if strict else ref + _STORE_GRACE)
 
 
 def pick_sources(
