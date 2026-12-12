@@ -91,11 +91,11 @@ async def patch_purge_async(db: AsyncSession, patch: PurgePatch) -> PurgeConfig:
     sent = patch.model_dump(exclude_unset=True, exclude_none=True)
     if "enabled" in sent:  # lock order: the job's own row, then this row
         await schedules.alock(db, "archive_purge")
-    row = await store.lock_row(db, PURGE_KEY)
-    old = dict(row.value or {}) if row else {}
+    row = await store.lock_or_create(db, PURGE_KEY)
+    old = dict(row.value or {})
     was_on = old.get("enabled", False) is True
     new = {**old, **sent}  # only the keys sent change; stats and others stay
-    await store.put_value(db, PURGE_KEY, new)
+    row.value = new
     if sent.get("enabled") is True and not was_on:
         await schedules.arearm(db, "archive_purge")  # no catch-up for passed slots
     await db.commit()

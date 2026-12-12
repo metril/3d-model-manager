@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from cryptography.fernet import InvalidToken
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -57,26 +58,41 @@ def lock_row_sync(session: Session, key: str) -> Setting | None:
     return session.scalar(_fresh(key, lock=True))
 
 
+def _create(key: str):
+    """Insert an empty row unless it exists. A concurrent insert of the same key
+    waits for the other transaction instead of failing on the primary key."""
+    return insert(Setting).values(key=key, value={}).on_conflict_do_nothing()
+
+
+async def lock_or_create(db: AsyncSession, key: str) -> Setting:
+    """The locked row, created empty when absent."""
+    row = await lock_row(db, key)
+    if row is None:
+        await db.execute(_create(key))
+        row = (await db.scalars(_fresh(key, lock=True))).one()
+    return row
+
+
+def lock_or_create_sync(session: Session, key: str) -> Setting:
+    row = lock_row_sync(session, key)
+    if row is None:
+        session.execute(_create(key))
+        row = session.scalars(_fresh(key, lock=True)).one()
+    return row
+
+
 async def patch_value(db: AsyncSession, key: str, patch: dict) -> dict:
     """Locked read-modify-write: only the keys in ``patch`` change, every other
     raw value stays exactly as stored (caller commits)."""
-    row = await lock_row(db, key)
-    value = {**(row.value if row else {}), **patch}
-    if row is None:
-        db.add(Setting(key=key, value=value))
-    else:
-        row.value = value
-    return value
+    row = await lock_or_create(db, key)
+    row.value = {**(row.value or {}), **patch}
+    return row.value
 
 
 def patch_value_sync(session: Session, key: str, patch: dict) -> dict:
-    row = lock_row_sync(session, key)
-    value = {**(row.value if row else {}), **patch}
-    if row is None:
-        session.add(Setting(key=key, value=value))
-    else:
-        row.value = value
-    return value
+    row = lock_or_create_sync(session, key)
+    row.value = {**(row.value or {}), **patch}
+    return row.value
 
 
 async def put_value(db: AsyncSession, key: str, value: dict) -> None:

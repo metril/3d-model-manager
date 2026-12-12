@@ -537,12 +537,7 @@ def ensure_rows(s: Session, now: datetime) -> None:
 
 
 def _locked(s: Session, job: Job) -> Setting:
-    row = store.lock_row_sync(s, row_key(job.id))
-    if row is None:
-        row = Setting(key=row_key(job.id), value={})
-        s.add(row)
-        s.flush()
-    return row
+    return store.lock_or_create_sync(s, row_key(job.id))
 
 
 def most_overdue(
@@ -758,12 +753,7 @@ def _armed(value: dict | None, now: datetime) -> dict:
 
 async def alock(db, job_id: str) -> Setting:
     """Lock (creating when absent) a job's row; async twin of ``_locked``."""
-    row = await store.lock_row(db, row_key(job_id))
-    if row is None:
-        row = Setting(key=row_key(job_id), value={})
-        db.add(row)
-        await db.flush()
-    return row
+    return await store.lock_or_create(db, row_key(job_id))
 
 
 async def arearm(db, job_id: str, now: datetime | None = None) -> None:
