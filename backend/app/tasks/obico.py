@@ -11,12 +11,12 @@ from sqlalchemy import delete, select, update
 from app.config import get_settings
 from app.models import FailureDetection
 from app.models.printing import Printer
+from app.services import schedules
 from app.services.redis_pool import get_sync_redis
 from app.tasks import base
 from app.tasks.celery_app import celery_app
 
 KEEP_FRAMES = 50
-RETENTION_DAYS = 30
 
 
 @celery_app.task(name="app.tasks.obico.record_event")
@@ -71,10 +71,11 @@ def record_event(
 
 @celery_app.task(name="app.tasks.obico.prune")
 def prune() -> int:
-    cutoff = datetime.now(UTC) - timedelta(days=RETENTION_DAYS)
     r = get_sync_redis(get_settings().redis_url)
     try:
         with base.sync_session() as s:
+            days = schedules.retention_days(s, get_settings(), "obico_prune")
+            cutoff = datetime.now(UTC) - timedelta(days=days)
             keys = s.execute(
                 select(FailureDetection.frame_blob_key).where(
                     FailureDetection.created_at < cutoff,

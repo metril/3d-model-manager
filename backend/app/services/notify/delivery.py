@@ -16,6 +16,7 @@ from app.models.notify import NotificationChannel
 from app.services import camera_state
 from app.services.notify import MASK, PROVIDERS, Message, ProviderError
 from app.services.redis_pool import get_sync_redis
+from app.services.tz import default_name
 
 
 def load_config(settings: Settings, channel: NotificationChannel) -> dict:
@@ -60,7 +61,7 @@ def in_quiet_hours(quiet: dict | None, now: datetime | None = None) -> bool:
     if not quiet or not quiet.get("start") or not quiet.get("end"):
         return False
     try:
-        tz = ZoneInfo(quiet.get("tz") or "UTC")
+        tz = ZoneInfo(quiet.get("tz") or default_name())
         local = (now or datetime.now(UTC)).astimezone(tz)
         cur, start, end = local.hour * 60 + local.minute, _hm(quiet["start"]), _hm(quiet["end"])
     except Exception:
@@ -93,8 +94,8 @@ def _cron_sets(expr: str):
 def cron_due(expr: str, last: datetime, now: datetime, tz: str | None = None) -> bool:
     """True when a minute matching ``expr`` lies in ``(last, now]``.
 
-    Fields are evaluated in ``tz`` (an IANA name; UTC when empty/invalid --
-    typically the channel's quiet-hours zone). Standard cron day semantics:
+    Fields are evaluated in ``tz`` (an IANA name; the app time zone when empty,
+    UTC when invalid -- typically the channel's quiet-hours zone). Standard cron day semantics:
     when BOTH day-of-month and day-of-week are restricted a day matches if
     EITHER does; if only one is restricted, that one decides. Lookback is
     capped at 2 days."""
@@ -102,7 +103,7 @@ def cron_due(expr: str, last: datetime, now: datetime, tz: str | None = None) ->
     parts = expr.split()
     dom_star, dow_star = parts[2].startswith("*"), parts[4].startswith("*")
     try:
-        zone = ZoneInfo(tz) if tz else UTC
+        zone = ZoneInfo(tz or default_name())
     except Exception:  # noqa: BLE001 -- bad zone name: fall back to UTC
         zone = UTC
     t = max(last, now - timedelta(days=2)).replace(second=0, microsecond=0) + timedelta(minutes=1)

@@ -95,7 +95,7 @@ celery_app.conf.update(
         "app.tasks.location_sensors",
         "app.tasks.mail",
         "app.tasks.auth",
-        "app.tasks.blobs",
+        "app.tasks.schedules",
     ),
 )
 
@@ -149,10 +149,6 @@ celery_app.conf.beat_schedule["slice-job-sweep"] = {
 # Additive: P7 Task 7's nightly balance recompute -- reconciles
 # cost_centers.balance against the ledger and retries any over_budget
 # hold (the monthly-cap rollover unhold).
-celery_app.conf.beat_schedule["billing-recompute"] = {
-    "task": "app.tasks.billing.recompute_balances",
-    "schedule": crontab(hour=0, minute=5),
-}
 
 # Additive: P8 Task 4's HA REST poller -- writes `ha:alert:*`/`ha:energy:*`
 # Redis keys every tick (no-op when HA isn't configured/no links exist).
@@ -164,30 +160,13 @@ celery_app.conf.beat_schedule["ha-poll"] = {
 }
 
 # Additive: Q9 Spoolman reconcile (the task itself skips when mode=off).
-from app.tasks import spoolman as _spoolman  # noqa: E402
-
-celery_app.conf.beat_schedule["spoolman-reconcile"] = {
-    "task": "app.tasks.spoolman.reconcile",
-    "schedule": _spoolman.RECONCILE_INTERVAL_S,
-}
+from app.tasks import pipeline as _pipeline  # noqa: E402
 
 # Additive: Q8b sensor history -- daily prune of printer_sensor_samples.
 from app.tasks import sensors as _sensors  # noqa: E402,F401
 
-celery_app.conf.beat_schedule["sensors-prune"] = {
-    "task": "app.tasks.sensors.prune",
-    "schedule": crontab(hour=3, minute=15),
-}
-
 # Additive: stock forecast reorder / stock-break alerts.
 from app.tasks import stock_forecast as _stock_forecast  # noqa: E402,F401
-
-celery_app.conf.beat_schedule["stock-forecast"] = {
-    "task": "app.tasks.stock_forecast.check_alerts",
-    "schedule": 6 * 3600,
-}
-
-from app.tasks import pipeline as _pipeline  # noqa: E402
 
 celery_app.conf.beat_schedule["pipeline-reap-stuck"] = {
     "task": "app.tasks.pipeline.reap_stuck_jobs",
@@ -198,28 +177,16 @@ celery_app.conf.beat_schedule["pipeline-reap-stuck"] = {
 # start (see `app.tasks.startup_backfills`) and self-chain until drained.
 
 # Additive: library trash retention -- daily purge of expired trashed models.
+# Leftover-blob cleanup gate: the day/time/keep settings live in the DB, so a
+# frequent no-op tick decides when a run is due (no beat restart to apply them).
 from app.tasks import trash as _trash  # noqa: E402,F401
 
-celery_app.conf.beat_schedule["trash-purge"] = {
-    "task": "app.tasks.trash.purge_expired",
-    "schedule": crontab(hour=3, minute=45),
-}
-celery_app.conf.beat_schedule["blob-sweep"] = {
-    "task": "app.tasks.blobs.sweep_leftover_blobs",
-    "schedule": crontab(hour=4, minute=10),
-}
 celery_app.conf.beat_schedule["reap-unverified-files"] = {
     "task": "app.tasks.trash.reap_unverified_files",
     "schedule": 600,
 }
 
 # Additive: Q5 daily Bambu firmware feed refresh.
-from app.tasks import firmware as _firmware  # noqa: E402
-
-celery_app.conf.beat_schedule["firmware-check"] = {
-    "task": "app.tasks.firmware.check_firmware",
-    "schedule": _firmware.CHECK_INTERVAL_S,
-}
 
 # Additive: Q6 notifications -- drain the event queue and flush digests.
 from app.tasks import notify as _notify  # noqa: E402
@@ -253,24 +220,11 @@ celery_app.conf.beat_schedule["backup-scheduled"] = {
     "task": "app.tasks.backup.scheduled",
     "schedule": _ops.BACKUP_GATE_INTERVAL_S,
 }
-celery_app.conf.beat_schedule["updates-check"] = {
-    "task": "app.tasks.updates.check",
-    "schedule": crontab(hour=4, minute=17),
-}
 
 # Additive: Q10 Obico -- daily prune of failure_detections (30 days).
 from app.tasks import obico as _obico  # noqa: E402,F401
 
-celery_app.conf.beat_schedule["obico-prune"] = {
-    "task": "app.tasks.obico.prune",
-    "schedule": crontab(hour=3, minute=30),
-}
-
 # Additive: T7 archive retention purge (03:30) + hourly confirm-default sweep.
-celery_app.conf.beat_schedule["archive-purge"] = {
-    "task": "app.tasks.archive.purge",
-    "schedule": crontab(hour=3, minute=30),
-}
 celery_app.conf.beat_schedule["archive-confirm-defaults"] = {
     "task": "app.tasks.archive.confirm_defaults",
     "schedule": crontab(minute=7),
@@ -382,3 +336,15 @@ for _entry in celery_app.conf.beat_schedule.values():
     _every = _entry.get("schedule")
     if isinstance(_every, int | float) and not isinstance(_every, bool):
         _entry.setdefault("options", {})["expires"] = _every
+
+
+# Maintenance jobs (billing recompute, trash/sensor/obico/blob/archive purges,
+# update/firmware/stock/Spoolman checks) run from ONE gate that reads the
+# DB-backed schedules each tick: see `app.tasks.schedules`.
+from app.tasks import schedules as _schedules  # noqa: E402
+
+celery_app.conf.beat_schedule["schedules-gate"] = {
+    "task": _schedules.GATE_TASK,
+    "schedule": _schedules.GATE_INTERVAL_S,
+    "options": {"expires": _schedules.GATE_INTERVAL_S},
+}

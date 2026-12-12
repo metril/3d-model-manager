@@ -91,6 +91,7 @@ from app.api import (
     reports,
     revisions,
     scan,
+    schedules,
     security_settings,
     sensors,
     server_settings,
@@ -140,6 +141,7 @@ protected_router.include_router(admin_logs.router)
 protected_router.include_router(admin_mqtt.router)
 protected_router.include_router(admin_mqtt.relay_router)
 protected_router.include_router(admin_ops.router)
+protected_router.include_router(schedules.router)
 protected_router.include_router(admin_ops.settings_router)
 protected_router.include_router(admin_ops.system_router)
 protected_router.include_router(maintenance.router)

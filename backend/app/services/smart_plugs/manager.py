@@ -27,6 +27,7 @@ from app.services.ha_state import energy_acc_key, energy_key
 from app.services.notify import events
 from app.services.printer_state import read_state_sync
 from app.services.smart_plugs.drivers import PlugError, PlugStatus, build_driver
+from app.services.tz import default_name
 
 log = logging.getLogger(__name__)
 
@@ -231,7 +232,7 @@ def _run_schedule(
     if not plug.schedule_enabled:
         return False
     try:
-        local = now.astimezone(ZoneInfo(plug.schedule_tz or "UTC"))
+        local = now.astimezone(ZoneInfo(plug.schedule_tz or default_name()))
     except Exception:  # noqa: BLE001 -- bad tz name: treat as UTC
         local = now.astimezone(UTC)
     minute = local.hour * 60 + local.minute

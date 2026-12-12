@@ -569,7 +569,9 @@ actual `total_cost` is posted (a run cancelled partway posts a charge for
 only the elapsed/partial cost); the ledger for a given item is always
 `reservation` → `release` → `charge`.
 
-**Nightly recompute**: a beat task (`recompute_balances`, 00:05 server-local time)
+**Schedules**: Settings -> Schedules (admin) holds the app time zone (default: the server's `TZ`, then UTC) and every maintenance job: billing recompute, trash/print-history/sensor/failure-detection purges, leftover-record cleanup, update/firmware/stock/Spoolman checks and scheduled backups. Each has on/off, days and time (or an interval), its keep time where one exists, last/next run and Run now; changes apply without a restart. Defaults match the former fixed times, now in the chosen zone. Queue dispatch, notification delivery, pollers and stuck-job reapers stay fixed.
+
+**Nightly recompute**: a scheduled job (`recompute_balances`, 00:05 in the app time zone by default; always on)
 recomputes every cost center's `balance` from its ledger rows, logs a
 warning for any center whose cached balance had drifted from the
 recomputed one, and retries every `over_budget`-held item (covers a
