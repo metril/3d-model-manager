@@ -416,7 +416,9 @@ def store_imported_file_sync(
     from app.tasks.ingest import store_to_backend
 
     lock_model_row_sync(session, model.id)
-    blob = session.get(Blob, staged.blob_hash)
+    from app.services.archive_blobs import lock_existing_blob
+
+    blob = lock_existing_blob(session, staged.blob_hash)
     if blob is None:
         blob = Blob(
             hash=staged.blob_hash, size=staged.size, kind=staged.kind, format=staged.format_
@@ -426,7 +428,9 @@ def store_imported_file_sync(
             session.flush()
         except IntegrityError:
             session.rollback()
-            blob = session.get(Blob, staged.blob_hash)  # concurrent insert of same content
+            blob = lock_existing_blob(
+                session, staged.blob_hash
+            )  # concurrent insert of same content
     elif blob.format == BlobFormat.OTHER and staged.format_ != BlobFormat.OTHER:
         # Same bytes landed before under a name `infer_blob_kind_format`
         # couldn't classify (e.g. a MakerWorld print-profile `.zip` that's
@@ -519,7 +523,13 @@ async def patch_model(
     if "cover_blob_hash" in changes:
         new_hash = changes["cover_blob_hash"]
         if new_hash is not None:  # None clears the cover; only validate non-None values
-            blob = await db.get(Blob, new_hash)
+            blob = (
+                await db.execute(
+                    select(Blob)
+                    .where(Blob.hash == new_hash)
+                    .with_for_update(read=True, key_share=True)
+                )
+            ).scalar_one_or_none()
             if blob is None:
                 raise HTTPException(
                     status.HTTP_422_UNPROCESSABLE_CONTENT, detail="unknown cover_blob_hash"
@@ -1918,7 +1928,12 @@ async def finalize_upload(
             status.HTTP_409_CONFLICT,
             "uploads are only allowed on the model's current revision",
         )
-    blob = await db.get(Blob, blob_hash)
+    # KEY SHARE: the leftover-blob sweep skips this row until we commit.
+    blob = (
+        await db.execute(
+            select(Blob).where(Blob.hash == blob_hash).with_for_update(read=True, key_share=True)
+        )
+    ).scalar_one_or_none()
     if blob is None:
         blob = Blob(hash=blob_hash, size=size, kind=kind, format=format_)
         db.add(blob)

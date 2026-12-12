@@ -9,7 +9,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.models import File, Print, PrintArchive, PrintJob
+from app.models import File, Model, Print, PrintArchive, PrintJob
 from app.models.enums import BlobFormat
 from app.models.library import Blob
 
@@ -35,24 +35,29 @@ def blob_hashes(arc: PrintArchive) -> set[str]:
     return out
 
 
-def release_blobs(session: Session, settings: Settings, hashes: set[str]) -> tuple[int, list[Path]]:
-    """Drop each blob row no longer referenced by a library file or any
-    archive column / photo. Returns (bytes freed, files to unlink); the caller
-    commits, then calls ``unlink_all``. Reference checks are batched: one
-    query per column (not per hash), photos via indexed JSONB containment."""
-    from app.services.archive import archive_path
+def lock_existing_blob(session: Session, blob_hash: str) -> Blob | None:
+    """``session.get(Blob, hash)`` that also takes ``FOR KEY SHARE``: the leftover
+    sweep (``FOR UPDATE SKIP LOCKED``) then skips the row until this transaction
+    ends, so a writer deduping onto an old blob can't lose it. Call before
+    inserting anything that points at the blob."""
+    return session.execute(
+        select(Blob).where(Blob.hash == blob_hash).with_for_update(read=True, key_share=True)
+    ).scalar_one_or_none()
 
-    if not hashes:
-        return 0, []
-    wanted = list(hashes)
-    blobs = {b.hash: b for b in session.scalars(select(Blob).where(Blob.hash.in_(wanted)))}
-    if not blobs:
-        return 0, []
-    candidates = list(blobs)
+
+def referenced_hashes(session: Session, hashes: set[str] | list[str]) -> set[str]:
+    """The subset of ``hashes`` something still points at: a library file, a
+    model cover, an archive blob column or an archive photo. Batched: one query
+    per column (not per hash), photos via indexed JSONB containment. Only the
+    caller's own transaction/locks make the answer race-free."""
+    candidates = list(hashes)
+    if not candidates:
+        return set()
     used: set[str] = set(
         session.scalars(select(File.blob_hash).where(File.blob_hash.in_(candidates)))
     )
     for col in (
+        Model.cover_blob_hash,
         PrintArchive.archive_blob,
         PrintArchive.thumbnail_blob,
         PrintArchive.snapshot_blob,
@@ -70,6 +75,22 @@ def release_blobs(session: Session, settings: Settings, hashes: set[str]) -> tup
             select(PrintArchive.id).where(PrintArchive.photos.contains([{"blob": h}])).limit(1)
         ).first():
             used.add(h)
+    return used
+
+
+def release_blobs(session: Session, settings: Settings, hashes: set[str]) -> tuple[int, list[Path]]:
+    """Drop each blob row no longer referenced by a library file, cover or any
+    archive column / photo. Returns (bytes freed, files to unlink); the caller
+    commits, then calls ``unlink_all``."""
+    from app.services.archive import archive_path
+
+    if not hashes:
+        return 0, []
+    blobs = {b.hash: b for b in session.scalars(select(Blob).where(Blob.hash.in_(list(hashes))))}
+    if not blobs:
+        return 0, []
+    candidates = list(blobs)
+    used = referenced_hashes(session, candidates)
 
     freed = 0
     paths: list[Path] = []

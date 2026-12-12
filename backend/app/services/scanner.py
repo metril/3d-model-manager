@@ -108,6 +108,7 @@ from app.models import Blob, File, FileLocation, Model, Revision, ScanRun, Stora
 from app.services import layout, pending_deletes
 from app.services import prints as prints_service
 from app.services import storage_backends as storage_backends_service
+from app.services.archive_blobs import lock_existing_blob
 from app.storage.base import EntryInfo, StorageBackend
 from app.storage.s3 import S3StorageBackend
 
@@ -501,7 +502,7 @@ def _reconcile_known(
         return
 
     old_hash = file.blob_hash
-    new_blob = session.get(Blob, new_hash)
+    new_blob = lock_existing_blob(session, new_hash)
     if new_blob is None:
         kind, format_ = layout.infer_blob_kind_format(file.rel_path)
         new_blob = Blob(hash=new_hash, size=entry.size, kind=kind, format=format_)
@@ -783,7 +784,11 @@ def _reconcile_unknown_chunk(
 
     digests = {digest for _, digest in hashed}
     known_hashes: set[str] = set(
-        session.execute(select(Blob.hash).where(Blob.hash.in_(digests))).scalars()
+        session.execute(
+            select(Blob.hash)
+            .where(Blob.hash.in_(digests))
+            .with_for_update(read=True, key_share=True)
+        ).scalars()
     )
 
     pending_dispatch: list[tuple[File, str]] = []
