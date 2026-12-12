@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.35.2](https://github.com/metril/3d-model-manager/compare/v0.35.1...v0.35.2) (2026-12-12)
+
+
+### Bug Fixes
+
+* **archives:** attach the file actually printed; clean up leftover file records ([#418](https://github.com/metril/3d-model-manager/issues/418)) ([835cbd4](https://github.com/metril/3d-model-manager/commit/835cbd418dae0a6e02e70124065ca748f7e65f37))
+
 ## [0.35.1](https://github.com/metril/3d-model-manager/compare/v0.35.0...v0.35.1) (2026-12-12)
 
 
