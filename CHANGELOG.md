@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.36.0](https://github.com/metril/3d-model-manager/compare/v0.35.2...v0.36.0) (2026-12-12)
+
+
+### Features
+
+* **settings:** configurable maintenance schedules and time zone ([#420](https://github.com/metril/3d-model-manager/issues/420)) ([abdc578](https://github.com/metril/3d-model-manager/commit/abdc578941faefbfa4e340334c0d2edd4ee2f3be))
+
 ## [0.35.2](https://github.com/metril/3d-model-manager/compare/v0.35.1...v0.35.2) (2026-12-12)
 
 
