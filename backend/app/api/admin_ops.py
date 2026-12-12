@@ -259,6 +259,7 @@ async def put_ops_settings(
         "backup_enabled",
         "backup_interval_hours",
         "backup_retention",
+        "update_check_enabled",
         "git_branch",
         "git_push_dump",
     ):

@@ -432,3 +432,71 @@ async def test_concurrent_saves_through_both_paths_never_deadlock(authenticated_
             run_in_threadpool(update_edit, i),
         )
         assert card.status_code == 200 and ops.status_code == 200
+
+
+# --- invalid stored values: display, gating and repair ----------------------------------
+
+
+@pytest.mark.parametrize(
+    "ops",
+    [
+        {"backup_enabled": True, "backup_interval_hours": 0},
+        {"backup_enabled": "false"},
+        {"backup_enabled": True, "backup_interval_hours": "24"},
+    ],
+)
+def test_no_backup_is_due_on_an_invalid_ops_value(ops):
+    from app.services import backup
+
+    put("ops", ops)
+    with sync_session() as s:
+        s.add(
+            BackupRun(
+                kind="scheduled",
+                status="ok",
+                location="x",
+                created_at=now() - timedelta(days=30),
+            )
+        )
+        s.commit()
+        assert sc.parse_cfg(J("backups"), {}, s, S).problems  # the Schedules error still shows
+        assert backup.due(s, S) is False
+
+
+def test_invalid_keep_count_still_allows_a_backup():
+    from app.services import backup
+
+    put("ops", {"backup_enabled": True, "backup_retention": 0})
+    with sync_session() as s:
+        assert backup.due(s, S) is True
+
+
+async def test_invalid_purge_enabled_reads_as_off(authenticated_client):
+    put("archive_purge", {"enabled": "no", "older_than_days": 90})
+    jobs = (await authenticated_client.get(URL)).json()["jobs"]
+    assert next(j for j in jobs if j["id"] == "archive_purge")["enabled"] is False
+
+
+async def test_null_update_check_in_ops_save_is_ignored(authenticated_client):
+    r = await authenticated_client.put("/api/settings/ops", json={"update_check_enabled": None})
+    assert r.status_code == 200
+    with sync_session() as s:
+        cfg = sc.parse_cfg(J("updates_check"), {}, s, S)
+        assert cfg.enabled and not cfg.problems
+
+
+async def test_archive_card_loads_and_repairs_invalid_keep_flags(authenticated_client):
+    put("archive_purge", {"enabled": True, "older_than_days": 90, "keep_failed": 7})
+    assert (await authenticated_client.get("/api/settings/archive_purge")).status_code == 200
+    r = await authenticated_client.put("/api/settings/archive_purge", json={"keep_failed": True})
+    assert r.status_code == 200 and r.json()["keep_failed"] is True
+    with sync_session() as s:
+        assert store.get_value_sync(s, "archive_purge")["keep_failed"] is True
+
+
+def test_deletion_refuses_until_the_keep_flags_are_repaired():
+    from app.tasks import archive
+
+    put("archive_purge", {"enabled": True, "older_than_days": 90, "keep_with_verdict": "x"})
+    with pytest.raises(sc.InvalidSettings):
+        archive.purge()

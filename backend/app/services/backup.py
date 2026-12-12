@@ -267,6 +267,15 @@ def expire_stale(session: Session, now: datetime | None = None) -> int:
 def due(session: Session, settings: Settings, now: datetime | None = None) -> bool:
     """Scheduled-backup gate: enabled and the last non-failed run is older
     than ``backup_interval_hours`` (or none exists)."""
+    raw = store.get_value_sync(session, "ops") or {}
+    on, hours = raw.get("backup_enabled"), raw.get("backup_interval_hours")
+    if (on is not None and not isinstance(on, bool)) or (
+        hours is not None
+        and not (isinstance(hours, int) and not isinstance(hours, bool) and hours >= 1)
+    ):
+        # An unreadable schedule value: make no backup rather than guess one.
+        log.warning("scheduled backup skipped: invalid backup settings (%r, %r)", on, hours)
+        return False
     cfg = get_ops_config_sync(session, settings)
     if not cfg.backup_enabled:
         return False

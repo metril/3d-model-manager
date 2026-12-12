@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
@@ -50,8 +50,16 @@ _STAT_FIELDS = set(PurgeStats.model_fields)
 
 
 def _purge(value: dict | None) -> PurgeConfig:
+    """For display and saving: an invalid stored field shows its default (a save
+    then repairs it). Deletion never uses this; it reads strictly through
+    ``schedules.require``, which refuses until the value is repaired."""
     v = value or {}
-    return PurgeConfig(**{k: v[k] for k in _PURGE_FIELDS if k in v})
+    data = {k: v[k] for k in _PURGE_FIELDS if k in v}
+    try:
+        return PurgeConfig(**data)
+    except ValidationError as exc:
+        bad = {str(e["loc"][0]) for e in exc.errors() if e["loc"]}
+        return PurgeConfig(**{k: x for k, x in data.items() if k not in bad})
 
 
 def _confirm(value: dict | None) -> ConfirmConfig:

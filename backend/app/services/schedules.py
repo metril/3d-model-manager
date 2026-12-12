@@ -111,7 +111,7 @@ def _app_field(name: str) -> tuple[Callable, Callable]:
 
     def get(s: Session, st: Settings):
         v = store.get_value_sync(s, "app") or {}
-        return v.get(name, default)
+        return default if v.get(name) is None else v[name]  # null = not set
 
     def set_(s: Session, st: Settings, v: int) -> None:
         # Locked, patches only this key; the caller commits.
@@ -123,7 +123,7 @@ def _app_field(name: str) -> tuple[Callable, Callable]:
 def _row_field(key: str, name: str, fallback: dict) -> tuple[Callable, Callable]:
     def get(s: Session, st: Settings):
         v = store.get_value_sync(s, key) or {}
-        return v.get(name, fallback[name])
+        return fallback[name] if v.get(name) is None else v[name]
 
     def set_(s: Session, st: Settings, v) -> None:
         store.patch_value_sync(s, key, {name: v})
@@ -338,6 +338,7 @@ def parse_cfg(
                 enabled = ev
             else:
                 problems.append(f"enabled {ev!r} is invalid")
+                enabled = False  # never switched on by repairing something else
     if job.check and s is not None:
         problems.extend(job.check(s, st))
     if job.deleting and s is not None:
