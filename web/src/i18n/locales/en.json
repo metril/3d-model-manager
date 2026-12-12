@@ -1263,7 +1263,7 @@
     },
     "leftovers": {
       "title": "Leftover records",
-      "desc": "Records left behind when library files are replaced or deleted. Cleaned up daily at 04:10; only records nothing uses are removed.",
+      "desc": "Records left behind when library files are replaced or deleted. Cleaned up daily at 04:10. Removes only records that nothing uses and that are over 24 hours old.",
       "count_one": "{{count}} leftover record",
       "count_other": "{{count}} leftover records",
       "lastRun_one": "Last run {{when}}: {{count}} removed",
