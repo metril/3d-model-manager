@@ -500,3 +500,17 @@ def test_deletion_refuses_until_the_keep_flags_are_repaired():
     put("archive_purge", {"enabled": True, "older_than_days": 90, "keep_with_verdict": "x"})
     with pytest.raises(sc.InvalidSettings):
         archive.purge()
+
+
+@pytest.mark.parametrize(
+    ("job", "row"),
+    [
+        ("trash_purge", ("app", {"trash_retention_days": None})),
+        ("sensors_prune", ("app", {"sensor_history_days": None})),
+        ("archive_purge", ("archive_purge", {"enabled": True, "older_than_days": None})),
+    ],
+)
+def test_null_retention_never_deletes_on_the_default(job, row):
+    put(*row)
+    with sync_session() as s, pytest.raises(sc.InvalidSettings):
+        sc.require(s, S, job)

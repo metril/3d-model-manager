@@ -111,7 +111,7 @@ def _app_field(name: str) -> tuple[Callable, Callable]:
 
     def get(s: Session, st: Settings):
         v = store.get_value_sync(s, "app") or {}
-        return default if v.get(name) is None else v[name]  # null = not set
+        return v.get(name, default)
 
     def set_(s: Session, st: Settings, v: int) -> None:
         # Locked, patches only this key; the caller commits.
@@ -123,7 +123,11 @@ def _app_field(name: str) -> tuple[Callable, Callable]:
 def _row_field(key: str, name: str, fallback: dict) -> tuple[Callable, Callable]:
     def get(s: Session, st: Settings):
         v = store.get_value_sync(s, key) or {}
-        return fallback[name] if v.get(name) is None else v[name]
+        # Older ops rows may hold null for "not set". Elsewhere null is invalid, so
+        # a purge never runs on a guessed value.
+        if key == "ops" and v.get(name) is None:
+            return fallback[name]
+        return v.get(name, fallback[name])
 
     def set_(s: Session, st: Settings, v) -> None:
         store.patch_value_sync(s, key, {name: v})
