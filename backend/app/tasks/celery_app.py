@@ -23,6 +23,7 @@ from celery.schedules import crontab
 from kombu import Queue
 
 from app.config import get_settings
+from app.services.tz import server_tz_name
 
 _settings = get_settings()
 
@@ -39,6 +40,10 @@ LONG_SOFT_TIME_LIMIT_S = 5 * 3600
 LONG_TIME_LIMIT_S = 5 * 3600 + 900
 
 celery_app.conf.update(
+    # Crontab entries fire on the server's wall clock (``TZ``). enable_utc stays
+    # on so task timestamps, ETA and countdown remain absolute UTC instants.
+    timezone=server_tz_name(),
+    enable_utc=True,
     broker_transport_options={"visibility_timeout": VISIBILITY_TIMEOUT_S},
     worker_prefetch_multiplier=1,
     task_soft_time_limit=DEFAULT_SOFT_TIME_LIMIT_S,

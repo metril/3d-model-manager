@@ -569,7 +569,7 @@ actual `total_cost` is posted (a run cancelled partway posts a charge for
 only the elapsed/partial cost); the ledger for a given item is always
 `reservation` → `release` → `charge`.
 
-**Nightly recompute**: a beat task (`recompute_balances`, 00:05 UTC)
+**Nightly recompute**: a beat task (`recompute_balances`, 00:05 server-local time)
 recomputes every cost center's `balance` from its ledger rows, logs a
 warning for any center whose cached balance had drifted from the
 recomputed one, and retries every `over_budget`-held item (covers a
