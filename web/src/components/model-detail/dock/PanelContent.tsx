@@ -105,11 +105,11 @@ export function PanelContent({ id, fill }: { id: PanelId; fill?: boolean }) {
  * it and publishes that window's <body> so Radix overlays opened from inside
  * the panel render in the same window (a pop-out), not behind it. */
 function PanelFrame({ api, fill, children }: { api: IDockviewPanelProps["api"]; fill?: boolean; children: React.ReactNode }) {
-  const [ref, container] = usePanelPortalContainer(api);
+  const container = usePanelPortalContainer(api);
 
   return (
     <PortalContainerContext.Provider value={container}>
-      <div ref={ref} className={fill ? "h-full overflow-hidden p-2" : "h-full overflow-auto p-2"}>
+      <div className={fill ? "h-full overflow-hidden p-2" : "h-full overflow-auto p-2"}>
         {children}
       </div>
     </PortalContainerContext.Provider>

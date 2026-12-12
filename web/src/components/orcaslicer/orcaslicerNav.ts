@@ -23,6 +23,14 @@ export function readOrcaSlicerMode(): OrcaSlicerOpenMode {
 
 let slicerWin: Window | null = null;
 
+function isBlank(win: Window): boolean {
+  try {
+    return win.location.href === "about:blank";
+  } catch {
+    return false; // cross-origin: it's loaded, not blank
+  }
+}
+
 /** Opens (or re-focuses) the single named OrcaSlicer tab or window and remembers the choice.
  * It loads the Selkies stream (`/slicer/`) directly, not in an iframe: inside one, Chrome reports
  * `pointerrawupdate` coordinates relative to the top-level page, which offsets pointer motion.
@@ -37,9 +45,16 @@ export function openOrcaSlicerWindow(mode: OrcaSlicerOpenMode = readOrcaSlicerMo
     // Storage unavailable: the choice just isn't remembered.
   }
   if (slicerWin && slicerWin.closed === false) {
-    // A named lookup with an empty URL finds the tab without navigating it.
-    const found = host === window ? null : host.open("", WINDOW_NAME);
-    (found ?? slicerWin).focus();
+    // A named lookup with an empty URL finds the tab without navigating it. Chromium ignores a
+    // `focus()` from a window other than the opener's, so every host goes through it.
+    const found = host.open("", WINDOW_NAME);
+    if (!found) return false;
+    if (isBlank(found)) {
+      // The lookup missed and made a blank tab: load the stream there rather than leave it blank.
+      found.location.replace("/slicer/");
+      slicerWin = found;
+    }
+    found.focus();
     return true;
   }
   const features = `popup,width=${host.screen.availWidth},height=${host.screen.availHeight}`;

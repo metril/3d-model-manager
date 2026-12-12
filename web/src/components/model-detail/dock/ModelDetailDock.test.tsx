@@ -95,6 +95,7 @@ describe("ModelDetailDock sizing", () => {
       const top = this.dataset.testid === "model-detail-dock" ? 100 : 0;
       return { x: 0, y: top, top, left: 0, right: 1200, bottom: top + 800, width: 1200, height: 800, toJSON: () => ({}) } as DOMRect;
     });
+    const innerHeight = window.innerHeight;
     vi.stubGlobal("innerHeight", 1000);
     try {
       const { container } = render(
@@ -111,7 +112,7 @@ describe("ModelDetailDock sizing", () => {
       expect(screen.getByTestId("model-detail-dock").style.height).toBe("776px");
     } finally {
       rect.mockImplementation(orig!);
-      vi.unstubAllGlobals();
+      vi.stubGlobal("innerHeight", innerHeight);
     }
   });
 });

@@ -200,7 +200,8 @@ describe("Open in OrcaSlicer menu entry", () => {
     fireEvent.pointerDown(screen.getByRole("button", { name: /More actions/ }), { button: 0 });
     fireEvent.click(await screen.findByRole("menuitem", { name: /in OrcaSlicer/ }));
     await waitFor(() => expect(toastMock.error).toHaveBeenCalledTimes(2));
-    expect(openMock).toHaveBeenCalledTimes(1);
+    expect(openMock).toHaveBeenCalledTimes(2);
+    expect(openMock).toHaveBeenLastCalledWith("", "tdmm-orcaslicer");
     expect(existing.focus).toHaveBeenCalled();
     expect(existing.close).not.toHaveBeenCalled();
   });

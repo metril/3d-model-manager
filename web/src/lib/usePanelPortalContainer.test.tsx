@@ -1,5 +1,5 @@
 import { act, render } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { PortalContainerContext, usePortalContainer } from "@/lib/portalContainer";
 import { usePanelPortalContainer } from "@/lib/usePanelPortalContainer";
@@ -8,55 +8,69 @@ import { RelocateContext, createRelocateEmitter } from "@/lib/windowRelocate";
 function setup() {
   const emitter = createRelocateEmitter();
   const emitSpy = vi.spyOn(emitter, "emit");
+  const iframe = document.createElement("iframe");
+  document.body.appendChild(iframe);
+  const popout = iframe.contentWindow!;
   let locationChange: () => void = () => {};
-  const api = { onDidLocationChange: (cb: () => void) => ((locationChange = cb), { dispose: () => {} }) };
+  const state = { type: "grid" as "grid" | "popout", gone: false };
+  // Mirrors dockview: location/getWindow reflect the settled state when the event fires.
+  const api = {
+    get location() {
+      return { type: state.type };
+    },
+    getWindow: () => (state.type === "popout" && !state.gone ? popout : state.gone ? null : window),
+    onDidLocationChange: (cb: () => void) => ((locationChange = cb), { dispose: () => {} }),
+  };
   let seen: HTMLElement | undefined;
   function Probe() {
     seen = usePortalContainer();
     return null;
   }
   function Frame() {
-    const [ref, container] = usePanelPortalContainer(api as never);
+    const container = usePanelPortalContainer(api as never);
     return (
       <PortalContainerContext.Provider value={container}>
-        <div ref={ref} data-testid="panel" />
         <Probe />
       </PortalContainerContext.Provider>
     );
   }
-  const view = render(
+  render(
     <RelocateContext.Provider value={emitter}>
       <Frame />
     </RelocateContext.Provider>,
   );
-  const panel = view.getByTestId("panel");
-  const home = panel.parentElement!;
-  restore.push(() => home.appendChild(panel));
-  const iframe = document.createElement("iframe");
-  document.body.appendChild(iframe);
-  return { emitter, emitSpy, panel, iframe, seen: () => seen, locationChange: () => act(() => locationChange()) };
+  const move = (type: "grid" | "popout") => {
+    state.type = type;
+    act(() => locationChange());
+  };
+  return { state, emitter, emitSpy, body: popout.document.body, seen: () => seen, move };
 }
 
-const restore: Array<() => void> = [];
-afterEach(() => restore.splice(0).forEach((fn) => fn()));
-
+// The panel's own node is never consulted: an inactive tab is detached, so its
+// ownerDocument says nothing about the window that hosts it.
 describe("usePanelPortalContainer", () => {
-  it("re-syncs on the relocate emit when the location event fired before the DOM moved back", () => {
+  it("follows the dock's location, not the (possibly detached) panel DOM", () => {
     const t = setup();
     expect(t.seen()).toBeUndefined();
-    // Pop out: the panel now lives in the other document.
-    act(() => void t.iframe.contentDocument!.body.appendChild(t.panel));
-    t.locationChange();
-    expect(t.seen()).toBe(t.iframe.contentDocument!.body);
-    // Dock back: dockview reports the location change while the node is still in the pop-out...
-    t.locationChange();
-    expect(t.seen()).toBe(t.iframe.contentDocument!.body);
-    // ...then moves it home and the dock announces the relocation.
-    act(() => {
-      document.body.appendChild(t.panel);
-      t.emitter.emit();
-    });
+    t.move("popout");
+    expect(t.seen()).toBe(t.body);
+    t.move("grid");
     expect(t.seen()).toBeUndefined();
+  });
+
+  it("tolerates a closing pop-out whose window is already gone", () => {
+    const t = setup();
+    t.move("popout");
+    t.state.gone = true;
+    t.move("popout");
+    expect(t.seen()).toBeUndefined();
+  });
+
+  it("re-syncs on the relocate emit", () => {
+    const t = setup();
+    t.move("popout");
+    act(() => t.emitter.emit());
+    expect(t.seen()).toBe(t.body);
   });
 
   it("does not re-emit when reacting to an emit", () => {

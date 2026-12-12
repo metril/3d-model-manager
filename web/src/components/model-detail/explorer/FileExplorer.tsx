@@ -417,7 +417,7 @@ function FileExplorerInner({ model, onViewIn3D, fill }: FileExplorerProps) {
       </BulkBar>
     ) : (
       <div className="flex min-h-12 flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-1.5">
-        <nav aria-label={t("explorer.path")} className="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-sm">
+        <nav aria-label={t("explorer.path")} className="flex min-w-0 flex-auto flex-wrap items-center gap-1 text-sm">
           {trail.map((crumb, index) => (
             <span key={crumb.path} className="flex min-w-0 max-w-full items-center gap-1">
               {index > 0 ? <ChevronRightIcon className="size-3.5 text-muted-foreground" /> : null}

@@ -20,11 +20,11 @@ const CONTENT: Record<PanelId, ComponentType> = {
  * hosting it so Radix overlays opened inside render in the same window (a
  * pop-out) rather than behind it. */
 function PanelFrame({ api, children }: { api: IDockviewPanelProps["api"]; children: React.ReactNode }) {
-  const [ref, container] = usePanelPortalContainer(api);
+  const container = usePanelPortalContainer(api);
 
   return (
     <PortalContainerContext.Provider value={container}>
-      <div ref={ref} className="h-full overflow-auto p-2">
+      <div className="h-full overflow-auto p-2">
         {children}
       </div>
     </PortalContainerContext.Provider>
