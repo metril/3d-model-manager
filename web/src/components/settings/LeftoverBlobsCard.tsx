@@ -10,7 +10,6 @@ import { ApiError } from "@/api/client";
 import { useSchedules } from "@/api/schedules";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { formatInZone } from "@/components/settings/schedules/format";
 import { formatDateTime } from "@/lib/format";
 
 export function LeftoverBlobsCard() {
@@ -61,7 +60,7 @@ export function LeftoverBlobsCard() {
         </p>
         <p className="text-xs text-muted-foreground" data-testid="leftover-next">
           {job?.enabled && job.next_run
-            ? t("archiveX.leftovers.next", { when: formatInZone(job.next_run, sched.data?.timezone.effective ?? "UTC"), tz: sched.data?.timezone.effective })
+            ? t("archiveX.leftovers.next", { when: formatDateTime(job.next_run, { timeZone: sched.data?.timezone.effective ?? "UTC", zoneName: true }), tz: sched.data?.timezone.effective })
             : t("archiveX.leftovers.scheduleOff")}
           {keep ? ` · ${t("archiveX.leftovers.keep", { hours: keep })}` : ""}
           {" · "}

@@ -29,7 +29,13 @@ export function useSaveJob() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: ScheduleJobIn }) => api.put<ScheduleJob>(`/admin/schedules/jobs/${id}`, body),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: KEY }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: KEY });
+      // The jobs' retention and on/off live in these existing settings: refresh the old cards.
+      for (const key of [["settings", "app"], ["settings", "archive_purge"], ["settings", "ops"], ["archives", "purge", "stats"]]) {
+        void qc.invalidateQueries({ queryKey: key });
+      }
+    },
   });
 }
 

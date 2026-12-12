@@ -4,7 +4,7 @@ import { toast } from "sonner";
 
 import { ApiError } from "@/api/client";
 import { useRunJob, useSaveJob } from "@/api/schedules";
-import type { ScheduleJob } from "@/api/types";
+import type { ScheduleJob, ScheduleJobIn } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormDialog } from "@/components/ui/form-dialog";
@@ -14,7 +14,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SwitchRow } from "@/components/ui/switch-row";
 import { cn } from "@/lib/utils";
 
-import { formatInZone, joinEvery, splitEvery, weekdayName, type EveryUnit } from "./format";
+import { formatDateTime } from "@/lib/format";
+
+import { joinEvery, splitEvery, weekdayName, type EveryUnit } from "./format";
 
 const errText = (e: unknown, fb: string) => (e instanceof ApiError ? e.detail : fb);
 
@@ -60,16 +62,22 @@ export function JobDialog({ job, zone, onClose }: { job: ScheduleJob; zone: stri
     (job.kind === "interval" && everyMin !== job.every_min) ||
     job.fields.some((f) => fieldHours(f) !== f.value);
 
+  // Send only what changed, so an old form of a shared setting cannot overwrite a newer value.
+  const body = (): ScheduleJobIn => {
+    const out: ScheduleJobIn = {};
+    if (!job.always_on && enabled !== job.enabled) out.enabled = enabled;
+    if (job.kind === "daily") {
+      if (days.join() !== job.days.join()) out.days = days;
+      if (time !== job.time) out.time = time;
+    } else if (everyMin !== job.every_min) out.every_min = everyMin;
+    const extra = Object.fromEntries(job.fields.filter((f) => fieldHours(f) !== f.value).map((f) => [f.key, fieldHours(f)]));
+    if (Object.keys(extra).length) out.extra = extra;
+    return out;
+  };
+
   const submit = () =>
     save.mutate(
-      {
-        id: job.id,
-        body: {
-          ...(job.always_on ? {} : { enabled }),
-          ...(job.kind === "daily" ? { days, time } : { every_min: everyMin }),
-          ...(job.fields.length ? { extra: Object.fromEntries(job.fields.map((f) => [f.key, fieldHours(f)])) } : {}),
-        },
-      },
+      { id: job.id, body: body() },
       {
         onSuccess: () => {
           toast.success(t("schedules.saved"));
@@ -86,6 +94,11 @@ export function JobDialog({ job, zone, onClose }: { job: ScheduleJob; zone: stri
         <DialogDescription>{t(`schedules.jobs.${job.id}.desc`)}</DialogDescription>
       </DialogHeader>
       <div className="space-y-4">
+        {job.error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {t("schedules.invalidNote", { why: job.error })}
+          </p>
+        ) : null}
         <SwitchRow
           id="job-enabled"
           label={t("schedules.enabled")}
@@ -172,7 +185,7 @@ export function JobDialog({ job, zone, onClose }: { job: ScheduleJob; zone: stri
                   </SelectContent>
                 </Select>
               ) : (
-                <span className="self-center text-sm text-muted-foreground">{t("schedules.units.days")}</span>
+                <span className="self-center text-sm text-muted-foreground">{t(`schedules.units.${f.unit}`)}</span>
               )}
             </div>
             <p className="text-xs text-muted-foreground">
@@ -183,14 +196,15 @@ export function JobDialog({ job, zone, onClose }: { job: ScheduleJob; zone: stri
         ))}
         <p className="text-xs text-muted-foreground" data-testid="job-last">
           {job.last_run_at
-            ? t("schedules.lastRun", { when: formatInZone(job.last_run_at, zone) }) + (job.last_result ? ` · ${job.last_result}` : "")
+            ? t("schedules.lastRun", { when: formatDateTime(job.last_run_at, { timeZone: zone, zoneName: true }) }) + (job.last_result ? ` · ${job.last_result}` : "")
             : t("schedules.neverRun")}
         </p>
       </div>
-      <DialogFooter className="gap-2 sm:justify-between">
+      <DialogFooter>
         <Button
           type="button"
           variant="outline"
+          className="sm:mr-auto"
           disabled={run.isPending || job.running}
           onClick={() =>
             run.mutate(job, {
@@ -201,14 +215,12 @@ export function JobDialog({ job, zone, onClose }: { job: ScheduleJob; zone: stri
         >
           {job.running ? t("schedules.running") : t("schedules.runNow")}
         </Button>
-        <div className="flex gap-2">
-          <Button type="button" variant="ghost" onClick={onClose}>
-            {t("common.cancel")}
-          </Button>
-          <Button type="button" disabled={!valid || !dirty || save.isPending} onClick={submit}>
-            {t("archiveX.save")}
-          </Button>
-        </div>
+        <Button type="button" variant="ghost" onClick={onClose}>
+          {t("common.cancel")}
+        </Button>
+        <Button type="button" disabled={!valid || !dirty || save.isPending} onClick={submit}>
+          {t("archiveX.save")}
+        </Button>
       </DialogFooter>
     </FormDialog>
   );

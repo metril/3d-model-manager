@@ -84,18 +84,11 @@ describe("PrintCostCard", () => {
 
     await waitFor(() =>
       expect(putMock).toHaveBeenCalledWith("/settings/app", {
-        printer_enabled: true,
-        scan_interval_s: 3600,
-        collection_sync_interval_s: 1800,
-        watch_interval_s: 30,
-        watch_stable_s: 5,
         filament_cost_per_kg: 20,
         machine_cost_per_hour: 0,
         energy_cost_per_kwh: 0.5,
         energy_price_source: "fixed",
         energy_price_ha_entity: "",
-        trash_retention_days: 30,
-        makerworld_profiles: "all",
         currency: "",
       }),
     );
@@ -114,18 +107,11 @@ describe("PrintCostCard", () => {
 
     await waitFor(() =>
       expect(putMock).toHaveBeenCalledWith("/settings/app", {
-        printer_enabled: true,
-        scan_interval_s: 3600,
-        collection_sync_interval_s: 1800,
-        watch_interval_s: 30,
-        watch_stable_s: 5,
         filament_cost_per_kg: 30,
         machine_cost_per_hour: 0,
         energy_cost_per_kwh: 0.3,
         energy_price_source: "fixed",
         energy_price_ha_entity: "",
-        trash_retention_days: 30,
-        makerworld_profiles: "all",
         currency: "",
       }),
     );

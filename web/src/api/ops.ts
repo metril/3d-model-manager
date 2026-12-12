@@ -153,7 +153,10 @@ export function useSaveOpsSettings() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: OpsSettingsIn) => api.put<OpsSettings>("/settings/ops", body),
-    onSuccess: (d) => qc.setQueryData(OPS, d),
+    onSuccess: (d) => {
+      qc.setQueryData(OPS, d);
+      void qc.invalidateQueries({ queryKey: ["admin", "schedules"] });
+    },
   });
 }
 

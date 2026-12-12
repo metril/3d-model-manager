@@ -1,6 +1,7 @@
 import type { TFunction } from "i18next";
 
 import type { ScheduleJob } from "@/api/types";
+import { formatTimeOfDay } from "@/lib/format";
 
 /** Short weekday names (0 = Monday), in the viewer's locale. */
 export const weekdayName = (d: number, style: "short" | "narrow" = "short") =>
@@ -20,26 +21,8 @@ export const joinEvery = (n: number, unit: EveryUnit) => n * MIN[unit];
 export function scheduleSummary(t: TFunction, j: ScheduleJob): string {
   if (j.kind === "interval") {
     const { n, unit } = splitEvery(j.every_min);
-    return t(`schedules.every.${unit}`, { n });
+    return n === 1 ? t(`schedules.everyOne.${unit}`) : t(`schedules.every.${unit}`, { n });
   }
-  const all = j.days.length === 7;
-  const days = all ? t("schedules.daily") : j.days.map((d) => weekdayName(d)).join(", ");
-  return `${days} · ${j.time}`;
-}
-
-/** An instant shown in the app time zone, e.g. "Dec 13, 2026, 4:10 AM EST". */
-export function formatInZone(iso: string | null | undefined, timeZone: string): string {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  try {
-    return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short", timeZone }).format(d) + ` ${tzShort(d, timeZone)}`;
-  } catch {
-    return d.toISOString();
-  }
-}
-
-function tzShort(d: Date, timeZone: string): string {
-  const part = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "short" }).formatToParts(d).find((p) => p.type === "timeZoneName");
-  return part?.value ?? timeZone;
+  const days = j.days.length === 7 ? t("schedules.daily") : j.days.map((d) => weekdayName(d)).join(", ");
+  return `${days} · ${formatTimeOfDay(j.time)}`;
 }

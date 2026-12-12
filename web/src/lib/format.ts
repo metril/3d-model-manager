@@ -40,12 +40,37 @@ function cachedDateFormat(key: string, opts: Intl.DateTimeFormatOptions): Intl.D
   return f;
 }
 
-/** Format an ISO datetime string for display, e.g. "Jul 5, 2026, 3:04 PM". */
-export function formatDateTime(iso: string | null | undefined): string {
+/** Format an ISO datetime string for display, e.g. "Jul 5, 2026, 3:04 PM". `timeZone` shows it
+ * on that IANA zone's clock (the app schedule zone), with its short name when `zoneName` is set. */
+export function formatDateTime(
+  iso: string | null | undefined,
+  opts?: { timeZone?: string; zoneName?: boolean },
+): string {
   if (!iso) return "—";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "—";
-  return cachedDateFormat("dt", { dateStyle: "medium", timeStyle: "short" }).format(date);
+  if (!opts?.timeZone) return cachedDateFormat("dt", { dateStyle: "medium", timeStyle: "short" }).format(date);
+  try {
+    // dateStyle/timeStyle cannot be combined with timeZoneName, so spell the same shape out.
+    return cachedDateFormat(`dt|${opts.timeZone}|${opts.zoneName ? 1 : 0}`, {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZone: opts.timeZone,
+      ...(opts.zoneName ? { timeZoneName: "short" as const } : {}),
+    }).format(date);
+  } catch {
+    return date.toISOString();
+  }
+}
+
+/** A wall-clock "HH:MM" in the same style as `formatDateTime` times, e.g. "4:10 AM". */
+export function formatTimeOfDay(hhmm: string): string {
+  const [h, m] = hhmm.split(":").map(Number);
+  if (!Number.isInteger(h) || !Number.isInteger(m)) return hhmm;
+  return cachedDateFormat("tod", { timeStyle: "short", timeZone: "UTC" }).format(new Date(Date.UTC(2000, 0, 1, h, m)));
 }
 
 /** Format an ISO datetime string as a date only, e.g. "Jul 5, 2026". */

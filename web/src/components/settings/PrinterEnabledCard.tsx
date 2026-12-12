@@ -39,7 +39,7 @@ export function PrinterEnabledCard() {
   const current = settings.data;
 
   function toggle(checked: boolean) {
-    update.mutate({ ...current, printer_enabled: checked });
+    update.mutate({ printer_enabled: checked });
   }
 
   return (

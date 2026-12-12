@@ -3187,7 +3187,7 @@ export interface SpoolKProfile {
 
 export interface ScheduleField {
   key: string;
-  unit: "days" | "hours";
+  unit: "days" | "hours" | "count";
   min: number;
   max: number;
   value: number;
@@ -3209,6 +3209,8 @@ export interface ScheduleJob {
   last_status: string | null;
   last_result: string | null;
   running: boolean;
+  /** Invalid stored settings: a deleting job will not run until fixed. */
+  error: string | null;
 }
 export interface ScheduleTimezone {
   timezone: string;

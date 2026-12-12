@@ -5371,14 +5371,15 @@
     },
     "daily": "Every day",
     "every": {
-      "minutes": "Every {{n}} min",
-      "hours": "Every {{n}} h",
-      "days": "Every {{n}} d"
+      "minutes": "Every {{n}} minutes",
+      "hours": "Every {{n}} hours",
+      "days": "Every {{n}} days"
     },
     "units": {
       "minutes": "minutes",
       "hours": "hours",
-      "days": "days"
+      "days": "days",
+      "count": "backups"
     },
     "off": "Off",
     "running": "Running",
@@ -5406,8 +5407,8 @@
         "alwaysOn": "Always on: balances and over-budget holds depend on it."
       },
       "sensors_prune": {
-        "name": "Sensor history prune",
-        "desc": "Deletes old printer sensor samples.",
+        "name": "Sensor history purge",
+        "desc": "Permanently deletes old printer sensor samples.",
         "field": {
           "days": "Keep history for"
         },
@@ -5427,8 +5428,8 @@
         }
       },
       "obico_prune": {
-        "name": "Failure-detection prune",
-        "desc": "Deletes old failure-detection frames.",
+        "name": "Failure-detection purge",
+        "desc": "Permanently deletes old failure-detection frames.",
         "field": {
           "days": "Keep detections for"
         },
@@ -5482,6 +5483,13 @@
           "keep": "Older backups are deleted."
         }
       }
-    }
+    },
+    "everyOne": {
+      "minutes": "Every minute",
+      "hours": "Every hour",
+      "days": "Every day"
+    },
+    "invalid": "Invalid settings",
+    "invalidNote": "This job will not run until these settings are fixed: {{why}}"
   }
 }

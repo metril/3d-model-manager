@@ -1,6 +1,9 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render } from "@testing-library/react";
+
 import { renderQ } from "@/components/print/archiveTestUtils";
 import { ArchivePurgeCard } from "@/components/settings/ArchivePurgeCard";
 
@@ -30,9 +33,7 @@ describe("ArchivePurgeCard", () => {
     fireEvent.change(screen.getByLabelText("Older than (days)"), { target: { value: "30" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
-      expect(m.put).toHaveBeenCalledWith("/settings/archive_purge", {
-        enabled: true, older_than_days: 30, keep_failed: false, keep_with_verdict: true,
-      }),
+      expect(m.put).toHaveBeenCalledWith("/settings/archive_purge", { older_than_days: 30 }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByTestId("purge-preview")).toHaveTextContent("7 runs");
@@ -42,5 +43,19 @@ describe("ArchivePurgeCard", () => {
     expect(dialog).toHaveTextContent("Delete 7 archived runs?");
     fireEvent.click(Array.from(dialog.querySelectorAll("button")).find((b) => b.textContent === "Purge now")!);
     await waitFor(() => expect(m.post).toHaveBeenCalledWith("/archives/purge/run"));
+  });
+
+  it("adopts a server change (Schedules edited it) while the draft is untouched, never over an edit", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><ArchivePurgeCard /></QueryClientProvider>);
+    const days = (await screen.findByLabelText("Older than (days)")) as HTMLInputElement;
+    expect(days.value).toBe("90");
+    qc.setQueryData(["settings", "archive_purge"], { enabled: true, older_than_days: 60, keep_failed: false, keep_with_verdict: true });
+    await waitFor(() => expect(days.value).toBe("60"));
+    fireEvent.change(days, { target: { value: "45" } });
+    await act(async () => {
+      qc.setQueryData(["settings", "archive_purge"], { enabled: true, older_than_days: 20, keep_failed: false, keep_with_verdict: true });
+    });
+    expect(days.value).toBe("45");
   });
 });

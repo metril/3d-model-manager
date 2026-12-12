@@ -69,7 +69,8 @@ describe("BackupsCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(putMock).toHaveBeenCalled());
     expect(putMock.mock.calls[0][1]).not.toHaveProperty("git_token");
-    expect(putMock.mock.calls[0][1]).toMatchObject({ git_provider: "github", backup_interval_hours: 24 });
+    expect(putMock.mock.calls[0][1]).toMatchObject({ git_provider: "github" });
+    expect(putMock.mock.calls[0][1]).not.toHaveProperty("backup_interval_hours"); // untouched
   });
 
   it("confirms before restoring settings", async () => {

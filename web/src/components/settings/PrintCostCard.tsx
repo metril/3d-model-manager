@@ -19,7 +19,7 @@ import { useRepriceRuns } from "@/api/archives";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import type { HaEntity } from "@/api/types";
 import { EntityCombobox } from "@/components/ui/entity-combobox";
-import { useAppSettings, useLatestAppSettings, useUpdateAppSettings } from "@/api/appSettings";
+import { useAppSettings, useUpdateAppSettings } from "@/api/appSettings";
 import { ApiError } from "@/api/client";
 import type { AppSettings } from "@/api/types";
 import { Button } from "@/components/ui/button";
@@ -63,7 +63,6 @@ export function PrintCostCard() {
   const { t } = useTranslation();
   const settings = useAppSettings();
   const update = useUpdateAppSettings();
-  const latest = useLatestAppSettings();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [errors, setErrors] = useState<DraftErrors>({});
   const [priceSource, setPriceSource] = useState<"fixed" | "homeassistant" | null>(null);
@@ -138,7 +137,6 @@ export function PrintCostCard() {
       return undefined;
     }
     return update.mutateAsync({
-      ...(latest() ?? settings.data),
       filament_cost_per_kg: Number(draft.filament_cost_per_kg),
       machine_cost_per_hour: Number(draft.machine_cost_per_hour),
       energy_cost_per_kwh: Number(draft.energy_cost_per_kwh),
