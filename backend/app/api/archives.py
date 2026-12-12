@@ -357,7 +357,7 @@ def _resync_sources(archive_id: int, settings: Settings, clear_linked: bool) -> 
                 return
             if clear_linked and arc.source_linked:
                 archive_sources.clear(s, settings, arc, "source")
-            archive_sources.link_from_model(s, settings, arc)
+            archive_sources.link_from_model(s, settings, arc, explicit=True)
             s.commit()
     except Exception:
         logger.exception("source resync failed for archive %s", archive_id)

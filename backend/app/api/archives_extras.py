@@ -889,7 +889,7 @@ def _relink(archive_id: int, settings: Settings) -> list[str]:
         arc = s.get(PrintArchive, archive_id)
         if arc is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "archive not found")
-        filled = archive_sources.link_from_model(s, settings, arc)
+        filled = archive_sources.link_from_model(s, settings, arc, explicit=True)
         s.commit()
         return list(filled)
 
@@ -908,5 +908,7 @@ async def link_sources_from_model(
     await db.rollback()
     filled = await anyio.to_thread.run_sync(lambda: _relink(archive_id, settings))
     if not filled:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "no source found on the library model")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, "no unambiguous source found on the library model"
+        )
     return archive_out(await _get_visible(db, ctx, archive_id))

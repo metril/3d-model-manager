@@ -715,6 +715,9 @@ def slice_source(
         new_rel_path = _sliced_rel_path(file.rel_path, label, tag, expected_plate)
         truth = _effective_meta(out_path, expected, ov_filaments, session, overrides)
         digest = blake3(out_bytes).hexdigest()
+        # Which source was sliced (library hash at slice time) so an archive can
+        # tell later whether that file was replaced in place.
+        truth = {**truth, "sliced_from": {"file_id": file.id, "blob_hash": file.blob_hash}}
 
         # C1: never delete an existing sliced File -- a PrintJob (or
         # another queue entry) may already reference it. A re-slice that
