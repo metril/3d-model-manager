@@ -12,6 +12,7 @@ import { OrcaSlicerServerCard } from "@/components/settings/server/OrcaSlicerSer
 import { resetOrcaSlicerWindow } from "@/components/orcaslicer/orcaslicerNav";
 import { OrcaSlicerSplitButton } from "@/components/orcaslicer/OrcaSlicerSplitButton";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { PortalContainerContext } from "@/lib/portalContainer";
 
 const { getMock, postMock, putMock, deleteMock, toastMock } = vi.hoisted(() => ({
   getMock: vi.fn(),
@@ -361,5 +362,66 @@ describe("Open several files", () => {
     fireEvent.click(screen.getByRole("button", { name: "go" }));
     await waitFor(() => expect(postMock).toHaveBeenCalledWith("/models/m/orcaslicer", { file_ids: [2, 3] }));
     await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Opening 2 files in OrcaSlicer"));
+  });
+});
+
+describe("Open from a pop-out window", () => {
+  const out = { token: "t", iframe_path: "/slicer/", replaced_session: false, files: [{ id: 2, name: "b.stl" }] };
+  const popOpen = vi.fn();
+  let iframe: HTMLIFrameElement;
+
+  async function renderInPopout() {
+    iframe = document.createElement("iframe");
+    document.body.appendChild(iframe);
+    Object.defineProperty(iframe.contentWindow!, "open", { value: popOpen, configurable: true });
+    mockGet({ sess: null });
+    const { OrcaLaunchHarness } = await import("@/components/orcaslicer/orcaLaunchHarness.test-util");
+    wrap(
+      <PortalContainerContext.Provider value={iframe.contentDocument!.body}>
+        <OrcaLaunchHarness files={[file()]} />
+      </PortalContainerContext.Provider>,
+    );
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith("/orcaslicer/session"));
+  }
+
+  beforeEach(() => {
+    popOpen.mockReset();
+    postMock.mockResolvedValue(out);
+  });
+
+  it("opens with the pop-out's window.open, not the main one", async () => {
+    popOpen.mockReturnValue({ closed: false, focus: vi.fn() });
+    await renderInPopout();
+    fireEvent.click(screen.getByRole("button", { name: "go" }));
+    expect(popOpen).toHaveBeenCalledWith("/slicer/", "tdmm-orcaslicer");
+    expect(openMock).not.toHaveBeenCalled();
+  });
+
+  it("warns when the pop-up is blocked and still sends the files", async () => {
+    popOpen.mockReturnValue(null);
+    await renderInPopout();
+    fireEvent.click(screen.getByRole("button", { name: "go" }));
+    expect(toastMock.warning).toHaveBeenCalledWith(expect.stringMatching(/pop-up/i));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/models/m/orcaslicer", { file_ids: [2] }));
+  });
+
+  it("refocuses an open tab by name without navigating it", async () => {
+    const tab = { closed: false, focus: vi.fn() };
+    popOpen.mockReturnValue(tab);
+    await renderInPopout();
+    fireEvent.click(screen.getByRole("button", { name: "go" }));
+    fireEvent.click(screen.getByRole("button", { name: "go" }));
+    expect(popOpen).toHaveBeenCalledTimes(2);
+    expect(popOpen).toHaveBeenLastCalledWith("", "tdmm-orcaslicer");
+    expect(tab.focus).toHaveBeenCalled();
+    expect(toastMock.warning).not.toHaveBeenCalled();
+  });
+
+  it("falls back to the main window once the pop-out is closed", async () => {
+    await renderInPopout();
+    Object.defineProperty(iframe.contentWindow!, "closed", { value: true, configurable: true });
+    fireEvent.click(screen.getByRole("button", { name: "go" }));
+    expect(popOpen).not.toHaveBeenCalled();
+    expect(openMock).toHaveBeenCalledWith("/slicer/", "tdmm-orcaslicer");
   });
 });

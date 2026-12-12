@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { ApiError } from "@/api/client";
 import { useAddToOrcaSlicer, useOpenFilesInOrcaSlicer, useOrcaSlicerSession } from "@/api/orcaslicer";
 import type { FileOut } from "@/api/types";
+import { usePortalContainer } from "@/lib/portalContainer";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { isInsecureOrcaSlicerContext, openOrcaSlicerWindow, readOrcaSlicerMode, type OrcaSlicerOpenMode } from "@/components/orcaslicer/orcaslicerNav";
 
@@ -47,6 +48,7 @@ export function useOrcaSlicerLauncher(slug: string, enabled: boolean): OrcaSlice
   const open = useOpenFilesInOrcaSlicer(slug);
   const addMut = useAddToOrcaSlicer(slug);
   const session = useOrcaSlicerSession({ enabled });
+  const container = usePortalContainer();
   const [pending, setPending] = useState<{ files: FileOut[]; mode: OrcaSlicerOpenMode } | null>(null);
 
   function fail(e: unknown, fallback: string) {
@@ -56,7 +58,10 @@ export function useOrcaSlicerLauncher(slug: string, enabled: boolean): OrcaSlice
 
   function run(files: FileOut[], mode: OrcaSlicerOpenMode) {
     if (isInsecureOrcaSlicerContext()) toast.warning(t("orcaslicer.insecure"));
-    openOrcaSlicerWindow(mode);
+    // A pop-out's click activates the pop-out, not the main window: open through its window.
+    const view = container?.ownerDocument.defaultView;
+    const host = view && !view.closed ? view : window;
+    if (!openOrcaSlicerWindow(mode, host)) toast.warning(t("orcaslicer.popupBlocked"));
     open.mutate(
       files.map((f) => f.id),
       {

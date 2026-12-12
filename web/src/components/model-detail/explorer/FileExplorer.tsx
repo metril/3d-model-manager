@@ -116,9 +116,11 @@ interface FileExplorerProps {
   /** Studio hand-off: jumps the viewer above to this file. Optional so the
    * explorer still renders standalone. */
   onViewIn3D?: (file: FileOut) => void;
+  /** Fill the parent's height (a docked/popped-out panel) instead of the viewport-based height. */
+  fill?: boolean;
 }
 
-function FileExplorerInner({ model, onViewIn3D }: FileExplorerProps) {
+function FileExplorerInner({ model, onViewIn3D, fill }: FileExplorerProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { data: me, can } = useAuth();
@@ -525,7 +527,10 @@ function FileExplorerInner({ model, onViewIn3D }: FileExplorerProps) {
     <ExplorerContext.Provider value={ctx}>
       <div
         {...panelDrop}
-        className="@container/explorer relative flex h-[clamp(26rem,calc(100dvh-11rem),64rem)] min-h-0 overflow-hidden rounded-lg border bg-card/40"
+        className={cn(
+          "@container/explorer relative flex min-h-0 overflow-hidden rounded-lg border bg-card/40",
+          fill ? "h-full" : "h-[clamp(26rem,calc(100dvh-11rem),64rem)]",
+        )}
         data-testid="file-explorer"
       >
         {currentRevision && allFiles.length > 0 ? (

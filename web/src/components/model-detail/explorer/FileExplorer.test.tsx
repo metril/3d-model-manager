@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { modelQueryOptions } from "@/api/library";
+import { FilesDocsCard } from "@/components/model-detail/cards/FilesDocsCard";
 import { FileExplorer } from "@/components/model-detail/explorer/FileExplorer";
 import type { FileOut, Features, ModelDetail, PrinterOut } from "@/api/types";
 
@@ -109,11 +110,11 @@ function buildModel(files: FileOut[]): ModelDetail {
   };
 }
 
-function renderExplorer(files: FileOut[], onViewIn3D?: (file: FileOut) => void) {
+function renderExplorer(files: FileOut[], onViewIn3D?: (file: FileOut) => void, fill?: boolean) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <FileExplorer model={buildModel(files)} onViewIn3D={onViewIn3D} />
+      <FileExplorer model={buildModel(files)} onViewIn3D={onViewIn3D} fill={fill} />
     </QueryClientProvider>,
   );
 }
@@ -650,5 +651,26 @@ describe("FileExplorer -- folders, filters and view settings", () => {
     expect(screen.getByRole("button", { name: /Combine onto one plate/ })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(screen.queryByText("1 selected")).not.toBeInTheDocument();
+  });
+
+  it("keeps its viewport-based height unless it fills a panel", () => {
+    const { unmount } = renderExplorer([VERIFIED_FILE]);
+    expect(screen.getByTestId("file-explorer").className).toContain("clamp(");
+    unmount();
+    renderExplorer([VERIFIED_FILE], undefined, true);
+    const cls = screen.getByTestId("file-explorer").className;
+    expect(cls).toContain("h-full");
+    expect(cls).not.toContain("clamp(");
+  });
+
+  it("makes the files card fill its panel", () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={queryClient}>
+        <FilesDocsCard model={buildModel([VERIFIED_FILE])} fill />
+      </QueryClientProvider>,
+    );
+    expect(container.querySelector("[data-slot=card]")?.className).toContain("h-full");
+    expect(container.querySelector("[data-slot=card-content]")?.className).toContain("flex-1");
   });
 });

@@ -8,18 +8,21 @@ import type { FileOut, ModelDetail } from "@/api/types";
 export function FilesDocsCard({
   model,
   onViewIn3D,
+  fill,
 }: {
   model: ModelDetail;
   onViewIn3D?: (file: FileOut) => void;
+  /** Fill the host panel (the explorer list is then the only scroller). */
+  fill?: boolean;
 }) {
   const { t } = useTranslation();
   return (
-    <Card>
+    <Card className={fill ? "h-full min-h-64" : undefined}>
       <CardHeader>
         <CardTitle>{t("mdCards.files")}</CardTitle>
       </CardHeader>
-      <CardContent>
-        <FileExplorer model={model} onViewIn3D={onViewIn3D} />
+      <CardContent className={fill ? "min-h-0 flex-1" : undefined}>
+        <FileExplorer model={model} onViewIn3D={onViewIn3D} fill={fill} />
       </CardContent>
     </Card>
   );

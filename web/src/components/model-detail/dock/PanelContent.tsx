@@ -64,9 +64,9 @@ function GcodeProfilesContent() {
 function PrintHistoryContent() {
   return <PrintHistoryCard model={useModelDetail().model} />;
 }
-function FilesDocsContent() {
+function FilesDocsContent({ fill }: { fill?: boolean }) {
   const { model, studio } = useModelDetail();
-  return <FilesDocsCard model={model} onViewIn3D={studio.onViewIn3D} />;
+  return <FilesDocsCard model={model} onViewIn3D={studio.onViewIn3D} fill={fill} />;
 }
 function RevisionsContent() {
   return <RevisionsCard model={useModelDetail().model} />;
@@ -131,6 +131,8 @@ function PanelFrame({ api, fill, children }: { api: IDockviewPanelProps["api"]; 
 }
 
 const FILL_PANELS: readonly PanelId[] = ["viewer"];
+// Files fills its panel too, but keeps the scrolling frame as a fallback for very short panels.
+const FILL_CONTENT: readonly PanelId[] = [...FILL_PANELS, "filesDocs"];
 
 /** The single dockview component behind every panel; dockview passes the panel
  * id as `api.id`. */
@@ -138,7 +140,7 @@ export function DockPanel(props: IDockviewPanelProps) {
   const id = props.api.id as PanelId;
   return (
     <PanelFrame api={props.api} fill={FILL_PANELS.includes(id)}>
-      <PanelContent id={id} fill={FILL_PANELS.includes(id)} />
+      <PanelContent id={id} fill={FILL_CONTENT.includes(id)} />
     </PanelFrame>
   );
 }
