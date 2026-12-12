@@ -1261,6 +1261,20 @@
       "neverRun": "Never run",
       "nextRun": "next {{when}}"
     },
+    "leftovers": {
+      "title": "Leftover records",
+      "desc": "Records left behind when library files are replaced or deleted. Cleaned up daily at 04:10; only records nothing uses are removed.",
+      "count_one": "{{count}} leftover record",
+      "count_other": "{{count}} leftover records",
+      "lastRun_one": "Last run {{when}}: {{count}} removed",
+      "lastRun_other": "Last run {{when}}: {{count}} removed",
+      "neverRun": "Never run",
+      "run": "Clean up now",
+      "done_one": "Removed {{count}} record",
+      "done_other": "Removed {{count}} records",
+      "skipped": "{{n}} kept (still in use)",
+      "failed": "Cleanup failed"
+    },
     "confirm": {
       "title": "Outcome confirmation",
       "desc": "Ask whether finished prints were good, via the app dialog and notification links.",

@@ -2708,6 +2708,17 @@ export interface PurgeRunOut {
   deleted: number;
   bytes: number;
 }
+export interface LeftoverBlobs {
+  count: number;
+  last_run_at: string | null;
+  last_deleted: number;
+  last_bytes: number;
+}
+export interface LeftoverCleanupOut {
+  deleted: number;
+  bytes: number;
+  skipped: number;
+}
 export interface PurgeStats {
   last_run_at: string | null;
   last_deleted: number;
