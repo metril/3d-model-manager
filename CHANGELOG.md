@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.35.1](https://github.com/metril/3d-model-manager/compare/v0.35.0...v0.35.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **web:** open OrcaSlicer from popped-out panels; stop nested scrolling in the Files pane ([#416](https://github.com/metril/3d-model-manager/issues/416)) ([721c0bc](https://github.com/metril/3d-model-manager/commit/721c0bceef693145fcd3ac286f0b714e42d37c11))
+
 ## [0.35.0](https://github.com/metril/3d-model-manager/compare/v0.34.2...v0.35.0) (2026-12-11)
 
 
