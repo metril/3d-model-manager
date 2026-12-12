@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ModelDetail } from "@/api/types";
@@ -17,7 +17,9 @@ vi.mock("@/components/model-detail/cards/DescriptionCard", () => ({ DescriptionC
 vi.mock("@/components/model-detail/cards/TagsLinksCard", () => ({ TagsLinksCard: stub("card-tags-links") }));
 vi.mock("@/components/model-detail/cards/GcodeProfilesCard", () => ({ GcodeProfilesCard: stub("card-gcode") }));
 vi.mock("@/components/model-detail/cards/PrintHistoryCard", () => ({ PrintHistoryCard: stub("card-history") }));
-vi.mock("@/components/model-detail/cards/FilesDocsCard", () => ({ FilesDocsCard: stub("card-files") }));
+vi.mock("@/components/model-detail/cards/FilesDocsCard", () => ({
+  FilesDocsCard: ({ fill }: { fill?: boolean }) => <div data-testid="card-files" data-fill={String(!!fill)} />,
+}));
 vi.mock("@/components/model-detail/cards/RevisionsCard", () => ({ RevisionsCard: stub("card-revisions") }));
 vi.mock("@/components/model-detail/cards/NotesCard", () => ({ NotesCard: stub("card-notes") }));
 vi.mock("@/components/model-detail/cards/PrintTipsCard", () => ({ PrintTipsCard: stub("card-tips") }));
@@ -72,6 +74,46 @@ describe("ModelDetailDock", () => {
       </ModelDetailProvider>,
     );
     expect(await screen.findByText(i18n.t(PANEL_TITLE_KEYS.notes))).toBeInTheDocument();
+  });
+});
+
+describe("ModelDetailDock sizing", () => {
+  it("fills the Files panel so the explorer list is the only scroller", async () => {
+    render(
+      <ModelDetailProvider value={value}>
+        <ModelDetailDock />
+      </ModelDetailProvider>,
+    );
+    expect((await screen.findByTestId("card-files")).getAttribute("data-fill")).toBe("true");
+  });
+
+  it("measures its height from <main>'s scroll offset, not window.scrollY", () => {
+    const rect = HTMLElement.prototype.getBoundingClientRect as unknown as ReturnType<typeof vi.fn>;
+    const orig = rect.getMockImplementation();
+    // The dock sits 200px below <main>'s content top; <main> is scrolled 100px.
+    rect.mockImplementation(function (this: HTMLElement) {
+      const top = this.dataset.testid === "model-detail-dock" ? 100 : 0;
+      return { x: 0, y: top, top, left: 0, right: 1200, bottom: top + 800, width: 1200, height: 800, toJSON: () => ({}) } as DOMRect;
+    });
+    const innerHeight = window.innerHeight;
+    vi.stubGlobal("innerHeight", 1000);
+    try {
+      const { container } = render(
+        <main>
+          <ModelDetailProvider value={value}>
+            <ModelDetailDock />
+          </ModelDetailProvider>
+        </main>,
+      );
+      // Scroll <main>, then re-measure on resize.
+      const main = container.querySelector("main") as HTMLElement;
+      Object.defineProperty(main, "scrollTop", { configurable: true, value: 100 });
+      act(() => void window.dispatchEvent(new Event("resize")));
+      expect(screen.getByTestId("model-detail-dock").style.height).toBe("776px");
+    } finally {
+      rect.mockImplementation(orig!);
+      vi.stubGlobal("innerHeight", innerHeight);
+    }
   });
 });
 

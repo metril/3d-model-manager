@@ -1714,6 +1714,7 @@
     "tab": "Open in a tab",
     "window": "Open in a window",
     "disabled": "OrcaSlicer is not enabled. An admin can turn it on in Settings, Server.",
+    "popupBlocked": "Pop-up blocked. Allow pop-ups for this site to open OrcaSlicer in a tab or window.",
     "insecure": "OrcaSlicer streams video with WebCodecs, which needs HTTPS (or localhost). Open this app over HTTPS.",
     "replaceTitle": "Replace the current OrcaSlicer session?",
     "replaceDesc": "OrcaSlicer will restart and unsaved work there is lost. Continue?",

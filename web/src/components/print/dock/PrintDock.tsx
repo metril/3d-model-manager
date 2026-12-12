@@ -61,7 +61,8 @@ export function PrintDock({ onApi }: { onApi?: (api: DockviewApi | null) => void
     const measure = () => {
       const el = wrapRef.current;
       if (!el) return;
-      const top = el.getBoundingClientRect().top + window.scrollY;
+      // The app shell scrolls inside <main>, not the window.
+      const top = el.getBoundingClientRect().top + (el.closest("main")?.scrollTop ?? 0);
       setHeight(Math.max(480, Math.floor(window.innerHeight - top - 24)));
     };
     measure();

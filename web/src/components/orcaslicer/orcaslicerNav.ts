@@ -23,23 +23,43 @@ export function readOrcaSlicerMode(): OrcaSlicerOpenMode {
 
 let slicerWin: Window | null = null;
 
+function isBlank(win: Window): boolean {
+  try {
+    return win.location.href === "about:blank";
+  } catch {
+    return false; // cross-origin: it's loaded, not blank
+  }
+}
+
 /** Opens (or re-focuses) the single named OrcaSlicer tab or window and remembers the choice.
  * It loads the Selkies stream (`/slicer/`) directly, not in an iframe: inside one, Chrome reports
  * `pointerrawupdate` coordinates relative to the top-level page, which offsets pointer motion.
- * Call synchronously from a user gesture so the browser doesn't block it as a pop-up.
+ * Call synchronously from a user gesture so the browser doesn't block it as a pop-up. `host` is
+ * the window that received that gesture (a dock pop-out runs in this realm but has its own
+ * activation, so the open must go through its `open`). Returns false when the browser blocked it.
  */
-export function openOrcaSlicerWindow(mode: OrcaSlicerOpenMode = readOrcaSlicerMode()): void {
+export function openOrcaSlicerWindow(mode: OrcaSlicerOpenMode = readOrcaSlicerMode(), host: Window = window): boolean {
   try {
     localStorage.setItem(ORCASLICER_MODE_KEY, mode);
   } catch {
     // Storage unavailable: the choice just isn't remembered.
   }
   if (slicerWin && slicerWin.closed === false) {
-    slicerWin.focus();
-    return;
+    // A named lookup with an empty URL finds the tab without navigating it. Chromium ignores a
+    // `focus()` from a window other than the opener's, so every host goes through it.
+    const found = host.open("", WINDOW_NAME);
+    if (!found) return false;
+    if (isBlank(found)) {
+      // The lookup missed and made a blank tab: load the stream there rather than leave it blank.
+      found.location.replace("/slicer/");
+      slicerWin = found;
+    }
+    found.focus();
+    return true;
   }
-  const features = `popup,width=${window.screen.availWidth},height=${window.screen.availHeight}`;
-  slicerWin = mode === "window" ? window.open("/slicer/", WINDOW_NAME, features) : window.open("/slicer/", WINDOW_NAME);
+  const features = `popup,width=${host.screen.availWidth},height=${host.screen.availHeight}`;
+  slicerWin = mode === "window" ? host.open("/slicer/", WINDOW_NAME, features) : host.open("/slicer/", WINDOW_NAME);
+  return slicerWin !== null;
 }
 
 /** Navigates to a model in the app router. */

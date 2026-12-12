@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { DockviewApi } from "dockview-react";
 import { useState } from "react";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -119,5 +119,32 @@ describe("PrintDock", () => {
     localStorage.setItem(LAYOUT_KEY, "{broken");
     render(<Harness />);
     expect(await screen.findByText(i18n.t(PANEL_TITLE_KEYS.queue))).toBeInTheDocument();
+  });
+});
+
+describe("PrintDock sizing", () => {
+  it("measures its height from <main>'s scroll offset, not window.scrollY", () => {
+    const rect = HTMLElement.prototype.getBoundingClientRect as unknown as ReturnType<typeof vi.fn>;
+    const orig = rect.getMockImplementation();
+    // The dock sits 100px below the viewport top while <main> is scrolled 100px.
+    rect.mockImplementation(function (this: HTMLElement) {
+      const top = this.dataset.testid === "print-dock" ? 100 : 0;
+      return { x: 0, y: top, top, left: 0, right: 1200, bottom: top + 800, width: 1200, height: 800, toJSON: () => ({}) } as DOMRect;
+    });
+    const innerHeight = window.innerHeight;
+    vi.stubGlobal("innerHeight", 1000);
+    try {
+      const { container } = render(
+        <main>
+          <Harness />
+        </main>,
+      );
+      Object.defineProperty(container.querySelector("main")!, "scrollTop", { configurable: true, value: 100 });
+      act(() => void window.dispatchEvent(new Event("resize")));
+      expect(screen.getByTestId("print-dock").style.height).toBe("776px");
+    } finally {
+      rect.mockImplementation(orig!);
+      vi.stubGlobal("innerHeight", innerHeight);
+    }
   });
 });

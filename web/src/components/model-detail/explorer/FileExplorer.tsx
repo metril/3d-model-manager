@@ -116,9 +116,11 @@ interface FileExplorerProps {
   /** Studio hand-off: jumps the viewer above to this file. Optional so the
    * explorer still renders standalone. */
   onViewIn3D?: (file: FileOut) => void;
+  /** Fill the parent's height (a docked/popped-out panel) instead of the viewport-based height. */
+  fill?: boolean;
 }
 
-function FileExplorerInner({ model, onViewIn3D }: FileExplorerProps) {
+function FileExplorerInner({ model, onViewIn3D, fill }: FileExplorerProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { data: me, can } = useAuth();
@@ -415,7 +417,7 @@ function FileExplorerInner({ model, onViewIn3D }: FileExplorerProps) {
       </BulkBar>
     ) : (
       <div className="flex min-h-12 flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-1.5">
-        <nav aria-label={t("explorer.path")} className="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-sm">
+        <nav aria-label={t("explorer.path")} className="flex min-w-0 flex-auto flex-wrap items-center gap-1 text-sm">
           {trail.map((crumb, index) => (
             <span key={crumb.path} className="flex min-w-0 max-w-full items-center gap-1">
               {index > 0 ? <ChevronRightIcon className="size-3.5 text-muted-foreground" /> : null}
@@ -525,7 +527,10 @@ function FileExplorerInner({ model, onViewIn3D }: FileExplorerProps) {
     <ExplorerContext.Provider value={ctx}>
       <div
         {...panelDrop}
-        className="@container/explorer relative flex h-[clamp(26rem,calc(100dvh-11rem),64rem)] min-h-0 overflow-hidden rounded-lg border bg-card/40"
+        className={cn(
+          "@container/explorer relative flex min-h-0 overflow-hidden rounded-lg border bg-card/40",
+          fill ? "h-full" : "h-[clamp(26rem,calc(100dvh-11rem),64rem)]",
+        )}
         data-testid="file-explorer"
       >
         {currentRevision && allFiles.length > 0 ? (

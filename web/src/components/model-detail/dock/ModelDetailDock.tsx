@@ -68,7 +68,8 @@ export function ModelDetailDock({ onApi }: { onApi?: (api: DockviewApi | null) =
     const measure = () => {
       const el = wrapRef.current;
       if (!el) return;
-      const top = el.getBoundingClientRect().top + window.scrollY;
+      // The app shell scrolls inside <main>, not the window.
+      const top = el.getBoundingClientRect().top + (el.closest("main")?.scrollTop ?? 0);
       setHeight(Math.max(420, Math.floor(window.innerHeight - top - 24)));
     };
     measure();

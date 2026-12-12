@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import type { ComponentType } from "react";
 import type { IDockviewPanelProps } from "dockview-react";
 
 import { RelatedModels } from "@/components/model-detail/RelatedModels";
@@ -14,7 +14,7 @@ import { RevisionsCard } from "@/components/model-detail/cards/RevisionsCard";
 import { SpecsCard } from "@/components/model-detail/cards/SpecsCard";
 import { TagsLinksCard } from "@/components/model-detail/cards/TagsLinksCard";
 import { PortalContainerContext } from "@/lib/portalContainer";
-import { useRelocateEmitter } from "@/lib/windowRelocate";
+import { usePanelPortalContainer } from "@/lib/usePanelPortalContainer";
 import { useModelDetail } from "./ModelDetailContext";
 import type { PanelId } from "./panelMeta";
 
@@ -64,9 +64,9 @@ function GcodeProfilesContent() {
 function PrintHistoryContent() {
   return <PrintHistoryCard model={useModelDetail().model} />;
 }
-function FilesDocsContent() {
+function FilesDocsContent({ fill }: { fill?: boolean }) {
   const { model, studio } = useModelDetail();
-  return <FilesDocsCard model={model} onViewIn3D={studio.onViewIn3D} />;
+  return <FilesDocsCard model={model} onViewIn3D={studio.onViewIn3D} fill={fill} />;
 }
 function RevisionsContent() {
   return <RevisionsCard model={useModelDetail().model} />;
@@ -105,25 +105,11 @@ export function PanelContent({ id, fill }: { id: PanelId; fill?: boolean }) {
  * it and publishes that window's <body> so Radix overlays opened from inside
  * the panel render in the same window (a pop-out), not behind it. */
 function PanelFrame({ api, fill, children }: { api: IDockviewPanelProps["api"]; fill?: boolean; children: React.ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [container, setContainer] = useState<HTMLElement | undefined>(undefined);
-  const relocated = useRelocateEmitter();
-
-  useEffect(() => {
-    const sync = () => {
-      const body = ref.current?.ownerDocument.body;
-      setContainer(body && body !== document.body ? body : undefined);
-      relocated?.emit();
-    };
-    sync();
-    // Fires after the panel has settled in its new group/window.
-    const sub = api.onDidLocationChange(sync);
-    return () => sub.dispose();
-  }, [api, relocated]);
+  const container = usePanelPortalContainer(api);
 
   return (
     <PortalContainerContext.Provider value={container}>
-      <div ref={ref} className={fill ? "h-full overflow-hidden p-2" : "h-full overflow-auto p-2"}>
+      <div className={fill ? "h-full overflow-hidden p-2" : "h-full overflow-auto p-2"}>
         {children}
       </div>
     </PortalContainerContext.Provider>
@@ -131,6 +117,8 @@ function PanelFrame({ api, fill, children }: { api: IDockviewPanelProps["api"]; 
 }
 
 const FILL_PANELS: readonly PanelId[] = ["viewer"];
+// Files fills its panel too, but keeps the scrolling frame as a fallback for very short panels.
+const FILL_CONTENT: readonly PanelId[] = [...FILL_PANELS, "filesDocs"];
 
 /** The single dockview component behind every panel; dockview passes the panel
  * id as `api.id`. */
@@ -138,7 +126,7 @@ export function DockPanel(props: IDockviewPanelProps) {
   const id = props.api.id as PanelId;
   return (
     <PanelFrame api={props.api} fill={FILL_PANELS.includes(id)}>
-      <PanelContent id={id} fill={FILL_PANELS.includes(id)} />
+      <PanelContent id={id} fill={FILL_CONTENT.includes(id)} />
     </PanelFrame>
   );
 }
