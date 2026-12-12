@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import type { DockviewPanelApi } from "dockview-react";
 
 import { useOnRelocate, useRelocateEmitter } from "@/lib/windowRelocate";
@@ -12,11 +12,11 @@ export function usePanelPortalContainer(api: DockviewPanelApi): HTMLElement | un
   const [container, setContainer] = useState<HTMLElement | undefined>(undefined);
   const relocated = useRelocateEmitter();
 
-  const apply = () => {
+  const apply = useCallback(() => {
     // The window is already gone while a closing pop-out is being removed.
     const win = api.location.type === "popout" ? api.getWindow() : null;
     setContainer(win && !win.closed ? win.document.body : undefined);
-  };
+  }, [api]);
   useOnRelocate(apply);
 
   useEffect(() => {
@@ -27,8 +27,7 @@ export function usePanelPortalContainer(api: DockviewPanelApi): HTMLElement | un
     sync();
     const sub = api.onDidLocationChange(sync);
     return () => sub.dispose();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [api, relocated]);
+  }, [api, apply, relocated]);
 
   return container;
 }
