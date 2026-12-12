@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.models import BackupRun, Setting
-from app.services import git_backup
+from app.services import git_backup, schedules
 from app.services.ops_settings import OpsConfig, get_ops_config_sync
 from app.services.storage_config import resolve_backend_sync
 from app.storage.base import StorageBackend
@@ -224,12 +224,18 @@ def restore_settings(session: Session, settings: Settings, run: BackupRun) -> in
     for key, value in data.items():
         if key in _NO_RESTORE or not isinstance(value, dict):
             continue
+        if key.startswith("sched:"):  # job settings only; never the old run state
+            value = schedules.strip_server_state(value)
         row = session.get(Setting, key)
         if row is None:
             session.add(Setting(key=key, value=value))
         else:
             row.value = value
         n += 1
+    # Re-arm every schedule in the same transaction: a restore must never make a
+    # purge due immediately because the restored (or kept) state looks overdue.
+    session.flush()
+    schedules.rearm_all(session)
     session.commit()
     return n
 

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
+from app.models import Setting
 from app.services import settings_store as store
 
 PURGE_KEY = "archive_purge"
@@ -20,6 +21,15 @@ class PurgeConfig(BaseModel):
     older_than_days: int = Field(365, ge=1, le=3650)
     keep_failed: bool = False
     keep_with_verdict: bool = True
+
+
+class PurgePatch(BaseModel):
+    """Partial update: only the fields sent change."""
+
+    enabled: bool | None = None
+    older_than_days: int | None = Field(None, ge=1, le=3650)
+    keep_failed: bool | None = None
+    keep_with_verdict: bool | None = None
 
 
 class ConfirmConfig(BaseModel):
@@ -62,6 +72,18 @@ async def set_purge_async(db: AsyncSession, cfg: PurgeConfig) -> PurgeConfig:
     old = await store.get_value(db, PURGE_KEY) or {}
     value = {**{k: v for k, v in old.items() if k in _STAT_FIELDS}, **cfg.model_dump()}
     await store.put_value(db, PURGE_KEY, value)
+    await db.commit()
+    return cfg
+
+
+async def patch_purge_async(db: AsyncSession, patch: PurgePatch) -> PurgeConfig:
+    """Merge the sent fields into the stored row under a row lock (stats and
+    every field not sent are preserved)."""
+    row = await db.get(Setting, PURGE_KEY, with_for_update=True)
+    old = dict(row.value or {}) if row else {}
+    new = {**old, **patch.model_dump(exclude_unset=True, exclude_none=True)}
+    cfg = _purge(new)
+    await store.put_value(db, PURGE_KEY, {**new, **cfg.model_dump()})
     await db.commit()
     return cfg
 

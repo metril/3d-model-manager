@@ -55,8 +55,12 @@ class Sent:
 
 
 def claim(s, job, now, sent=None):
+    """Claim a slot and simulate its run finishing (so it is not 'lost')."""
     sent = sent if sent is not None else Sent()
-    return sc.claim(s, SETTINGS, J(job), now, sent)
+    got = sc.claim(s, SETTINGS, J(job), now, sent)
+    if got:
+        sc.mark_slot_done(s, J(job), sent.slots[-1])
+    return got
 
 
 def arm(s, job, now, **row):
@@ -112,11 +116,6 @@ def test_retention_defaults_come_from_existing_settings():
         assert sc.parse_cfg(J("archive_purge"), {}, s, SETTINGS).enabled is False
         assert sc.parse_cfg(J("obico_prune"), {}, s, SETTINGS).extra["days"] == 30
         assert sc.parse_cfg(J("blob_sweep"), {}, s, SETTINGS).extra["keep_hours"] == 24
-
-
-def test_corrupt_row_falls_back_to_defaults():
-    c = sc.parse_cfg(J("blob_sweep"), {"days": "x", "time": "99:99", "extra": {"keep_hours": 1}})
-    assert c.days == list(range(7)) and c.time == "04:10" and c.extra["keep_hours"] == 24
 
 
 def test_minimum_keep_covers_the_redelivery_window():
@@ -185,17 +184,6 @@ def test_publish_failure_rolls_back_the_claim():
             sc.claim(s, SETTINGS, J("blob_sweep"), L(2026, 12, 11, 4, 10), boom)
     with sync_session() as s:
         assert claim(s, "blob_sweep", L(2026, 12, 11, 4, 12))  # slot still due
-
-
-def test_two_gates_claim_one_slot():
-    with sync_session() as a, sync_session() as b:
-        arm(a, "blob_sweep", L(2026, 12, 10, 12))
-        sent = Sent()
-        r = [
-            claim(a, "blob_sweep", L(2026, 12, 11, 4, 10), sent),
-            claim(b, "blob_sweep", L(2026, 12, 11, 4, 10), sent),
-        ]
-    assert r == [True, False] and len(sent.slots) == 1
 
 
 def test_interval_job_and_most_overdue_first():
@@ -375,21 +363,6 @@ def test_run_job_records_errors_and_isolates(monkeypatch, redis_url):
     assert st.run_job("trash_purge", "slot1", False) is not None  # others unaffected
 
 
-def test_run_lock_blocks_overlap_and_stale_running_is_not_shown(redis_url):
-    from app.services.redis_pool import get_sync_redis
-
-    lock = get_sync_redis(redis_url).lock(st.lock_key("trash_purge"), timeout=30)
-    assert lock.acquire(blocking=False)
-    try:
-        assert st.run_job("trash_purge", "s9", False) is None
-        with sync_session() as s:
-            assert sc.read_row(s, J("trash_purge"))["done_slot"] == "s9"
-        assert st.is_running("trash_purge")
-    finally:
-        lock.release()
-    assert not st.is_running("trash_purge")
-
-
 # --- API -------------------------------------------------------------------------------
 
 URL = "/api/admin/schedules"
@@ -437,7 +410,7 @@ async def test_api_get_put_and_permissions(authenticated_client, viewer_client, 
     assert (await authenticated_client.put(URL + "/jobs/nope", json={})).status_code == 404
     assert (await authenticated_client.post(URL + "/jobs/backups/run")).status_code == 400
     r = await authenticated_client.post(URL + "/jobs/blob_sweep/run")
-    assert r.status_code == 202 and sent_tasks[-1] == (st.RUN_TASK, ["blob_sweep", "", True])
+    assert r.status_code == 202 and sent_tasks[-1] == (st.RUN_TASK, ["blob_sweep", "", True, 0])
     tzs = (await authenticated_client.get(URL + "/timezones")).json()
     assert "America/New_York" in tzs and "UTC" in tzs
 
@@ -472,16 +445,388 @@ async def test_leftovers_split_and_cleanup_uses_keep_even_when_disabled(authenti
 # --- time-zone setting consumers -------------------------------------------------------
 
 
-def test_timezone_setting_drives_billing_month_and_unset_fallbacks():
-    from app.services import billing
+# === review fixes ===================================================================
+
+import threading  # noqa: E402
+
+
+def test_missing_values_default_but_invalid_ones_are_problems():
+    c = sc.parse_cfg(J("blob_sweep"), {})
+    assert c.problems == [] and c.extra["keep_hours"] == 24
+    bad = sc.parse_cfg(
+        J("blob_sweep"),
+        {"days": "x", "time": "99:99", "extra": {"keep_hours": 1}, "enabled": "yes"},
+    )
+    assert len(bad.problems) == 4
+    assert bad.time == "04:10" and bad.extra["keep_hours"] == 24  # defaults only for display
+
+
+@pytest.mark.usefixtures("library_root", "data_dir")
+def test_deleting_job_with_invalid_settings_does_not_run_and_shows_error(redis_url):
+    with sync_session() as s:
+        h = _blob(s, "corrupt")
+        arm(s, "blob_sweep", L(2026, 12, 1), extra={"keep_hours": 1})  # below the 12 h minimum
+    out = st.run_job("blob_sweep", "slotc", False)
+    assert out and "invalid" in out
+    with sync_session() as s:
+        assert s.get(Blob, h) is not None  # nothing deleted
+        v = sc.read_row(s, J("blob_sweep"))
+        assert v["last_status"] == "error" and "keep_hours" in v["last_result"]
+
+
+def test_non_deleting_job_with_invalid_settings_falls_back(monkeypatch, redis_url):
+    monkeypatch.setitem(st.RUNNERS, "firmware_check", lambda s, st_: "checked")
+    with sync_session() as s:
+        arm(s, "firmware_check", L(2026, 12, 1), every_min=-5)
+    assert st.run_job("firmware_check", "slotf", False) == "checked"
+
+
+def test_disabled_job_is_skipped_at_run_time(monkeypatch, redis_url):
+    monkeypatch.setitem(
+        st.RUNNERS, "trash_purge", lambda s, st_: (_ for _ in ()).throw(AssertionError("ran"))
+    )
+    with sync_session() as s:
+        arm(s, "trash_purge", L(2026, 12, 1), enabled=False)
+    assert st.run_job("trash_purge", "slotd", False) is None
+    with sync_session() as s:
+        assert sc.read_row(s, J("trash_purge"))["last_status"] == "skipped"
+
+
+def test_ensure_rows_arms_missing_and_unparsable_armed_at():
+    with sync_session() as s:
+        for j in sc.JOBS:
+            s.merge(Setting(key=sc.row_key(j.id), value={"enabled": True}))  # no armed_at
+        s.merge(
+            Setting(key=sc.row_key("blob_sweep"), value={"armed_at": "garbage", "last_slot": "x"})
+        )
+        s.commit()
+        now = L(2026, 12, 11, 12)
+        sc.ensure_rows(s, now)
+    with sync_session() as s:
+        for j in sc.JOBS:
+            assert sc._dt(sc.read_row(s, j).get("armed_at")) is not None, j.id
+        assert sc.read_row(s, J("blob_sweep"))["armed_at"] == now.astimezone(UTC).isoformat()
+
+
+def test_busy_lock_never_marks_the_slot_done_and_retries(redis_url, sent_tasks):
+    from app.services.redis_pool import get_sync_redis
+
+    lock = get_sync_redis(redis_url).lock(st.lock_key("trash_purge"), timeout=30)
+    assert lock.acquire(blocking=False)
+    try:
+        assert st.run_job("trash_purge", "s9", False) is None
+        with sync_session() as s:
+            assert "done_slot" not in sc.read_row(s, J("trash_purge"))
+        assert sent_tasks[-1][0] == st.RUN_TASK and sent_tasks[-1][1][:3] == [
+            "trash_purge",
+            "s9",
+            False,
+        ]
+        assert sent_tasks[-1][1][3] == 1  # attempt counter
+        assert st.is_running("trash_purge")
+        # after the cap the run gives up visibly, still without consuming the slot
+        assert st.run_job("trash_purge", "s9", False, st.MAX_BUSY_RETRIES) is None
+        with sync_session() as s:
+            v = sc.read_row(s, J("trash_purge"))
+            assert v["last_status"] == "error" and "done_slot" not in v
+    finally:
+        lock.release()
+    assert not st.is_running("trash_purge")
+
+
+def test_real_duplicates_still_stop_at_done_slot(monkeypatch, redis_url):
+    calls = []
+    monkeypatch.setitem(st.RUNNERS, "trash_purge", lambda s, st_: calls.append(1) or "ok")
+    assert st.run_job("trash_purge", "dup", False) == "ok"
+    assert st.run_job("trash_purge", "dup", False) is None
+    assert len(calls) == 1
+
+
+def test_time_limits_ordered_and_match_previous_limits(sent_tasks):
+    for j in sc.JOBS:
+        assert j.soft_s < j.hard_s < j.lock_ttl, j.id
+    assert (J("spoolman_reconcile").soft_s, J("spoolman_reconcile").hard_s) == (120, 150)
+    assert (J("stock_forecast").soft_s, J("stock_forecast").hard_s) == (120, 150)
+    assert (J("firmware_check").soft_s, J("firmware_check").hard_s) == (300, 330)
+    assert (J("updates_check").soft_s, J("updates_check").hard_s) == (30, 40)
+    assert (J("trash_purge").soft_s, J("trash_purge").hard_s) == (3600, 3900)
+
+
+def test_gate_and_manual_publish_pass_the_job_limits(monkeypatch):
+    calls = []
+    monkeypatch.setattr(
+        celery_app, "send_task", lambda name, args=None, **kw: calls.append((args, kw))
+    )
+    st._publish("firmware_check")("slot")
+    assert calls[0][1]["soft_time_limit"] == 300 and calls[0][1]["time_limit"] == 330
+
+
+def test_lost_run_becomes_due_again_with_capped_attempts():
+    t0 = L(2026, 12, 11, 4, 10)
+    with sync_session() as s:
+        arm(s, "trash_purge", L(2026, 12, 10, 12))
+        sent = Sent()
+        assert sc.claim(s, SETTINGS, J("trash_purge"), L(2026, 12, 11, 3, 45), sent)
+        slot = sent.slots[0]
+        hard = J("trash_purge").hard_s
+        # still within the job's time limit: not lost
+        assert not claim(s, "trash_purge", L(2026, 12, 11, 3, 46))
+        late = L(2026, 12, 11, 3, 45) + timedelta(seconds=hard + 120)
+        # a held lock means it is still running
+        assert not sc.claim(s, SETTINGS, J("trash_purge"), late, sent, lock_held=lambda _id: True)
+        assert sc.claim(s, SETTINGS, J("trash_purge"), late, sent, lock_held=lambda _id: False)
+        assert sent.slots[-1] == slot  # same slot id, so run_job dedupes real duplicates
+        late2 = late + timedelta(seconds=hard + 120)
+        assert sc.claim(s, SETTINGS, J("trash_purge"), late2, sent)
+        late3 = late2 + timedelta(seconds=hard + 120)
+        assert not sc.claim(s, SETTINGS, J("trash_purge"), late3, sent)  # cap reached: gives up
+        v = sc.read_row(s, J("trash_purge"))
+        assert v["last_status"] == "error" and "lost" in v["last_result"] and v["done_slot"] == slot
+        assert t0  # silence unused
+
+
+def test_finished_run_is_not_reclaimed():
+    with sync_session() as s:
+        arm(s, "trash_purge", L(2026, 12, 10, 12))
+        sent = Sent()
+        assert sc.claim(s, SETTINGS, J("trash_purge"), L(2026, 12, 11, 3, 45), sent)
+        sc.mark_slot_done(s, J("trash_purge"), sent.slots[0])
+        assert not claim(s, "trash_purge", L(2026, 12, 11, 12))
+
+
+def test_apply_update_commits_once_so_the_row_lock_holds(monkeypatch):
+    with sync_session() as s:
+        arm(s, "trash_purge", L(2026, 12, 10, 12))
+        n = []
+        real = s.commit
+        monkeypatch.setattr(s, "commit", lambda: (n.append(1), real())[1])
+        sc.apply_update(s, SETTINGS, J("trash_purge"), {"extra": {"days": 9}, "enabled": False})
+        assert len(n) == 1
+
+
+def test_two_gates_claim_one_slot_even_with_the_first_held_open():
+    started, release = threading.Event(), threading.Event()
+    sent, results = [], {}
+
+    def first_publish(slot):
+        sent.append(slot)
+        started.set()
+        assert release.wait(10)  # the first claim stays open (row lock held)
+
+    with sync_session() as a:
+        arm(a, "blob_sweep", L(2026, 12, 10, 12))
+
+    def gate_a():
+        with sync_session() as s:
+            results["a"] = sc.claim(
+                s, SETTINGS, J("blob_sweep"), L(2026, 12, 11, 4, 10), first_publish
+            )
+
+    def gate_b():
+        with sync_session() as s:
+            results["b"] = sc.claim(
+                s, SETTINGS, J("blob_sweep"), L(2026, 12, 11, 4, 10), sent.append
+            )
+
+    ta = threading.Thread(target=gate_a)
+    ta.start()
+    assert started.wait(10)
+    tb = threading.Thread(target=gate_b)
+    tb.start()
+    tb.join(0.7)
+    assert tb.is_alive()  # blocked on the first claim's row lock, not racing past it
+    release.set()
+    ta.join(10)
+    tb.join(10)
+    assert results == {"a": True, "b": False} and len(sent) == 1
+
+
+def test_restore_strips_server_state_and_rearms(monkeypatch):
+    import json
+
+    from app.services import backup
+
+    stale = {
+        "enabled": True,
+        "days": [1],
+        "time": "05:00",
+        "armed_at": "2020-01-01T00:00:00+00:00",
+        "last_slot": "2020-01-01T00:00:00+00:00",
+        "done_slot": "x",
+        "claimed_at": "x",
+        "attempts": 2,
+        "running": {"slot": "x"},
+        "last_run_at": "x",
+        "last_status": "ok",
+        "last_result": "removed 9",
+    }
+    payload = json.dumps({"sched:blob_sweep": stale, "sched:tz": {"timezone": "UTC"}}).encode()
+
+    class FakeBackend:
+        def read(self, path):
+            return iter([payload])
+
+    monkeypatch.setattr(backup, "resolve_backend_sync", lambda s, st_: FakeBackend())
+    run = type("R", (), {"status": "ok", "location": "x"})()
+    now_before = datetime.now(UTC)
+    with sync_session() as s:
+        arm(s, "trash_purge", L(2020, 1, 1))  # an existing row that is not in the file
+        assert backup.restore_settings(s, SETTINGS, run) == 2
+    with sync_session() as s:
+        v = sc.read_row(s, J("blob_sweep"))
+        assert (v["days"], v["time"]) == ([1], "05:00")
+        for k in (
+            "last_slot",
+            "done_slot",
+            "claimed_at",
+            "attempts",
+            "running",
+            "last_run_at",
+            "last_status",
+            "last_result",
+        ):
+            assert k not in v, k
+        assert sc._dt(v["armed_at"]) >= now_before
+        assert sc._dt(sc.read_row(s, J("trash_purge"))["armed_at"]) >= now_before  # re-armed too
+        # a restore never makes a purge immediately due
+        assert sc.most_overdue(s, SETTINGS, datetime.now(UTC)) == []
+
+
+# --- API / settings --------------------------------------------------------------------
+
+
+async def test_partial_app_settings_put_does_not_clobber_schedule_changes(authenticated_client):
+    r = await authenticated_client.put(URL + "/jobs/trash_purge", json={"extra": {"days": 7}})
+    assert r.status_code == 200
+    r = await authenticated_client.put("/api/settings/app", json={"sensor_history_days": 40})
+    assert r.status_code == 200, r.text
+    j = (await authenticated_client.get("/api/settings/app")).json()
+    assert j["trash_retention_days"] == 7 and j["sensor_history_days"] == 40
+    full = {**j, "trash_retention_days": 11}  # existing full-body clients keep working
+    assert (await authenticated_client.put("/api/settings/app", json=full)).json()[
+        "trash_retention_days"
+    ] == 11
+
+
+async def test_partial_archive_purge_put_keeps_unsent_fields(authenticated_client):
+    await authenticated_client.put(URL + "/jobs/archive_purge", json={"extra": {"days": 90}})
+    r = await authenticated_client.put("/api/settings/archive_purge", json={"enabled": True})
+    assert r.status_code == 200
+    j = (await authenticated_client.get("/api/settings/archive_purge")).json()
+    assert j["enabled"] is True and j["older_than_days"] == 90
+
+
+async def test_job_error_and_backup_unit_in_api(authenticated_client):
+    with sync_session() as s:
+        arm(s, "blob_sweep", L(2026, 12, 1), extra={"keep_hours": 1})
+    jobs = {x["id"]: x for x in (await authenticated_client.get(URL)).json()["jobs"]}
+    assert "keep_hours" in jobs["blob_sweep"]["error"]
+    assert jobs["trash_purge"]["error"] is None
+    assert jobs["backups"]["fields"][0]["unit"] == "count"
+
+
+async def test_purge_stats_reports_the_real_schedule(authenticated_client):
+    await authenticated_client.put(
+        URL + "/jobs/archive_purge",
+        json={"enabled": True, "time": "05:20", "days": [0, 1, 2, 3, 4, 5, 6]},
+    )
+    j = (await authenticated_client.get("/api/archives/purge/stats")).json()
+    assert j["next_run"] and "05:20" in j["next_run"] and "03:30" not in j["next_run"]
+    await authenticated_client.put(URL + "/jobs/archive_purge", json={"enabled": False})
+    assert (await authenticated_client.get("/api/archives/purge/stats")).json()["next_run"] is None
+
+
+@pytest.fixture
+def held(redis_url):
+    from app.services.redis_pool import get_sync_redis
+
+    locks = []
+
+    def hold(job_id):
+        lock = get_sync_redis(redis_url).lock(st.lock_key(job_id), timeout=30)
+        assert lock.acquire(blocking=False)
+        locks.append(lock)
+
+    yield hold
+    for lock in locks:
+        lock.release()
+
+
+@pytest.mark.usefixtures("library_root", "data_dir")
+async def test_other_manual_paths_take_the_run_lock(authenticated_client, held, monkeypatch):
+    held("archive_purge")
+    held("blob_sweep")
+    held("updates_check")
+    held("spoolman_reconcile")
+    assert (await authenticated_client.post("/api/archives/purge/run")).status_code == 409
+    assert (
+        await authenticated_client.post("/api/admin/blobs/leftovers/cleanup")
+    ).status_code == 409
+    assert (await authenticated_client.post("/api/admin/updates/check")).status_code == 409
+    from app.api import spoolman as spoolman_api
+
+    async def active(db):
+        return type("C", (), {"active": True})()
+
+    monkeypatch.setattr(spoolman_api.spoolman, "get_config", active)
+    assert (await authenticated_client.post("/api/spoolman/sync")).status_code == 409
+
+
+def test_scheduled_updates_check_skips_when_the_lock_is_held(held):
+    from app.tasks.ops import updates_check
+
+    held("updates_check")
+    assert updates_check() == {"skipped": "busy"}
+
+
+# --- weak tests, strengthened -------------------------------------------------------------
+
+
+def test_quiet_hours_unset_zone_follows_the_app_setting_only_in_auckland():
     from app.services.notify.delivery import in_quiet_hours
 
+    # 12:00 UTC = 07:00 New York (server default) = 01:00 Auckland. The window is
+    # quiet only for an Auckland clock, so UTC, New York and Auckland all differ.
+    now = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
+    window = {"start": "00:00", "end": "03:00"}
+    assert not in_quiet_hours(window, now)  # unset -> server default (New York)
     with sync_session() as s:
         s.merge(Setting(key=tzmod.TZ_KEY, value={"timezone": "Pacific/Auckland"}))
         s.commit()
-        assert str(billing._local_tz(s)) == "Pacific/Auckland"
     tzmod.reset_cache()
-    assert tzmod.default_name() == "Pacific/Auckland"
-    now = datetime(2026, 12, 11, 11, 0, tzinfo=UTC)  # 00:00 next day in Auckland
-    assert in_quiet_hours({"start": "23:00", "end": "07:00"}, now)  # unset tz -> Auckland
-    assert not in_quiet_hours({"start": "23:00", "end": "07:00", "tz": "UTC"}, now)  # explicit wins
+    assert in_quiet_hours(window, now)  # unset -> the app setting (Auckland)
+    assert not in_quiet_hours({**window, "tz": "UTC"}, now)  # explicit zone wins
+
+
+def test_billing_month_boundary_follows_the_app_time_zone(
+    make_sync_user, make_cost_center, make_queue_item
+):
+    from decimal import Decimal
+
+    from app.models import LedgerEntry
+    from app.models.enums import LedgerKind
+    from app.services import billing
+
+    with sync_session() as s:
+        user = make_sync_user(s, "tzuser")
+        cc = make_cost_center(s, "tz budget", owner_user_id=user.id, budget_monthly=Decimal("100"))
+        item = make_queue_item(s, position=1, cost_center_id=cc.id)
+        s.commit()
+        # 2026-11-30 12:00 UTC is already December 1st in Auckland, still November 30th in New York.
+        s.add(
+            LedgerEntry(
+                cost_center_id=cc.id,
+                kind=LedgerKind.CHARGE,
+                amount=Decimal("-9.00"),
+                print_queue_id=item.id,
+                created_at=datetime(2026, 11, 30, 12, 0, tzinfo=UTC),
+            )
+        )
+        s.commit()
+        now = datetime(2026, 12, 5, 12, 0, tzinfo=UTC)
+        assert billing.figures(s, cc, now=now).month_spent == Decimal(
+            "0"
+        )  # server default: New York
+        s.merge(Setting(key=tzmod.TZ_KEY, value={"timezone": "Pacific/Auckland"}))
+        s.commit()
+        assert billing.figures(s, cc, now=now).month_spent == Decimal("9.00")

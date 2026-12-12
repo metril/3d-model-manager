@@ -146,14 +146,17 @@ async def set_app_config(db: AsyncSession, settings: Settings, config: AppConfig
     return _resolve(settings, value)
 
 
-def set_app_config_sync(session: Session, settings: Settings, config: AppConfig) -> AppConfig:
+def set_app_config_sync(
+    session: Session, settings: Settings, config: AppConfig, *, commit: bool = True
+) -> AppConfig:
     row = session.get(Setting, SETTINGS_KEY)
     value = config.model_dump()
     if row is None:
         session.add(Setting(key=SETTINGS_KEY, value=value))
     else:
         row.value = value
-    session.commit()
+    if commit:
+        session.commit()
     return _resolve(settings, value)
 
 

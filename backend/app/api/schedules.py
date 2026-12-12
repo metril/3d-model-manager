@@ -47,6 +47,7 @@ class JobOut(BaseModel):
     last_status: str | None
     last_result: str | None
     running: bool
+    error: str | None = None  # invalid stored settings: a deleting job will not run
 
 
 class TimezoneOut(BaseModel):
@@ -117,6 +118,7 @@ def _job_out(s, settings: Settings, job: schedules.Job, now: datetime, zone) -> 
         last_status=status_,
         last_result=result,
         running=bool(v.get("running")) and is_running(job.id),
+        error="; ".join(cfg.problems) or None,
     )
 
 
@@ -181,7 +183,7 @@ async def put_job(job_id: str, body: JobIn, settings: Settings = Depends(get_set
 
 @router.post("/jobs/{job_id}/run", status_code=status.HTTP_202_ACCEPTED)
 async def run_job_now(job_id: str) -> dict:
-    from app.tasks.schedules import RUN_TASK, is_running
+    from app.tasks.schedules import is_running, send_run
 
     job = schedules.BY_ID.get(job_id)
     if job is None:
@@ -190,7 +192,5 @@ async def run_job_now(job_id: str) -> dict:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "use the backups page to run this job")
     if await run_in_threadpool(is_running, job_id):
         raise HTTPException(status.HTTP_409_CONFLICT, "this job is already running")
-    from app.tasks.celery_app import celery_app
-
-    celery_app.send_task(RUN_TASK, args=[job_id, "", True])
+    send_run(job_id, "", True)
     return {"queued": True}

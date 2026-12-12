@@ -76,7 +76,7 @@ def _leftover_stats() -> LeftoverBlobsOut:
 
 
 def _leftover_cleanup(settings: Settings) -> blob_sweep.SweepResult | None:
-    with base.sync_session() as s:
+    with schedules.job_lock(settings, "blob_sweep"), base.sync_session() as s:
         res = blob_sweep.run_locked(s, settings)
         if res is not None:
             schedules.record_manual(s, "blob_sweep", "ok", f"removed {res.deleted}")
@@ -94,7 +94,10 @@ async def cleanup_leftover_blobs(
     settings: Settings = Depends(get_settings),
 ) -> LeftoverCleanupOut:
     """Run the leftover-blob cleanup now (configured keep time, even when the schedule is off)."""
-    res = await run_in_threadpool(_leftover_cleanup, settings)
+    try:
+        res = await run_in_threadpool(_leftover_cleanup, settings)
+    except schedules.JobBusy:
+        raise HTTPException(status.HTTP_409_CONFLICT, "a cleanup is already running") from None
     if res is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "a cleanup is already running")
     return LeftoverCleanupOut(
@@ -308,10 +311,15 @@ async def check_update_now(
     """Admin "Check now": fetch the latest release immediately."""
 
     def _run() -> dict:
-        with base.sync_session() as s:
+        with schedules.job_lock(settings, "updates_check"), base.sync_session() as s:
             return updates.check(s, settings)
 
-    await run_in_threadpool(_run)
+    try:
+        await run_in_threadpool(_run)
+    except schedules.JobBusy:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "an update check is already running"
+        ) from None
     db.expire_all()
     return await get_update(db=db, settings=settings)
 
