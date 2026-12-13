@@ -356,44 +356,105 @@ def test_init_leaves_corrupt_conf_alone_and_writes_atomically(pdir, tmp_path, mo
 
 
 class FakeXdo:
-    def __init__(self, modals=(), strip=None) -> None:
+    """A fake display: a main window (1) with a tab bar, the plugin's dialog (9), and Orca's
+    own question dialog (7) that sits on top until ``question_until`` (fake seconds)."""
+
+    SPANS = [(11, 27), (80, 159), (229, 309), (381, 453), (529, 605)]
+
+    def __init__(
+        self,
+        modals=(),
+        sel=1,
+        quit_works=True,
+        question_until=0.0,
+        ignore_clicks=0,
+        still_after=0.0,
+    ) -> None:
         self.modals = list(modals)
         self.clicks: list = []
-        self.strip = strip
+        self.quits: list = []
+        self.sel = sel
+        self.quit_works = quit_works
+        self.question_until = question_until
+        self.ignore_clicks = ignore_clicks  # main-window clicks that do nothing (swallowed)
+        self.still_after = still_after  # the user's pointer moves until this fake time
         self.dismissed = False
+        self.strip = None  # force an unrecognisable strip when set
+        self.clock = lambda: 1e9
+        self.times: list = []
+        self._p = 0
+
+    def _modal(self) -> bool:
+        return bool(self.modals) and not self.dismissed
 
     def windows(self, pid, regex):
         if regex == oc.MAIN_TITLE:
             return [1]
-        return [] if self.dismissed or not self.modals else [9]
+        if regex == ".*":
+            return (
+                [1]
+                + ([9] if self._modal() else [])
+                + ([7] if self.clock() < self.question_until else [])
+            )
+        return [9] if self._modal() else []
+
+    def active(self):
+        if self.clock() < self.question_until:
+            return 7
+        return 9 if self._modal() else 1
+
+    def pointer(self):
+        if self.clock() < self.still_after:
+            self._p += 1
+            return (self._p, 0)
+        return (5, 5)
 
     def size(self, wid):
         return (1024, 742)
 
-    def click(self, wid, x, y):
+    def click(self, wid, x, y, restore=None):
         self.clicks.append((wid, x, y))
+        self.times.append(self.clock())
         if wid == 9:
             self.dismissed = True
+        elif wid == 1 and self.clock() >= self.question_until:
+            if self.ignore_clicks:
+                self.ignore_clicks -= 1
+            else:
+                for i, (a, b) in enumerate(self.SPANS):
+                    if a <= x <= b:
+                        self.sel = i
         return True
 
+    def quit(self, wid):
+        self.quits.append(wid)
+        if self.quit_works:
+            self.dismissed = True
+        return self.quit_works
+
     def grab_strip(self, wid, *a):
-        return self.strip
+        return self.strip if self.strip is not None else make_strip(self.sel)
 
 
-def make_strip(sel: int | None = 1, w: int = 1024):
-    """A synthetic tab bar: Home, Prepare, Preview, Device, Project clusters on a dark band."""
+def make_strip(sel: int | None = 1, w: int = 1024, hover: int | None = None):
+    """A synthetic tab bar: Home, Prepare, Preview, Device, Project clusters on a dark band; the
+    selected tab has a wide teal fill under its (white) label, a hovered one a grey fill."""
     rows = oc.STRIP[1] - oc.STRIP[0] + 1
     bpl = w * 4
     buf = bytearray(b"\x30\x30\x30\xff" * (w * rows))
     spans = [(11, 27), (80, 159), (229, 309), (381, 453), (529, 605)]
     for i, (a, b) in enumerate(spans):
+        fill = b"\xa0\x96\x00" if i == sel else b"\x70\x70\x70" if i == hover else None
         for y in range(rows):
             wy = y + oc.STRIP[0]
-            full = i == sel and wy <= oc.EDGE_ROWS[1]
-            if 44 <= wy <= 60 or full or (i == sel):
+            if fill and 36 <= wy <= 62:
+                for x in range(a - 14, b + 15):
+                    o = y * bpl + x * 4
+                    buf[o : o + 3] = fill
+            if 44 <= wy <= 60:
                 for x in range(a, b + 1):
                     o = y * bpl + x * 4
-                    buf[o : o + 3] = b"\xa0\x96\x00" if i == sel else b"\xff\xff\xff"
+                    buf[o : o + 3] = b"\xff\xff\xff"
     return w, rows, bytes(buf), bpl
 
 
@@ -415,9 +476,9 @@ def _run(
     ip="127.0.1.1",
     log_dir="/nonexistent",
     age=lambda pid: 100.0,
-    monkeypatch=None,
 ):
     c = Clock()
+    x.clock = c.now
     return oc.autoconnect(
         5, ip, connected, current, xdo=x, sleep=c.sleep, clock=c.now, age=age, log_dir=log_dir
     ), c
@@ -429,43 +490,116 @@ def test_tab_clusters_finds_tabs_and_selection() -> None:
     assert len(clusters) == 5 and sel == 3 and clusters[3] == (381, 453)
 
 
-def test_autoconnect_clicks_device_then_restores(monkeypatch) -> None:
+def test_autoconnect_clicks_device_verifies_then_restores(monkeypatch) -> None:
     monkeypatch.setattr(oc, "alive", lambda pid: True)
-    x = FakeXdo(strip=make_strip(sel=1))
-    state = {"n": 0}
+    x = FakeXdo(sel=1)
+    out, _ = _run(x, lambda: len(x.clicks) >= 1)
+    assert out.startswith("connected")
+    assert x.clicks == [(1, 417, 52), (1, 119, 52)]  # Device, then back to Prepare
+    assert x.sel == 1
+
+
+def test_autoconnect_retries_a_swallowed_click(monkeypatch) -> None:
+    monkeypatch.setattr(oc, "alive", lambda pid: True)
+    x = FakeXdo(sel=1, ignore_clicks=2)
+    out, _ = _run(x, lambda: x.sel == 3)
+    assert out.startswith("connected") and len(x.clicks) >= 3  # 2 lost, 1 landed (+ the return)
+
+
+def test_autoconnect_gives_up_with_a_reason(monkeypatch) -> None:
+    monkeypatch.setattr(oc, "alive", lambda pid: True)
+    x = FakeXdo(sel=1, ignore_clicks=99)
+    out, _ = _run(x, lambda: False)
+    assert out.startswith(f"Device tab not selected after {oc.TRIES} tries")
+    assert len(x.clicks) == oc.TRIES
+
+
+def test_autoconnect_waits_for_a_question_dialog(monkeypatch) -> None:
+    """Orca's "load these files as one object?" modal swallows clicks: nothing until answered."""
+    monkeypatch.setattr(oc, "alive", lambda pid: True)
+    x = FakeXdo(sel=1, question_until=40.0)
+    out, _ = _run(x, lambda: x.sel == 3)
+    assert out.startswith("connected")
+    assert x.times and min(x.times) >= 40.0
+
+
+def test_autoconnect_waits_for_the_users_pointer_to_rest(monkeypatch) -> None:
+    monkeypatch.setattr(oc, "alive", lambda pid: True)
+    x = FakeXdo(sel=1, still_after=3.0)
+    out, _ = _run(x, lambda: x.sel == 3)
+    assert out.startswith("connected") and min(x.times) >= 3.0
+
+
+def test_autoconnect_does_not_fight_a_user_who_switched_tabs(monkeypatch) -> None:
+    monkeypatch.setattr(oc, "alive", lambda pid: True)
+    x = FakeXdo(sel=1)
 
     def connected():
-        state["n"] += 1
-        return len(x.clicks) >= 1
+        if x.clicks:
+            x.sel = 2  # the user went to Preview themselves
+            return True
+        return False
 
     out, _ = _run(x, connected)
-    assert out == "connected"
-    assert x.clicks[0] == (1, 417, 52)  # Device
-    assert len(x.clicks) == 2  # one click to open Device, one to return
+    assert out.startswith("connected") and len(x.clicks) == 1 and x.sel == 2
 
 
-def test_autoconnect_dismisses_cert_dialog_exactly(tmp_path, monkeypatch) -> None:
+def test_autoconnect_already_on_device_clicks_nothing(monkeypatch) -> None:
+    monkeypatch.setattr(oc, "alive", lambda pid: True)
+    x = FakeXdo(sel=3)
+    out, _ = _run(x, lambda: True)
+    assert out.startswith("connected") and x.clicks == []
+
+
+def test_autoconnect_closes_cert_dialog_without_the_pointer(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(oc, "alive", lambda pid: True)
     (tmp_path / "debug_x_5.log.0").write_bytes(b"...process_network_msg, cert_expired\n")
-    x = FakeXdo(modals=[9], strip=make_strip())
-    out, _ = _run(x, lambda: len(x.clicks) > 1, log_dir=str(tmp_path))
+    x = FakeXdo(modals=[9])
+    out, _ = _run(x, lambda: x.sel == 3, log_dir=str(tmp_path))
+    assert x.quits == [9] and all(c[0] != 9 for c in x.clicks)
+    assert out.startswith("connected") and "certificate dialog closed" in out
+
+
+def test_autoconnect_cert_dialog_falls_back_to_its_ok_button(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(oc, "alive", lambda pid: True)
+    (tmp_path / "debug_x_5.log.0").write_bytes(b"...process_network_msg, cert_expired\n")
+    x = FakeXdo(modals=[9], quit_works=False)
+    out, _ = _run(x, lambda: x.sel == 3, log_dir=str(tmp_path))
     assert x.clicks[0] == (9, 1024 - 61, 742 - 27)  # the OK button of that window only
-    assert out == "connected"
+    assert "certificate dialog closed" in out
+
+
+def test_autoconnect_cert_dialog_waits_for_a_lagging_log(monkeypatch) -> None:
+    monkeypatch.setattr(oc, "alive", lambda pid: True)
+    x = FakeXdo(modals=[9])
+    monkeypatch.setattr(oc, "log_says_cert_expired", lambda pid, d=None: x.clock() > 1.0)
+    out, _ = _run(x, lambda: x.sel == 3)
+    assert x.quits == [9] and "certificate dialog closed" in out
+
+
+def test_cert_log_check_needs_it_to_be_the_newest_message(tmp_path) -> None:
+    f = tmp_path / "debug_x_5.log.0"
+    f.write_bytes(b"a process_network_msg, cert_expired\nb\n")
+    assert oc.log_says_cert_expired(5, str(tmp_path))
+    f.write_bytes(b"process_network_msg, cert_expired\nprocess_network_msg, update_fixed_studio\n")
+    assert not oc.log_says_cert_expired(5, str(tmp_path))
+    assert not oc.log_says_cert_expired(6, str(tmp_path))
 
 
 def test_autoconnect_leaves_unknown_modal_alone(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(oc, "alive", lambda pid: True)
-    x = FakeXdo(modals=[9], strip=make_strip())
+    x = FakeXdo(modals=[9])
     out, _ = _run(x, lambda: False, log_dir=str(tmp_path))  # log has no cert_expired
-    assert x.clicks == []
+    assert x.clicks == [] and x.quits == []
+    assert "dialog left alone" in out
 
 
 def test_autoconnect_superseded_and_inactive_do_nothing(monkeypatch) -> None:
     monkeypatch.setattr(oc, "alive", lambda pid: True)
-    x = FakeXdo(strip=make_strip())
+    x = FakeXdo()
     _run(x, lambda: False, current=lambda: False)
     assert x.clicks == []
-    x2 = FakeXdo(strip=make_strip())
+    x2 = FakeXdo()
     _run(x2, lambda: False, ip=None)
     assert x2.clicks == []
 
@@ -473,13 +607,15 @@ def test_autoconnect_superseded_and_inactive_do_nothing(monkeypatch) -> None:
 def test_autoconnect_unrecognised_tab_bar_clicks_nothing(monkeypatch) -> None:
     monkeypatch.setattr(oc, "alive", lambda pid: True)
     w, rows, data, bpl = make_strip()
-    blank = (w, rows, b"\x30\x30\x30\xff" * (w * rows), bpl)
-    x = FakeXdo(strip=blank)
+    x = FakeXdo()
+    x.strip = (w, rows, b"\x30\x30\x30\xff" * (w * rows), bpl)
     out, _ = _run(x, lambda: False)
-    assert x.clicks == [] and out == "tab bar not recognised"
+    assert x.clicks == [] and out.startswith("tab bar not recognised")
 
 
-def test_autoconnect_prepare_selected_merges_home(monkeypatch) -> None:
-    w, rows, data, bpl = make_strip(sel=1)
-    clusters, sel = oc.tab_clusters(w, data, bpl, rows)
-    assert sel == 1 and clusters[3] == (381, 453)
+def test_tab_clusters_ignore_selection_and_hover_fills() -> None:
+    for sel, hover in ((1, None), (2, 3), (3, 2), (0, 1), (None, 3)):
+        w, rows, data, bpl = make_strip(sel=sel, hover=hover)
+        clusters, got = oc.tab_clusters(w, data, bpl, rows)
+        assert got == sel and len(clusters) == 5
+        assert clusters[3] == (381, 453)  # Device is Device whatever else is filled
