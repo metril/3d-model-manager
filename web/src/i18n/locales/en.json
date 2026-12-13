@@ -1221,19 +1221,27 @@
       "question": "Was this print good?",
       "goodBtn": "Good",
       "badBtn": "Bad",
-      "good": "Marked good",
-      "bad": "Marked bad",
       "via": "via {{source}}",
       "sources": {
         "dialog": "dialog",
         "link": "notification link",
-        "plate_clear": "plate cleared",
+        "plate_clear": "plate clear",
         "card": "run card",
         "api": "API"
       },
-      "failed": "Couldn't record the verdict",
+      "failed": "Couldn't save the rating",
       "later": "Later",
-      "dialogDesc": "{{name}} on {{printer}} has finished."
+      "dialogDesc": "{{name}} on {{printer}} has finished.",
+      "markedGood": "Marked good.",
+      "markedBad": "Marked bad. Counts as a failed print.",
+      "cleared": "Rating cleared.",
+      "undo": "Undo",
+      "clear": "Clear rating",
+      "badHint": "Counts as a failed print",
+      "change": "Rating: {{rating}}. Change it",
+      "reasonSaved": "Reason saved.",
+      "gramsSaved": "Grams saved.",
+      "saveFailed": "Couldn't save the change"
     },
     "sources": {
       "title": "Source files",
@@ -4055,8 +4063,6 @@
       "missing": "The printer no longer has this run's files.",
       "error": "Fetching files from the printer failed."
     },
-    "good": "Good",
-    "reject": "Reject",
     "failureReason": "Failure reason",
     "save": "Save",
     "actualGrams": "Actual grams",
@@ -4068,12 +4074,12 @@
     "energy": "Energy",
     "wear": "Wear",
     "total": "Total",
-    "rejected": "Rejected: {{reason}}",
     "reprint": "Reprint",
     "download3mf": "Download 3MF",
     "runId": "Run #{{id}}",
     "run": "Run",
-    "archivedRun": "Archived print run"
+    "archivedRun": "Archived print run",
+    "reasonLine": "Failure reason: {{reason}}"
   },
   "settingsNotifLog": {
     "title": "Delivery log",
@@ -4170,10 +4176,6 @@
       "runs": "Runs",
       "rating": "Rating",
       "filament": "Filament"
-    },
-    "rating": {
-      "good": "Good",
-      "reject": "Bad"
     }
   },
   "settingsChannelModal": {
@@ -4719,7 +4721,8 @@
     },
     "wiki": "Wiki",
     "requestFailed": "Request failed",
-    "clear": "Clear errors"
+    "clear": "Clear errors",
+    "actionSent": "Action sent."
   },
   "settingsBrowserExt": {
     "title": "Browser extension",

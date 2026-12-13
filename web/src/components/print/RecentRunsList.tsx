@@ -1,22 +1,19 @@
 /**
  * The dashboard's cross-printer recent-runs rail widget (P3 Task 8): a
  * compact echo of each archived run -- a result-tone dot, name, printer,
- * grams, and cost -- with inline Good/Reject grading (same `usePatchRun`
- * mutation `RunDetailSheet`'s `Grading` uses) for whoever holds
- * `library:write`. Clicking a row opens the full `RunDetailSheet`.
+ * grams, and cost -- with inline rating (`RunRating`) for whoever may rate
+ * the run. Clicking a row opens the full `RunDetailSheet`.
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { usePatchRun } from "@/api/archives";
-import { useAuth } from "@/api/auth";
 import type { ArchiveOut } from "@/api/types";
 import { HistoryIcon } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { CompareBar } from "@/components/print/ArchiveCompareDialog";
 import { useRunSelection } from "@/components/print/useRunSelection";
 import { RunDetailSheet } from "@/components/print/RunDetailSheet";
-import { Button } from "@/components/ui/button";
+import { RATING_SLOT, RunRating } from "@/components/print/RunRating";
 import { Checkbox } from "@/components/ui/checkbox";
 import { StateBadge } from "@/components/ui/state-badge";
 import { EMPTY_VALUE, formatCost, formatDateTime } from "@/lib/format";
@@ -40,26 +37,19 @@ function recentColumns(t: TFunction, run: ArchiveOut | null): DenseColumn[] {
   ];
 }
 
-const RATING_SLOT = "w-[7.5rem]";
-
 function RunRow({
   run,
   onOpen,
   selected,
   onToggle,
-  rateable,
 }: {
-  rateable: boolean;
   run: ArchiveOut;
   onOpen: (id: number) => void;
   selected: boolean;
   onToggle: () => void;
 }) {
   const { t } = useTranslation();
-  const patch = usePatchRun();
-  const { can } = useAuth();
   const name = run.model_name ?? run.subtask_name ?? t("runDetail.runId", { id: run.id });
-  const canGrade = run.run != null && can("library:write");
 
   return (
     <DenseRow
@@ -73,28 +63,8 @@ function RunRow({
       }
       nameTitle={run.printer_name ? `${name} · ${run.printer_name}` : name}
       columns={recentColumns(t, run)}
-      trailingWidth={rateable ? RATING_SLOT : undefined}
-      trailing={
-        canGrade && run.run ? (
-          <div className="flex shrink-0 gap-1">
-            <Button
-              size="sm"
-              variant={run.run.quality === "good" ? "secondary" : "outline"}
-              className={run.run.quality === "good" ? "border-state-finished text-state-finished" : undefined}
-              onClick={() => patch.mutate({ id: run.run!.id, patch: { quality: "good" } })}
-            >
-              {t("runDetail.good")}
-            </Button>
-            <Button
-              size="sm"
-              variant={run.run.quality === "reject" ? "destructive" : "outline"}
-              onClick={() => patch.mutate({ id: run.run!.id, patch: { quality: "reject" } })}
-            >
-              {t("runDetail.reject")}
-            </Button>
-          </div>
-        ) : null
-      }
+      trailingWidth={RATING_SLOT}
+      trailing={<RunRating archive={run} />}
     />
   );
 }
@@ -104,8 +74,6 @@ export function RecentRunsList({ runs, limit = 10 }: { runs: ArchiveOut[]; limit
   const [openId, setOpenId] = useState<number | null>(null);
   const shown = runs.slice(0, limit);
   const selection = useRunSelection();
-  const { can } = useAuth();
-  const rateable = can("library:write");
 
   return (
     <Card>
@@ -118,7 +86,7 @@ export function RecentRunsList({ runs, limit = 10 }: { runs: ArchiveOut[]; limit
           <EmptyState icon={HistoryIcon} title={t("dash.empty.runs")} />
         ) : (
           <div className="@container/files">
-            <DenseHeader className="hidden @lg/files:flex" leading nameLabel={t("printJobHistory.col.name")} columns={recentColumns(t, null)} trailingWidth={rateable ? RATING_SLOT : undefined} />
+            <DenseHeader className="hidden @lg/files:flex" leading nameLabel={t("printJobHistory.col.name")} columns={recentColumns(t, null)} trailingWidth={RATING_SLOT} />
             <ul>
             {shown.map((run) => (
               <RunRow
@@ -127,7 +95,6 @@ export function RecentRunsList({ runs, limit = 10 }: { runs: ArchiveOut[]; limit
                 onOpen={setOpenId}
                 selected={selection.ids.includes(run.id)}
                 onToggle={() => selection.toggle(run.id)}
-                rateable={rateable}
               />
             ))}
             </ul>

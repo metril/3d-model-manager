@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Me } from "@/api/auth";
-import { can, canPrinter } from "@/lib/permissions";
+import { can, canPrinter, canRateArchive } from "@/lib/permissions";
 
 const base: Me = {
   id: 1,
@@ -41,5 +41,24 @@ describe("permissions", () => {
     expect(canPrinter(me, 3, "control")).toBe(false);
     expect(canPrinter(me, 4, "print")).toBe(false);
     expect(canPrinter(adminMe, 99, "control")).toBe(true);
+  });
+});
+
+describe("canRateArchive", () => {
+  const arch = { created_by_user_id: 9, printer_id: 4 };
+  const printer = { ...base, permissions: ["printers:print"], printer_access: { "4": { print: true, control: false, requires_review: false } } };
+  it("admins and the creator can rate", () => {
+    expect(canRateArchive(adminMe, arch)).toBe(true);
+    expect(canRateArchive({ ...base, id: 9 }, arch)).toBe(true);
+  });
+  it("needs printers:print and print access to that printer", () => {
+    expect(canRateArchive(printer, arch)).toBe(true);
+    expect(canRateArchive({ ...printer, printer_access: {} }, arch)).toBe(false);
+    expect(canRateArchive({ ...printer, permissions: [] }, arch)).toBe(false);
+    expect(canRateArchive({ ...printer, printer_access: { "4": { print: false, control: true, requires_review: false } } }, arch)).toBe(false);
+  });
+  it("viewers and signed-out cannot", () => {
+    expect(canRateArchive(viewerMe, arch)).toBe(false);
+    expect(canRateArchive(undefined, arch)).toBe(false);
   });
 });

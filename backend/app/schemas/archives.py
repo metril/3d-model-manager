@@ -118,8 +118,12 @@ class ArchivePatchIn(BaseModel):
 
 
 class VerdictIn(BaseModel):
-    verdict: ArchiveVerdict
+    """``verdict: null`` clears the rating. ``failure_reason`` applies to
+    ``bad`` only: absent = keep, null/blank = remove, text = set."""
+
+    verdict: ArchiveVerdict | None
     source: Literal["dialog", "card", "api"] = "dialog"
+    failure_reason: str | None = Field(None, max_length=500)
 
 
 class SettingsDiffOut(BaseModel):

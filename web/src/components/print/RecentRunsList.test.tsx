@@ -1,4 +1,6 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render as rtlRender, screen, waitFor } from "@testing-library/react";
+import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ArchiveOut } from "@/api/types";
@@ -13,18 +15,21 @@ vi.mock("@/components/tags/TagFilter", async (orig) => ({
 vi.mock("@/components/print/SourceFiles", () => ({ SourceFiles: () => null }));
 vi.mock("@/api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/auth")>()),
-  useAuth: () => ({ data: { id: 1, username: "tester" }, can: canBox.current }),
+  useAuth: () => ({ data: meBox.current, can: () => false }),
+}));
+vi.mock("@/api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/client")>()),
+  api: { post: postMock, patch: vi.fn() },
 }));
 
-const { patchMock, canBox, archiveDataBox } = vi.hoisted(() => ({
-  patchMock: vi.fn(),
-  canBox: { current: (): boolean => true },
+const { postMock, meBox, archiveDataBox } = vi.hoisted(() => ({
+  postMock: vi.fn(),
+  meBox: { current: { id: 1, role: "member", permissions: [], printer_access: {} } as unknown },
   archiveDataBox: { current: undefined as ArchiveOut | undefined },
 }));
 
 vi.mock("@/api/archives", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/archives")>()),
-  usePatchRun: () => ({ mutate: patchMock, isPending: false }),
   useArchive: () => ({ data: archiveDataBox.current }),
 }));
 
@@ -34,7 +39,6 @@ vi.mock("@/api/archives", async (importOriginal) => ({
 // tree, so it's stubbed out here (unit-tested on its own in
 // `PrintDialog.test.tsx`).
 vi.mock("@/components/print/ArchiveExtras", () => ({
-  VerdictCard: ({ canWrite }: { canWrite: boolean }) => <div data-testid="verdict-card">{String(canWrite)}</div>,
   ArchiveEditor: ({ canWrite, canOverride, isAdmin }: { canWrite: boolean; canOverride: boolean; isAdmin: boolean }) => (
     <div data-testid="archive-editor">{`${canWrite}/${canOverride}/${isAdmin}`}</div>
   ),
@@ -43,6 +47,9 @@ vi.mock("@/components/print/ArchiveExtras", () => ({
 vi.mock("@/components/print/ArchiveToolpath", () => ({ ArchiveToolpath: () => null }));
 vi.mock("@/components/print/TimelapseEditorDialog", () => ({ TimelapseEditorDialog: () => null }));
 vi.mock("@/components/print/PrintDialog", () => ({ PrintDialog: () => null }));
+
+const render = (ui: ReactElement) =>
+  rtlRender(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
 
 function run(overrides: Partial<ArchiveOut> = {}): ArchiveOut {
   return {
@@ -103,8 +110,8 @@ function run(overrides: Partial<ArchiveOut> = {}): ArchiveOut {
 }
 
 beforeEach(() => {
-  patchMock.mockClear();
-  canBox.current = () => true;
+  postMock.mockReset().mockResolvedValue({});
+  meBox.current = { id: 1, role: "member", permissions: [], printer_access: {} };
   archiveDataBox.current = undefined;
 });
 
@@ -140,33 +147,27 @@ describe("RecentRunsList", () => {
     expect(screen.queryByText("Second")).not.toBeInTheDocument();
   });
 
-  it("hides Good/Reject when the caller lacks library:write", () => {
-    canBox.current = () => false;
+  it("hides the rating buttons from people who cannot rate the run", () => {
+    meBox.current = { id: 2, role: "member", permissions: [], printer_access: {} };
     render(<RecentRunsList runs={[run()]} />);
 
     expect(screen.queryByRole("button", { name: "Good" })).not.toBeInTheDocument();
   });
 
-  // Fix-review finding 6: a graded-good run's Good button used to render
-  // `variant="default"`, the brand amber -- the same color `printing`
-  // uses, so a finished/graded run visually read as "in progress". It
-  // must be `secondary` with a state-finished outline instead.
-  it("gives a graded-good run's Good button a secondary variant with a state-finished outline, not amber default", () => {
-    render(<RecentRunsList runs={[run({ run: { ...run().run!, quality: "good" } })]} />);
+  it("shows a rated run as one chip instead of both buttons", () => {
+    render(<RecentRunsList runs={[run({ user_verdict: "good" })]} />);
 
-    const goodButton = screen.getByRole("button", { name: "Good" });
-    expect(goodButton).toHaveAttribute("data-variant", "secondary");
-    expect(goodButton.className).toContain("state-finished");
+    expect(screen.getByRole("button", { name: "Rating: Good. Change it" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Bad" })).not.toBeInTheDocument();
   });
 
-  it("clicking Good PATCHes /prints/{id} with quality good", async () => {
+  it("clicking Good posts the archive verdict without opening the row", async () => {
     render(<RecentRunsList runs={[run()]} />);
 
     fireEvent.click(screen.getByRole("button", { name: "Good" }));
 
-    await waitFor(() =>
-      expect(patchMock).toHaveBeenCalledExactlyOnceWith({ id: 55, patch: { quality: "good" } }),
-    );
+    await waitFor(() => expect(postMock).toHaveBeenCalledExactlyOnceWith("/archives/1/verdict", { verdict: "good", source: "card" }));
+    expect(screen.queryByText("Archived print run")).not.toBeInTheDocument();
   });
 
   it("clicking a row opens the RunDetailSheet", async () => {

@@ -54,6 +54,8 @@ function invalidateQueue(queryClient: ReturnType<typeof useQueryClient>) {
   // P3 Task 3: the overview's `up_next` is the queue's head -- keep it
   // in sync with every queue mutation, not just a manual overview poll.
   void queryClient.invalidateQueries({ queryKey: ["printers", "overview"] });
+  // Queued/removed/reviewed entries move cost-center commitments.
+  void queryClient.invalidateQueries({ queryKey: ["finance"] });
 }
 
 /** `POST /queue` -- the general per-file enqueue (P6 Task 6): a `file_id`

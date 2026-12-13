@@ -1,16 +1,19 @@
-/** Archived run detail: artifacts, per-tray estimate, costs, and owner/admin grading. */
+/** Archived run detail: artifacts, per-tray estimate, costs, and rating. */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 
-import { archiveFileUrl, archiveSnapshotUrl, archiveThumbnailUrl, useArchive, usePatchRun } from "@/api/archives";
+import { archiveFileUrl, archiveSnapshotUrl, archiveThumbnailUrl, useArchive, useArchiveVerdict, usePatchRun } from "@/api/archives";
 import { useAuth } from "@/api/auth";
+import { ApiError } from "@/api/client";
 import type { ArchiveOut, PrintEntry } from "@/api/types";
 import { ArchiveRuns, RunCountBadge } from "@/components/print/ArchiveRuns";
 import { ArchiveToolpath } from "@/components/print/ArchiveToolpath";
-import { ArchiveEditor, PhotoGallery, VerdictCard } from "@/components/print/ArchiveExtras";
+import { ArchiveEditor, PhotoGallery } from "@/components/print/ArchiveExtras";
 import { LinkModelDialog } from "@/components/print/LinkModelDialog";
 import { SourceFiles } from "@/components/print/SourceFiles";
 import { TimelapseEditorDialog } from "@/components/print/TimelapseEditorDialog";
+import { RunRating } from "@/components/print/RunRating";
 import { PrintDialog } from "@/components/print/PrintDialog";
 import { TimelapsePlayer } from "@/components/print/TimelapsePlayer";
 import { Badge } from "@/components/ui/badge";
@@ -20,6 +23,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { EntityTags } from "@/components/tags/EntityTags";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { canRateArchive } from "@/lib/permissions";
+import { archiveRating } from "@/lib/rating";
 import { formatCost, formatDateTime, humanizeDuration } from "@/lib/format";
 
 const FETCH_NOTE: Record<string, string> = {
@@ -37,77 +42,98 @@ function CostRow({ label, value, strong }: { label: string; value: number | null
   );
 }
 
-function Grading({ run }: { run: PrintEntry }) {
+/** Verdict + failure reason + actual grams. The fields are keyed on the stored values, so a rating
+ * changed elsewhere (dashboard, dialog, another tab) replaces what is shown here. */
+function Rating({ archive, canRate, canEditRun }: { archive: ArchiveOut; canRate: boolean; canEditRun: boolean }) {
   const { t } = useTranslation();
-  const patch = usePatchRun();
-  const [rejecting, setRejecting] = useState(run.quality === "reject");
-  const [reason, setReason] = useState(run.failure_reason ?? "");
-  const [grams, setGrams] = useState(run.filament_g != null ? String(run.filament_g) : "");
-  const gramsValue = grams.trim() === "" ? NaN : Number(grams);
-
+  const rating = archiveRating(archive);
+  const run = archive.run;
+  const source = archive.user_verdict_source;
   return (
     <section className="space-y-3">
-      <div className="flex items-center gap-2">
-        <Button
-          size="sm"
-          variant={run.quality === "good" ? "default" : "outline"}
-          onClick={() => {
-            setRejecting(false);
-            patch.mutate({ id: run.id, patch: { quality: "good" } }, {});
-          }}
-        >
-          {t("runDetail.good")}
-        </Button>
-        <Button size="sm" variant={rejecting ? "destructive" : "outline"} onClick={() => setRejecting(true)}>
-          {t("runDetail.reject")}
-        </Button>
-      </div>
-      {rejecting ? (
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="run-failure-reason">{t("runDetail.failureReason")}</Label>
-          <Input
-            id="run-failure-reason"
-            value={reason}
-            maxLength={500}
-            onChange={(e) => setReason(e.target.value)}
-          />
-          <Button
-            size="sm"
-            className="self-start"
-            onClick={() =>
-              patch.mutate(
-                { id: run.id, patch: { quality: "reject", ...(reason.trim() ? { failure_reason: reason.trim() } : {}) } },
-                {},
-              )
-            }
-          >
-            {t("runDetail.save")}
-          </Button>
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0 text-xs text-muted-foreground">
+          {archive.user_verdict ? (
+            <>
+              {t("archiveX.verdict.via", { source: t(`archiveX.verdict.sources.${source ?? "api"}`) })}
+              {archive.verdict_at ? ` · ${formatDateTime(archive.verdict_at)}` : ""}
+            </>
+          ) : (
+            t("archiveX.verdict.question")
+          )}
         </div>
+        <RunRating archive={archive} wide />
+      </div>
+      {rating === "bad" && canRate ? (
+        <FailureReason key={run?.failure_reason ?? ""} archive={archive} initial={run?.failure_reason ?? ""} />
+      ) : rating === "bad" && run?.failure_reason ? (
+        <p className="text-muted-foreground">{t("runDetail.reasonLine", { reason: run.failure_reason })}</p>
       ) : null}
-      <div className="flex items-end gap-2">
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="run-actual-grams">{t("runDetail.actualGrams")}</Label>
-          <Input
-            id="run-actual-grams"
-            type="number"
-            min={0}
-            step="0.1"
-            value={grams}
-            onChange={(e) => setGrams(e.target.value)}
-            className="w-32 font-mono tabular-nums"
-          />
-        </div>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={!Number.isFinite(gramsValue) || gramsValue < 0}
-          onClick={() => patch.mutate({ id: run.id, patch: { filament_g: gramsValue } }, {})}
-        >
-          {t("runDetail.saveGrams")}
+      {canEditRun && run ? <ActualGrams key={run.filament_g ?? ""} run={run} /> : null}
+    </section>
+  );
+}
+
+function FailureReason({ archive, initial }: { archive: ArchiveOut; initial: string }) {
+  const { t } = useTranslation();
+  const verdict = useArchiveVerdict(true);
+  const [reason, setReason] = useState(initial);
+  const save = () =>
+    verdict.mutate(
+      { id: archive.id, verdict: "bad", source: "card", failure_reason: reason.trim() || null },
+      {
+        onSuccess: () => toast.success(t("archiveX.verdict.reasonSaved")),
+        onError: (e) => toast.error(e instanceof ApiError ? e.detail : t("archiveX.verdict.saveFailed")),
+      },
+    );
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor="run-failure-reason">{t("runDetail.failureReason")}</Label>
+      <div className="flex gap-2">
+        <Input id="run-failure-reason" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+        <Button className="self-center" disabled={verdict.isPending || reason.trim() === initial.trim()} onClick={save}>
+          {t("runDetail.save")}
         </Button>
       </div>
-    </section>
+    </div>
+  );
+}
+
+function ActualGrams({ run }: { run: PrintEntry }) {
+  const { t } = useTranslation();
+  const patch = usePatchRun(true);
+  const [grams, setGrams] = useState(run.filament_g != null ? String(run.filament_g) : "");
+  const value = grams.trim() === "" ? NaN : Number(grams);
+  return (
+    <div className="flex items-end gap-2">
+      <div className="flex flex-col gap-1.5">
+        <Label htmlFor="run-actual-grams">{t("runDetail.actualGrams")}</Label>
+        <Input
+          id="run-actual-grams"
+          type="number"
+          min={0}
+          step="0.1"
+          value={grams}
+          onChange={(e) => setGrams(e.target.value)}
+          className="w-32 font-mono tabular-nums"
+        />
+      </div>
+      <Button
+        variant="outline"
+        disabled={patch.isPending || !Number.isFinite(value) || value < 0}
+        onClick={() =>
+          patch.mutate(
+            { id: run.id, patch: { filament_g: value } },
+            {
+              onSuccess: () => toast.success(t("archiveX.verdict.gramsSaved")),
+              onError: (e) => toast.error(e instanceof ApiError ? e.detail : t("archiveX.verdict.saveFailed")),
+            },
+          )
+        }
+      >
+        {t("runDetail.saveGrams")}
+      </Button>
+    </div>
   );
 }
 
@@ -118,19 +144,18 @@ function Body({ archive, onDeleted }: { archive: ArchiveOut; onDeleted: () => vo
   const [reprintOpen, setReprintOpen] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const run = archive.run;
-  const canGrade =
+  // Editing the run's grams is owner/admin only on the server (`PATCH /prints`); rating follows `require_writer`.
+  const canEditRun =
     run != null &&
     can("library:write") &&
-    (can("admin") || (me != null && archive.created_by_user_id != null && me.id === archive.created_by_user_id) ||
-      (me != null && run.created_by_user_id === me.id));
+    (can("admin") || (me != null && (archive.created_by_user_id === me.id || run.created_by_user_id === me.id)));
   const isAdmin = can("admin");
   const canPrint = can("printers:print");
-  const isOwner = me != null && archive.created_by_user_id === me.id;
-  const canWriteArchive = isAdmin || isOwner || canPrint;
+  const canWriteArchive = canRateArchive(me, archive);
   const note = FETCH_NOTE[archive.fetch_state];
 
   return (
-    <div className="space-y-5 overflow-y-auto px-4 pb-6 text-sm">
+    <div className="space-y-5 overflow-y-auto pb-6 text-sm">
       {archive.has_thumbnail ? (
         <img src={archiveThumbnailUrl(archive.id)} alt="" className="max-h-48 rounded-lg border border-border" />
       ) : null}
@@ -192,10 +217,7 @@ function Body({ archive, onDeleted }: { archive: ArchiveOut; onDeleted: () => vo
           <CostRow label={t("runDetail.total")} value={run.total_cost} strong />
         </dl>
       ) : null}
-      {run?.quality === "reject" && run.failure_reason && !canGrade ? (
-        <p className="text-muted-foreground">{t("runDetail.rejected", { reason: run.failure_reason })}</p>
-      ) : null}
-      {canGrade && run ? <Grading key={run.id} run={run} /> : null}
+      <Rating archive={archive} canRate={canWriteArchive} canEditRun={canEditRun} />
       {can("printers:print") ? (
         <>
           <Button type="button" variant="outline" size="sm" onClick={() => setReprintOpen(true)}>
@@ -208,7 +230,6 @@ function Body({ archive, onDeleted }: { archive: ArchiveOut; onDeleted: () => vo
           />
         </>
       ) : null}
-      <VerdictCard archive={archive} canWrite={canWriteArchive} />
       <ArchiveEditor
         key={archive.id}
         archive={archive}

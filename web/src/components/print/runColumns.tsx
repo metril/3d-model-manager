@@ -2,10 +2,11 @@
  * alignments so both lists, and their headers, line up the same way. */
 import type { TFunction } from "i18next";
 
-import type { PrintQuality } from "@/api/types";
+import type { ArchiveOut } from "@/api/types";
 import { Badge } from "@/components/ui/badge";
 import type { ColumnFrom, DenseColumn } from "@/components/ui/dense-row";
 import { EMPTY_VALUE } from "@/lib/format";
+import { archiveRating } from "@/lib/rating";
 
 type Layout = Pick<DenseColumn, "className" | "align"> & { from: ColumnFrom };
 
@@ -29,9 +30,10 @@ export function runCol(key: RunColKey, label: string, node: DenseColumn["node"],
   return { key, label, node: node ?? EMPTY_VALUE, from: opts.from ?? l.from, className: l.className, align: l.align, title: opts.title };
 }
 
-/** Readable label for a print's stored quality ("reject" is shown as "Bad"). */
-export function qualityLabel(t: TFunction, q: PrintQuality | null | undefined): string {
-  return q ? t(`printJobHistory.rating.${q}`) : EMPTY_VALUE;
+/** Good / Bad / dash for an archive's rating. */
+export function ratingLabel(t: TFunction, a: Pick<ArchiveOut, "user_verdict" | "run">): string {
+  const r = archiveRating(a);
+  return r ? t(r === "good" ? "archiveX.verdict.goodBtn" : "archiveX.verdict.badBtn") : EMPTY_VALUE;
 }
 
 export function resultBadge(result: string, label: string) {

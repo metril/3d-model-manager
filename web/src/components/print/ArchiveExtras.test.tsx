@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { arch, renderQ } from "@/components/print/archiveTestUtils";
-import { ArchiveEditor, PhotoGallery, VerdictCard } from "@/components/print/ArchiveExtras";
+import { ArchiveEditor, PhotoGallery } from "@/components/print/ArchiveExtras";
 
 const m = vi.hoisted(() => ({ post: vi.fn(), patch: vi.fn(), del: vi.fn(), postForm: vi.fn() }));
 vi.mock("@/api/client", async (orig) => ({
@@ -12,26 +12,6 @@ vi.mock("@/api/client", async (orig) => ({
 
 beforeEach(() => {
   Object.values(m).forEach((f) => f.mockReset().mockResolvedValue({}));
-});
-
-describe("VerdictCard", () => {
-  it("posts a card verdict when pending", async () => {
-    renderQ(<VerdictCard archive={arch({ id: 4, confirm_requested: true, user_verdict: null })} canWrite />);
-    fireEvent.click(screen.getByRole("button", { name: "Bad" }));
-    await waitFor(() => expect(m.post).toHaveBeenCalledWith("/archives/4/verdict", { verdict: "bad", source: "card" }));
-  });
-
-  it("shows the recorded verdict + source", () => {
-    renderQ(
-      <VerdictCard
-        archive={arch({ confirm_requested: true, user_verdict: "good", user_verdict_source: "link" })}
-        canWrite
-      />,
-    );
-    expect(screen.getByText("Marked good")).toBeInTheDocument();
-    expect(screen.getByText(/via notification link/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Good" })).toBeNull();
-  });
 });
 
 describe("ArchiveEditor", () => {

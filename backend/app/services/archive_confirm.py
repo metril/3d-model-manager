@@ -7,13 +7,20 @@ import hashlib
 import logging
 import secrets
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.models import Print, PrintArchive, PrintJob
-from app.models.enums import ArchiveResult, ArchiveVerdict, PrintJobOrigin, VerdictSource
+from app.models.enums import (
+    ArchiveResult,
+    ArchiveVerdict,
+    PrintJobOrigin,
+    PrintQuality,
+    VerdictSource,
+)
 from app.services import archive_settings
 from app.services.server_config import get_server_config_sync
 
@@ -49,27 +56,52 @@ def token_gone(arc: PrintArchive) -> bool:
     return arc.confirm_expires_at is not None and arc.confirm_expires_at <= datetime.now(UTC)
 
 
+KEEP: Any = object()  # sentinel: leave the run's failure_reason as is
+
+_QUALITY_OF = {ArchiveVerdict.GOOD: PrintQuality.GOOD, ArchiveVerdict.BAD: PrintQuality.REJECT}
+
+
 def apply_verdict(
     arc: PrintArchive,
     run: Print | None,
-    verdict: ArchiveVerdict,
-    source: VerdictSource,
+    verdict: ArchiveVerdict | None,
+    source: VerdictSource | None,
     user_id: int | None,
+    *,
+    failure_reason: str | None = KEEP,
 ) -> None:
-    """Record the verdict (caller commits). ``bad`` overrides the result to
-    failed when it differs; ``good`` clears a failed override only when a
-    prior ``bad`` verdict put it there."""
+    """The one writer of a run's rating (caller commits). ``bad`` overrides
+    the result to failed when it differs; ``good`` and ``None`` (clear) remove
+    a failed override only when a prior ``bad`` verdict put it there. The
+    rating is mirrored onto the run's ``quality``. ``failure_reason`` applies
+    to ``bad`` only (``KEEP`` = unchanged, ``None``/blank = removed); good and
+    clear remove it."""
     prior = arc.user_verdict
     if verdict == ArchiveVerdict.BAD:
-        arc.result_override = None if arc.result == ArchiveResult.FAILED else ArchiveResult.FAILED
+        if prior != ArchiveVerdict.BAD:
+            arc.result_override = (
+                None if arc.result == ArchiveResult.FAILED else ArchiveResult.FAILED
+            )
     elif prior == ArchiveVerdict.BAD and arc.result_override == ArchiveResult.FAILED:
         arc.result_override = None
     arc.user_verdict = verdict
-    arc.user_verdict_source = source
-    arc.verdict_at = datetime.now(UTC)
-    arc.verdict_by_user_id = user_id
-    if arc.confirm_token is not None and arc.confirm_token_used_at is None:
-        arc.confirm_token_used_at = arc.verdict_at
+    if verdict is None:
+        arc.user_verdict_source = None
+        arc.verdict_at = None
+        arc.verdict_by_user_id = None
+        arc.confirm_requested = False
+    else:
+        arc.user_verdict_source = source or VerdictSource.API
+        arc.verdict_at = datetime.now(UTC)
+        arc.verdict_by_user_id = user_id
+        if arc.confirm_token is not None and arc.confirm_token_used_at is None:
+            arc.confirm_token_used_at = arc.verdict_at
+    if run is not None:
+        run.quality = _QUALITY_OF.get(verdict) if verdict else None
+        if verdict != ArchiveVerdict.BAD:
+            run.failure_reason = None
+        elif failure_reason is not KEEP:
+            run.failure_reason = ((failure_reason or "").strip()[:500]) or None
     sync_run_result(arc, run)
 
 

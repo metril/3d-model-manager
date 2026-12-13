@@ -412,7 +412,18 @@ async def post_verdict(
 ) -> ArchiveOut:
     arc, job, printer, _m, run = await _get_visible(db, ctx, archive_id)
     require_writer(ctx, job, printer)
-    archive_confirm.apply_verdict(arc, run, body.verdict, VerdictSource(body.source), ctx.user.id)
+    archive_confirm.apply_verdict(
+        arc,
+        run,
+        body.verdict,
+        VerdictSource(body.source),
+        ctx.user.id,
+        failure_reason=(
+            body.failure_reason
+            if "failure_reason" in body.model_fields_set
+            else archive_confirm.KEEP
+        ),
+    )
     await db.commit()
     return (await _with_tag_refs(db, [archive_out(await _get_visible(db, ctx, archive_id))]))[0]
 

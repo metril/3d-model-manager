@@ -18,10 +18,19 @@ from sqlalchemy.orm import Session as SyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import Settings
-from app.models.enums import ArchiveResult, PrintJobState, PrintResult, PrintSource
+from app.models.enums import (
+    ArchiveResult,
+    ArchiveVerdict,
+    PrintJobState,
+    PrintQuality,
+    PrintResult,
+    PrintSource,
+    VerdictSource,
+)
 from app.models.library import Material, Model, Print
 from app.models.printing import PrintArchive, PrintJob
 from app.schemas.prints import PrintOut
+from app.services import archive_confirm
 from app.services.archive_blobs import blob_hashes, release_blobs
 from app.services.costing import CostRates, price_run
 
@@ -119,13 +128,50 @@ async def _get_print_or_404(db: AsyncSession, print_id: int) -> Print:
     return row
 
 
+_QUALITY_TO_VERDICT = {
+    PrintQuality.GOOD: ArchiveVerdict.GOOD,
+    PrintQuality.REJECT: ArchiveVerdict.BAD,
+}
+
+
 async def patch_print(
-    db: AsyncSession, print_id: int, changes: dict[str, object], rates: CostRates
+    db: AsyncSession,
+    print_id: int,
+    changes: dict[str, object],
+    rates: CostRates,
+    user_id: int | None = None,
 ) -> PrintOut:
     """Apply ``changes`` (already ``exclude_unset``-filtered by the caller) --
-    only the fields present in the request body change.
+    only the fields present in the request body change. ``quality`` on an
+    archive's current run is a rating: it goes through ``apply_verdict`` (so
+    the archive, override and run result stay in step); an explicit ``result``
+    in the same request is applied afterwards and wins on the run.
     """
     row = await _get_print_or_404(db, print_id)
+    changes = dict(changes)
+    if "quality" in changes and row.print_job_id is not None:
+        arc = (
+            (
+                await db.execute(
+                    select(PrintArchive)
+                    .where(PrintArchive.print_job_id == row.print_job_id)
+                    .with_for_update()
+                )
+            )
+            .scalars()
+            .first()
+        )
+        if arc is not None:
+            quality = changes.pop("quality")
+            reason = changes.pop("failure_reason", archive_confirm.KEEP)
+            archive_confirm.apply_verdict(
+                arc,
+                row,
+                _QUALITY_TO_VERDICT.get(quality),  # type: ignore[arg-type]
+                VerdictSource.DIALOG,
+                user_id,
+                failure_reason=reason,  # type: ignore[arg-type]
+            )
     old_duration = row.duration_min
     if "material_id" in changes:
         await _check_material_id(db, changes["material_id"])
@@ -292,16 +338,22 @@ async def _remove_run(
         for col in _VERDICT_COLS:
             setattr(arc, col, None)
         arc.confirm_requested = False
-        job = (
-            await db.get(PrintJob, remaining[-1].print_job_id)
-            if remaining[-1].print_job_id
-            else None
-        )
+        prev = remaining[-1]
+        job = await db.get(PrintJob, prev.print_job_id) if remaining[-1].print_job_id else None
         if job is not None:
             arc.print_job_id = job.id
             arc.result = _RESULT_OF_STATE.get(job.state, arc.result)
             if job.started_at and job.finished_at:
                 arc.duration_s = int((job.finished_at - job.started_at).total_seconds())
+        if prev.quality is not None:
+            # The previous run's rating becomes the archive's verdict again.
+            archive_confirm.apply_verdict(
+                arc,
+                prev,
+                _QUALITY_TO_VERDICT[prev.quality],
+                VerdictSource.CARD,
+                None,
+            )
         if consistent:
             # The previous run's media was rolled into photos as run{N-1}-*.
             _, restored = _drop_run_photos(arc, len(remaining), restore=True)

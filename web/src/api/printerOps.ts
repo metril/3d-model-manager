@@ -1,7 +1,10 @@
 /** Q5 hooks: HMS, firmware, connection diagnostics, discovery. */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { toast } from "sonner";
+
 import { api } from "@/api/client";
+import i18n from "@/i18n";
 import { toastControlError } from "@/api/printerControl";
 import { holdOfError } from "@/lib/printHold";
 import type {
@@ -34,9 +37,14 @@ export function useHmsClear(printerId: number) {
 }
 
 export function useHmsAction(printerId: number) {
+  const qc = useQueryClient();
   return useMutation({
     mutationFn: (b: { print_error: string; action: string }) =>
       api.post<void>(`/printers/${printerId}/hms/action`, b),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["printers", printerId, "hms"] });
+      toast.success(i18n.t("hms.actionSent"));
+    },
   });
 }
 

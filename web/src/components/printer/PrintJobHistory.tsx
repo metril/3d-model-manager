@@ -24,7 +24,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DenseHeader, DenseRow, type DenseColumn } from "@/components/ui/dense-row";
-import { qualityLabel, resultBadge, runCol } from "@/components/print/runColumns";
+import { ratingLabel, resultBadge, runCol } from "@/components/print/runColumns";
 import { EMPTY_VALUE, formatCost, formatDateTime, humanizeDuration } from "@/lib/format";
 import type { TFunction } from "i18next";
 
@@ -40,7 +40,7 @@ function historyColumns(t: TFunction, run: ArchiveOut | null, showPrinter: boole
   if (showPrinter) cols.push(runCol("printer", label("printer"), run?.printer_name || EMPTY_VALUE, { title: run?.printer_name || undefined }));
   cols.push(
     runCol("runs", label("runs"), run ? String(run.run_count ?? 1) : null),
-    runCol("rating", label("rating"), run ? qualityLabel(t, run.run?.quality) : null),
+    runCol("rating", label("rating"), run ? ratingLabel(t, run) : null),
     runCol("filament", label("filament"), run?.run?.filament_g != null ? `${run.run.filament_g} g` : EMPTY_VALUE),
     runCol("cost", label("cost"), run?.run ? formatCost(run.run.total_cost) : EMPTY_VALUE),
     runCol("duration", label("duration"), run?.duration_s != null ? humanizeDuration(run.duration_s) : EMPTY_VALUE),

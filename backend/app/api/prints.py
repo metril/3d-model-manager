@@ -88,10 +88,10 @@ async def patch_print(
 ) -> PrintOut:
     row = await db.get(Print, print_id)
     if row is not None:  # unknown id falls through to the service's 404
-        require_owner_or_admin(ctx, row.created_by_user_id)
+        require_owner_or_admin(ctx, row.created_by_user_id, "edit")
     rates = CostRates.from_config(await get_app_config(db, settings))
     return await prints_service.patch_print(
-        db, print_id, payload.model_dump(exclude_unset=True), rates
+        db, print_id, payload.model_dump(exclude_unset=True), rates, ctx.user.id
     )
 
 
