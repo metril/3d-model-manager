@@ -37,6 +37,8 @@ import { useAuth } from "@/api/auth";
 import { CombineDialog } from "@/components/model-detail/CombineDialog";
 import { DocPreview } from "@/components/model-detail/explorer/DocPreview";
 import { ExplorerContext, RevealContext, type ExplorerContextValue } from "@/components/model-detail/explorer/explorerContext";
+import { DenseHeader } from "@/components/ui/dense-row";
+import { EXPLORER_SLOTS, explorerHeaderColumns } from "@/components/model-detail/explorer/rowLayout";
 import { FileEntry, FolderEntry, SELECT_CHECKBOX_CLASS } from "@/components/model-detail/explorer/FileEntry";
 import { FileGroupEntry } from "@/components/model-detail/explorer/FileGroupEntry";
 import { collapseGroupsToVariant, groupFiles, type FileGroup, type FileItem } from "@/components/model-detail/explorer/groupFiles";
@@ -584,8 +586,27 @@ function FileExplorerInner({ model, onViewIn3D, fill }: FileExplorerProps) {
                 {canUpload ? <p>{t("explorer.dropHintEmpty")}</p> : null}
               </div>
             ) : (
-              <>
+              <div className={view.layout === "list" ? "@container/files" : undefined}>
                 {canUpload && (shownFiles.length > 0 || shownFolders.length > 0) ? (
+                  view.layout === "list" ? (
+                    <DenseHeader
+                      className="sticky top-0 z-10 h-8 bg-card"
+                      expander
+                      leading={
+                        <Checkbox
+                          checked={checkState(selection.keys, visibleKeys)}
+                          className={SELECT_CHECKBOX_CLASS}
+                          onCheckedChange={(v) => toggleMany(visibleKeys, v === true)}
+                          aria-label={t("explorer.selectAll")}
+                        />
+                      }
+                      thumb
+                      nameLabel={t("explorer.nameHeader")}
+                      columns={explorerHeaderColumns(t("explorer.sort.size"), t("explorer.sort.mtime"))}
+                      {...EXPLORER_SLOTS}
+                      kebab
+                    />
+                  ) : (
                   <div className="sticky top-0 z-10 flex h-8 items-center gap-2 border-b bg-card px-2 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
                     <span className="w-6 shrink-0" />
                     <span className="flex w-5 shrink-0 items-center justify-center">
@@ -598,6 +619,7 @@ function FileExplorerInner({ model, onViewIn3D, fill }: FileExplorerProps) {
                     </span>
                     <span>{t("explorer.nameHeader")}</span>
                   </div>
+                  )
                 ) : null}
 
                 {empty ? (
@@ -607,7 +629,7 @@ function FileExplorerInner({ model, onViewIn3D, fill }: FileExplorerProps) {
                 ) : (
                   <ul
                     role="list"
-                    className={cn(view.layout === "grid" ? "grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-3 p-3" : "@container/files")}
+                    className={cn(view.layout === "grid" ? "grid grid-cols-[repeat(auto-fill,minmax(15rem,1fr))] gap-3 p-3" : undefined)}
                   >
                     {uploads.queue.map((item) => (
                       <UploadRow
@@ -666,7 +688,7 @@ function FileExplorerInner({ model, onViewIn3D, fill }: FileExplorerProps) {
                     })}
                   </ul>
                 )}
-              </>
+              </div>
             )}
 
             {previewFile ? (

@@ -9,8 +9,25 @@ import { unitLabel } from "@/components/print/card/ams";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { EMPTY_VALUE } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 const LIVE = new Set(["pending", "waiting", "running", "failed"]);
+
+// Wide: [printer] | unit | filament | start | state | source | cancel, the note on its own line below.
+// Narrow: two columns of the same cells. Each template fits its breakpoint: 51rem / 43.5rem of tracks and gaps.
+const LAYOUT = {
+  printer: {
+    grid: "grid-cols-2 @min-[52rem]:grid-cols-[7rem_4.5rem_9rem_9.5rem_6rem_7.5rem_4.5rem]",
+    cancel: "col-start-2 @min-[52rem]:col-auto",
+    when: "@min-[52rem]:truncate",
+  },
+  single: {
+    grid: "grid-cols-2 @min-[44rem]:grid-cols-[4.5rem_9rem_9.5rem_6rem_7.5rem_4.5rem]",
+    cancel: "col-start-2 @min-[44rem]:col-auto",
+    when: "@min-[44rem]:truncate",
+  },
+};
 
 function Row({ s, printerName, showPrinter }: { s: ScheduledDrying; printerName: string; showPrinter: boolean }) {
   const { t } = useTranslation();
@@ -22,22 +39,31 @@ function Row({ s, printerName, showPrinter }: { s: ScheduledDrying; printerName:
     s.status === "failed" && s.error_code
       ? t(`drying.waiting.${s.error_code}`, { defaultValue: t(`drying.failure.${s.error_code}`, { defaultValue: s.error_code }) })
       : null;
+  const L = showPrinter ? LAYOUT.printer : LAYOUT.single;
   return (
-    <li className="flex flex-wrap items-center gap-2 text-sm" data-testid="dry-schedule">
-      {showPrinter ? <span className="font-medium">{printerName}</span> : null}
+    <li className={cn("grid items-center gap-x-2 gap-y-1 text-sm", L.grid)} data-testid="dry-schedule">
+      {showPrinter ? <span className="min-w-0 truncate font-medium" title={printerName}>{printerName}</span> : null}
       <span>{unitLabel(s.ams_id)}</span>
-      <span>
+      <span className="min-w-0 truncate tabular-nums">
         {s.filament} · {s.temp}°C · {s.duration_hours}h
       </span>
-      <span className="text-muted-foreground">{when}</span>
-      <Badge variant="secondary">{t(`drying.state.${s.status}`)}</Badge>
-      {s.source !== "manual" ? <Badge variant="outline">{t(`drying.list.source.${s.source}`)}</Badge> : null}
-      {reason ? <span className="text-xs text-muted-foreground">{reason}</span> : null}
-      {failure ? <span className="text-xs text-destructive">{failure}</span> : null}
-      {(s.status === "pending" || s.status === "waiting") && canPrinter(s.printer_id, "control") ? (
-        <Button type="button" size="xs" variant="ghost" className="ml-auto" disabled={cancel.isPending} onClick={() => cancel.mutate(s)}>
-          {t("drying.cancel")}
-        </Button>
+      <span className={cn("min-w-0 text-muted-foreground tabular-nums", L.when)} title={when}>{when}</span>
+      <span>
+        <Badge variant="secondary">{t(`drying.state.${s.status}`)}</Badge>
+      </span>
+      <span>{s.source !== "manual" ? <Badge variant="outline">{t(`drying.list.source.${s.source}`)}</Badge> : <span className="text-muted-foreground">{EMPTY_VALUE}</span>}</span>
+      <span className={cn("justify-self-end", L.cancel)}>
+        {(s.status === "pending" || s.status === "waiting") && canPrinter(s.printer_id, "control") ? (
+          <Button type="button" size="xs" variant="ghost" disabled={cancel.isPending} onClick={() => cancel.mutate(s)}>
+            {t("drying.cancel")}
+          </Button>
+        ) : null}
+      </span>
+      {reason || failure ? (
+        <span className="col-span-full min-w-0 text-xs" title={reason ?? failure ?? undefined}>
+          {reason ? <span className="text-muted-foreground">{reason}</span> : null}
+          {failure ? <span className="text-destructive">{failure}</span> : null}
+        </span>
       ) : null}
     </li>
   );
@@ -56,7 +82,7 @@ export function ScheduledDryingsList({ printerId, amsId, compact }: { printerId?
     rows.length === 0 ? (
       <p className="text-sm text-muted-foreground">{t("drying.noSchedules")}</p>
     ) : (
-      <ul className="space-y-1.5">
+      <ul className="@container space-y-1.5">
         {rows.map((s) => (
           <Row key={s.id} s={s} printerName={name(s.printer_id)} showPrinter={printerId == null} />
         ))}

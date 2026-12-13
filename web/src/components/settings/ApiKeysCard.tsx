@@ -29,6 +29,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDate } from "@/lib/format";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 const SCOPES: ApiKeyScope[] = ["read", "control", "queue", "upload"];
 
@@ -230,7 +231,7 @@ function CreateForm({
           <Label htmlFor="api-key-expiry">{t("apiKeys.expires")}</Label>
           <select
             id="api-key-expiry"
-            className="h-8 rounded-lg border border-input bg-transparent ps-2 text-sm"
+            className={nativeSelectClass}
             value={expiry}
             onChange={(e) => setExpiry(e.target.value)}
           >

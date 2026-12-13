@@ -10,6 +10,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { holdOfError, type PrintHold } from "@/lib/printHold";
+import { EMPTY_VALUE } from "@/lib/format";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 function isPrintable(name: string): boolean {
@@ -18,7 +19,7 @@ function isPrintable(name: string): boolean {
 }
 
 function fmtSize(n: number | null | undefined): string {
-  if (n == null) return "—";
+  if (n == null) return EMPTY_VALUE;
   const units = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"];
   let v = n;
   let i = 0;
@@ -108,7 +109,7 @@ export function FileManagerModal({
                 <TableHeader>
                   <TableRow>
                     <TableHead>{t("printerOps.files.name")}</TableHead>
-                    <TableHead>{t("printerOps.files.size")}</TableHead>
+                    <TableHead className="text-right">{t("printerOps.files.size")}</TableHead>
                     <TableHead>{t("printerOps.files.modified")}</TableHead>
                     <TableHead />
                   </TableRow>
@@ -129,7 +130,7 @@ export function FileManagerModal({
                           </button>
                         )}
                       </TableCell>
-                      <TableCell className="tabular-nums">{f.is_dir ? "" : fmtSize(f.size)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{f.is_dir ? "" : fmtSize(f.size)}</TableCell>
                       <TableCell className="text-xs text-muted-foreground">{f.mtime ? new Date(f.mtime).toLocaleString() : ""}</TableCell>
                       <TableCell className="text-right">
                         {!f.is_dir ? (

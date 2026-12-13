@@ -11,9 +11,9 @@ import { OpenInSlicerButton } from "@/components/model-detail/OpenInSlicerButton
 import { SendToPrinterButton } from "@/components/model-detail/SendToPrinterButton";
 import { tagRefsOf } from "@/components/tags/tagRefs";
 import { Checkbox } from "@/components/ui/checkbox";
+import { MODEL_ROW_SLOTS, modelRowColumns } from "@/components/gallery/modelRowColumns";
 import { DenseRow } from "@/components/ui/dense-row";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
-import { formatDate, humanizeDuration } from "@/lib/format";
 import { FORMAT_LABELS } from "@/lib/formatMeta";
 import { tagColorClass } from "@/lib/tagColors";
 import { cn } from "@/lib/utils";
@@ -160,11 +160,8 @@ export function ModelRow({
           ))}
         </span>
       }
-      columns={[
-        { key: "files", node: <span data-testid="model-row-meta">{t("modelCard.files", { count: model.file_count })}</span>, from: "sm", className: "w-16" },
-        { key: "time", node: model.print_time_s !== null ? humanizeDuration(model.print_time_s) : "", from: "lg", className: "w-20" },
-        { key: "updated", node: <span title={t("modelCard.updated", { date: formatDate(model.updated_at) })}>{formatDate(model.updated_at)}</span>, from: "md", className: "w-24" },
-      ]}
+      columns={modelRowColumns(t, model)}
+      hoverWidth={MODEL_ROW_SLOTS.hoverWidth}
       hoverActions={
         <>
           <button

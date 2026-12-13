@@ -48,6 +48,8 @@ import { ModelCard } from "@/components/gallery/ModelCard";
 import { LibraryFilterSidebar, type LibraryFilters } from "@/components/gallery/LibraryFilterSidebar";
 import { ModelPreviewPane } from "@/components/gallery/ModelPreviewPane";
 import { ModelRow } from "@/components/gallery/ModelRow";
+import { MODEL_ROW_SLOTS, modelRowColumns } from "@/components/gallery/modelRowColumns";
+import { DenseHeader } from "@/components/ui/dense-row";
 import { NewModelDialog } from "@/components/gallery/NewModelDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -698,6 +700,11 @@ export function LibraryPage() {
           />
         ) : (
           <>
+            {viewMode === "list" ? (
+              <div className="@container/files hidden sm:block">
+                <DenseHeader leading thumb nameLabel={t("library.col.name")} columns={modelRowColumns(t, null)} {...MODEL_ROW_SLOTS} />
+              </div>
+            ) : null}
             <div
               ref={gridRef}
               className={cn("relative w-full", viewMode === "list" && "@container/files")}

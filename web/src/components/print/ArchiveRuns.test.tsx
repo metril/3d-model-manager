@@ -35,7 +35,7 @@ describe("ArchiveRuns", () => {
     expect(rows[0]).toHaveAttribute("data-latest", "true");
     expect(rows[1]).toHaveAttribute("data-latest", "false");
     expect(screen.getByText("P1S")).toBeInTheDocument();
-    expect(screen.getByText("fail")).toBeInTheDocument();
+    expect(screen.getByText("Failed")).toBeInTheDocument();
   });
 
   it("badge renders only for 2+ runs", () => {

@@ -129,7 +129,7 @@ describe("RecentRunsList", () => {
 
     expect(screen.getByText("Articulated Dragon")).toBeInTheDocument();
     expect(screen.getByText("Bambu A1")).toBeInTheDocument();
-    expect(screen.getByText("25g")).toBeInTheDocument();
+    expect(screen.getByText("25 g")).toBeInTheDocument();
     expect(screen.getByText("1.25")).toBeInTheDocument();
   });
 

@@ -16,9 +16,10 @@ import { ServiceCombobox } from "@/components/ui/entity-combobox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 const MASK = "********";
-const SELECT_CLASS = "h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs disabled:opacity-50";
+const SELECT_CLASS = `${nativeSelectClass} w-full`;
 
 interface Props {
   catalog: NotificationCatalog;

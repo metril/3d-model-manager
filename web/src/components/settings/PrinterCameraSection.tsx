@@ -14,10 +14,11 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 type CameraKind = "" | "mjpeg" | "rtsp" | "snapshot";
 
-const selectClass = "h-9 rounded-md border bg-background px-2 text-sm";
+const selectClass = nativeSelectClass;
 
 export function PrinterCameraSection({ printer }: { printer: PrinterOut }) {
   const { t } = useTranslation();

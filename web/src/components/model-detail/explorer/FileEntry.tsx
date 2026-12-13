@@ -9,11 +9,12 @@ import { fileStat } from "@/components/model-detail/explorer/fileMeta";
 import { useFileRowActions } from "@/components/model-detail/explorer/useFileRowActions";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { EXPLORER_SLOTS, explorerColumns } from "./rowLayout";
 import { DenseRow } from "@/components/ui/dense-row";
 import { FormatChip } from "@/components/ui/format-chip";
 import { OverflowMenu, type OverflowItem } from "@/components/ui/overflow-menu";
 import { SplitButton } from "@/components/ui/split-button";
-import { formatDate, humanizeBytes } from "@/lib/format";
+import { EMPTY_VALUE, formatDate, humanizeBytes } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { FileOut, ModelDetail } from "@/api/types";
 import type { TreeNode } from "@/components/model-detail/explorer/tree";
@@ -88,6 +89,7 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
   const stat = fileStat(file);
   const split = (
     <SplitButton
+      fill={layout !== "grid"}
       primaryLabel={primary?.label}
       primaryIcon={primary?.icon}
       primaryAriaLabel={primary?.ariaLabel}
@@ -166,10 +168,8 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
           {stat ? <span className="truncate" title={stat}>{stat}</span> : null}
         </>
       }
-      columns={[
-        { key: "size", node: humanizeBytes(file.size), from: "md", className: "w-16" },
-        { key: "date", node: formatDate(file.mtime), from: "xl", className: "w-24" },
-      ]}
+      columns={explorerColumns(humanizeBytes(file.size), formatDate(file.mtime))}
+      {...EXPLORER_SLOTS}
       hoverActions={
         <>
           {file.verified_at ? (
@@ -281,8 +281,9 @@ export function FolderEntry({
         </button>
       }
       nameTitle={node.path}
-      columns={[{ key: "count", node: count, from: "sm", className: "w-16" }]}
-      kebab={actionsSlot}
+      columns={explorerColumns(count, EMPTY_VALUE)}
+      {...EXPLORER_SLOTS}
+      kebab={actionsSlot ?? null}
     />
   );
 }

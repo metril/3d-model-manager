@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 export function ExternalLinksCard() {
   const links = useExternalLinks();
@@ -125,7 +126,7 @@ export function ExternalLinksCard() {
               id="ext-mode"
               value={openMode}
               onChange={(e) => setOpenMode(e.target.value as ExternalLink["open_mode"])}
-              className="h-9 rounded-md border border-input bg-background ps-2 text-sm"
+              className={nativeSelectClass}
             >
               <option value="iframe">{t("extLinks.optEmbedded")}</option>
               <option value="newtab">{t("extLinks.optNewTab")}</option>

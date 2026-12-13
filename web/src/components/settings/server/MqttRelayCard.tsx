@@ -9,9 +9,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 const MASK = "***";
-const selectClass = "h-9 rounded-md border bg-background px-2 text-sm";
+const selectClass = nativeSelectClass;
 
 function Form({ data }: { data: MqttRelay }) {
   const { t } = useTranslation();

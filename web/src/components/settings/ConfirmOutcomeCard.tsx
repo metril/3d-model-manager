@@ -13,8 +13,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SwitchRow } from "@/components/ui/switch-row";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
-const selectClass = "h-9 rounded-md border bg-background px-2 text-sm";
+const selectClass = nativeSelectClass;
 
 export function ConfirmOutcomeCard() {
   const q = useConfirmSettings();

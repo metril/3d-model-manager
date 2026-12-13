@@ -7,6 +7,8 @@ import { PrintJobHistory } from "@/components/printer/PrintJobHistory";
 
 const { useArchivesMock } = vi.hoisted(() => ({ useArchivesMock: vi.fn() }));
 vi.mock("@/components/tags/EntityTags", () => ({ EntityTags: () => null }));
+vi.mock("@/components/tags/TagPicker", () => ({ TagPicker: () => <button type="button">Pick tags</button> }));
+vi.mock("@/api/tags", () => ({ useSetEntityTags: () => ({ mutate: vi.fn() }) }));
 vi.mock("@/components/tags/TagFilter", async (orig) => ({
   ...(await orig<typeof import("@/components/tags/TagFilter")>()),
   TagFilter: () => null,
@@ -70,6 +72,11 @@ describe("PrintJobHistory", () => {
     const name = screen.getByRole("button", { name: "Benchy" });
     fireEvent.click(name);
     expect(screen.getByRole("dialog")).toHaveTextContent("Run 3");
+  });
+  it("clicking the tag picker does not open the row", () => {
+    render(<PrintJobHistory />);
+    fireEvent.click(screen.getAllByRole("button", { name: "Pick tags" })[0]);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
   it("result filter narrows the query", () => {
     render(<PrintJobHistory />);

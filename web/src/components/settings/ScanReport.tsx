@@ -46,7 +46,7 @@ function CountersRow({ run }: { run: ScanRunOut }) {
   const { t } = useTranslation();
   return (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-lg bg-muted/40 p-3">
-      <Badge variant={STATE_VARIANT[run.state]}>{run.state}</Badge>
+      <Badge variant={STATE_VARIANT[run.state]}>{t(`settingsScan.stateValue.${run.state}`, { defaultValue: run.state })}</Badge>
       <span className="text-xs text-muted-foreground">{formatDateTime(run.created_at)}</span>
       <Counter label={t("settingsScan.seen")} value={run.files_seen} />
       <Counter label={t("settingsScan.hashed")} value={run.files_hashed} />

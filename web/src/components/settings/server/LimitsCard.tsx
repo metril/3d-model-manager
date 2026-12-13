@@ -9,10 +9,11 @@ import { Field } from "@/components/settings/server/Field";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 const MB = 1024 * 1024;
 const LEVELS: LogLevel[] = ["DEBUG", "INFO", "WARNING", "ERROR"];
-const selectClass = "h-9 rounded-md border bg-background px-2 text-sm";
+const selectClass = nativeSelectClass;
 
 export function LimitsCard({ data }: { data: ServerSettingsOut }) {
   const { t } = useTranslation();

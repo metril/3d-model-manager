@@ -15,6 +15,7 @@ import { pickSliceableFile } from "@/components/slice/sliceable";
 import { useOrcaSlicerLauncher } from "@/components/orcaslicer/useOrcaSlicerLauncher";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { EXPLORER_SLOTS, explorerColumns } from "./rowLayout";
 import { DenseRow } from "@/components/ui/dense-row";
 import { FormatChip } from "@/components/ui/format-chip";
 import type { OverflowGroup } from "@/components/ui/overflow-menu";
@@ -124,6 +125,7 @@ export const FileGroupEntry = memo(function FileGroupEntry({
   const chips = files.map((file) => <FormatChip key={file.id} file={file} />);
   const split = (
     <SplitButton
+      fill={layout !== "grid"}
       primaryLabel={lead.primary?.label}
       primaryIcon={lead.primary?.icon}
       primaryAriaLabel={lead.primary ? t("explorer.primary.aria", { action: lead.primary.label, path: leadFile.rel_path }) : undefined}
@@ -205,11 +207,13 @@ export const FileGroupEntry = memo(function FileGroupEntry({
           {meta ? <span className="truncate">{meta}</span> : null}
         </>
       }
-      columns={[
-        { key: "size", node: humanizeBytes(total), from: "md", className: "w-16" },
-        { key: "date", node: formatDate(files.reduce((latest, f) => (f.mtime && (!latest || f.mtime > latest) ? f.mtime : latest), null as string | null)), from: "xl", className: "w-24" },
-      ]}
+      columns={explorerColumns(
+        humanizeBytes(total),
+        formatDate(files.reduce((latest, f) => (f.mtime && (!latest || f.mtime > latest) ? f.mtime : latest), null as string | null)),
+      )}
+      {...EXPLORER_SLOTS}
       trailing={split}
+      kebab={null}
       below={children ?? undefined}
     />
   );

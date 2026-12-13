@@ -2,11 +2,12 @@
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
 
-import { useNotificationLog } from "@/api/notifications";
+import { useNotificationCatalog, useNotificationLog } from "@/api/notifications";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 const PAGE = 50;
 const STATUSES = ["sent", "failed", "queued", "digested", "quiet"];
@@ -15,6 +16,8 @@ export function LogViewer() {
   const { t } = useTranslation();
   const [status, setStatus] = useState("");
   const [offset, setOffset] = useState(0);
+  const catalog = useNotificationCatalog();
+  const eventLabels = new Map((catalog.data?.events ?? []).map((e) => [e.id, e.label]));
   const log = useNotificationLog({ status, limit: PAGE, offset });
   const total = log.data?.total ?? 0;
   const items = log.data?.items ?? [];
@@ -30,7 +33,7 @@ export function LogViewer() {
           <Label htmlFor="nl-status">{t("settingsNotifLog.status")}</Label>
           <select
             id="nl-status"
-            className="h-9 rounded-md border border-input bg-transparent ps-3 text-sm"
+            className={nativeSelectClass}
             value={status}
             onChange={(e) => {
               setStatus(e.target.value);
@@ -40,7 +43,7 @@ export function LogViewer() {
             <option value="">{t("settingsNotifLog.all")}</option>
             {STATUSES.map((s) => (
               <option key={s} value={s}>
-                {s}
+                {t(`settingsNotifLog.statusValue.${s}`, { defaultValue: s })}
               </option>
             ))}
           </select>
@@ -67,8 +70,8 @@ export function LogViewer() {
                 <TableRow key={it.id}>
                   <TableCell>{new Date(it.sent_at).toLocaleString()}</TableCell>
                   <TableCell>{it.channel_name ?? "—"}</TableCell>
-                  <TableCell>{it.event}</TableCell>
-                  <TableCell>{it.status}</TableCell>
+                  <TableCell>{eventLabels.get(it.event) ?? it.event}</TableCell>
+                  <TableCell>{t(`settingsNotifLog.statusValue.${it.status}`, { defaultValue: it.status })}</TableCell>
                   <TableCell className="text-destructive">{it.error ?? ""}</TableCell>
                 </TableRow>
               ))}

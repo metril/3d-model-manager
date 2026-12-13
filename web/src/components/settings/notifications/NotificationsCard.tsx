@@ -23,6 +23,10 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 
+// icon | name + kind | switch | Test | edit | delete. Narrow: the controls take a second line at the same columns.
+const ROW_GRID = "grid-cols-[1rem_minmax(0,1fr)] @xl:grid-cols-[1rem_minmax(0,1fr)_2rem_5.5rem_2rem_2rem]";
+const CONTROLS = "col-start-2 grid grid-cols-[2rem_minmax(0,5.5rem)_2rem_2rem] items-center gap-2 @xl:contents";
+
 function KindIcon({ kind }: { kind: string }) {
   const cls = "size-4 text-muted-foreground";
   if (kind === "apprise") return <Megaphone className={cls} aria-hidden />;
@@ -49,36 +53,39 @@ function Row({ ch, kindLabel, onEdit }: { ch: NotificationChannel; kindLabel: st
   }
 
   return (
-    <li className="flex flex-wrap items-center gap-3 rounded-md border p-3">
+    <li className="@container">
+      <div className={`grid items-center gap-x-3 gap-y-2 rounded-md border p-3 ${ROW_GRID}`}>
       <KindIcon kind={ch.kind} />
       <div className="min-w-0">
-        <div className="font-medium">{ch.name}</div>
+        <div className="truncate font-medium" title={ch.name}>{ch.name}</div>
         <div className="text-xs text-muted-foreground">
           {kindLabel} · {t("settingsNotifCard.eventCount", { count: ch.events.length })}
         </div>
       </div>
-      <div className="ml-auto flex items-center gap-2">
+      <div className={CONTROLS}>
         <Switch
           aria-label={t("settingsNotifCard.enable", { name: ch.name })}
           checked={ch.enabled}
           disabled={update.isPending}
           onCheckedChange={(enabled) => update.mutate({ id: ch.id, body: { enabled } })}
         />
-        <Button size="sm" variant="outline" disabled={test.isPending} onClick={sendTest} aria-label={t("settingsNotifCard.testAria", { name: ch.name })}>
+        <Button size="sm" variant="outline" className="w-full" disabled={test.isPending} onClick={sendTest} aria-label={t("settingsNotifCard.testAria", { name: ch.name })}>
           <Send className="size-4" /> {t("settingsNotifCard.test")}
         </Button>
-        <Button size="sm" variant="outline" onClick={onEdit} aria-label={t("settingsNotifCard.editAria", { name: ch.name })}>
+        <Button size="sm" variant="outline" className="w-full" onClick={onEdit} aria-label={t("settingsNotifCard.editAria", { name: ch.name })}>
           <Pencil className="size-4" />
         </Button>
         <Button
           size="sm"
           variant="outline"
+          className="w-full"
           disabled={del.isPending}
           onClick={() => setConfirming(true)}
           aria-label={t("settingsNotifCard.deleteAria", { name: ch.name })}
         >
           <Trash2 className="size-4" />
         </Button>
+      </div>
       </div>
       <ConfirmDialog
         open={confirming}

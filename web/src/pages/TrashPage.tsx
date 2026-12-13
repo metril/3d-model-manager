@@ -21,6 +21,10 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { PageContainer } from "@/components/ui/page-container";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDateTime, humanizeBytes } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+// checkbox | name + details | restore: both end slots are reserved on rows the caller may not act on.
+const ROW_GRID = "grid-cols-[1rem_minmax(0,1fr)_6.5rem]";
 
 export function TrashPage() {
   const { t } = useTranslation();
@@ -128,7 +132,7 @@ export function TrashPage() {
       ) : (
         <div className="space-y-2">
           {canWrite && actionable.length > 0 && (
-            <label className="flex items-center gap-2 px-1 text-sm text-muted-foreground">
+            <label className="flex items-center gap-3 px-[calc(1rem+1px)] text-sm text-muted-foreground">
               <Checkbox
                 aria-label={t("trashPage.selectAll")}
                 checked={chosen.length === actionable.length}
@@ -142,16 +146,18 @@ export function TrashPage() {
           {items.map((item) => {
             const may = canWrite && mayAct(item.created_by_user_id);
             return (
-              <Card key={item.id}>
-                <CardContent className="flex items-center gap-3 py-3">
+              <Card key={item.id} className="py-3">
+                <CardContent className={cn("grid items-center gap-3", ROW_GRID)}>
                   {may ? (
                     <Checkbox
                       aria-label={t("trashPage.selectItem", { name: item.name })}
                       checked={selected.has(item.id)}
                       onCheckedChange={() => toggle(item.id)}
                     />
-                  ) : null}
-                  <div className="min-w-0 flex-1">
+                  ) : (
+                    <span aria-hidden />
+                  )}
+                  <div className="min-w-0">
                     <div className="truncate font-medium">{item.name}</div>
                     <div className="text-xs text-muted-foreground">
                       {t("trashPage.deleted", { date: formatDateTime(item.deleted_at) })}
@@ -164,12 +170,15 @@ export function TrashPage() {
                       type="button"
                       size="sm"
                       variant="outline"
+                      className="w-full"
                       disabled={busy}
                       onClick={() => doRestore([item.id])}
                     >
                       <RotateCcwIcon /> {t("trashPage.restore")}
                     </Button>
-                  ) : null}
+                  ) : (
+                    <span aria-hidden />
+                  )}
                 </CardContent>
               </Card>
             );

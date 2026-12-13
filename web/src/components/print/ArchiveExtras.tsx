@@ -19,9 +19,11 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime } from "@/lib/format";
+import { Input } from "@/components/ui/input";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 const RESULTS: ArchiveResult[] = ["completed", "failed", "canceled", "stopped"];
-const selectClass = "h-9 rounded-md border bg-background px-2 text-sm";
+const selectClass = nativeSelectClass;
 const errText = (e: unknown, fb: string) => (e instanceof ApiError ? e.detail : fb);
 
 export function VerdictCard({ archive, canWrite }: { archive: ArchiveOut; canWrite: boolean }) {
@@ -120,9 +122,8 @@ export function ArchiveEditor({
             </span>
           ))}
         </div>
-        <input
+        <Input
           id="archive-tag"
-          className="h-9 rounded-md border bg-background px-2 text-sm"
           value={draft}
           placeholder={t("archiveX.edit.tagPlaceholder")}
           onChange={(e) => setDraft(e.target.value)}
@@ -167,7 +168,6 @@ export function ArchiveEditor({
           </div>
           {archive.result_override ? (
             <Button
-              size="sm"
               variant="outline"
               onClick={() => patch.mutate({ id: archive.id, patch: { result_override: null } }, { onError: fail })}
             >

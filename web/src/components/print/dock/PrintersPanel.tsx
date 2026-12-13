@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { DASH_SORTS, type PrintDashSearch } from "@/pages/printerDashSearch";
 import { usePrintDash } from "./PrintDashContext";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 /** The dashboard's main column: fleet summary, filter/sort toolbar, bulk
  * select and the grouped printer-card grid. */
@@ -49,7 +50,7 @@ export function PrintersPanel() {
           {t("printersPanel.sort")}
           <select
             aria-label={t("printersPanel.sortAria")}
-            className="h-8 rounded-md border bg-card ps-2 text-sm"
+            className={nativeSelectClass}
             value={search.sort ?? "name"}
             onChange={(e) => patchSearch({ sort: e.target.value === "name" ? undefined : (e.target.value as PrintDashSearch["sort"]) })}
           >
@@ -62,7 +63,6 @@ export function PrintersPanel() {
         </label>
         <Button
           type="button"
-          size="sm"
           variant={selectMode ? "default" : "outline"}
           aria-pressed={selectMode}
           onClick={() => {

@@ -24,6 +24,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 const MODELS: Array<[string, string]> = [
   ["N1", "A1 mini"],
@@ -48,8 +49,7 @@ function modes(t: TFunction): Array<[VirtualPrinterMode, string, string]> {
   ];
 }
 
-const SELECT_CLASS =
-  "h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs disabled:opacity-50";
+const SELECT_CLASS = `${nativeSelectClass} w-full`;
 
 function modelLabel(code: string): string {
   return MODELS.find(([c]) => c === code)?.[1] ?? code;

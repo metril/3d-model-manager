@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useTranslation } from "react-i18next";
 
+import { EMPTY_VALUE } from "@/lib/format";
+
 /** The printer's main smart plug (state + toggle); renders nothing when none is configured.
  * Exported for Q3's CardFooter. */
 export function PlugRow({ printerId, canControl = true }: { printerId: number; canControl?: boolean }) {
@@ -50,31 +52,33 @@ function PlugRowView({
   }
   const watts = p.last_power_w ?? linkPowerW ?? null;
   const on = p.last_state === "on";
+  const note =
+    p.auto_off && p.off_delay_mode === "time" && p.auto_off_after_min
+      ? t("plugRow.autoOffTime", { min: p.auto_off_after_min })
+      : p.auto_off && p.off_delay_mode === "temperature"
+        ? t("plugRow.autoOffTemp", { temp: p.off_temp_threshold })
+        : null;
   return (
-    <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="plug-row">
+    // icon | state | watts | spacer | switch: fixed tracks so every card lines up; the auto-off note gets its own line.
+    <div className="grid grid-cols-[1rem_4rem_3.5rem_minmax(0,1fr)_2rem] items-center gap-2 text-sm" data-testid="plug-row">
       <PlugIcon className="size-4 text-muted-foreground" />
       <span className="font-medium">{p.last_state ? (on ? t("plugRow.on") : t("plugRow.off")) : t("plugRow.unknown")}</span>
-      {watts != null ? <span className="text-muted-foreground">{watts.toFixed(0)} W</span> : null}
-      {p.auto_off && p.off_delay_mode === "time" && p.auto_off_after_min ? (
-        <span className="text-xs text-muted-foreground">{t("plugRow.autoOffTime", { min: p.auto_off_after_min })}</span>
-      ) : null}
-      {p.auto_off && p.off_delay_mode === "temperature" ? (
-        <span className="text-xs text-muted-foreground">{t("plugRow.autoOffTemp", { temp: p.off_temp_threshold })}</span>
-      ) : null}
+      <span className="text-right tabular-nums text-muted-foreground">{watts != null ? `${watts.toFixed(0)} W` : EMPTY_VALUE}</span>
+      <span aria-hidden />
       <Switch
-        className="ml-auto"
         aria-label={t("plugRow.power")}
         checked={on}
         disabled={!canControl || toggle.isPending}
         onCheckedChange={(v) => toggle.mutate({ id: p.id, on: v })}
       />
+      {note ? <p className="col-span-full pl-6 text-xs text-muted-foreground">{note}</p> : null}
       {p.last_error ? (
-        <p role="alert" className="w-full text-xs text-destructive">
+        <p role="alert" className="col-span-full text-xs text-destructive">
           {p.last_error}
         </p>
       ) : null}
       {toggle.isError ? (
-        <p role="alert" className="w-full text-xs text-destructive">
+        <p role="alert" className="col-span-full text-xs text-destructive">
           {t("plugRow.switchFailed")}
         </p>
       ) : null}

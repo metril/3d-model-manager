@@ -21,6 +21,7 @@ export function SplitButton({
   menuAriaLabel,
   dialogs,
   className,
+  fill,
 }: {
   primaryLabel?: string;
   primaryIcon?: LucideIcon;
@@ -32,24 +33,26 @@ export function SplitButton({
   /** Dialogs owned by the actions (rendered beside the button so they outlive the menu). */
   dialogs?: ReactNode;
   className?: string;
+  /** Stretch to the parent width (the primary takes the free space), for fixed-width slots. */
+  fill?: boolean;
 }) {
   const visible = visibleGroups(groups);
   const hasPrimary = !!primaryLabel && !!onPrimary;
   if (!hasPrimary && visible.length === 0) return <>{dialogs}</>;
   return (
-    <div className={cn("inline-flex", className)} data-slot="split-button">
+    <div className={cn("inline-flex", fill && "w-full justify-end", className)} data-slot="split-button">
       {hasPrimary ? (
         <Button
           type="button"
           variant="outline"
           size="sm"
-          className={cn("min-w-14", visible.length > 0 && "rounded-r-none")}
+          className={cn("min-w-14", fill && "min-w-0 flex-1", visible.length > 0 && "rounded-r-none")}
           disabled={primaryDisabled}
           aria-label={primaryAriaLabel ?? primaryLabel}
           onClick={onPrimary}
         >
-          {Icon ? <Icon className="size-3.5" /> : null}
-          {primaryLabel}
+          {Icon ? <Icon className="size-3.5 shrink-0" /> : null}
+          <span className="truncate">{primaryLabel}</span>
         </Button>
       ) : null}
       {visible.length > 0 ? (

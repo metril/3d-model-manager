@@ -29,6 +29,7 @@ import { SettingsCard } from "@/components/ui/settings-card";
 import { SettingsRow } from "@/components/ui/settings-row";
 import { useSettingsFormEntry } from "@/components/settings/useSettingsForm";
 import { Skeleton } from "@/components/ui/skeleton";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 interface Draft {
   filament_cost_per_kg: string;
@@ -271,7 +272,7 @@ export function PrintCostCard() {
         {(id) => (
           <select
             id={id}
-            className="h-9 w-full rounded-md border border-input bg-background ps-3 text-sm"
+            className={`${nativeSelectClass} w-full`}
             value={priceSource ?? "fixed"}
             onChange={(e) => setPriceSource(e.target.value as "fixed" | "homeassistant")}
           >

@@ -17,8 +17,9 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
-const SELECT_CLASS = "h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm shadow-xs";
+const SELECT_CLASS = `${nativeSelectClass} w-full`;
 const DEBOUNCE_MS = 400;
 
 export function TemplateEditor() {

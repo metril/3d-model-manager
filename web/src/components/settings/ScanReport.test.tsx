@@ -124,7 +124,7 @@ describe("ScanReport", () => {
 
     renderScanReport();
 
-    expect(await screen.findByText("done")).toBeInTheDocument();
+    expect(await screen.findByText("Done")).toBeInTheDocument();
     expect(screen.getByText("Seen:")).toBeInTheDocument();
     expect(screen.getByText("10")).toBeInTheDocument();
   });

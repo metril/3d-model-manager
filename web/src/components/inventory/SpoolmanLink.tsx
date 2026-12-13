@@ -7,6 +7,7 @@ import { useAuth } from "@/api/auth";
 import type { SpoolOut } from "@/api/types";
 import { useSpoolmanLink, useSpoolmanRemoteSpools } from "@/api/spoolman";
 import { Button } from "@/components/ui/button";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 export function SpoolmanLink({ spool }: { spool: SpoolOut }) {
   const { t } = useTranslation();
@@ -51,7 +52,7 @@ export function SpoolmanLink({ spool }: { spool: SpoolOut }) {
       ) : (
         <select
           aria-label={t("spoolmanLink.spool")}
-          className="h-9 rounded-md border border-input bg-background ps-3 text-sm"
+          className={nativeSelectClass}
           value={choice}
           onChange={(e) => setChoice(e.target.value)}
         >
