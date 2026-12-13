@@ -110,6 +110,7 @@ export function EventsProvider({ children }: { children: ReactNode }) {
           const slug = parsed.model_slug;
           void queryClient.invalidateQueries({ queryKey: ["models", "detail", slug] });
           if (parsed.sliced) void queryClient.invalidateQueries({ queryKey: ["models", "list"] });
+          if (parsed.source === "print") return; // a print waits in the review inbox: no "returned" toast
           toast(i18n.t("orcaslicer.returned", { name: parsed.name }), {
             action: {
               label: i18n.t("orcaslicer.viewModel"),
