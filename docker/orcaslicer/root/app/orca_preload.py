@@ -153,9 +153,7 @@ def apply(conf: dict, spec: dict, bbl_dir: str = BBL_DIR, user_dir: str = USER_D
             "machine": machine,
         }
         entries.append(entry)
-    old_count = (
-        len(str(entry.get("filament_colors", "")).split(",")) if entry.get("filament_colors") else 0
-    )
+    old_colors = str(entry.get("filament_colors", ""))
     for k in [k for k in entry if _FILAMENT_KEY.match(k)]:
         del entry[k]
     entry["filament"] = names[0]

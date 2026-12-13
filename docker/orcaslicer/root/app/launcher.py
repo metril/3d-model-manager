@@ -2,7 +2,8 @@
 """OrcaSlicer launcher: relaunch OrcaSlicer on a file under /exchange (stdlib only).
 
 GET /health -> {"ok", "orcaslicer_running", "mode": "relaunch", "last_exit", "crashed"}
-POST /open {"paths":[...], "filaments": {...}?} (legacy {"path"}) -> 202 {"pid"} | 400 | 401 | 409 (relaunch in progress)
+POST /open {"paths":[...], "filaments": {...}?} (legacy {"path"}) -> 202 {"pid"} | 400 | 401 | 409
+    (relaunch in progress); optional "filaments" preloads a printer + its filaments (orca_preload)
 POST /add {"path"} -> 202 {"mode":"handoff"} | 400 | 409 (not running / relaunch in progress) | 502
     native single-instance handoff: prepare_session sets "single_instance": true, so a second
     AppRun <path> forwards the file to the running instance and exits (rc 255, or 0).
