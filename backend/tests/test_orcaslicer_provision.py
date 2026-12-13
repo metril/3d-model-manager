@@ -361,3 +361,29 @@ async def test_without_the_proxy_service_everything_behaves_as_before(
     rds.delete("tdmm:orcaslicer:proxy")
     await orcaslicer_proxy.resync(db_session, get_settings())
     assert _doc(exchange) == {"version": 1, "enabled": False}
+
+
+async def test_proxy_up_event_turns_sharing_on_by_itself(db_session, exchange, rds, monkeypatch):
+    started = []
+
+    async def spy(settings, *, force=False):
+        started.append(force)
+
+    monkeypatch.setattr(op, "ensure", spy)
+    await _enable()
+    await _printers(db_session, ("A", "A1 mini"))
+    await orcaslicer_proxy.resync(db_session, get_settings())
+    assert _doc(exchange)["enabled"] is False  # no proxy yet
+    task = asyncio.create_task(orcaslicer_proxy.watch(get_settings()))
+    await asyncio.sleep(0.5)
+    rds.set("tdmm:orcaslicer:proxy", "{}", ex=60)
+    rds.publish(
+        "tdmm:events",
+        json.dumps({"type": "orcaslicer.printers_changed", "source": "proxy", "proxy": "up"}),
+    )
+    for _ in range(100):
+        if (exchange / ".provision" / "provision.json").exists() and _doc(exchange)["enabled"]:
+            break
+        await asyncio.sleep(0.1)
+    task.cancel()
+    assert _doc(exchange)["enabled"] is True and started == [False]

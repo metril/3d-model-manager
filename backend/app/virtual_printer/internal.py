@@ -322,6 +322,7 @@ async def run_internal(
         with contextlib.suppress(NotImplementedError, RuntimeError):
             loop.add_signal_handler(sig, stop.set)
     runner = _Runner(settings, load, make_internal)
+    announced_up = False
     listener = asyncio.create_task(runner.listen(stop))
     try:
         while not stop.is_set():
@@ -330,6 +331,12 @@ async def run_internal(
             except Exception:
                 log.exception("could not reconcile the proxy printers")
             await runner.publish(event=True)
+            if not announced_up:  # the api turns sharing on (provision + plugin) when it sees this
+                announced_up = True
+                await publish_event(
+                    settings.redis_url,
+                    {"type": PRINTERS_CHANGED, "source": "proxy", "proxy": "up"},
+                )
             runner.wake.clear()
             runner.announce.clear()
             wake = asyncio.create_task(runner.wake.wait())

@@ -101,3 +101,45 @@ async def resync(db: AsyncSession, settings: Settings) -> None:
         await db.rollback()
         log.warning("orcaslicer proxy: could not sync the internal printers", exc_info=True)
     await orcaslicer_provision.refresh(db, settings)
+
+
+async def watch(settings: Settings) -> None:
+    """Api background task: when the proxy service announces it is up (start, or its heartbeat
+    came back), rewrite the provision file and start the plugin download, so the first
+    OrcaSlicer session already has the printers. Turning sharing OFF when the proxy goes away
+    stays lazy (next refresh) so a quick proxy restart does not flap."""
+    import asyncio
+    import json
+
+    from app.db import get_sessionmaker
+    from app.services.events import CHANNEL
+    from app.services.redis_pool import get_async_redis
+
+    while True:
+        r = get_async_redis(settings.redis_url)
+        ps = r.pubsub()
+        try:
+            await ps.subscribe(CHANNEL)
+            async for msg in ps.listen():
+                if msg.get("type") != "message":
+                    continue
+                try:
+                    ev = json.loads(msg["data"])
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(ev, dict) and ev.get("proxy") == "up":
+                    from app.services import orcaslicer_provision
+
+                    async with get_sessionmaker()() as db:
+                        await orcaslicer_provision.refresh(db, settings)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.warning("orcaslicer proxy watcher failed; retrying", exc_info=True)
+        finally:
+            try:
+                await ps.aclose()
+                await r.aclose()
+            except Exception:  # noqa: BLE001
+                pass
+        await asyncio.sleep(2)
