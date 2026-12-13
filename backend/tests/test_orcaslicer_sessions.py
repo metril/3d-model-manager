@@ -677,7 +677,7 @@ async def test_open_external_spool_only_when_alone(
 async def test_open_without_printer_data_matches_old_body(
     authenticated_client, db_session, seed_file, exchange, rds
 ) -> None:
-    """No printer / no state / several printers without a choice: no `filaments` field."""
+    """No printer / no state for the printer: no `filaments` field."""
     model, _, f = await _model(db_session, seed_file, "st-nofil")
     await _enable()
     route = respx.post(f"{LAUNCHER}/open").respond(202, json={"pid": 1})
@@ -688,9 +688,9 @@ async def test_open_without_printer_data_matches_old_body(
     a = await _printer(db_session, "A")
     b = await _printer(db_session, "B")
     _state(rds, a, [_tray(0, "#111111")])
-    r = await authenticated_client.post(url)  # two printers, none chosen
-    assert r.status_code == 201 and r.json()["printer_id"] is None
-    assert set(json.loads(route.calls.last.request.content)) == {"paths"}
+    r = await authenticated_client.post(url)  # two printers, none chosen: the first
+    assert r.status_code == 201 and r.json()["printer_id"] == a.id
+    assert json.loads(route.calls.last.request.content)["filaments"]["slots"][0]["slot"] == 0
     r = await authenticated_client.post(url, params={"printer_id": b.id})  # chosen, no state yet
     assert r.status_code == 201 and r.json()["printer_id"] == b.id
     assert set(json.loads(route.calls.last.request.content)) == {"paths"}

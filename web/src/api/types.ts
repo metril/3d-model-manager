@@ -1288,13 +1288,19 @@ export interface OrcaSlicerSessionUpdatedEvent {
   model_slug: string;
 }
 
+/** `orcaslicer.printers_changed`: a printer was added/renamed/removed or its loaded filaments changed. */
+export interface OrcaSlicerPrintersChangedEvent {
+  type: "orcaslicer.printers_changed";
+}
+
 export type AppEvent =
   | JobUpdatedEvent
   | PrintJobUpdatedEvent
   | SliceUpdatedEvent
   | OrcaSlicerFileReturnedEvent
   | OrcaSlicerSessionStartedEvent
-  | OrcaSlicerSessionUpdatedEvent;
+  | OrcaSlicerSessionUpdatedEvent
+  | OrcaSlicerPrintersChangedEvent;
 
 // -- imports (backend/app/schemas/imports.py, app/models/enums.py) --------
 

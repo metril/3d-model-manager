@@ -5,8 +5,8 @@ The api sends ``{"printer_model", "nozzle_mm", "slots": [{"slot", "tray_info_idx
 root and the body is untrusted); ``apply`` rewrites an already-parsed conf dict while Orca
 is stopped: the printer preset, and that machine's ``orca_presets`` entry (filament,
 filament_01.., colours). Presets are matched by ``filament_id`` (following ``inherits``) and
-``compatible_printers``, falling back to the generic preset for the material. Anything
-unresolvable leaves the conf untouched (``apply`` returns False).
+``compatible_printers``, falling back to the generic preset for the material. Slots with no
+usable preset are dropped; if none resolve the conf is left untouched (``apply`` returns False).
 """
 
 import json
@@ -134,10 +134,13 @@ def apply(conf: dict, spec: dict, bbl_dir: str = BBL_DIR, user_dir: str = USER_D
     machine, printer_model = found
     filaments = _scan(os.path.join(bbl_dir, "filament"), False)
     filaments.update(_scan(os.path.join(user_dir, "filament"), True))
-    picks = [pick_filament(s, machine, filaments) for s in spec["slots"]]
-    if not picks or None in picks:
+    # A slot that can't be resolved is dropped; the rest still apply (none: leave the conf).
+    resolved = [(s, pick_filament(s, machine, filaments)) for s in spec["slots"]]
+    resolved = [(s, n) for s, n in resolved if n is not None]
+    if not resolved:
         return False
-    names: list[str] = picks  # type: ignore[assignment]
+    slots = [s for s, _ in resolved]
+    names: list[str] = [n for _, n in resolved]  # type: ignore[misc]
 
     entries = conf.get("orca_presets")
     if not isinstance(entries, list):
@@ -158,7 +161,7 @@ def apply(conf: dict, spec: dict, bbl_dir: str = BBL_DIR, user_dir: str = USER_D
     entry["filament"] = names[0]
     for i, n in enumerate(names[1:], 1):
         entry[f"filament_{i:02d}"] = n
-    colors = ",".join(s["color"] or DEFAULT_COLOR for s in spec["slots"])
+    colors = ",".join(s["color"] or DEFAULT_COLOR for s in slots)
     entry["filament_colors"] = colors
     entry["filament_multi_colors"] = colors
     entry["filament_color_types"] = ",".join("1" for _ in names)

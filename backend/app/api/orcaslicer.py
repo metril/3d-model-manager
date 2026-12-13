@@ -49,8 +49,8 @@ async def _orcaslicer_running(cfg: ServerConfig) -> bool:
 
 class OpenBody(BaseModel):
     file_ids: list[int] = Field(min_length=1, max_length=MAX_FILES)
-    # The printer whose loaded filaments OrcaSlicer opens with. Omitted: the only enabled
-    # printer the user can see, else none (OrcaSlicer opens as configured).
+    # The printer whose loaded filaments OrcaSlicer opens with. Omitted: the first enabled
+    # printer the user can see (none: OrcaSlicer opens as configured).
     printer_id: int | None = None
 
 
@@ -65,7 +65,7 @@ async def _printer_for_open(
         if match is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "printer not found")
         return match
-    return printers[0] if len(printers) == 1 else None
+    return printers[0] if printers else None  # no choice made: the first visible printer
 
 
 async def _open(

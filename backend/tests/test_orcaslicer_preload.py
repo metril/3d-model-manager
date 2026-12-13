@@ -209,7 +209,7 @@ def test_apply_adds_model_and_nozzle(op, tree) -> None:
     [
         spec(slot(0, "#111111"), model="Nonexistent"),
         spec(slot(0, "#111111"), nozzle=0.9),
-        spec(slot(0, "#111111"), slot(1, "#222222", "ZZZ", "Mystery")),  # one slot unresolvable
+        spec(slot(0, "#111111", "ZZZ", "Mystery")),  # no slot resolves
     ],
 )
 def test_apply_unresolvable_leaves_conf_untouched(op, tree, bad) -> None:
@@ -227,3 +227,15 @@ def test_apply_missing_profile_dirs(op, tmp_path) -> None:
         is False
     )
     assert c == conf()
+
+
+def test_apply_drops_only_the_unresolvable_slot(op, tree) -> None:
+    c = conf()
+    s = op.validate_spec(
+        spec(slot(0, "#111111"), slot(1, "#222222", "ZZZ", "Mystery"), slot(2, "#333333"))
+    )
+    assert op.apply(c, s, *tree) is True
+    e = c["orca_presets"][1]
+    assert e["filament"] == e["filament_01"] == "Generic PLA @BBL A1M"
+    assert "filament_02" not in e
+    assert e["filament_colors"] == "#111111,#333333"
