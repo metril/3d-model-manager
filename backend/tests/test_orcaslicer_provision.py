@@ -4,6 +4,7 @@ the review-queue fields."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import stat
@@ -386,4 +387,6 @@ async def test_proxy_up_event_turns_sharing_on_by_itself(db_session, exchange, r
             break
         await asyncio.sleep(0.1)
     task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task  # its DB session must be closed before the next test truncates
     assert _doc(exchange)["enabled"] is True and started == [False]
