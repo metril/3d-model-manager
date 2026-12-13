@@ -90,7 +90,15 @@ export interface OrcaSlicerConnection {
   enabled: boolean;
   proxy_running: boolean;
   error: string | null;
-  plugin: { state: PluginState; version: string | null; error: string | null };
+  plugin: {
+    state: PluginState;
+    name: string;
+    release: string;
+    source: string;
+    license: string;
+    version: string | null;
+    error: string | null;
+  };
 }
 
 export const orcaslicerConnectionQueryOptions = queryOptions({

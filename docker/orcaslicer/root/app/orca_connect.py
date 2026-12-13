@@ -1,55 +1,45 @@
-"""Auto-connect OrcaSlicer's Device tab to the proxy printer, and close the plugin's
-"certificate has expired" dialog (stdlib only; xdotool + a ctypes strip grab drive the display).
+"""Auto-connect OrcaSlicer's Device tab to the proxy printer (stdlib only; xdotool + a ctypes
+strip grab drive the display).
 
-Why: the Bambu network plugin only connects a LAN printer when the Device tab is first shown,
-and without egress (production) it always raises a modal "The certificate has expired" about 8 s
-after start: it downloads its application certificate from api.bambulab.com, which no conf key,
-hosts entry or stub can satisfy (the answer is encrypted for the plugin; checked: refused
-connection, unknown CA and an empty 200 all still raise the dialog).
+Why: the Open Bamboo Networking plugin (like Bambu's) only connects a LAN printer once the
+Device tab is shown, and Orca only shows it when someone clicks it. The plugin has no setting
+that connects by itself, so we click the tab once after a launch.
 
 What goes wrong with a plain "click the tab once" (all reproduced, see the tests):
 - a user's pointer moves between xdotool's separate move and click invocations, so the click
   lands on the 3D canvas or misses; every pointer action is therefore ONE xdotool invocation,
   started only when the user's pointer has been idle for a moment, and the pointer is put back;
-- a modal dialog (the plugin's, or Orca's own "load these files as one object?" question after
-  opening two files) swallows clicks on the main window, so nothing is attempted while any
-  other window of Orca is on top, however long the user takes to answer;
+- a modal dialog (Orca's own "load these files as one object?" question after opening two
+  files) swallows clicks on the main window, so nothing is attempted while any other window of
+  Orca is on top, however long the user takes to answer;
 - the result was never checked: the tab strip is re-read after every action and the action is
   retried (bounded) until the Device tab is really selected.
 
 Safety rules (this runs against the user's live session):
 - only right after a launch, never later, and only while the launched pid's main window exists;
-- the certificate dialog is closed only when a window named exactly "Orca Slicer info" of that
-  pid exists AND Orca's own log for that pid says ``cert_expired``: first by asking the window
-  to close (WM_DELETE, no pointer), else by one click on its OK button. If the log does not
-  confirm within a few seconds the dialog is somebody's message and is left alone;
 - the Device tab is opened once it is verifiably selected, and the tab the user was on is
   restored afterwards, unless the user has switched tabs themselves meanwhile;
 - nothing is clicked while any modal is up, or when the tab bar cannot be recognised.
 """
 
-import glob
 import os
 import re
 import subprocess
 import time
 
-LOG_DIR = "/config/.config/OrcaSlicer/log"
-MODAL_TITLE = "Orca Slicer info"
 MAIN_TITLE = r" - OrcaSlicer$"
-SETTLE = 14.0  # the plugin's dialog shows ~8 s after start; click the tab only after this
-WATCH = 75.0  # keep watching for the dialog this long after launch
+WATCH = 75.0  # keep trying to connect for this long after launch
 CONNECT_WAIT = 25.0
 POLL = 0.2  # dialog polling while a launch is young (a window list is ~30 ms)
-LOG_GRACE = 3.0  # how long the log may lag a dialog before it is treated as someone else's
 IDLE_FOR = 0.35  # the user's pointer must have stood still this long before we click
 IDLE_MAX = 6.0  # ... but never wait longer than this for it
-TRIES = 4  # verified attempts to open the Device tab / close the dialog
+TRIES = 6  # verified attempts to open the Device tab
+RETRY_MAX = 8.0  # longest pause between those attempts
+DRAW_WAIT = 45.0  # an unrecognised tab bar is only given up on this long after launch
 MAX_BLOCKED = 900.0  # a user who sits on a question dialog this long gets no auto-connect
 MIN_W, MIN_H = 400, 300
 STRIP = (36, 70)  # window rows holding the tab bar (grabbed alone: the 3D canvas must stay out)
 XGRAB = os.path.join(os.path.dirname(os.path.abspath(__file__)), "orca_xgrab.py")
-XCLOSE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "orca_xclose.py")
 TAB_ROWS = (44, 60)  # window-relative rows scanned for tab icons and labels
 EDGE_ROWS = (37, 41)  # rows that only a selected (filled) tab covers
 GAP = 24  # px between ink columns that still belong to one tab
@@ -110,10 +100,6 @@ class Xdo:
         if restore:
             cmd += ["mousemove", str(restore[0]), str(restore[1])]
         return self.run(*cmd) is not None
-
-    def quit(self, wid: int) -> bool:
-        """Ask a window to close (_NET_CLOSE_WINDOW, i.e. WM_DELETE): no pointer, no keys."""
-        return self.run("python3", XCLOSE, str(wid)) is not None
 
     def grab_strip(
         self, wid: int, y0: int = STRIP[0], y1: int = STRIP[1]
@@ -192,23 +178,6 @@ def _x_of(clusters: list[tuple[int, int]], i: int) -> int:
 # --- helpers over a running Orca -------------------------------------------------------------
 
 
-def log_says_cert_expired(pid: int, log_dir: str = LOG_DIR) -> bool:
-    """The newest plugin message Orca logged for ``pid`` is ``cert_expired``. Every one of
-    those messages raises a dialog with the same title, so an older cert_expired must not
-    vouch for a different message that came after it."""
-    for path in glob.glob(os.path.join(log_dir, f"debug_*_{pid}.log*")):
-        try:
-            with open(path, "rb") as f:
-                f.seek(0, os.SEEK_END)
-                f.seek(max(0, f.tell() - 512 * 1024))
-                msgs = re.findall(rb"process_network_msg, (\w+)", f.read())
-        except OSError:
-            continue
-        if msgs and msgs[-1] == b"cert_expired":
-            return True
-    return False
-
-
 def process_age(pid: int) -> float:
     try:
         return max(0.0, time.time() - os.stat(f"/proc/{pid}").st_ctime)
@@ -241,16 +210,15 @@ def autoconnect(
     sleep=time.sleep,
     clock=time.monotonic,
     age=process_age,
-    log_dir: str = LOG_DIR,
 ) -> str:
-    """Connect Orca (``pid``) to the proxy printer at ``target_ip`` and close the plugin's
-    certificate dialog. ``connected()`` is the forwarder's "MQTT is up" probe; ``current()``
-    is False once a newer launch superseded this one. Returns a short outcome string."""
+    """Connect Orca (``pid``) to the proxy printer at ``target_ip`` by opening the Device tab.
+    ``connected()`` is the forwarder's "MQTT is up" probe; ``current()`` is False once a newer
+    launch superseded this one. Returns a short outcome string."""
     xdo = xdo or Xdo()
-    t_end = clock() + WATCH
     # 1. the main window
     main = None
-    while clock() < t_end + 60 and current() and alive(pid):
+    end = clock() + WATCH + 60
+    while clock() < end and current() and alive(pid):
         for wid in xdo.windows(pid, MAIN_TITLE):
             sz = xdo.size(wid)
             if sz and sz[0] >= MIN_W and sz[1] >= MIN_H:
@@ -261,11 +229,10 @@ def autoconnect(
         sleep(POLL)
     if not main:
         return "no main window"
-    t_end = clock() + WATCH - min(age(pid), WATCH - 20)
-    st = {"opened": False, "tries": 0, "misses": 0, "seen": None, "closed_ms": None, "left": False}
+    t_end = clock() + WATCH
+    st = {"opened": False, "tries": 0, "misses": 0}
     blocked = 0.0  # time spent waiting for the user to answer another dialog
     returned = False
-    dismissed = False
     restore = None  # (cluster index to return to, strip clusters)
     prev = None  # last stable-scan signature
     t_open = 0.0
@@ -284,50 +251,22 @@ def autoconnect(
         xdo.click(main, x, y, restore=xdo.pointer())
 
     while clock() < t_end + min(blocked, MAX_BLOCKED) and current() and alive(pid):
-        step = POLL if age(pid) < SETTLE + 30 else 1.0
-        # --- the certificate dialog: seen, confirmed by the log, closed, verified gone
-        modals = xdo.windows(pid, f"^{re.escape(MODAL_TITLE)}$")
-        if modals:
-            if st["seen"] is None:
-                st["seen"] = clock()
-            confirmed = log_says_cert_expired(pid, log_dir)
-            if confirmed and st["closed_ms"] is None:
-                for wid in modals:
-                    for attempt in range(TRIES):
-                        if attempt == 0 and xdo.quit(wid):
-                            pass
-                        else:  # still there: click its OK button (bottom right, any size)
-                            sz = xdo.size(wid)
-                            if (
-                                sz
-                            ):  # it covers the display: a stray pointer cannot hit anything else
-                                xdo.click(wid, sz[0] - 61, sz[1] - 27, restore=xdo.pointer())
-                        sleep(0.15)
-                        if wid not in xdo.windows(pid, f"^{re.escape(MODAL_TITLE)}$"):
-                            break
-                if not xdo.windows(pid, f"^{re.escape(MODAL_TITLE)}$"):
-                    st["closed_ms"] = int((clock() - st["seen"]) * 1000)
-                    dismissed = True
-                    continue
-            elif not confirmed and clock() - st["seen"] > LOG_GRACE:
-                st["left"] = True  # not the plugin's message: the user's to answer
-            sleep(step)  # everything under a dialog is left alone
-            continue
-        # --- another dialog of Orca on top (e.g. "load these files as one object?"): its answer
-        # is the user's; clicks on the main window would be swallowed by it
+        step = POLL if age(pid) < 45 else 1.0
+        # another dialog of Orca on top (e.g. "load these files as one object?"): its answer is
+        # the user's; clicks on the main window would be swallowed by it
         act = xdo.active()
         if act is not None and act != main and act in xdo.windows(pid, ".*"):
-            wait = 1.0 if age(pid) > SETTLE else step
-            blocked += wait
-            sleep(wait)
+            blocked += step
+            sleep(step)
             continue
-        if not st["opened"] and target_ip and (age(pid) >= SETTLE or dismissed):
+        if not st["opened"] and target_ip:
             cl, sel, size = scan()
             sig = (tuple(cl), sel, size)
             if len(cl) > DEVICE and sig == prev:  # the same twice in a row: drawn and settled
                 if sel == DEVICE:
-                    st["opened"], restore = True, None  # already there (the user, or earlier)
-                    t_open = clock()
+                    # the user's own choice, or an earlier click of ours that landed late (then
+                    # ``restore`` is set and we still go back)
+                    st["opened"], t_open = True, clock()
                 else:
                     if restore is None:
                         restore = (sel if sel is not None else PREPARE, cl)
@@ -339,12 +278,14 @@ def autoconnect(
                         st["opened"], t_open = True, clock()
                     elif st["tries"] >= TRIES:
                         why, target_ip = f"Device tab not selected after {TRIES} tries", None
+                    else:  # a busy UI (still loading the model) handles clicks late
+                        sleep(min(2.0 ** st["tries"], RETRY_MAX))
                 prev = None
             else:
                 prev = sig
-                if len(cl) <= DEVICE:  # still drawing: a few tries, then leave the UI alone
+                if len(cl) <= DEVICE:  # still drawing (slow starts take a while), or unknown
                     st["misses"] += 1
-                    if st["misses"] >= 15:
+                    if st["misses"] >= 15 and age(pid) > DRAW_WAIT:
                         why, target_ip = (
                             ("tab bar not recognised" if st["shot"] else "no screenshot"),
                             None,
@@ -363,17 +304,9 @@ def autoconnect(
                             break
             returned = True
             why = f"connected {age(pid):.0f} s after start" if ok else "connect timed out"
-        if returned and (dismissed or age(pid) > SETTLE + 20):
+        if returned:
             break
         sleep(step)
     if why == "watched" and st["opened"] and not returned:
         why = "opened Device tab, never connected"
-    if st["seen"] is None:
-        cert = "no certificate dialog"
-    elif st["closed_ms"] is not None:
-        cert = f"certificate dialog closed {st['closed_ms']} ms after it appeared"
-    elif st["left"]:
-        cert = "dialog left alone (log does not say cert_expired)"
-    else:
-        cert = "certificate dialog seen, not closed"
-    return f"{why}; {cert}"
+    return why

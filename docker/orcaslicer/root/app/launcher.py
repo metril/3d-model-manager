@@ -178,7 +178,7 @@ def relaunch(paths: list[str], filaments: dict | None = None, printer_id=None) -
 
 def start_autoconnect(pid: int, gen: int) -> None:
     """After a launch (or a boot autostart): open the Device tab until the forwarder sees the
-    proxy printer's MQTT connection, dismiss the plugin's certificate dialog. Best-effort."""
+    proxy printer's MQTT connection. Best-effort."""
     ip = PROXY.target_ip()
 
     def current() -> bool:
@@ -193,7 +193,7 @@ def start_autoconnect(pid: int, gen: int) -> None:
         except Exception as e:  # noqa: BLE001
             print(f"autoconnect failed: {e}", flush=True)
 
-    if ip:  # proxy printers active (the plugin is loaded); otherwise nothing to connect or dismiss
+    if ip:  # proxy printers active (the plugin is loaded); otherwise nothing to connect
         threading.Thread(target=work, daemon=True).start()
 
 

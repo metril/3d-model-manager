@@ -42,6 +42,20 @@ function Row({ label, htmlFor, children }: { label: string; htmlFor?: string; ch
   );
 }
 
+function PluginAbout({ plugin }: { plugin: NonNullable<OrcaSlicerConnection["plugin"]> }) {
+  const { t } = useTranslation();
+  return (
+    <Row label={t("settings.server.orcaPrinters.pluginAbout")}>
+      <span className="text-muted-foreground">
+        {t("settings.server.orcaPrinters.pluginAboutText", { name: plugin.name, release: plugin.release, license: plugin.license })}{" "}
+        <a className="text-foreground underline underline-offset-2" href={plugin.source} target="_blank" rel="noopener noreferrer">
+          {t("settings.server.orcaPrinters.pluginSource")}
+        </a>
+      </span>
+    </Row>
+  );
+}
+
 function PluginRow({ conn }: { conn: OrcaSlicerConnection | undefined }) {
   const { t } = useTranslation();
   const reinstall = useReinstallPlugin();
@@ -52,7 +66,7 @@ function PluginRow({ conn }: { conn: OrcaSlicerConnection | undefined }) {
   const text =
     state === "installed"
       ? plugin?.version
-        ? t("settings.server.orcaPrinters.installed", { version: plugin.version })
+        ? t("settings.server.orcaPrinters.installed", { name: plugin.name, release: plugin.release })
         : t("settings.server.orcaPrinters.installedNoVersion")
       : state === "installing"
         ? t("settings.server.orcaPrinters.installing")
@@ -90,7 +104,7 @@ function PluginRow({ conn }: { conn: OrcaSlicerConnection | undefined }) {
   );
 }
 
-/** Which printers OrcaSlicer sees, what's loaded, and the Bambu network plugin. */
+/** Which printers OrcaSlicer sees, what's loaded, and the network plugin. */
 export function OrcaPrintersCard({ data }: { data: ServerSettingsOut }) {
   const { t } = useTranslation();
   const save = useUpdateServerSettings();
@@ -154,6 +168,7 @@ export function OrcaPrintersCard({ data }: { data: ServerSettingsOut }) {
             </Row>
             <Row label={t("settings.server.orcaPrinters.onPrint")}>{t("settings.server.orcaPrinters.toReview")}</Row>
             <PluginRow conn={conn.data} />
+            {conn.data ? <PluginAbout plugin={conn.data.plugin} /> : null}
           </>
         ) : null}
       </CardContent>

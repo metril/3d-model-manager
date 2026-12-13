@@ -27,10 +27,33 @@ from app.services import orcaslicer_provision, orcaslicer_proxy
 from app.services import server_config as sc
 from app.tasks import base
 from app.tasks.orcaslicer_exchange import _scan_once
-from app.virtual_printer import proxy_layout
+from app.virtual_printer import certs, proxy_layout
 
 pytestmark = pytest.mark.usefixtures("library_root", "data_dir", "redis_url")
 LAUNCHER = "http://launcher.test:3010"
+PLUGIN_INFO = {
+    "name": "Open Bamboo Networking",
+    "release": "v2.4.1",
+    "source": "https://github.com/ClusterM/open-bamboo-networking",
+    "license": "AGPL-3.0",
+}
+REAL_LEAF_PEM = orcaslicer_provision.leaf_pem
+
+
+def _issue(settings, serial: str, ips=("127.0.0.1",)) -> None:
+    certs.ensure_leaf(settings.data_dir / "virtual-printer" / "certs", serial, list(ips))
+
+
+@pytest.fixture(autouse=True)
+def _proxy_service_issues_leaves(monkeypatch: pytest.MonkeyPatch):
+    """Stands in for the proxy service, which creates each identity's certificate when it
+    starts it. ``test_*_without_certificate`` tests use ``REAL_LEAF_PEM`` directly."""
+
+    def leaf(settings, serial):
+        _issue(settings, serial)
+        return REAL_LEAF_PEM(settings, serial)
+
+    monkeypatch.setattr(orcaslicer_provision, "leaf_pem", leaf)
 
 
 @pytest.fixture
@@ -103,7 +126,7 @@ async def test_provision_document_matches_the_contract(db_session, exchange, rds
     await orcaslicer_proxy.resync(db_session, settings)
     doc = _doc(exchange)
     assert doc["version"] == 1 and doc["enabled"] is True
-    assert doc["proxy_host"] == "orcaslicer-printer" and doc["ca"] == "ca.pem"
+    assert doc["proxy_host"] == "orcaslicer-printer" and "ca" not in doc
     assert doc["plugin"] is None  # not downloaded yet: preload keeps working
     p0, p1 = doc["printers"]
     assert [p["printer_id"] for p in doc["printers"]] == list(ids)
@@ -114,8 +137,10 @@ async def test_provision_document_matches_the_contract(db_session, exchange, rds
     for p in doc["printers"]:
         row = rows[p["printer_id"]]
         assert p["access_code"] == decrypt_secret(get_settings(), row.access_code_enc)
-        assert p["primary"] == proxy_layout.layout(row.proxy_slot, "primary").as_dict(row.serial)
+        want = proxy_layout.layout(row.proxy_slot, "primary").as_dict(row.serial)
+        assert p["primary"] == {**want, "pin": f"pin-{row.serial}.pem"}
         assert p["secondary"]["serial"] == row.serial_secondary
+        assert p["secondary"]["pin"] == f"pin-{row.serial_secondary}.pem"
         assert p["primary"]["serial"] < p["secondary"]["serial"]
     assert p0["primary"]["ip"] == "127.0.1.1" and p0["secondary"]["ip"] == "127.0.1.2"
     assert (p0["primary"]["mqtt"], p0["primary"]["ftps"], p0["primary"]["pasv"]) == (
@@ -124,9 +149,15 @@ async def test_provision_document_matches_the_contract(db_session, exchange, rds
         [21010, 21019],
     )
     assert p0["secondary"]["mqtt"] == 21101 and p1["primary"]["ip"] == "127.0.1.3"
-    # the CA is the one the proxy signs with, and files are private
+    # each pin file is the proxy's own certificate for that identity, and files are private
     prov = exchange / ".provision"
-    assert (prov / "ca.pem").read_text().startswith("-----BEGIN CERTIFICATE-----")
+    assert not (prov / "ca.pem").exists()
+    certs_dir = settings.data_dir / "virtual-printer" / "certs"
+    for row in rows.values():
+        for serial in (row.serial, row.serial_secondary):
+            pem = (prov / f"pin-{serial}.pem").read_text()
+            assert pem == (certs_dir / f"{serial}.crt").read_text()
+            assert stat.S_IMODE((prov / f"pin-{serial}.pem").stat().st_mode) == 0o600
     assert stat.S_IMODE(prov.stat().st_mode) == 0o700
     assert stat.S_IMODE((prov / "provision.json").stat().st_mode) == 0o600
 
@@ -149,21 +180,92 @@ async def test_disabled_or_unshared_or_no_printers_writes_enabled_false(db_sessi
     assert _doc(exchange) == {"version": 1, "enabled": False}  # nothing to share
 
 
-@respx.mock
-async def test_plugin_appears_in_the_document_once_installed(db_session, exchange, rds):
+def _leaf_files(settings, serial: str) -> tuple[Path, Path]:
+    d = settings.data_dir / "virtual-printer" / "certs"
+    return d / f"{serial}.crt", d / f"{serial}.key"
+
+
+async def _one_printer(db_session, settings, rds) -> VirtualPrinter:
     rds.set("tdmm:orcaslicer:proxy", "{}", ex=60)
-    from tests.test_orcaslicer_plugin import CDN, make_zip, mock_manifest
+    await _enable()
+    await _printers(db_session, ("A", "A1 mini"))
+    await orcaslicer_proxy.resync(db_session, settings)
+    return (await db_session.scalars(select(VirtualPrinter))).one()
+
+
+async def test_printer_without_certificate_is_not_provisioned(
+    db_session, exchange, rds, monkeypatch
+):
+    """No certificate yet (the proxy service has not started the printer): leaving the printer
+    out is the only way to stop the plugin trusting whatever it sees first."""
+    monkeypatch.setattr(orcaslicer_provision, "leaf_pem", REAL_LEAF_PEM)
+    settings = get_settings()
+    await _one_printer(db_session, settings, rds)
+    assert _doc(exchange) == {"version": 1, "enabled": False}
+    assert not list((exchange / ".provision").glob("pin-*"))
+
+
+async def test_pin_must_be_this_serials_leaf_signed_by_our_ca(
+    db_session, exchange, rds, monkeypatch, tmp_path
+):
+    settings = get_settings()
+    row = await _one_printer(db_session, settings, rds)
+    serials = (row.serial, row.serial_secondary)
+    other = settings.model_copy(update={"data_dir": tmp_path / "other"})
+    # a certificate from a different CA, then one for a different serial, then a good one
+    _issue(other, row.serial)
+    crt, key = _leaf_files(settings, row.serial)
+    crt.write_bytes(_leaf_files(other, row.serial)[0].read_bytes())
+    assert REAL_LEAF_PEM(settings, row.serial) is None
+    _issue(settings, "OTHERSERIAL1234")
+    crt.write_bytes(_leaf_files(settings, "OTHERSERIAL1234")[0].read_bytes())
+    assert REAL_LEAF_PEM(settings, row.serial) is None
+    crt.write_text("garbage")
+    assert REAL_LEAF_PEM(settings, row.serial) is None
+    crt.unlink()
+    assert REAL_LEAF_PEM(settings, row.serial) is None
+    _issue(settings, row.serial)
+    assert all(REAL_LEAF_PEM(settings, s) for s in serials)
+
+
+async def test_stale_pin_files_are_removed_and_certificate_changes_follow(
+    db_session, exchange, rds
+):
+    settings = get_settings()
+    row = await _one_printer(db_session, settings, rds)
+    prov = exchange / ".provision"
+    (prov / "pin-GONE00000001.pem").write_text("old")
+    (prov / "ca.pem").write_text("from 0.38.1")
+    pin = prov / f"pin-{row.serial}.pem"
+    first = pin.read_text()
+    crt, key = _leaf_files(settings, row.serial)
+    crt.unlink()
+    key.unlink()  # the proxy re-issued the certificate (new SANs / near expiry)
+    await orcaslicer_provision.refresh(db_session, settings)
+    assert pin.read_text() != first and pin.read_text() == crt.read_text()
+    assert not (prov / "pin-GONE00000001.pem").exists() and not (prov / "ca.pem").exists()
+    await _enable(share=False)
+    await orcaslicer_provision.refresh(db_session, settings)
+    assert _doc(exchange) == {"version": 1, "enabled": False}
+    assert not list(prov.glob("pin-*"))
+
+
+@respx.mock
+async def test_plugin_appears_in_the_document_once_installed(
+    db_session, exchange, rds, monkeypatch
+):
+    rds.set("tdmm:orcaslicer:proxy", "{}", ex=60)
+    from tests.test_orcaslicer_plugin import URL, make_tar, pin
 
     settings = get_settings()
     await _enable()
     await _printers(db_session, ("A", "A1 mini"))
     await orcaslicer_proxy.resync(db_session, settings)
     assert _doc(exchange)["plugin"] is None
-    mock_manifest()
-    respx.get(CDN).respond(200, content=make_zip())
+    respx.get(URL).respond(200, content=pin(monkeypatch, make_tar()))
     await op.install(settings)
     await orcaslicer_proxy.resync(db_session, settings)
-    assert _doc(exchange)["plugin"] == {"version": "02.03.00.62", "dir": "plugin-02.03.00.62"}
+    assert _doc(exchange)["plugin"] == {"version": "02.03.00.99", "dir": "plugin-02.03.00.99"}
 
 
 async def test_a_failure_never_raises(db_session, exchange, monkeypatch):
@@ -180,15 +282,15 @@ async def test_a_failure_never_raises(db_session, exchange, monkeypatch):
 
 def test_exchange_scan_ignores_the_provision_dir(exchange, rds):
     prov = exchange / ".provision"
-    (prov / "plugin-02.03.00.62").mkdir(parents=True)
-    for f in (prov / "provision.json", prov / "ca.pem", prov / "plugin-02.03.00.62" / "x.so"):
+    (prov / "plugin-02.03.00.99").mkdir(parents=True)
+    for f in (prov / "provision.json", prov / "pin-X.pem", prov / "plugin-02.03.00.99" / "x.so"):
         f.write_bytes(b"data")
         os.utime(f, (1, 1))  # ancient: would be ingested/swept if it were a session dir
     os.utime(prov, (1, 1))
     rds.set("tdmm:orcaslicer:active", "A" * 22)
     _scan_once(get_settings(), rds)
     assert sorted(p.name for p in prov.rglob("*") if p.is_file()) == [
-        "ca.pem",
+        "pin-X.pem",
         "provision.json",
         "x.so",
     ]
@@ -203,7 +305,7 @@ async def test_connection_and_printers_api(authenticated_client, db_session, exc
         "enabled": False,
         "proxy_running": False,
         "error": None,
-        "plugin": {"state": "missing", "version": None, "error": None},
+        "plugin": {**PLUGIN_INFO, "state": "missing", "version": None, "error": None},
     }
     await _enable()
     (a,) = await _printers(db_session, ("A", "A1 mini"))
@@ -229,7 +331,7 @@ async def test_connection_and_printers_api(authenticated_client, db_session, exc
     assert item["connected"] is False
     rds.set(op.STATE_KEY, json.dumps({"state": "error", "error": "no route", "ts": 1}))
     plugin = (await authenticated_client.get("/api/orcaslicer/connection")).json()["plugin"]
-    assert plugin == {"state": "error", "version": None, "error": "no route"}
+    assert plugin == {**PLUGIN_INFO, "state": "error", "version": None, "error": "no route"}
 
 
 async def test_plugin_reinstall_and_admin_only(
