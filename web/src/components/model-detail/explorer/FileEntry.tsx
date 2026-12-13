@@ -1,8 +1,8 @@
-import { memo, useEffect, useRef, useState, type DragEvent, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { memo, useContext, useEffect, useRef, useState, type DragEvent, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { ChevronRightIcon, DownloadIcon, FolderIcon, Trash2Icon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { useExplorerOptional } from "@/components/model-detail/explorer/explorerContext";
+import { RevealContext } from "@/components/model-detail/explorer/explorerContext";
 import { FileDetails } from "@/components/model-detail/explorer/FileDetails";
 import { FileThumb } from "@/components/model-detail/explorer/FileThumb";
 import { fileStat } from "@/components/model-detail/explorer/fileMeta";
@@ -60,7 +60,7 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
   const { file, model, layout, label, selectable, selected, nested, onSelectedChange, onDragStartFile, onDelete, onTogglePreview } = props;
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const reveal = useExplorerOptional()?.reveal ?? null;
+  const reveal = useContext(RevealContext);
   const revealed = reveal?.id === file.id;
   const rowRef = useRef<HTMLLIElement>(null);
   useEffect(() => {

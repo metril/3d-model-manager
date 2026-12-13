@@ -164,7 +164,12 @@ def _printed_plate(path: Path, options: dict[str, Any] | None) -> int | None:
 
 
 def _plan_parts(
-    s, path: Path, options: dict[str, Any] | None, target: tuple[Model, Revision], sess
+    s,
+    path: Path,
+    options: dict[str, Any] | None,
+    target: tuple[Model, Revision],
+    sess: SessionTarget | None,
+    filename: str,
 ) -> tuple[list[file_parts.PartLink], str]:
     """The printed plate's parts matched to the revision's files, and the folder to store
     the print in; ``([], "")`` (top folder, no links) on any problem."""
@@ -172,9 +177,10 @@ def _plan_parts(
         found = print_name.plate_objects(path, _printed_plate(path, options))
         parts = print_name.part_counts(found[0]) if found else []
         opened = sess.files if sess else ()
-        return file_parts.plan_sync(s, target[1].id, parts, opened)
+        return file_parts.plan_sync(s, target[1].id, parts, opened, filename)
     except Exception:  # noqa: BLE001
         log.warning("could not match the print's parts", exc_info=True)
+        s.rollback()  # a failed query must not take the print down with it
         return [], ""
 
 
@@ -215,7 +221,7 @@ def _ingest(
             # without a session the model is matched by Orca's own name, so keep that name
             filename = _print_filename(path, options, cfg.session) if target else path.name
             links, folder = (
-                _plan_parts(s, path, options, target, cfg.session) if target else ([], "")
+                _plan_parts(s, path, options, target, cfg.session, filename) if target else ([], "")
             )
             res = slicer_intake.resolve_and_attach_sync(
                 s,

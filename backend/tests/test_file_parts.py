@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from app.config import get_settings
 from app.importers.download import stage_local_file
@@ -97,6 +97,32 @@ def test_unmatched_print_uses_the_opened_files_folder(tmp_path: Path, events):  
     )
     assert _rel(res.file_id) == "set/Mine.gcode.3mf"
     assert _links(res.file_id) == [("Cube", 1, None)]
+
+
+def test_print_named_after_its_project_sits_beside_the_project(tmp_path: Path, events):  # noqa: F811
+    mid, rid = _model("M")
+    proj = _part(tmp_path, mid, rid, "set/case.3mf")
+    pod = _part(tmp_path, mid, rid, "stl/pod.stl")
+    sess = _sess(mid, rid, {"case.3mf": proj})
+    res = _print(tmp_path, _cfg(sess), "case.gcode.3mf", _plate("pod.stl"))
+    assert _rel(res.file_id) == "set/case.gcode.3mf"
+    assert _links(res.file_id) == [("pod.stl", 1, pod)]
+    two = _print(tmp_path, _cfg(sess), "case_plate_2.gcode.3mf", _3mf({2: [("pod.stl", False)]}))
+    assert _rel(two.file_id).startswith("set/")
+
+
+def test_failed_part_matching_still_stores_the_print(
+    tmp_path: Path,
+    events,  # noqa: F811
+    monkeypatch,
+):
+    def broken(session, *_a):
+        session.execute(text("SELECT 1/0"))
+
+    monkeypatch.setattr("app.virtual_printer.intake.file_parts.plan_sync", broken)
+    mid, rid = _model("M")
+    res = _print(tmp_path, _cfg(_sess(mid, rid, {})), "a.gcode.3mf", _plate("a.stl"))
+    assert res.model_id == mid and _links(res.file_id) == []
 
 
 def test_moved_and_deleted_parts(tmp_path: Path, events):  # noqa: F811

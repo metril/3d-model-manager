@@ -16,9 +16,11 @@ export interface ExplorerContextValue {
   files: FileOut[];
   /** Jumps to a file: opens its folder and group, scrolls to it and flashes the row. */
   revealFile: (fileId: number) => void;
-  /** The last reveal request; a fresh object per request so repeats re-trigger. */
-  reveal: { id: number } | null;
 }
+
+/** The last reveal request; a fresh object per request so repeats re-trigger. Kept apart from
+ * `ExplorerContext` because every row reads it and must not re-render on selection changes. */
+export const RevealContext = createContext<{ id: number } | null>(null);
 
 export const ExplorerContext = createContext<ExplorerContextValue | null>(null);
 

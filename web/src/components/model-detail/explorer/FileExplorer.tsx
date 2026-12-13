@@ -36,7 +36,7 @@ import { useOrcaSlicerLauncher } from "@/components/orcaslicer/useOrcaSlicerLaun
 import { useAuth } from "@/api/auth";
 import { CombineDialog } from "@/components/model-detail/CombineDialog";
 import { DocPreview } from "@/components/model-detail/explorer/DocPreview";
-import { ExplorerContext, type ExplorerContextValue } from "@/components/model-detail/explorer/explorerContext";
+import { ExplorerContext, RevealContext, type ExplorerContextValue } from "@/components/model-detail/explorer/explorerContext";
 import { FileEntry, FolderEntry, SELECT_CHECKBOX_CLASS } from "@/components/model-detail/explorer/FileEntry";
 import { FileGroupEntry } from "@/components/model-detail/explorer/FileGroupEntry";
 import { collapseGroupsToVariant, groupFiles, type FileGroup, type FileItem } from "@/components/model-detail/explorer/groupFiles";
@@ -309,8 +309,8 @@ function FileExplorerInner({ model, onViewIn3D, fill }: FileExplorerProps) {
     return () => clearTimeout(timer);
   }, [reveal]);
   const ctx = useMemo<ExplorerContextValue>(
-    () => ({ model, canUpload, currentFolder: current, setCurrentFolder: navigate, selection, files: allFiles, revealFile, reveal }),
-    [model, canUpload, current, navigate, selection, allFiles, revealFile, reveal],
+    () => ({ model, canUpload, currentFolder: current, setCurrentFolder: navigate, selection, files: allFiles, revealFile }),
+    [model, canUpload, current, navigate, selection, allFiles, revealFile],
   );
   const manage = useExplorerManage({
     model,
@@ -546,6 +546,7 @@ function FileExplorerInner({ model, onViewIn3D, fill }: FileExplorerProps) {
 
   return (
     <ExplorerContext.Provider value={ctx}>
+    <RevealContext.Provider value={reveal}>
       <div
         {...panelDrop}
         className={cn(
@@ -738,6 +739,7 @@ function FileExplorerInner({ model, onViewIn3D, fill }: FileExplorerProps) {
           />
         ) : null}
       </div>
+    </RevealContext.Provider>
     </ExplorerContext.Provider>
   );
 }

@@ -21,7 +21,7 @@ const print = part(9, "pod + 2 more.gcode.3mf", {
 });
 
 function renderDrawer(file: FileOut, files: FileOut[], revealFile = vi.fn()) {
-  const ctx = { files, revealFile, reveal: null } as unknown as ExplorerContextValue;
+  const ctx = { files, revealFile } as unknown as ExplorerContextValue;
   const qc = new QueryClient();
   render(
     <QueryClientProvider client={qc}>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import posixpath
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
@@ -14,6 +15,11 @@ from sqlalchemy.orm import Session as SyncSession
 from app.models.library import File, FilePart
 from app.schemas.library import FilePartOut
 from app.services import layout
+from app.services.slicer_naming import strip_known_ext
+
+log = logging.getLogger(__name__)
+
+_PLATE_SUFFIX = re.compile(r"_plate_\d+$", re.I)  # OrcaSlicer's, on a multi-plate project
 
 
 def link_ids_sync(session: SyncSession, part_file_id: int) -> list[int]:
@@ -77,9 +83,6 @@ async def for_files(
     return parts, printed_in
 
 
-log = logging.getLogger(__name__)
-
-
 @dataclass(frozen=True)
 class PartLink:
     name: str
@@ -100,11 +103,13 @@ def plan_sync(
     revision_id: int,
     parts: Sequence[tuple[str, int]],
     opened: Sequence[tuple[int, str]],
+    filename: str = "",
 ) -> tuple[list[PartLink], str]:
     """Match a print's ``parts`` (name, copies) to the revision's files and pick the folder
     to store it in. ``opened`` is the slicer session's ``(file id, name)``. A part matches
     its session name first (while that file is still in the revision), else a unique
-    case-insensitive basename. The folder is the one the matched parts share, else (nothing
+    case-insensitive basename. The folder is that of the opened ``.3mf`` project the print
+    (``filename``) is named after, else the one the matched parts share, else (nothing
     matched) the one the opened files share, else the top. Current rel_paths only."""
     rows = session.execute(
         select(File.id, File.rel_path).where(File.revision_id == revision_id)
@@ -124,6 +129,10 @@ def plan_sync(
             cands = by_base.get(name.casefold(), [])
             fid = cands[0] if len(cands) == 1 else None
         links.append(PartLink(name, count, fid))
+    stem = _PLATE_SUFFIX.sub("", strip_known_ext(filename)).casefold()
+    for name, fid in by_session.items():
+        if name.lower().endswith(".3mf") and strip_known_ext(name).casefold() == stem:
+            return links, posixpath.dirname(paths[fid])
     matched = [paths[link.file_id] for link in links if link.file_id is not None]
     folder = _folder(matched) if matched else _folder(paths[i] for i in by_session.values())
     return links, folder or ""
@@ -140,11 +149,14 @@ def record_sync(session: SyncSession, file_id: int, links: Sequence[PartLink]) -
                 return
             session.add_all(
                 FilePart(
-                    file_id=file_id, part_file_id=link.file_id, name=link.name,
-                    count=link.count, position=i,
+                    file_id=file_id,
+                    part_file_id=link.file_id,
+                    name=link.name,
+                    count=link.count,
+                    position=i,
                 )
                 for i, link in enumerate(links)
-            )  # fmt: skip
+            )
         session.commit()
     except Exception:  # noqa: BLE001
         log.warning("could not record the parts of file %s", file_id, exc_info=True)
