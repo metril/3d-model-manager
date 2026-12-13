@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """OrcaSlicer launcher: relaunch OrcaSlicer on a file under /exchange (stdlib only).
 
-GET /health -> {"ok", "orcaslicer_running", "mode": "relaunch", "last_exit", "crashed"}
-POST /open {"paths":[...], "filaments": {...}?} (legacy {"path"}) -> 202 {"pid"} | 400 | 401 | 409
-    (relaunch in progress); optional "filaments" preloads a printer + its filaments (orca_preload)
+GET /health -> {"ok", "orcaslicer_running", "mode": "relaunch", "last_exit", "crashed",
+    "proxy": {"enabled", "plugin_version", "printers", "connected"}}
+POST /open {"paths":[...], "filaments": {...}?, "printer_id": int|null?} (legacy {"path"}) -> 202 {"pid"}
+    | 400 | 401 | 409 (relaunch in progress); optional "filaments" preloads a printer + its filaments
+    (orca_preload); "printer_id" picks the proxy printer Orca opens connected to (null = first)
 POST /add {"path"} -> 202 {"mode":"handoff"} | 400 | 409 (not running / relaunch in progress) | 502
     native single-instance handoff: prepare_session sets "single_instance": true, so a second
     AppRun <path> forwards the file to the running instance and exits (rc 255, or 0).
@@ -26,7 +28,9 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import orca_connect  # noqa: E402
 import orca_preload  # noqa: E402
+import orca_proxy  # noqa: E402
 
 APPRUN = "/opt/orcaslicer/AppRun"  # sets GDK_BACKEND=x11 + runtime libs, then execs BIN
 BIN = "/opt/orcaslicer/bin/orca-slicer"
@@ -57,6 +61,8 @@ ENV = {
     "LC_ALL": "C",
 }
 lock = threading.Lock()
+PROXY = orca_proxy.Proxy()
+launch_gen = 0  # bumped by every launch: an older auto-connect thread sees it and stops
 # Exit tracking: `last` = {"rc", "at", "stopped"} of the most recent child. kill() records the
 # child pid in `stopped_pids` first, so an intentional stop (/stop or relaunch) is never a crash.
 state_lock = threading.Lock()
@@ -96,10 +102,11 @@ def session_dir(path: str) -> str:
     return os.path.dirname(d) if os.path.basename(d) == "in" else d
 
 
-def prepare_session(paths: list[str], filaments: dict | None = None) -> None:
+def prepare_session(paths: list[str], filaments: dict | None = None, printer_id=None) -> None:
     """Chown the session dir (parent of in/) to abc; point OrcaSlicer's last dirs at it:
     open/import dialogs land in <session>/in, export/save in <session>. `filaments` (a
-    validated orca_preload spec) preloads the printer + its loaded filaments."""
+    validated orca_preload spec) preloads the printer + its loaded filaments; the proxy printers
+    (provision.json) are seeded for ``printer_id`` in the same conf write."""
     path = paths[0]
     d = os.path.dirname(path)
     sess = session_dir(path)
@@ -123,6 +130,7 @@ def prepare_session(paths: list[str], filaments: dict | None = None) -> None:
             sec["last_export_path"] = sess
         if filaments:
             preload(c, filaments)
+        PROXY.prepare(c, printer_id)  # never raises; any failure leaves Orca opening as today
         with open(CONF, "w") as f:
             json.dump(c, f, indent=4)
         subprocess.run(["chown", "abc:abc", CONF])
@@ -143,10 +151,10 @@ def preload(conf: dict, filaments: dict) -> None:
         print(f"filament preload failed: {e}", flush=True)
 
 
-def relaunch(paths: list[str], filaments: dict | None = None) -> int:
-    global child_pid, child_session, last
+def relaunch(paths: list[str], filaments: dict | None = None, printer_id=None) -> int:
+    global child_pid, child_session, last, launch_gen
     kill()  # OrcaSlicer must be dead first: it rewrites the conf on exit
-    prepare_session(paths, filaments)
+    prepare_session(paths, filaments, printer_id)
     p = subprocess.Popen(
         ["s6-setuidgid", "abc", "nohup", APPRUN, *paths],
         env=ENV,
@@ -160,9 +168,31 @@ def relaunch(paths: list[str], filaments: dict | None = None) -> int:
         child_pid = p.pid
         child_session = session_dir(paths[0])
         last = None  # a new launch clears the previous exit (crashed is sticky until then)
+        launch_gen += 1
+        gen = launch_gen
     threading.Thread(target=watch, args=(p,), daemon=True).start()
+    start_autoconnect(p.pid, gen)
     print(f"launched orcaslicer pid={p.pid} paths={paths}", flush=True)
     return p.pid
+
+
+def start_autoconnect(pid: int, gen: int) -> None:
+    """After a launch (or a boot autostart): open the Device tab until the forwarder sees the
+    proxy printer's MQTT connection, dismiss the plugin's certificate dialog. Best-effort."""
+    ip = PROXY.target_ip()
+
+    def current() -> bool:
+        return launch_gen == gen
+
+    def work() -> None:
+        try:
+            out = orca_connect.autoconnect(pid, ip, lambda: bool(PROXY.fwd and PROXY.fwd.connected(ip)), current)
+            print(f"autoconnect: {out}", flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f"autoconnect failed: {e}", flush=True)
+
+    if ip:  # proxy printers active (the plugin is loaded); otherwise nothing to connect or dismiss
+        threading.Thread(target=work, daemon=True).start()
 
 
 def watch(p) -> None:
@@ -188,6 +218,7 @@ def health() -> dict:
         "mode": "relaunch",
         "last_exit": rc,
         "crashed": crashed,
+        "proxy": PROXY.health(),
     }
 
 
@@ -311,10 +342,13 @@ class H(BaseHTTPRequestHandler):
             return self._send(409, {"error": "relaunch in progress"})
         out: dict = {}
         filaments = orca_preload.validate_spec(body.get("filaments"))
+        printer_id = body.get("printer_id")
+        if isinstance(printer_id, bool) or not (printer_id is None or isinstance(printer_id, int)):
+            printer_id = None
 
         def work():
             try:
-                out["pid"] = relaunch(reals, filaments)
+                out["pid"] = relaunch(reals, filaments, printer_id)
             except Exception as e:  # noqa: BLE001
                 out["error"] = str(e)
                 print(f"relaunch failed: {e}", flush=True)
@@ -329,6 +363,26 @@ class H(BaseHTTPRequestHandler):
         self._send(202, {"pid": out.get("pid")})
 
 
+def boot_autoconnect() -> None:
+    """Orca autostarted with the container (no /open): same forwarders + auto-connect, for the
+    first provisioned printer (the init hook already seeded the conf for it)."""
+    try:
+        PROXY.prepare(None, None)
+        if not PROXY.target_ip():
+            return
+        end = time.time() + 180
+        while time.time() < end and launch_gen == 0:
+            out = subprocess.run(["pgrep", "-f", PATTERN], capture_output=True, text=True)
+            if out.returncode == 0 and out.stdout.split():
+                if launch_gen == 0:
+                    start_autoconnect(int(out.stdout.split()[0]), 0)
+                return
+            time.sleep(1.0)
+    except Exception as e:  # noqa: BLE001
+        print(f"boot proxy setup failed: {e}", flush=True)
+
+
 if __name__ == "__main__":
+    threading.Thread(target=boot_autoconnect, daemon=True).start()
     print("launcher listening on :3010", flush=True)
     ThreadingHTTPServer(("0.0.0.0", 3010), H).serve_forever()
