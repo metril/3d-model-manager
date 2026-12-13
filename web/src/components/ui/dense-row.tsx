@@ -1,4 +1,4 @@
-import type { HTMLAttributes, ReactNode } from "react";
+import type { HTMLAttributes, ReactNode, Ref } from "react";
 
 import { cn } from "@/lib/utils";
 
@@ -43,6 +43,7 @@ export function DenseRow({
   nested,
   below,
   liProps,
+  liRef,
   className,
 }: {
   /** Always-visible chevron slot (details drawer / group expander), before the checkbox. Pass
@@ -66,11 +67,13 @@ export function DenseRow({
   /** Full-width drawer under the row (details, upload errors). */
   below?: ReactNode;
   liProps?: HTMLAttributes<HTMLLIElement>;
+  liRef?: Ref<HTMLLIElement>;
   className?: string;
 }) {
   return (
     <li
       {...liProps}
+      ref={liRef}
       data-selected={selected ? "true" : undefined}
       className={cn(
         "group/row relative border-b border-border/50 last:border-b-0 data-[drop-over=true]:bg-primary/10 data-[drop-over=true]:ring-1 data-[drop-over=true]:ring-primary/50",

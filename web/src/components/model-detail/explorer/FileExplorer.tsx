@@ -50,6 +50,7 @@ import {
   applyFilters,
   applySearch,
   baseName,
+  dirName,
   breadcrumbs,
   buildTree,
   countByGroup,
@@ -103,6 +104,8 @@ const KIND_MARKER: Record<TypeGroup, string> = {
 function flatFolders(node: TreeNode, depth = 0): { path: string; name: string; depth: number }[] {
   return node.folders.flatMap((child) => [{ path: child.path, name: child.name, depth }, ...flatFolders(child, depth + 1)]);
 }
+
+const REVEAL_MS = 2500;
 
 const errMsg = (e: unknown, fallback: string) => (e instanceof ApiError ? e.detail : e instanceof Error && e.message ? e.message : fallback);
 
@@ -287,9 +290,27 @@ function FileExplorerInner({ model, onViewIn3D, fill }: FileExplorerProps) {
   const uploadHere = useCallback((path: string) => pickFiles(path), [pickFiles]);
   const dropIntoFolder = useCallback((path: string, files: Parameters<typeof addFiles>[0]) => addFiles(files, path), [addFiles]);
 
+  // "Reveal" from a details drawer: show the file's folder unfiltered, open its group, flash its row.
+  const [reveal, setReveal] = useState<{ id: number } | null>(null);
+  const revealFile = useCallback(
+    (fileId: number) => {
+      const file = allFiles.find((f) => f.id === fileId);
+      if (!file) return;
+      navigate(dirName(file.rel_path));
+      setType("all");
+      setTagId(null);
+      setReveal({ id: fileId });
+    },
+    [allFiles, navigate],
+  );
+  useEffect(() => {
+    if (!reveal) return;
+    const timer = setTimeout(() => setReveal(null), REVEAL_MS);
+    return () => clearTimeout(timer);
+  }, [reveal]);
   const ctx = useMemo<ExplorerContextValue>(
-    () => ({ model, canUpload, currentFolder: current, setCurrentFolder: navigate, selection }),
-    [model, canUpload, current, navigate, selection],
+    () => ({ model, canUpload, currentFolder: current, setCurrentFolder: navigate, selection, files: allFiles, revealFile, reveal }),
+    [model, canUpload, current, navigate, selection, allFiles, revealFile, reveal],
   );
   const manage = useExplorerManage({
     model,

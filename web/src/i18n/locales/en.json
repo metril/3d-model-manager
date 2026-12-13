@@ -1974,6 +1974,8 @@
     "selectAll": "Select all",
     "nameHeader": "Name",
     "selectGroup": "Select all files of {{name}}",
+    "partCount_one": "{{count}} part",
+    "partCount_other": "{{count}} parts",
     "variant_one": "{{count}} variant",
     "variant_other": "{{count}} variants",
     "sort": {
@@ -2020,7 +2022,10 @@
       "hash": "SHA-256",
       "info": "Details",
       "tags": "Tags",
-      "settings": "Embedded settings"
+      "settings": "Embedded settings",
+      "contains": "Contains",
+      "printedIn": "Printed in",
+      "reveal": "Show {{name}} in the file list"
     },
     "group": {
       "openVariant": "Open {{name}} in OrcaSlicer",

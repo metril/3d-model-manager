@@ -583,3 +583,23 @@ class File(Base):
     )
 
     blob: Mapped["Blob"] = relationship()
+
+
+class FilePart(Base):
+    """One part on a sliced print's plate: ``file_id`` is the print, ``part_file_id`` the
+    revision file it was matched to (NULL once that file is gone, or when never matched);
+    ``name`` is what the slicer called it, ``count`` its copies on the plate."""
+
+    __tablename__ = "file_parts"
+    __table_args__ = (UniqueConstraint("file_id", "position"),)
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    file_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("files.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    part_file_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("files.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    position: Mapped[int] = mapped_column(Integer, nullable=False)

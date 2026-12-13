@@ -41,7 +41,18 @@ from app.importers.base import SiteImporter
 from app.importers.registry import get_importer
 from app.models import User
 from app.models.enums import BlobFormat, BlobKind, DerivativeKind, DerivativeStatus, ImportSite
-from app.models.library import Blob, Category, File, Model, Note, Print, Revision, Tag, model_tags
+from app.models.library import (
+    Blob,
+    Category,
+    File,
+    FilePart,
+    Model,
+    Note,
+    Print,
+    Revision,
+    Tag,
+    model_tags,
+)
 from app.models.processing import AssemblyThumb, BlobMeta, Derivative
 from app.models.storage import FileLocation, StorageBackendRow
 from app.models.system import Job
@@ -62,7 +73,7 @@ from app.schemas.library import (
     RevisionSummary,
     TagOut,
 )
-from app.services import derivatives, layout, pending_deletes
+from app.services import derivatives, file_parts, layout, pending_deletes
 from app.services import jobs as jobs_service
 from app.services import tags as tags_svc
 from app.services.app_config import get_app_config
@@ -404,6 +415,7 @@ def store_imported_file_sync(
     revision: Revision,
     staged: StagedFile,
     source_meta: dict | None = None,
+    inherit_part_links: Sequence[int] = (),
 ) -> File:
     """The §3a ingest seam for one staged import file (SYNC twin of the
     ``finalize_upload`` + ``create_job`` + ``store_to_backend.apply_async``
@@ -456,6 +468,9 @@ def store_imported_file_sync(
         source_meta=source_meta,
     )
     session.add(file)
+    if inherit_part_links:  # a replacement keeps the prints that pointed at the old file
+        session.flush()
+        session.execute(file_parts.repoint_stmt(inherit_part_links, file.id))
     session.commit()
     session.refresh(file)
     job = jobs_service.create_job_sync(
@@ -1402,11 +1417,14 @@ async def build_revision_detail(
     from app.services.file_settings import embedded_for_files
 
     embedded = await embedded_for_files(db, settings, sorted_files)
+    parts, printed_in = await file_parts.for_files(db, [f.id for f in sorted_files])
     files = []
     for f in sorted_files:
         out = FileOut.from_model(f, enrichments.get(f.blob_hash))
         out.tag_refs = file_refs.get(f.rel_path, [])
         out.embedded = embedded.get(f.id)
+        out.parts = parts.get(f.id, [])
+        out.printed_in = printed_in.get(f.id, [])
         files.append(out)
     return RevisionDetail(
         id=revision.id,
@@ -1717,6 +1735,16 @@ async def create_revision(
             db.add(
                 FileLocation(file_id=new_file.id, backend_id=new_file.backend_id, verified_at=None)
             )
+        # Prints keep pointing at their parts, now the copies.
+        old_to_new = {o.id: n.id for o, n in zip(old_files, new_files, strict=True)}
+        db.add_all(
+            file_parts.copy_rows(
+                (
+                    await db.scalars(select(FilePart).where(FilePart.file_id.in_(list(old_to_new))))
+                ).all(),
+                old_to_new,
+            )
+        )
 
     model.current_revision_id = new_revision.id
     await db.commit()
@@ -1959,6 +1987,7 @@ async def finalize_upload(
     if after_blob_flush is not None:
         after_blob_flush()
 
+    inherited: list[int] = []
     if replace:
         existing = (
             await db.execute(
@@ -1979,6 +2008,7 @@ async def finalize_upload(
                     f"rel_path {rel_path!r} is still processing; retry once stored",
                 )
             if replaced_ids is None:
+                inherited = await file_parts.link_ids(db, existing.id)
                 await db.delete(existing)
             else:
                 existing.rel_path = f"{rel_path}.replaced-{uuid.uuid4().hex}"
@@ -1994,6 +2024,9 @@ async def finalize_upload(
         created_by_user_id=created_by_user_id,
     )
     db.add(file)
+    if inherited:
+        await db.flush()
+        await db.execute(file_parts.repoint_stmt(inherited, file.id))
     if job_id is not None:
         # File + its store job commit atomically: a crash can never leave an
         # unverified File with no job to settle it.

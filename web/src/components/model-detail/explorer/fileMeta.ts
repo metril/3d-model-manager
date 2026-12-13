@@ -52,7 +52,11 @@ export function fileMetaLine(file: FileOut): string | null {
  * for sliced output. Dimensions, volume and printer compat live in the details drawer. */
 export function fileStat(file: FileOut): string | null {
   if ((file.kind === "mesh" || file.kind === "cad") && file.meta?.triangle_count != null) return `${file.meta.triangle_count} tris`;
-  if (file.kind === "sliced" && file.meta) return slicedMetaLine(file.meta);
+  if (file.kind === "sliced" && file.meta) {
+    // a print named "a + 3 more" says how many parts it holds, without opening the drawer
+    const parts = file.parts?.length ?? 0;
+    return [slicedMetaLine(file.meta), parts > 2 ? i18n.t("explorer.partCount", { count: parts }) : null].filter(Boolean).join(" · ") || null;
+  }
   return null;
 }
 

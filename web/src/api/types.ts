@@ -218,6 +218,13 @@ export type GlbStatus = "ok" | "pending" | "failed" | "unsupported";
 
 // -- files / notes ----------------------------------------------------------
 
+/** A part on a sliced print's plate; `file_id` is set when it matches a file in the revision. */
+export interface FilePartOut {
+  file_id: number | null;
+  name: string;
+  count: number;
+}
+
 export interface FileOut {
   id: number;
   revision_id: number;
@@ -238,6 +245,10 @@ export interface FileOut {
   source_meta?: SourceMeta | null;
   /** Embedded print settings; 3MFs only. */
   embedded?: EmbeddedSettings | null;
+  /** Sliced prints: the parts on the plate. */
+  parts?: FilePartOut[];
+  /** Part files: ids of the prints (same revision) that contain them. */
+  printed_in?: number[];
 }
 
 export interface SourceMeta {

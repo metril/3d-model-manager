@@ -1,7 +1,8 @@
-import { memo, useState, type DragEvent, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type DragEvent, type HTMLAttributes, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { ChevronRightIcon, DownloadIcon, FolderIcon, Trash2Icon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
+import { useExplorerOptional } from "@/components/model-detail/explorer/explorerContext";
 import { FileDetails } from "@/components/model-detail/explorer/FileDetails";
 import { FileThumb } from "@/components/model-detail/explorer/FileThumb";
 import { fileStat } from "@/components/model-detail/explorer/fileMeta";
@@ -20,6 +21,9 @@ import { MiddleTruncate } from "@/components/ui/middle-truncate";
 
 /** Selection checkbox: 18px with a >=3:1 unchecked border (the default `border-input` is too faint). */
 export const SELECT_CHECKBOX_CLASS = "size-[18px] border-[#7B8BA1] dark:border-[#8696AB] [&>span>svg]:size-3.5";
+
+/** A just-revealed row (jumped to from a details drawer). */
+export const REVEAL_CLASS = "ring-2 ring-primary/70 ring-inset bg-primary/10";
 
 export type EntryLayout = "list" | "grid";
 
@@ -56,6 +60,12 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
   const { file, model, layout, label, selectable, selected, nested, onSelectedChange, onDragStartFile, onDelete, onTogglePreview } = props;
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
+  const reveal = useExplorerOptional()?.reveal ?? null;
+  const revealed = reveal?.id === file.id;
+  const rowRef = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (revealed) rowRef.current?.scrollIntoView?.({ block: "center" });
+  }, [revealed, reveal]);
   const { primary, splitGroups, kebabGroups, dialogs } = useFileRowActions({
     file,
     model,
@@ -93,7 +103,11 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
 
   if (layout === "grid") {
     return (
-      <li {...dragProps} className={cn("@container/files flex min-w-0 flex-col gap-2 rounded-lg border bg-card p-3", selected && "border-primary/60 bg-primary/5")}>
+      <li
+        {...dragProps}
+        ref={rowRef}
+        className={cn("@container/files flex min-w-0 flex-col gap-2 rounded-lg border bg-card p-3", selected && "border-primary/60 bg-primary/5", revealed && REVEAL_CLASS)}
+      >
         <div className="flex items-start gap-2">
           {checkbox}
           <FileThumb file={file} className="size-16 shrink-0" />
@@ -126,7 +140,8 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
 
   return (
     <DenseRow
-      liProps={{ ...dragProps, onClick: rowClick, onKeyDown: rowKeyDown }}
+      liRef={rowRef}
+      liProps={{ ...dragProps, onClick: rowClick, onKeyDown: rowKeyDown, className: revealed ? REVEAL_CLASS : undefined }}
       selected={selected}
       nested={nested}
       expander={
@@ -148,7 +163,7 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
       meta={
         <>
           <FormatChip file={file} />
-          {stat ? <span className="truncate">{stat}</span> : null}
+          {stat ? <span className="truncate" title={stat}>{stat}</span> : null}
         </>
       }
       columns={[

@@ -18,8 +18,8 @@ from app.config import Settings, get_settings
 from app.db import get_db
 from app.models import File
 from app.schemas.uploads import DuplicateUploadOut, ExistingUploadModel, UploadResult
+from app.services import file_parts, library, spool
 from app.services import jobs as jobs_service
-from app.services import library, spool
 from app.services.import_dedup import find_model_by_blob_hash
 from app.services.layout import classify_blob
 from app.services.server_config import get_server_config
@@ -136,6 +136,7 @@ async def upload_file(
     for old_id in replaced_ids:
         old = await db.get(File, old_id)
         if old is not None:
+            await file_parts.repoint_part_async(db, old_id, file.id)
             await db.delete(old)
     if replaced_ids:
         await db.commit()

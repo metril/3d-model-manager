@@ -344,6 +344,14 @@ class FileEnrichment:
 # -- files / notes --------------------------------------------------------
 
 
+class FilePartOut(BaseModel):
+    """A part on a sliced print's plate; ``file_id`` is set when it matches a file here."""
+
+    file_id: int | None = None
+    name: str
+    count: int = 1
+
+
 class FileOut(BaseModel):
     id: int
     revision_id: int
@@ -364,6 +372,9 @@ class FileOut(BaseModel):
     # A raw 3MF's embedded process summary (THREEMF format only; see
     # ``services.file_settings``); filled by the revision-detail builder.
     embedded: dict | None = None
+    # Sliced prints: the parts on the plate. Part files: the prints (same revision) holding them.
+    parts: list[FilePartOut] = []
+    printed_in: list[int] = []
 
     @classmethod
     def from_model(cls, file: File, enrichment: FileEnrichment | None = None) -> FileOut:

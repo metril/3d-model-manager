@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session as SyncSession
 from app.config import Settings
 from app.models.enums import BlobFormat, BlobKind
 from app.models.library import File, Model, Revision
-from app.services import library
+from app.services import file_parts, library
 from app.services.layout import infer_blob_kind_format
 from app.services.slicer_naming import _safe_basename, model_name_from_filename
 from app.storage.base import StorageBackend
@@ -204,6 +204,7 @@ def resolve_and_attach_sync(
     staged: StagedFile,
     keep_existing: bool = False,
     target: tuple[Model, Revision] | None = None,
+    folder: str = "",
 ) -> IntakeResult:
     """SYNC twin of ``resolve_and_attach`` for the T5 watcher, given an
     already-staged file (mirrors ``app.tasks.importing``'s use of
@@ -211,7 +212,8 @@ def resolve_and_attach_sync(
 
     ``target`` (a live model and one of its revisions) skips the name match;
     ``keep_existing`` also stores a second print beside the first and reuses a file
-    that already holds the same bytes.
+    that already holds the same bytes. ``folder`` (a revision-relative directory the caller
+    took from its own files, never from the upload) stores the file there.
 
     ``staged.rel_path`` is overridden with the sanitized ORIGINAL basename
     (matching the async path's ``rel_path`` choice) -- the watcher stages
@@ -219,6 +221,8 @@ def resolve_and_attach_sync(
     this resolves against.
     """
     rel_path, _kind, _format_ = _resolve_names(filename)
+    if folder:
+        rel_path = f"{folder.strip('/')}/{rel_path}"
     staged = replace(staged, rel_path=rel_path)
     stripped_name = model_name_from_filename(filename) or FALLBACK_MODEL_NAME
 
@@ -274,13 +278,16 @@ def resolve_and_attach_sync(
         taken = set(
             session.execute(select(File.rel_path).where(File.revision_id == revision.id)).scalars()
         )
+        base = rel_path.rsplit("/", 1)[-1]
+        head = rel_path[: len(rel_path) - len(base)]
         stem, ext = (
-            (rel_path[:-10], rel_path[-10:])
-            if rel_path.lower().endswith(".gcode.3mf")
-            else (rel_path.rsplit(".", 1)[0], "." + rel_path.rsplit(".", 1)[1])
-            if "." in rel_path
-            else (rel_path, "")
+            (base[:-10], base[-10:])
+            if base.lower().endswith(".gcode.3mf")
+            else (base.rsplit(".", 1)[0], "." + base.rsplit(".", 1)[1])
+            if "." in base
+            else (base, "")
         )
+        stem = head + stem
         n = 2
         while f"{stem} ({n}){ext}" in taken:
             n += 1
@@ -289,7 +296,9 @@ def resolve_and_attach_sync(
         existing = None
     action: Action = "created" if created else ("replaced" if existing is not None else "attached")
 
+    inherited: list[int] = []
     if existing is not None:
+        inherited = file_parts.link_ids_sync(session, existing.id)
         # Pre-delete-respecting-store-guard, mirroring
         # `app.tasks.importing._store_redownload_in_place`'s pending-job
         # check: reject rather than race an in-flight `store_to_backend` job
@@ -309,7 +318,9 @@ def resolve_and_attach_sync(
         session.delete(existing)
         session.flush()
 
-    file = library.store_imported_file_sync(session, model=model, revision=revision, staged=staged)
+    file = library.store_imported_file_sync(
+        session, model=model, revision=revision, staged=staged, inherit_part_links=inherited
+    )
 
     return IntakeResult(
         model_id=model.id,
