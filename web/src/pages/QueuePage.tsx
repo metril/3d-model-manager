@@ -37,6 +37,7 @@ import { HoverPreview, QueueFilamentChips } from "@/components/print/QueueFilame
 import { QueueEntryDetail } from "@/components/print/QueueEntryDetail";
 import { LaneResumeButton, ScheduleChips } from "@/components/print/QueueScheduleChips";
 import { ReviewActions } from "@/components/print/ReviewActions";
+import { SlotChips } from "@/components/print/ReviewInboxCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -406,6 +407,12 @@ function QueueRow({
         <ScheduleChips entry={entry} />
       </div>
       <QueueFilamentChips entry={entry} />
+      {entry.review_state === "pending" ? (
+        <div className="space-y-1.5">
+          {entry.source === "orcaslicer" ? <p className="text-xs text-muted-foreground">{t("reviewInbox.fromOrca")}</p> : null}
+          <SlotChips entry={entry} />
+        </div>
+      ) : null}
       {entry.review_state === "pending" && can("queue:review") ? <ReviewActions entryId={entry.id} /> : null}
       <QueueEntryDetail entry={entry} />
     </div>

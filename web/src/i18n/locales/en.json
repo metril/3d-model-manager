@@ -327,6 +327,28 @@
         "unlimited": "unlimited",
         "timeoutWarn": "The sidecar kills jobs after {{sidecar}}s, before the {{app}}s slice timeout set here, so long slices will fail. Raise SLICER_JOB_TIMEOUT_S on the sidecar or lower the timeout."
       },
+      "orcaPrinters": {
+        "title": "OrcaSlicer printers",
+        "desc": "OrcaSlicer sees your printers and their loaded filament.",
+        "share": "Share printers",
+        "printers": "Printers",
+        "none": "No printers yet.",
+        "connected": "Connected",
+        "ready": "Ready",
+        "notRunning": "Not running",
+        "onPrint": "When you press Print",
+        "toReview": "Send to the review inbox",
+        "plugin": "Bambu network plugin",
+        "installed": "Installed, {{version}}",
+        "installedNoVersion": "Installed",
+        "installing": "Installing",
+        "missing": "Not installed",
+        "failed": "Install failed",
+        "reinstall": "Reinstall",
+        "install": "Install",
+        "reinstallQueued": "Reinstalling the plugin.",
+        "colorsAria": "Loaded colours"
+      },
       "orcaslicer": {
         "title": "OrcaSlicer",
         "desc": "Full OrcaSlicer GUI streamed into the browser from a sidecar container, for editing models in the real app.",
@@ -4828,6 +4850,9 @@
   "reviewInbox": {
     "plate": "Plate {{plate}}",
     "any": "Any",
+    "fromOrca": "From OrcaSlicer",
+    "slot": "Slot {{slot}}, {{material}}",
+    "slotNoMaterial": "Slot {{slot}}",
     "title": "Review inbox",
     "empty": "Nothing pending."
   },

@@ -10,8 +10,25 @@ import type { QueueEntry } from "@/api/types";
 import { ReviewActions } from "@/components/print/ReviewActions";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { FilamentSwatch } from "@/components/ui/filament-swatch";
 import { formatCost } from "@/lib/format";
 import { useTranslation } from "react-i18next";
+
+export function SlotChips({ entry }: { entry: QueueEntry }) {
+  const { t } = useTranslation();
+  const slots = entry.slots ?? [];
+  if (slots.length === 0) return null;
+  return (
+    <ul className="flex flex-wrap gap-1.5" data-testid="review-slots">
+      {slots.map((s) => (
+        <li key={s.slot} className="inline-flex h-6 items-center gap-1.5 rounded-md bg-secondary px-2 text-xs">
+          <FilamentSwatch color={s.color} size="sm" />
+          {s.material ? t("reviewInbox.slot", { slot: s.slot, material: s.material }) : t("reviewInbox.slotNoMaterial", { slot: s.slot })}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 function ReviewRow({ entry, printerName }: { entry: QueueEntry; printerName: string }) {
   const { t } = useTranslation();
@@ -28,7 +45,9 @@ function ReviewRow({ entry, printerName }: { entry: QueueEntry; printerName: str
         {entry.plate != null ? <span>{t("reviewInbox.plate", { plate: entry.plate })}</span> : null}
         <span>{printerName}</span>
         {entry.created_by != null ? <span>{entry.created_by.username}</span> : null}
+        {entry.source === "orcaslicer" ? <span>{t("reviewInbox.fromOrca")}</span> : null}
       </div>
+      <SlotChips entry={entry} />
       <ReviewActions entryId={entry.id} />
     </li>
   );

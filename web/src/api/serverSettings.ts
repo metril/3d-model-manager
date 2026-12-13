@@ -30,6 +30,8 @@ export interface ServerConfig {
   slicer_url: string;
   slice_timeout_s: number;
   orcaslicer_enabled: boolean;
+  /** Offer the printers to OrcaSlicer (effective only while it is enabled). */
+  orcaslicer_share_printers: boolean;
   orcaslicer_url: string;
   orcaslicer_launcher_url: string;
   /** Always "***" when set; sending "***" back keeps it, ""/null clears. */

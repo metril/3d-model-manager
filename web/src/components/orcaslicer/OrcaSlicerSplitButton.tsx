@@ -7,6 +7,7 @@ import { ApiError } from "@/api/client";
 import { isOrcaSlicerOpenable, useEndOrcaSlicerSession, useOrcaSlicerEnabled, useOrcaSlicerSession } from "@/api/orcaslicer";
 import type { FileOut } from "@/api/types";
 import { readOrcaSlicerMode, type OrcaSlicerOpenMode } from "@/components/orcaslicer/orcaslicerNav";
+import { FilamentSwatch } from "@/components/ui/filament-swatch";
 import { usePrinterChoice } from "@/components/orcaslicer/usePrinterChoice";
 import { useOrcaSlicerLauncher } from "@/components/orcaslicer/useOrcaSlicerLauncher";
 import { Button } from "@/components/ui/button";
@@ -83,7 +84,7 @@ export function OrcaSlicerSplitButton({
                     {p.colors.length > 0 ? (
                       <span className="ml-auto flex gap-1 pl-3" aria-hidden>
                         {p.colors.map((c, i) => (
-                          <span key={i} className="size-3 rounded-full ring-1 ring-foreground/20" style={{ backgroundColor: c }} />
+                          <FilamentSwatch key={i} color={c} />
                         ))}
                       </span>
                     ) : null}
