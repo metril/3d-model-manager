@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.39.0](https://github.com/metril/3d-model-manager/compare/v0.38.1...v0.39.0) (2026-12-13)
+
+
+### Features
+
+* **orcaslicer:** use the open-source Open Bamboo Networking plugin ([#435](https://github.com/metril/3d-model-manager/issues/435)) ([6d14a3a](https://github.com/metril/3d-model-manager/commit/6d14a3a636d3b520e1c6de06120004cd828853c2))
+
 ## [0.38.1](https://github.com/metril/3d-model-manager/compare/v0.38.0...v0.38.1) (2026-12-13)
 
 
