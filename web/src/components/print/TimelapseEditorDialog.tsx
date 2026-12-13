@@ -18,9 +18,10 @@ import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Label } from "@/components/ui/label";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 const SPEEDS = [0.25, 0.5, 1, 1.5, 2, 3, 4];
-const selectClass = "h-9 rounded-md border bg-background px-2 text-sm";
+const selectClass = nativeSelectClass;
 
 function Editor({ archive, onDone, onState }: { archive: ArchiveOut; onDone: () => void; onState: (s: { dirty: boolean; busy: boolean }) => void }) {
   const { t } = useTranslation();

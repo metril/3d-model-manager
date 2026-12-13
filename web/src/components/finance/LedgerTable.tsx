@@ -10,7 +10,7 @@ import { useLedger } from "@/api/finance";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatCost, formatDateTime } from "@/lib/format";
+import { EMPTY_VALUE, formatCost, formatDateTime } from "@/lib/format";
 
 
 export function LedgerTable({ costCenterId }: { costCenterId: number | null }) {
@@ -37,7 +37,7 @@ export function LedgerTable({ costCenterId }: { costCenterId: number | null }) {
       <TableHeader>
         <TableRow>
           <TableHead>{t("finance.col.kind")}</TableHead>
-          <TableHead>{t("finance.col.amount")}</TableHead>
+          <TableHead className="text-right">{t("finance.col.amount")}</TableHead>
           <TableHead>{t("finance.col.runQueue")}</TableHead>
           <TableHead>{t("finance.col.note")}</TableHead>
           <TableHead>{t("finance.col.by")}</TableHead>
@@ -55,7 +55,7 @@ export function LedgerTable({ costCenterId }: { costCenterId: number | null }) {
               <TableCell>
                 <Badge variant="outline">{t(`finance.kind.${entry.kind}`)}</Badge>
               </TableCell>
-              <TableCell className={credit ? "font-mono tabular-nums text-state-finished" : "font-mono tabular-nums"}>
+              <TableCell className={credit ? "text-right font-mono tabular-nums text-state-finished" : "text-right font-mono tabular-nums"}>
                 {signed}
               </TableCell>
               <TableCell>
@@ -66,12 +66,12 @@ export function LedgerTable({ costCenterId }: { costCenterId: number | null }) {
                 ) : entry.print_id != null ? (
                   <span className="text-xs text-muted-foreground">{t("finance.runN", { id: entry.print_id })}</span>
                 ) : (
-                  <span className="text-xs text-muted-foreground">—</span>
+                  <span className="text-xs text-muted-foreground">{EMPTY_VALUE}</span>
                 )}
               </TableCell>
-              <TableCell className="text-sm text-muted-foreground">{entry.note ?? "—"}</TableCell>
+              <TableCell className="text-sm text-muted-foreground">{entry.note ?? EMPTY_VALUE}</TableCell>
               <TableCell className="text-sm text-muted-foreground">
-                {entry.created_by_username ?? (entry.created_by_user_id != null ? `#${entry.created_by_user_id}` : "—")}
+                {entry.created_by_username ?? (entry.created_by_user_id != null ? `#${entry.created_by_user_id}` : EMPTY_VALUE)}
               </TableCell>
               <TableCell className="text-sm text-muted-foreground">{formatDateTime(entry.created_at)}</TableCell>
             </TableRow>

@@ -15,23 +15,41 @@ import { HistoryIcon } from "lucide-react";
 import { EmptyState } from "@/components/ui/empty-state";
 import { CompareBar } from "@/components/print/ArchiveCompareDialog";
 import { useRunSelection } from "@/components/print/useRunSelection";
-import { RunCountBadge } from "@/components/print/ArchiveRuns";
 import { RunDetailSheet } from "@/components/print/RunDetailSheet";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { StateBadge } from "@/components/ui/state-badge";
-import { formatCost, formatDateTime } from "@/lib/format";
-import { DenseRow } from "@/components/ui/dense-row";
+import { EMPTY_VALUE, formatCost, formatDateTime } from "@/lib/format";
+import { DenseHeader, DenseRow, type DenseColumn } from "@/components/ui/dense-row";
+import { runCol } from "@/components/print/runColumns";
+import type { TFunction } from "i18next";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { totalGrams } from "@/lib/totalGrams";
 import { toneForResult } from "@/lib/printerState";
+
+/** Same widths as print history, hidden by container width so the name stays readable in the rail. */
+function recentColumns(t: TFunction, run: ArchiveOut | null): DenseColumn[] {
+  const label = (k: string) => t(`printJobHistory.col.${k}`);
+  const grams = run ? totalGrams(run) : null;
+  return [
+    runCol("printer", label("printer"), run?.printer_name || EMPTY_VALUE, { from: "4xl", title: run?.printer_name || undefined }),
+    runCol("runs", label("runs"), run ? String(run.run_count ?? 1) : null, { from: "4xl" }),
+    runCol("filament", label("filament"), grams != null ? `${grams} g` : EMPTY_VALUE, { from: "md" }),
+    runCol("cost", label("cost"), formatCost(run?.run?.total_cost), { from: "md" }),
+    runCol("finished", label("finished"), run ? formatDateTime(run.finished_at ?? run.created_at) : null),
+  ];
+}
+
+const RATING_SLOT = "w-[7.5rem]";
 
 function RunRow({
   run,
   onOpen,
   selected,
   onToggle,
+  rateable,
 }: {
+  rateable: boolean;
   run: ArchiveOut;
   onOpen: (id: number) => void;
   selected: boolean;
@@ -40,7 +58,6 @@ function RunRow({
   const { t } = useTranslation();
   const patch = usePatchRun();
   const { can } = useAuth();
-  const grams = totalGrams(run);
   const name = run.model_name ?? run.subtask_name ?? t("runDetail.runId", { id: run.id });
   const canGrade = run.run != null && can("library:write");
 
@@ -54,18 +71,9 @@ function RunRow({
           <span className="truncate">{name}</span>
         </button>
       }
-      nameTitle={name}
-      meta={
-        <>
-          <RunCountBadge count={run.run_count} />
-          <span className="truncate">{run.printer_name}</span>
-        </>
-      }
-      columns={[
-        { key: "grams", node: grams != null ? `${grams}g` : "—", from: "md", className: "w-14 font-mono" },
-        { key: "cost", node: formatCost(run.run?.total_cost), from: "md", className: "w-16 font-mono" },
-        { key: "date", node: formatDateTime(run.finished_at ?? run.created_at), from: "lg", className: "w-32" },
-      ]}
+      nameTitle={run.printer_name ? `${name} · ${run.printer_name}` : name}
+      columns={recentColumns(t, run)}
+      trailingWidth={rateable ? RATING_SLOT : undefined}
       trailing={
         canGrade && run.run ? (
           <div className="flex shrink-0 gap-1">
@@ -96,6 +104,8 @@ export function RecentRunsList({ runs, limit = 10 }: { runs: ArchiveOut[]; limit
   const [openId, setOpenId] = useState<number | null>(null);
   const shown = runs.slice(0, limit);
   const selection = useRunSelection();
+  const { can } = useAuth();
+  const rateable = can("library:write");
 
   return (
     <Card>
@@ -107,7 +117,9 @@ export function RecentRunsList({ runs, limit = 10 }: { runs: ArchiveOut[]; limit
         {shown.length === 0 ? (
           <EmptyState icon={HistoryIcon} title={t("dash.empty.runs")} />
         ) : (
-          <ul className="@container/files">
+          <div className="@container/files">
+            <DenseHeader className="hidden @lg/files:flex" leading nameLabel={t("printJobHistory.col.name")} columns={recentColumns(t, null)} trailingWidth={rateable ? RATING_SLOT : undefined} />
+            <ul>
             {shown.map((run) => (
               <RunRow
                 key={run.id}
@@ -115,9 +127,11 @@ export function RecentRunsList({ runs, limit = 10 }: { runs: ArchiveOut[]; limit
                 onOpen={setOpenId}
                 selected={selection.ids.includes(run.id)}
                 onToggle={() => selection.toggle(run.id)}
+                rateable={rateable}
               />
             ))}
-          </ul>
+            </ul>
+          </div>
         )}
         <RunDetailSheet archiveId={openId} onOpenChange={(open) => !open && setOpenId(null)} />
       </CardContent>

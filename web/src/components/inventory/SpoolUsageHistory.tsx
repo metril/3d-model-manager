@@ -16,7 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sparkline } from "@/components/ui/sparkline";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatDateTime } from "@/lib/format";
+import { EMPTY_VALUE, formatDateTime } from "@/lib/format";
 
 export function SpoolUsageHistory({
   spool,
@@ -57,7 +57,7 @@ export function SpoolUsageHistory({
             <TableRow>
               <TableHead>{t("spoolUsage.run")}</TableHead>
               <TableHead>{t("spoolUsage.date")}</TableHead>
-              <TableHead>{t("spoolUsage.grams")}</TableHead>
+              <TableHead className="text-right">{t("spoolUsage.grams")}</TableHead>
               <TableHead>{t("spoolUsage.source")}</TableHead>
             </TableRow>
           </TableHeader>
@@ -74,13 +74,13 @@ export function SpoolUsageHistory({
                       {row.model_name ?? t("spoolUsage.runId", { id: row.archive_id })}
                     </button>
                   ) : (
-                    <span className="text-muted-foreground">—</span>
+                    <span className="text-muted-foreground">{EMPTY_VALUE}</span>
                   )}
                 </TableCell>
                 <TableCell className="text-muted-foreground">{formatDateTime(row.created_at)}</TableCell>
-                <TableCell className="font-mono tabular-nums">{row.grams} g</TableCell>
+                <TableCell className="text-right font-mono tabular-nums">{row.grams} g</TableCell>
                 <TableCell>
-                  <Badge variant="outline">{row.source}</Badge>
+                  <Badge variant="outline">{t(`spoolUsage.sourceValue.${row.source}`, { defaultValue: row.source })}</Badge>
                 </TableCell>
               </TableRow>
             ))}
@@ -103,7 +103,7 @@ export function SpoolUsageHistory({
               disabled={addUsage.isPending}
             />
           </div>
-          <Button type="submit" size="sm" variant="outline" disabled={addUsage.isPending}>
+          <Button type="submit" variant="outline" disabled={addUsage.isPending}>
             {addUsage.isPending ? t("spoolUsage.adding") : t("common.add")}
           </Button>
           {addUsage.isError ? (

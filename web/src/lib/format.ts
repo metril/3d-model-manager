@@ -156,10 +156,13 @@ function costFormat(): Intl.NumberFormat {
   return f;
 }
 
+/** The one placeholder for a missing value in lists and tables. */
+export const EMPTY_VALUE = "—";
+
 /** Run cost, 2 decimals (with a currency symbol when the server's `currency`
- * is set); `--` when unknown. A negative zero never prints as "-0.00". */
+ * is set); `EMPTY_VALUE` when unknown. A negative zero never prints as "-0.00". */
 export function formatCost(value: number | null | undefined): string {
-  if (value == null || !Number.isFinite(value)) return "--";
+  if (value == null || !Number.isFinite(value)) return EMPTY_VALUE;
   const fmt = costFormat();
   const digits = fmt.resolvedOptions().maximumFractionDigits ?? 2;
   const m = 10 ** digits;

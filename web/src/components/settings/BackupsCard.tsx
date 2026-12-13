@@ -13,12 +13,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { SwitchRow } from "@/components/ui/switch-row";
+import { EMPTY_VALUE } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 const errText = (e: unknown, fb: string) => (e instanceof ApiError ? e.detail : fb);
 const NONE = "none";
 
+// status | kind | when | size | git | location | restore. Narrow: two columns of the same cells.
+const RUN_GRID = "grid-cols-2 @3xl:grid-cols-[5rem_6rem_11rem_5rem_5rem_minmax(0,1fr)_9.5rem]";
+
 function fmtSize(n: number | null) {
-  if (n == null) return "—";
+  if (n == null) return EMPTY_VALUE;
   return n > 1_048_576 ? `${(n / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`;
 }
 
@@ -26,31 +31,39 @@ function RunRow({ run, isAdmin }: { run: BackupRun; isAdmin: boolean }) {
   const { t } = useTranslation();
   const restore = useRestoreSettings();
   return (
-    <li className="flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm">
-      <span className="font-medium">{run.status}</span>
-      <span className="text-muted-foreground">
-        {run.kind} · {new Date(run.created_at).toLocaleString()} · {fmtSize(run.size_bytes)}
-        {run.git_pushed ? t("settingsBackups.pushed") : ""}
+    <li className={cn("grid items-center gap-x-3 gap-y-1 rounded-md border px-3 py-2 text-sm", RUN_GRID)}>
+      <span className="font-medium">{t(`settingsBackups.status.${run.status}`, { defaultValue: run.status })}</span>
+      <span className="text-muted-foreground">{t(`settingsBackups.kind.${run.kind}`, { defaultValue: run.kind })}</span>
+      <span className="col-span-full text-muted-foreground tabular-nums @3xl:col-span-1">{new Date(run.created_at).toLocaleString()}</span>
+      <span className="text-muted-foreground tabular-nums @3xl:text-right">{fmtSize(run.size_bytes)}</span>
+      <span className="text-muted-foreground @3xl:pl-4">{run.git_pushed ? t("settingsBackups.pushed") : EMPTY_VALUE}</span>
+      <span className="col-span-full min-w-0 @3xl:col-span-1">
+        {run.location ? (
+          <span className="block truncate text-xs text-muted-foreground" title={run.location}>{run.location}</span>
+        ) : (
+          <span className="text-xs text-muted-foreground">{EMPTY_VALUE}</span>
+        )}
+        {run.error ? <span className="block text-xs text-destructive">{run.error}</span> : null}
       </span>
-      {run.location ? <span className="truncate text-xs text-muted-foreground">{run.location}</span> : null}
-      {run.error ? <span className="text-xs text-destructive">{run.error}</span> : null}
-      {isAdmin && run.status === "ok" ? (
-        <ConfirmDialog
-          trigger={
-            <Button type="button" size="sm" variant="outline" className="ml-auto">
-              {t("settingsBackups.restoreBtn")}
-            </Button>
-          }
-          title={t("settingsBackups.restoreTitle")}
-          description={t("settingsBackups.restoreDesc")}
-          confirmLabel={t("settingsBackups.restoreConfirm")}
-          destructive
-          onConfirm={() => restore.mutate(run.id)}
-        />
-      ) : null}
-      {restore.isSuccess ? <span className="w-full text-xs text-success">{t("settingsBackups.restored", { count: restore.data.restored })}</span> : null}
+      <span className="col-span-full @3xl:col-span-1 @3xl:justify-self-end">
+        {isAdmin && run.status === "ok" ? (
+          <ConfirmDialog
+            trigger={
+              <Button type="button" size="sm" variant="outline" className="w-[9.5rem]">
+                {t("settingsBackups.restoreBtn")}
+              </Button>
+            }
+            title={t("settingsBackups.restoreTitle")}
+            description={t("settingsBackups.restoreDesc")}
+            confirmLabel={t("settingsBackups.restoreConfirm")}
+            destructive
+            onConfirm={() => restore.mutate(run.id)}
+          />
+        ) : null}
+      </span>
+      {restore.isSuccess ? <span className="col-span-full text-xs text-success">{t("settingsBackups.restored", { count: restore.data.restored })}</span> : null}
       {restore.isError ? (
-        <span role="alert" className="w-full text-xs text-destructive">
+        <span role="alert" className="col-span-full text-xs text-destructive">
           {errText(restore.error, t("settingsBackups.restoreFailed"))}
         </span>
       ) : null}
@@ -197,7 +210,7 @@ export function BackupsCard() {
         ) : null}
         {isAdmin ? (
           runs.data?.length ? (
-            <ul className="space-y-2">
+            <ul className="@container space-y-2">
               {runs.data.map((r) => (
                 <RunRow key={r.id} run={r} isAdmin={isAdmin} />
               ))}

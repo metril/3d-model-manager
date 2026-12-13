@@ -53,7 +53,7 @@ export function HmsModal({
               <li key={`${f.kind}-${f.full_code}`} className="space-y-1.5 rounded-md border p-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className={`text-xs font-semibold uppercase ${SEVERITY_CLASS[f.severity] ?? ""}`}>
-                    {f.severity}
+                    {t(`hms.severity.${f.severity}`, { defaultValue: f.severity })}
                   </span>
                   <span className="font-mono text-xs text-muted-foreground">{f.code}</span>
                 </div>

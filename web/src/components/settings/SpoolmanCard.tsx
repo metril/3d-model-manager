@@ -19,6 +19,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 export function SpoolmanCard() {
   const { t } = useTranslation();
@@ -93,7 +94,7 @@ export function SpoolmanCard() {
             <Label htmlFor="spoolman-mode">{t("settingsSpoolman.mode")}</Label>
             <select
               id="spoolman-mode"
-              className="h-9 rounded-md border border-input bg-background ps-3 text-sm"
+              className={nativeSelectClass}
               value={mode}
               onChange={(e) => setMode(e.target.value as SpoolmanMode)}
             >

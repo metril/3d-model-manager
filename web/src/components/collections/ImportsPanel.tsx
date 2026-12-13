@@ -32,7 +32,13 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { dateGroupLabel, groupByDate } from "@/lib/dateGroups";
 import { formatRelativeTime } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
+
+// state | title + time + error | actions. Narrow: stacked. `ACTIONS` columns exist only in lists that
+// can hold failed rows, so every row in a list shares one template.
+const ROW_GRID = "grid-cols-1 @2xl:grid-cols-[6.5rem_minmax(0,1fr)]";
+const ROW_GRID_ACTIONS = "grid-cols-1 @2xl:grid-cols-[6.5rem_minmax(0,1fr)_11rem]";
 
 /** How long "Dismiss all failed" waits (undo window) before it is sent. */
 const UNDO_MS = 6000;
@@ -59,7 +65,7 @@ function importTitle(imp: ImportOut): string {
   return typeof metaTitle === "string" && metaTitle.trim() ? metaTitle : imp.url;
 }
 
-function ImportRow({ imp }: { imp: ImportOut }) {
+function ImportRow({ imp, withActions }: { imp: ImportOut; withActions: boolean }) {
   const { t } = useTranslation();
   const retry = useRetryImport();
   const dismiss = useDismissImport();
@@ -68,66 +74,70 @@ function ImportRow({ imp }: { imp: ImportOut }) {
   const title = importTitle(imp);
 
   return (
-    <li className={`rounded-lg border border-border p-3${dismissed ? " opacity-60" : ""}`}>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant={badge.variant} className={badge.className}>
-              {t(`imports.state.${imp.state}`)}
-            </Badge>
-            {dismissed ? <Badge variant="outline">{t("imports.dismissed")}</Badge> : null}
-            {imp.state === "done" && imp.model_slug ? (
-              <Link
-                to="/models/$slug"
-                params={{ slug: imp.model_slug }}
-                className="min-w-0 text-sm font-medium break-all text-foreground hover:underline"
-                title={imp.url}
-              >
-                {title}
-              </Link>
-            ) : (
-              <span className="min-w-0 text-sm font-medium break-all text-foreground" title={imp.url}>
-                {title}
-              </span>
-            )}
-          </div>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {formatRelativeTime(imp.created_at)}
-            {typeof imp.meta?.profiles_total === "number" &&
-            typeof imp.meta?.profiles_kept === "number" &&
-            imp.meta.profiles_kept < imp.meta.profiles_total
-              ? ` · ${t("imports.filtered", { kept: imp.meta.profiles_kept, total: imp.meta.profiles_total })}`
-              : ""}
-          </p>
-          {imp.state === "failed" && imp.error ? (
-            <p className="mt-1 max-w-prose text-xs whitespace-pre-wrap text-destructive/90">{imp.error}</p>
-          ) : null}
-        </div>
-        {imp.state === "failed" ? (
-          <div className="flex gap-2">
-            {!dismissed ? (
+    <li className={cn("grid items-start gap-x-3 gap-y-2 rounded-lg border border-border p-3", withActions ? ROW_GRID_ACTIONS : ROW_GRID, dismissed && "opacity-60")}>
+      <div className="flex flex-wrap items-center gap-1">
+        <Badge variant={badge.variant} className={badge.className}>
+          {t(`imports.state.${imp.state}`)}
+        </Badge>
+        {dismissed ? <Badge variant="outline">{t("imports.dismissed")}</Badge> : null}
+      </div>
+      <div className="min-w-0">
+        {imp.state === "done" && imp.model_slug ? (
+          <Link
+            to="/models/$slug"
+            params={{ slug: imp.model_slug }}
+            className="min-w-0 text-sm font-medium break-all text-foreground hover:underline"
+            title={imp.url}
+          >
+            {title}
+          </Link>
+        ) : (
+          <span className="min-w-0 text-sm font-medium break-all text-foreground" title={imp.url}>
+            {title}
+          </span>
+        )}
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          {formatRelativeTime(imp.created_at)}
+          {typeof imp.meta?.profiles_total === "number" &&
+          typeof imp.meta?.profiles_kept === "number" &&
+          imp.meta.profiles_kept < imp.meta.profiles_total
+            ? ` · ${t("imports.filtered", { kept: imp.meta.profiles_kept, total: imp.meta.profiles_total })}`
+            : ""}
+        </p>
+        {imp.state === "failed" && imp.error ? (
+          <p className="mt-1 max-w-prose text-xs whitespace-pre-wrap text-destructive/90">{imp.error}</p>
+        ) : null}
+      </div>
+      {withActions ? (
+        <div className="grid grid-cols-[5rem_5rem] justify-start gap-2 @2xl:justify-end">
+          {imp.state === "failed" ? (
+            <>
+              {!dismissed ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={dismiss.isPending}
+                  onClick={() => dismiss.mutate(imp.id)}
+                >
+                  {t("imports.dismiss")}
+                </Button>
+              ) : (
+                <span aria-hidden />
+              )}
               <Button
                 type="button"
                 size="sm"
-                variant="ghost"
-                disabled={dismiss.isPending}
-                onClick={() => dismiss.mutate(imp.id)}
+                variant="outline"
+                disabled={retry.isPending}
+                onClick={() => retry.mutate(imp.id)}
               >
-                {t("imports.dismiss")}
+                {retry.isPending ? t("imports.retrying") : t("imports.retry")}
               </Button>
-            ) : null}
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              disabled={retry.isPending}
-              onClick={() => retry.mutate(imp.id)}
-            >
-              {retry.isPending ? t("imports.retrying") : t("imports.retry")}
-            </Button>
-          </div>
-        ) : null}
-      </div>
+            </>
+          ) : null}
+        </div>
+      ) : null}
     </li>
   );
 }
@@ -218,7 +228,7 @@ export function ImportsPanel() {
               : t("imports.none")}
           </p>
         ) : (
-          <div data-testid="imports-list">
+          <div data-testid="imports-list" className="@container">
             {groups.map((g) => (
               <section key={g.label} aria-label={dateGroupLabel(g.label)} className="mb-3">
                 <h3 className="sticky top-0 z-10 bg-card py-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">
@@ -226,7 +236,7 @@ export function ImportsPanel() {
                 </h3>
                 <ul className="space-y-2">
                   {g.rows.map((imp) => (
-                    <ImportRow key={imp.id} imp={imp} />
+                    <ImportRow key={imp.id} imp={imp} withActions={imports.some((i) => i.state === "failed")} />
                   ))}
                 </ul>
               </section>

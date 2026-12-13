@@ -1,5 +1,5 @@
 /** Locations tab (T5): CRUD table; per-location HA sensor sub-section with readings + alert badge. */
-import { Fragment, useEffect, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -32,7 +32,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { formatDateTime } from "@/lib/format";
+import { EMPTY_VALUE, formatDateTime } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 function sensorKind(deviceClass: string | null | undefined): SensorKind {
   return deviceClass === "temperature" || deviceClass === "humidity" ? deviceClass : "other";
@@ -254,8 +255,24 @@ function SensorDialog({
   );
 }
 
+/** Width of the nearest scrolling table wrapper: the sensors panel sits in a wide table cell, so it
+ * pins itself to the visible width instead of scrolling away with the table. */
+function useScrollerWidth(ref: React.RefObject<HTMLElement | null>) {
+  const [width, setWidth] = useState<number | undefined>();
+  useEffect(() => {
+    const scroller = ref.current?.closest<HTMLElement>('[data-slot="table-container"]');
+    if (!scroller || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setWidth(scroller.clientWidth));
+    ro.observe(scroller);
+    return () => ro.disconnect();
+  }, [ref]);
+  return width;
+}
+
 function SensorSection({ location, canWrite }: { location: StorageLocation; canWrite: boolean }) {
   const { t } = useTranslation();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const visibleW = useScrollerWidth(rootRef);
   const sensors = useLocationSensors(location.id);
   const readings = useLocationReadings(location.id);
   const del = useDeleteSensor();
@@ -265,7 +282,7 @@ function SensorSection({ location, canWrite }: { location: StorageLocation; canW
   const reading = (id: number) => (readings.data ?? []).find((r) => r.sensor_id === id);
 
   return (
-    <div className="flex flex-col gap-2 py-2">
+    <div ref={rootRef} className="sticky left-0 flex flex-col gap-2 py-2" style={visibleW ? { width: visibleW - 32 } : undefined}>
       <div className="flex items-center justify-between">
         <h3 className="text-sm font-medium">{t("spoolAdmin.sensor.title", { name: location.name })}</h3>
         {canWrite ? (
@@ -287,24 +304,29 @@ function SensorSection({ location, canWrite }: { location: StorageLocation; canW
       ) : (sensors.data ?? []).length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("spoolAdmin.sensor.empty")}</p>
       ) : (
-        <ul className="flex flex-col gap-1">
+        <ul className="@container flex flex-col gap-1">
           {(sensors.data ?? []).map((s) => {
             const r = reading(s.id);
             const alerting = r?.alerting ?? s.alerting;
             const state = r?.state ?? s.last_state;
             return (
-              <li key={s.id} className="flex items-center gap-3 rounded-md border px-2 py-1.5 text-sm">
-                <span className="font-medium">{s.name}</span>
-                <span className="font-mono text-xs text-muted-foreground">{s.entity_id}</span>
-                <span className="ml-auto font-mono tabular-nums">
-                  {state != null ? `${state}${r?.unit ?? s.unit ?? ""}` : "—"}
+              <li key={s.id} className={cn("grid items-center gap-x-3 gap-y-1 rounded-md border px-2 py-1.5 text-sm", SENSOR_GRID)}>
+                <span className="min-w-0 truncate font-medium" title={s.name}>{s.name}</span>
+                <span className="order-1 col-span-full min-w-0 truncate font-mono text-xs text-muted-foreground @3xl:order-none @3xl:col-span-1" title={s.entity_id}>
+                  {s.entity_id}
                 </span>
-                {alerting ? <Badge variant="destructive">{t("spoolAdmin.sensor.alert")}</Badge> : null}
-                <span className="text-xs text-muted-foreground">
-                  {s.alert_below != null ? `< ${s.alert_below} ` : ""}
-                  {s.alert_above != null ? `> ${s.alert_above}` : ""}
+                <span className="text-right font-mono tabular-nums">
+                  {state != null ? `${state}${r?.unit ?? s.unit ?? ""}` : EMPTY_VALUE}
                 </span>
-                <span className="text-xs text-muted-foreground">{formatDateTime(r?.last_changed_at ?? s.last_changed_at)}</span>
+                <div className="order-2 col-span-full grid grid-cols-[5rem_5rem_minmax(0,1fr)] items-center gap-x-3 @3xl:order-none @3xl:contents">
+                  <span className="@3xl:pl-3">{alerting ? <Badge variant="destructive">{t("spoolAdmin.sensor.alert")}</Badge> : null}</span>
+                  <span className="text-xs tabular-nums text-muted-foreground">
+                    {s.alert_below != null || s.alert_above != null
+                      ? `${s.alert_below != null ? `< ${s.alert_below} ` : ""}${s.alert_above != null ? `> ${s.alert_above}` : ""}`
+                      : EMPTY_VALUE}
+                  </span>
+                  <span className="min-w-0 text-xs tabular-nums text-muted-foreground @3xl:truncate" title={formatDateTime(r?.last_changed_at ?? s.last_changed_at)}>{formatDateTime(r?.last_changed_at ?? s.last_changed_at)}</span>
+                </div>
                 {canWrite ? (
                   <>
                     <Button
@@ -355,6 +377,11 @@ function SensorSection({ location, canWrite }: { location: StorageLocation; canW
     </div>
   );
 }
+
+// Sensor rows. Wide: name | entity | state | alert | thresholds | changed | edit | delete.
+// Narrow: name | state | edit | delete, then entity, then alert | thresholds | changed.
+const SENSOR_GRID =
+  "grid-cols-[minmax(0,1fr)_5rem_3.5rem_4rem] @3xl:grid-cols-[minmax(7rem,11rem)_minmax(0,1fr)_5rem_5rem_5rem_10.5rem_3.5rem_4rem]";
 
 export function LocationsPanel() {
   const { t } = useTranslation();

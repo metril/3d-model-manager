@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { humanizeDuration } from "@/lib/format";
+import { EMPTY_VALUE, humanizeDuration } from "@/lib/format";
 
 export function CompareBar({ selection }: { selection: RunSelection }) {
   const { t } = useTranslation();
@@ -31,7 +31,7 @@ export function CompareBar({ selection }: { selection: RunSelection }) {
   );
 }
 
-const fmt = (v: unknown): string => (v == null ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v));
+const fmt = (v: unknown): string => (v == null ? EMPTY_VALUE : typeof v === "object" ? JSON.stringify(v) : String(v));
 const grams = (a: CompareOut["filament"][string]): number | null =>
   a && a.length ? a.reduce((s, f) => s + (f.grams ?? 0), 0) : null;
 
@@ -78,8 +78,8 @@ function Compared({ data }: { data: CompareOut }) {
                 const tm = data.time[String(a.id)];
                 return (
                   <td key={a.id} className="px-2 py-1.5 font-mono tabular-nums">
-                    {tm?.estimated_s != null ? humanizeDuration(tm.estimated_s) : "—"} /{" "}
-                    {tm?.actual_s != null ? humanizeDuration(tm.actual_s) : "—"}
+                    {tm?.estimated_s != null ? humanizeDuration(tm.estimated_s) : EMPTY_VALUE} /{" "}
+                    {tm?.actual_s != null ? humanizeDuration(tm.actual_s) : EMPTY_VALUE}
                   </td>
                 );
               })}
@@ -90,7 +90,7 @@ function Compared({ data }: { data: CompareOut }) {
                 const g = grams(data.filament[String(a.id)]);
                 return (
                   <td key={a.id} className="px-2 py-1.5 font-mono tabular-nums">
-                    {g != null ? `${g} g` : "—"}
+                    {g != null ? `${g} g` : EMPTY_VALUE}
                   </td>
                 );
               })}
@@ -131,8 +131,8 @@ function Compared({ data }: { data: CompareOut }) {
               <tr>
                 <th className={th}>{t("archiveX.compare.setting")}</th>
                 <th className={th}>{t("archiveX.compare.value")}</th>
-                <th className={th}>{t("archiveX.compare.successRate")}</th>
-                <th className={th}>n</th>
+                <th className={`${th} text-right`}>{t("archiveX.compare.successRate")}</th>
+                <th className={`${th} text-right`}>n</th>
               </tr>
             </thead>
             <tbody>
@@ -140,8 +140,8 @@ function Compared({ data }: { data: CompareOut }) {
                 <tr key={i} data-testid="corr-row">
                   <td className="px-2 py-1.5 font-mono text-xs">{c.key}</td>
                   <td className="px-2 py-1.5 font-mono text-xs">{fmt(c.value)}</td>
-                  <td className="px-2 py-1.5 font-mono tabular-nums">{Math.round(c.success_rate * 100)}%</td>
-                  <td className="px-2 py-1.5 font-mono tabular-nums">{c.n}</td>
+                  <td className="px-2 py-1.5 text-right font-mono tabular-nums">{Math.round(c.success_rate * 100)}%</td>
+                  <td className="px-2 py-1.5 text-right font-mono tabular-nums">{c.n}</td>
                 </tr>
               ))}
             </tbody>

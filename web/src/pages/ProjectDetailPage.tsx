@@ -44,6 +44,7 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { formatCost, formatDateTime, humanizeBytes, humanizeDuration, useDebouncedValue } from "@/lib/format";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 function NumberCell({
   value,
@@ -63,7 +64,7 @@ function NumberCell({
     <Input
       type="number"
       min={min}
-      className="h-8 w-20"
+      className="ml-auto h-8 w-20 text-right tabular-nums"
       aria-label={label}
       disabled={disabled}
       value={draft ?? String(value)}
@@ -245,9 +246,9 @@ function BomCard({ project, canWrite }: { project: ProjectDetail; canWrite: bool
             <thead className="text-left text-xs text-muted-foreground">
               <tr>
                 <th className="py-1">{t("projectDetail.col.item")}</th>
-                <th>{t("projectDetail.col.qty")}</th>
-                <th>{t("projectDetail.col.progress")}</th>
-                <th>{t("projectDetail.col.cost")}</th>
+                <th className="text-right">{t("projectDetail.col.qty")}</th>
+                <th className="text-right">{t("projectDetail.col.progress")}</th>
+                <th className="text-right">{t("projectDetail.col.cost")}</th>
                 <th />
               </tr>
             </thead>
@@ -272,7 +273,7 @@ function BomCard({ project, canWrite }: { project: ProjectDetail; canWrite: bool
                     {i.file_name && <span className="ml-2 text-xs text-muted-foreground">{i.file_name}</span>}
                     {i.plate && <span className="ml-1 text-xs text-muted-foreground">{t("projectDetail.plate", { plate: i.plate })}</span>}
                   </td>
-                  <td>
+                  <td className="text-right">
                     <NumberCell
                       value={i.quantity}
                       min={1}
@@ -281,7 +282,7 @@ function BomCard({ project, canWrite }: { project: ProjectDetail; canWrite: bool
                       onCommit={(n) => edit(i, { quantity: n })}
                     />
                   </td>
-                  <td>
+                  <td className="text-right tabular-nums">
                     {i.kind === "part" ? (
                       <span>
                         {i.done}/{i.quantity}
@@ -297,7 +298,7 @@ function BomCard({ project, canWrite }: { project: ProjectDetail; canWrite: bool
                       />
                     )}
                   </td>
-                  <td>{i.kind === "purchased" ? formatCost(i.line_cost) : ""}</td>
+                  <td className="text-right tabular-nums">{i.kind === "purchased" ? formatCost(i.line_cost) : ""}</td>
                   <td className="text-right">
                     {canWrite && (
                       <Button
@@ -341,7 +342,7 @@ function ArchivesCard({ projectId, canWrite }: { projectId: number; canWrite: bo
         {(linked.data ?? []).map((a) => (
           <div key={a.id} className="flex items-center justify-between gap-2">
             <span>
-              #{a.id} {a.model_name ?? t("projectDetail.unknown")} · {a.result}
+              #{a.id} {a.model_name ?? t("projectDetail.unknown")} · {t(`resultStatus.${a.result}`, { defaultValue: a.result })}
               {a.duration_s ? ` · ${humanizeDuration(a.duration_s)}` : ""}
               {a.total_cost != null ? ` · ${formatCost(a.total_cost)}` : ""}
               {!a.explicit && <span className="text-muted-foreground"> {t("projectDetail.autoMatched")}</span>}
@@ -362,20 +363,19 @@ function ArchivesCard({ projectId, canWrite }: { projectId: number; canWrite: bo
           <div className="flex gap-2 pt-2">
             <select
               aria-label={t("projectDetail.archiveToLink")}
-              className="h-8 flex-1 rounded-md border bg-background ps-2 text-sm"
+              className={`${nativeSelectClass} flex-1`}
               value={pick}
               onChange={(e) => setPick(e.target.value)}
             >
               <option value="">{t("projectDetail.linkRun")}</option>
               {options.map((a) => (
                 <option key={a.id} value={String(a.id)}>
-                  #{a.id} {a.model_name ?? a.subtask_name ?? t("projectDetail.run")} ({a.result})
+                  #{a.id} {a.model_name ?? a.subtask_name ?? t("projectDetail.run")} ({t(`resultStatus.${a.result}`, { defaultValue: a.result })})
                 </option>
               ))}
             </select>
             <Button
               type="button"
-              size="sm"
               disabled={!pick}
               onClick={() => link.mutate({ ids: [Number(pick)], unlink: false }, { onSuccess: () => setPick("") })}
             >
@@ -524,7 +524,7 @@ function Header({ project, canWrite, canPrint }: { project: ProjectDetail; canWr
             </Button>
           )}
           <details className="relative">
-            <summary className="inline-flex h-9 cursor-pointer list-none items-center gap-1 rounded-md border px-3 text-sm">
+            <summary className="inline-flex h-8 cursor-pointer list-none items-center gap-1 rounded-lg border px-2.5 text-sm">
               <DownloadIcon className="size-4" /> {t("projectDetail.export")}
             </summary>
             <div className="absolute right-0 z-10 mt-1 flex w-28 flex-col rounded-md border bg-popover p-1 text-sm shadow">
@@ -551,7 +551,7 @@ function Header({ project, canWrite, canPrint }: { project: ProjectDetail; canWr
       <div className="flex flex-wrap items-center gap-3">
         <select
           aria-label={t("projectDetail.status")}
-          className="h-8 rounded-md border bg-background ps-2 text-sm"
+          className={nativeSelectClass}
           value={project.status}
           disabled={!canWrite}
           onChange={(e) => patch.mutate({ status: e.target.value as ProjectStatus })}

@@ -88,7 +88,7 @@ export function TagUsageSheet({ tag, onClose }: { tag: TagOut | null; onClose: (
                   <li key={p.id}>
                     <Link to="/projects/$id" params={{ id: String(p.id) }} className={rowClass}>
                       <span className="truncate">{p.name}</span>
-                      <span className="ml-auto text-xs text-muted-foreground">{p.status}</span>
+                      <span className="ml-auto text-xs text-muted-foreground">{t(`projectsPage.status.${p.status}`, { defaultValue: p.status })}</span>
                     </Link>
                   </li>
                 ))}
@@ -116,7 +116,7 @@ export function TagUsageSheet({ tag, onClose }: { tag: TagOut | null; onClose: (
                         />
                       )}
                       <span className="truncate">{a.name || t("settings.tags.usage.untitled")}</span>
-                      <span className="ml-auto text-xs text-muted-foreground">{a.result}</span>
+                      <span className="ml-auto text-xs text-muted-foreground">{t(`resultStatus.${a.result}`, { defaultValue: a.result })}</span>
                     </Link>
                   </li>
                 ))}

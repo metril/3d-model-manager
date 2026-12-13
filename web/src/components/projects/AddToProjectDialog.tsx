@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 /** Pick an existing project (or create one) and add the given models to its BOM. */
 export function AddToProjectDialog({
@@ -76,7 +77,7 @@ export function AddToProjectDialog({
       </DialogHeader>
       <select
         aria-label={t("projects.project")}
-        className="h-9 w-full rounded-md border bg-background ps-2 text-sm"
+        className={`${nativeSelectClass} w-full`}
         value={choice}
         disabled={createdId != null} // the project exists now: its name/choice is locked for the retry
         onChange={(e) => setChoice(e.target.value)}

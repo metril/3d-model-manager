@@ -29,7 +29,7 @@ import { PLATE_NOT_EMPTY } from "@/api/plateCheck";
 import { usePrinters } from "@/api/printers";
 import { useCancelQueueSlice, useEnqueue, useMoveQueueEntry, useQueue, useRemoveQueueEntry, useRetryQueueEntry } from "@/api/queue";
 import type { PrinterOut, QueueEnqueueBody, QueueEntry, QueueState } from "@/api/types";
-import { DenseRow } from "@/components/ui/dense-row";
+import { DenseHeader, DenseRow, TRAILING_SLOT_FLEX, type DenseColumn } from "@/components/ui/dense-row";
 import { SplitButton } from "@/components/ui/split-button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { BatchesPanel } from "@/components/print/BatchesPanel";
@@ -46,6 +46,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatDate } from "@/lib/format";
+import type { TFunction } from "i18next";
 import { FORMAT_LABELS } from "@/lib/formatMeta";
 
 const ANY_PRINTER = "any" as const;
@@ -277,6 +278,21 @@ function QueueLanes({ highlightId }: { highlightId: number | null }) {
   );
 }
 
+/** Shared by rows (`entry` set) and the lane header (`entry` null). */
+function queueColumns(t: TFunction, entry: QueueEntry | null, state?: QueueState): DenseColumn[] {
+  return [
+    { key: "copies", label: t("queueSched.batches.cols.qty"), node: entry ? `×${entry.copies ?? 1}` : null, from: "always", className: "w-8" },
+    {
+      key: "state",
+      label: t("queueSched.batches.cols.status"),
+      node: entry ? <QueueStateChip state={state ?? "waiting"} lastError={entry.last_error} attempts={entry.attempts ?? 0} /> : null,
+      from: "sm",
+      align: "start",
+      className: "w-24",
+    },
+  ];
+}
+
 function QueueLane({
   title,
   entries,
@@ -302,13 +318,16 @@ function QueueLane({
         {entries.length === 0 ? (
           <EmptyState icon={ListOrderedIcon} title={t("dash.empty.queue")} />
         ) : (
-          <ul className="@container/files">
-            {entries.map((entry, index) => (
-              <Fragment key={entry.id}>
-                <QueueRow entry={entry} prev={entries[index - 1]} next={entries[index + 1]} highlighted={entry.id === highlightId} />
-              </Fragment>
-            ))}
-          </ul>
+          <div className="@container/files">
+            <DenseHeader expander thumb nameLabel={t("queueSched.batches.cols.name")} columns={queueColumns(t, null)} trailingWidth={TRAILING_SLOT_FLEX} />
+            <ul>
+              {entries.map((entry, index) => (
+                <Fragment key={entry.id}>
+                  <QueueRow entry={entry} prev={entries[index - 1]} next={entries[index + 1]} highlighted={entry.id === highlightId} />
+                </Fragment>
+              ))}
+            </ul>
+          </div>
         )}
       </CardContent>
     </Card>
@@ -456,17 +475,11 @@ function QueueRow({
         )
       }
       nameTitle={name}
-      meta={(entry.copies ?? 1) > 1 ? <span className="truncate">×{entry.copies}</span> : undefined}
-      columns={[
-        {
-          key: "state",
-          node: <QueueStateChip state={state} lastError={entry.last_error} attempts={entry.attempts ?? 0} />,
-          from: "sm",
-          className: "w-24 text-right",
-        },
-      ]}
-      kebab={
+      columns={queueColumns(t, entry, state)}
+      trailingWidth={TRAILING_SLOT_FLEX}
+      trailing={
         <SplitButton
+          fill
           primaryLabel={primary?.label}
           primaryIcon={primary?.icon}
           primaryAriaLabel={primary?.aria}

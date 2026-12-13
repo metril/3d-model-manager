@@ -38,15 +38,16 @@ function UpNextRow({ entry }: { entry: QueueEntry }) {
   const isFirst = entry.position <= 1;
 
   return (
-    <li className="flex items-center gap-2 py-1.5">
-      <div className="min-w-0 flex-1">
+    // name | Print (slot kept when absent) | up | down
+    <li className="grid grid-cols-[minmax(0,1fr)_4rem_1.75rem_1.75rem] items-center gap-2 py-1.5">
+      <div className="min-w-0">
         <Link to="/models/$slug" params={{ slug: entry.model.slug }} title={entry.model.name} className="line-clamp-2 break-words text-sm hover:underline">
           {entry.model.name}
         </Link>
       </div>
       {entry.printable_file && printable.length > 0 ? (
         <>
-          <Button type="button" size="sm" variant="outline" onClick={() => setPrintOpen(true)}>
+          <Button type="button" size="sm" variant="outline" className="w-full" onClick={() => setPrintOpen(true)}>
             {t("upNext.print")}
           </Button>
           <PrintDialog
@@ -55,7 +56,9 @@ function UpNextRow({ entry }: { entry: QueueEntry }) {
             source={{ kind: "model", modelId: entry.model_id }}
           />
         </>
-      ) : null}
+      ) : (
+        <span aria-hidden />
+      )}
       <Button
         type="button"
         variant="ghost"

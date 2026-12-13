@@ -110,10 +110,10 @@ function EditRow({
         <Input aria-label={t("kprofile.filament")} maxLength={32} value={fil} disabled={!!profile} onChange={(e) => setFil(e.target.value)} />
       </td>
       <td className="p-1">
-        <Input aria-label="K" aria-invalid={bad === "k"} inputMode="decimal" value={k} onChange={(e) => setK(e.target.value)} />
+        <Input className="text-right tabular-nums" aria-label="K" aria-invalid={bad === "k"} inputMode="decimal" value={k} onChange={(e) => setK(e.target.value)} />
       </td>
       <td className="p-1">
-        <Input aria-label="n" aria-invalid={bad === "n"} inputMode="decimal" value={n} onChange={(e) => setN(e.target.value)} />
+        <Input className="text-right tabular-nums" aria-label="n" aria-invalid={bad === "n"} inputMode="decimal" value={n} onChange={(e) => setN(e.target.value)} />
       </td>
       <td className="p-1 text-xs text-destructive" colSpan={2}>
         {bad === "k" ? t("kprofile.invalidK") : bad === "n" ? t("kprofile.invalidN") : null}
@@ -308,8 +308,8 @@ export function KProfilesModal({
                 <tr className="border-b text-left text-xs text-muted-foreground">
                   <th className="p-1">{t("kprofile.name")}</th>
                   <th className="p-1">{t("kprofile.filament")}</th>
-                  <th className="p-1">K</th>
-                  <th className="p-1">n</th>
+                  <th className="p-1 text-right">K</th>
+                  <th className="p-1 text-right">n</th>
                   <th className="p-1">{t("kprofile.note")}</th>
                   <th className="p-1">{t("kprofile.usedBy")}</th>
                   <th className="p-1" />
@@ -337,8 +337,8 @@ export function KProfilesModal({
                         ) : null}
                       </td>
                       <td className="p-1 font-mono text-xs">{p.filament_id}</td>
-                      <td className="p-1 font-mono tabular-nums">{p.k_value.toFixed(6)}</td>
-                      <td className="p-1 font-mono tabular-nums">{p.n_coef}</td>
+                      <td className="p-1 text-right font-mono tabular-nums">{p.k_value.toFixed(6)}</td>
+                      <td className="p-1 text-right font-mono tabular-nums">{p.n_coef}</td>
                       <td className="p-1">
                         <NoteCell key={`${p.setting_id}:${p.note ?? ""}`} profile={p} disabled={locked} onCommit={(note) => noteM.mutate({ settingId: p.setting_id, note })} />
                       </td>

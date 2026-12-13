@@ -972,6 +972,12 @@
     }
   },
   "library": {
+    "col": {
+      "name": "Name",
+      "files": "Files",
+      "time": "Print time",
+      "updated": "Updated"
+    },
     "empty": {
       "none": "No models yet",
       "add": "Add a model",
@@ -1142,7 +1148,13 @@
       "printer": "Printer",
       "outcome": "Outcome",
       "duration": "Duration",
-      "cost": "Cost"
+      "cost": "Cost",
+      "filament": "Filament",
+      "outcomes": {
+        "success": "Success",
+        "partial": "Partial",
+        "fail": "Failed"
+      }
     },
     "toolpath": {
       "show": "Show toolpath",
@@ -3607,6 +3619,11 @@
     "date": "Date",
     "grams": "Grams",
     "source": "Source",
+    "sourceValue": {
+      "3mf": "3MF",
+      "ams_delta": "AMS weight",
+      "manual": "Manual"
+    },
     "runId": "Run #{{id}}",
     "manual": "Add manual usage (g)",
     "adding": "Adding...",
@@ -3828,7 +3845,17 @@
     "viewJobs": "View jobs"
   },
   "settingsBackups": {
-    "pushed": " · pushed",
+    "pushed": "Pushed",
+    "status": {
+      "running": "Running",
+      "ok": "OK",
+      "failed": "Failed",
+      "pruned": "Pruned"
+    },
+    "kind": {
+      "manual": "Manual",
+      "scheduled": "Scheduled"
+    },
     "restoreBtn": "Restore settings",
     "restoreTitle": "Restore settings from this backup?",
     "restoreDesc": "Overwrites current app settings with the values in this backup.",
@@ -4042,6 +4069,13 @@
     "title": "Delivery log",
     "description": "Recent notification attempts.",
     "status": "Status",
+    "statusValue": {
+      "sent": "Sent",
+      "failed": "Failed",
+      "queued": "Queued",
+      "digested": "Digested",
+      "quiet": "Quiet hours"
+    },
     "all": "All",
     "loadError": "Couldn't load the log.",
     "empty": "No log entries.",
@@ -4122,7 +4156,14 @@
       "cost": "Cost",
       "tags": "Tags",
       "quality": "Quality",
-      "finished": "Finished"
+      "finished": "Finished",
+      "runs": "Runs",
+      "rating": "Rating",
+      "filament": "Filament"
+    },
+    "rating": {
+      "good": "Good",
+      "reject": "Bad"
     }
   },
   "settingsChannelModal": {
@@ -4489,6 +4530,13 @@
     "cardStorage": "Storage"
   },
   "settingsScan": {
+    "stateValue": {
+      "queued": "Queued",
+      "running": "Running",
+      "done": "Done",
+      "failed": "Failed",
+      "skipped": "Skipped"
+    },
     "seen": "Seen",
     "hashed": "Hashed",
     "relinked": "Relinked",
@@ -4652,6 +4700,12 @@
     "loading": "Loading...",
     "none": "No active errors.",
     "unknownCode": "Unknown code",
+    "severity": {
+      "fatal": "Fatal",
+      "serious": "Serious",
+      "common": "Common",
+      "info": "Info"
+    },
     "wiki": "Wiki",
     "requestFailed": "Request failed",
     "clear": "Clear errors"

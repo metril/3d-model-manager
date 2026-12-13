@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SwitchRow } from "@/components/ui/switch-row";
+import { EMPTY_VALUE } from "@/lib/format";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 const STATUS_VARIANT: Record<SkuStatus, "secondary" | "outline" | "destructive"> = {
@@ -31,7 +32,7 @@ const skuName = (s: Pick<ForecastSku, "material" | "brand" | "color">) =>
   [s.brand, s.material, s.color].filter(Boolean).join(" ");
 
 const days = (d: number | null, t: (k: string, o?: Record<string, unknown>) => string) =>
-  d == null ? "–" : d >= 0 ? t("forecast.daysShort", { n: d }) : t("forecast.now");
+  d == null ? EMPTY_VALUE : d >= 0 ? t("forecast.daysShort", { n: d }) : t("forecast.now");
 
 function StatusBadge({ sku }: { sku: ForecastSku }) {
   const { t } = useTranslation();
@@ -127,14 +128,14 @@ function SkuRow({ sku, canWrite }: { sku: ForecastSku; canWrite: boolean }) {
   return (
     <TableRow data-testid="forecast-row" data-status={sku.status}>
       <TableCell className="font-medium">{skuName(sku)}</TableCell>
-      <TableCell className="tabular-nums">{Math.round(sku.remaining_g)} g</TableCell>
-      <TableCell className="tabular-nums">{sku.demand_g > 0 ? `${Math.round(sku.demand_g)} g` : "–"}</TableCell>
-      <TableCell className="tabular-nums">{sku.daily_rate_g == null ? "–" : `${sku.daily_rate_g} g/d`}</TableCell>
-      <TableCell className="tabular-nums">{days(sku.days_remaining, t)}</TableCell>
-      <TableCell className="tabular-nums">{Math.round(sku.reorder_point_g)} g</TableCell>
-      <TableCell>
+      <TableCell className="text-right tabular-nums">{Math.round(sku.remaining_g)} g</TableCell>
+      <TableCell className="text-right tabular-nums">{sku.demand_g > 0 ? `${Math.round(sku.demand_g)} g` : EMPTY_VALUE}</TableCell>
+      <TableCell className="text-right tabular-nums">{sku.daily_rate_g == null ? EMPTY_VALUE : `${sku.daily_rate_g} g/d`}</TableCell>
+      <TableCell className="text-right tabular-nums">{days(sku.days_remaining, t)}</TableCell>
+      <TableCell className="text-right tabular-nums">{Math.round(sku.reorder_point_g)} g</TableCell>
+      <TableCell className="text-right">
         <Input
-          className="h-8 w-16"
+          className="ml-auto h-8 w-16 text-right tabular-nums"
           type="number"
           min={0}
           aria-label={t("forecast.leadFor", { name: skuName(sku) })}
@@ -182,12 +183,12 @@ export function ForecastPanel() {
           <TableHeader>
             <TableRow>
               <TableHead>{t("forecast.col.filament")}</TableHead>
-              <TableHead>{t("forecast.col.inStock")}</TableHead>
-              <TableHead>{t("forecast.col.queued")}</TableHead>
-              <TableHead>{t("forecast.col.usage")}</TableHead>
-              <TableHead>{t("forecast.col.runsOut")}</TableHead>
-              <TableHead>{t("forecast.col.reorderAt")}</TableHead>
-              <TableHead>{t("forecast.col.lead")}</TableHead>
+              <TableHead className="text-right">{t("forecast.col.inStock")}</TableHead>
+              <TableHead className="text-right">{t("forecast.col.queued")}</TableHead>
+              <TableHead className="text-right">{t("forecast.col.usage")}</TableHead>
+              <TableHead className="text-right">{t("forecast.col.runsOut")}</TableHead>
+              <TableHead className="text-right">{t("forecast.col.reorderAt")}</TableHead>
+              <TableHead className="text-right">{t("forecast.col.lead")}</TableHead>
               <TableHead>{t("forecast.col.status")}</TableHead>
               <TableHead />
             </TableRow>
@@ -218,10 +219,12 @@ export function StockForecastWidget(_props: unknown) {
       ) : (
         <ul className="space-y-1 text-sm">
           {top.map((s) => (
-            <li key={`${s.material}|${s.brand}|${s.color}`} className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate">{skuName(s)}</span>
-              <span className="tabular-nums text-muted-foreground">{days(s.days_remaining, t)}</span>
-              <StatusBadge sku={s} />
+            <li key={`${s.material}|${s.brand}|${s.color}`} className="grid grid-cols-[minmax(0,1fr)_4rem_9rem] items-center gap-2">
+              <span className="min-w-0 truncate" title={skuName(s)}>{skuName(s)}</span>
+              <span className="text-right tabular-nums text-muted-foreground">{days(s.days_remaining, t)}</span>
+              <span className="min-w-0 pl-2">
+                <StatusBadge sku={s} />
+              </span>
             </li>
           ))}
         </ul>

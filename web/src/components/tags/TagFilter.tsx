@@ -36,7 +36,7 @@ export function TagFilter({
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button type="button" variant={value.tags.length ? "secondary" : "outline"} size="sm">
+        <Button type="button" variant={value.tags.length ? "secondary" : "outline"}>
           <TagIcon /> {value.tags.length ? `${label} (${value.tags.length})` : label}
         </Button>
       </PopoverTrigger>

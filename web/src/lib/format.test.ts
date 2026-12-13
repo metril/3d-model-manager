@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { formatCost, humanizeBytes, humanizeDuration, setCurrency } from "@/lib/format";
+import { EMPTY_VALUE, formatCost, humanizeBytes, humanizeDuration, setCurrency } from "@/lib/format";
 
 describe("humanizeDuration", () => {
   it("shows hours and minutes for durations over an hour", () => {
@@ -48,8 +48,8 @@ describe("formatCost", () => {
     expect(formatCost(-0.001)).toBe("0.00");
   });
   it("shows -- when unknown", () => {
-    expect(formatCost(null)).toBe("--");
-    expect(formatCost(undefined)).toBe("--");
+    expect(formatCost(null)).toBe(EMPTY_VALUE);
+    expect(formatCost(undefined)).toBe(EMPTY_VALUE);
   });
   it("uses currency style when set; bad code falls back", () => {
     setCurrency("usd");

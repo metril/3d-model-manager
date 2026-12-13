@@ -7,6 +7,8 @@ import { PrintJobHistory } from "@/components/printer/PrintJobHistory";
 
 const { useArchivesMock } = vi.hoisted(() => ({ useArchivesMock: vi.fn() }));
 vi.mock("@/components/tags/EntityTags", () => ({ EntityTags: () => null }));
+vi.mock("@/components/tags/TagPicker", () => ({ TagPicker: () => null }));
+vi.mock("@/api/tags", () => ({ useSetEntityTags: () => ({ mutate: vi.fn() }) }));
 vi.mock("@/components/tags/TagFilter", async (orig) => ({
   ...(await orig<typeof import("@/components/tags/TagFilter")>()),
   TagFilter: () => null,

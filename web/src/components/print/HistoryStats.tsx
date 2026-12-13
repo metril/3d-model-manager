@@ -20,9 +20,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Sparkline } from "@/components/ui/sparkline";
 import { StatTile } from "@/components/ui/stat-tile";
 import { SegmentedControl } from "@/components/viewer/SegmentedControl";
-import { formatCost, formatDate, humanizeBytes } from "@/lib/format";
+import { EMPTY_VALUE, formatCost, formatDate, humanizeBytes } from "@/lib/format";
 import { formatIcon } from "@/lib/formatMeta";
 import { dailyRunCounts } from "@/lib/runSeries";
+import { cn } from "@/lib/utils";
 import { useTranslation } from "react-i18next";
 
 // Duplicated from `PrintsTab.tsx` (not exported there) -- keep in sync if the
@@ -46,7 +47,7 @@ function Bar({ label, value, max, valueLabel }: { label: string; value: number; 
     <div className="space-y-1">
       <div className="flex items-center justify-between text-xs">
         <span className="text-foreground">{label}</span>
-        <span className="text-muted-foreground">{valueLabel ?? value}</span>
+        <span className="tabular-nums text-muted-foreground">{valueLabel ?? value}</span>
       </div>
       <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
         <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
@@ -54,6 +55,11 @@ function Bar({ label, value, max, valueLabel }: { label: string; value: number; 
     </div>
   );
 }
+
+// name | grams | cost | sparkline (96px, its own line when narrow): every row's numbers share the same x.
+const SERIES_GRID = "grid-cols-[minmax(0,1fr)_4rem_4.5rem] @lg:grid-cols-[minmax(0,1fr)_4rem_4.5rem_6rem]";
+// Recent prints. Narrow: name | result | date, the material chip drops to its own line.
+const PRINT_GRID = "grid-cols-[minmax(0,1fr)_4.5rem_6rem] @md:grid-cols-[minmax(0,1fr)_4.5rem_10rem_6rem]";
 
 const FILAMENT_RANGES = [30, 90, 365] as const;
 type FilamentRange = `${(typeof FILAMENT_RANGES)[number]}`;
@@ -67,18 +73,20 @@ type FilamentView = "material" | "spool";
 function FilamentSeriesRow({ series, kind }: { series: FilamentSeriesOut; kind: FilamentView }) {
   const { t } = useTranslation();
   const row = (
-    <div className="flex items-center gap-3 py-2">
-      <FilamentChip color={series.color_hex ?? undefined} label={series.name} />
-      <span className="w-16 shrink-0 text-right font-mono text-xs tabular-nums text-muted-foreground">
+    <div className={cn("grid items-center gap-3 py-2", SERIES_GRID)}>
+      <span className="min-w-0 overflow-hidden">
+        <FilamentChip color={series.color_hex ?? undefined} label={series.name} className="max-w-full" />
+      </span>
+      <span className="text-right font-mono text-xs tabular-nums text-muted-foreground">
         {Math.round(series.total_g)} g
       </span>
-      <span className="w-16 shrink-0 text-right font-mono text-xs tabular-nums text-muted-foreground">
+      <span className="text-right font-mono text-xs tabular-nums text-muted-foreground">
         {formatCost(series.total_cost)}
       </span>
       <Sparkline
         values={series.points.map((p) => p.grams)}
         aria-label={t("histStats.gramsPerBucket", { name: series.name })}
-        className="ml-auto"
+        className="col-span-full justify-self-end @lg:col-span-1"
       />
     </div>
   );
@@ -125,7 +133,7 @@ function FilamentUsageSection() {
           />
         </div>
       </CardHeader>
-      <CardContent>
+      <CardContent className="@container">
         {filamentStats.isLoading ? (
           <Skeleton className="h-24 w-full rounded-lg" />
         ) : series.length === 0 ? (
@@ -334,14 +342,14 @@ export function HistoryStats() {
           <CardHeader>
             <CardTitle>{t("histStats.recentPrints")}</CardTitle>
           </CardHeader>
-          <CardContent className="space-y-3">
+          <CardContent className="@container space-y-3">
             {stats.recent_prints.length === 0 ? (
               <p className="text-sm text-muted-foreground">{t("histStats.noPrints")}</p>
             ) : (
               stats.recent_prints.slice(0, 10).map((entry) => {
                 const badge = RESULT_BADGE[entry.result];
                 return (
-                  <div key={entry.id} className="flex items-center gap-2 text-sm whitespace-nowrap">
+                  <div key={entry.id} className={cn("grid items-center gap-x-2 gap-y-1 text-sm", PRINT_GRID)}>
                     {entry.model_slug ? (
                       <Link
                         to="/models/$slug"
@@ -357,14 +365,19 @@ export function HistoryStats() {
                     <Badge variant={badge.variant} className={badge.className}>
                       {t(RESULT_LABELS[entry.result])}
                     </Badge>
-                    {entry.material && (
-                      <FilamentChip
-                        size="sm"
-                        color={entry.material.color ?? undefined}
-                        material={entry.material.name}
-                      />
-                    )}
-                    <span className="ml-auto shrink-0 text-xs text-muted-foreground">
+                    <span className={cn("order-3 col-span-full min-w-0 overflow-hidden @md:order-none @md:col-span-1", !entry.material && "hidden @md:block")}>
+                      {entry.material ? (
+                        <FilamentChip
+                          size="sm"
+                          className="max-w-full"
+                          color={entry.material.color ?? undefined}
+                          material={entry.material.name}
+                        />
+                      ) : (
+                        <span className="text-xs text-muted-foreground">{EMPTY_VALUE}</span>
+                      )}
+                    </span>
+                    <span className="text-right text-xs tabular-nums text-muted-foreground">
                       {formatDate(entry.printed_at)}
                     </span>
                   </div>

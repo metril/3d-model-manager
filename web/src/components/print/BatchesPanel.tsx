@@ -33,11 +33,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
-import { DenseRow } from "@/components/ui/dense-row";
+import { DenseHeader, DenseRow, type DenseColumn } from "@/components/ui/dense-row";
 import { SplitButton } from "@/components/ui/split-button";
 import type { OverflowItem } from "@/components/ui/overflow-menu";
 import { Textarea } from "@/components/ui/textarea";
-import { useDebouncedValue } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { nativeSelectClass } from "@/components/ui/native-select";
+import { EMPTY_VALUE, useDebouncedValue } from "@/lib/format";
+import type { TFunction } from "i18next";
 import { draftToFields, EMPTY_SCHEDULE, type ScheduleDraft } from "@/lib/schedule";
 
 export function BatchProgressBar({ batch }: { batch: Batch }) {
@@ -245,7 +248,7 @@ function BatchDialog({
               <Label htmlFor="batch-printer">{t("queueSched.batches.printer")}</Label>
               <select
                 id="batch-printer"
-                className="h-8 w-44 rounded-md border border-input bg-transparent ps-2 text-sm"
+                className={cn(nativeSelectClass, "w-44")}
                 disabled={!structural}
                 value={printerId}
                 onChange={(e) => setPrinterId(e.target.value)}
@@ -370,6 +373,30 @@ function BatchDetailSheet({ batchId, onClose }: { batchId: number | null; onClos
   );
 }
 
+/** Shared by rows (`b` set) and the header (`b` null). */
+const BATCH_SLOT = "w-32";
+
+function batchColumns(t: TFunction, b: Batch | null): DenseColumn[] {
+  const label = (k: string) => t(`queueSched.batches.cols.${k}`);
+  return [
+    {
+      key: "status",
+      label: label("status"),
+      node: b ? (
+        <Badge variant="outline" className="max-w-full truncate">
+          {t(`queueSched.batches.status.${b.status}`)}
+        </Badge>
+      ) : null,
+      from: "sm",
+      align: "start",
+      className: "w-24",
+    },
+    { key: "qty", label: label("qty"), node: b ? `${b.progress.done}/${b.quantity}` : null, from: "sm", className: "w-14" },
+    { key: "progress", label: label("progress"), node: b ? <BatchProgressBar batch={b} /> : null, from: "md", align: "start", className: "w-40" },
+    { key: "due", label: label("due"), node: b ? (b.due_date ?? EMPTY_VALUE) : null, from: "lg", className: "mr-2 w-24" },
+  ];
+}
+
 function BatchRow({
   batch: b,
   canReview,
@@ -398,7 +425,7 @@ function BatchRow({
       ? t("queueSched.batches.modelId", { id: b.model_id })
       : b.file_id != null
         ? t("queueSched.batches.fileId", { id: b.file_id })
-        : "-");
+        : EMPTY_VALUE);
   // One primary per status; Edit and Delete live in the menu (Edit is primary only when nothing else is).
   const primary =
     b.status === "draft"
@@ -411,7 +438,7 @@ function BatchRow({
   const drawerFields: [string, string][] = [
     [t("queueSched.batches.cols.source"), source],
     [t("queueSched.batches.cols.qty"), String(b.quantity)],
-    [t("queueSched.batches.cols.due"), b.due_date ?? "-"],
+    [t("queueSched.batches.cols.due"), b.due_date ?? EMPTY_VALUE],
   ];
   return (
     <DenseRow
@@ -432,19 +459,12 @@ function BatchRow({
         </button>
       }
       nameTitle={b.name}
-      meta={
-        <Badge variant="outline" className="shrink-0">
-          {t(`queueSched.batches.status.${b.status}`)}
-        </Badge>
-      }
-      columns={[
-        { key: "qty", node: `${b.progress.done}/${b.quantity}`, from: "sm", className: "w-12" },
-        { key: "progress", node: <BatchProgressBar batch={b} />, from: "md", className: "w-40" },
-        { key: "due", node: b.due_date ?? "-", from: "lg", className: "w-24" },
-      ]}
-      kebab={
+      columns={batchColumns(t, b)}
+      trailingWidth={canReview ? BATCH_SLOT : undefined}
+      trailing={
         canReview ? (
           <SplitButton
+            fill
             primaryLabel={primary.label}
             onPrimary={primary.run}
             primaryDisabled={primary.disabled}
@@ -531,7 +551,14 @@ export function BatchesPanel({ openBatchId = null }: { openBatchId?: number | nu
       {rows.length === 0 ? (
         <p className="py-6 text-center text-sm text-muted-foreground">{t("queueSched.batches.empty")}</p>
       ) : (
-        <ul className="@container/files rounded-lg border border-border">
+        <div className="@container/files overflow-hidden rounded-lg border border-border">
+          <DenseHeader
+            expander
+            nameLabel={t("queueSched.batches.cols.name")}
+            columns={batchColumns(t, null)}
+            trailingWidth={canReview ? BATCH_SLOT : undefined}
+          />
+          <ul>
           {rows.map((b) => (
             <BatchRow
               key={b.id}
@@ -545,7 +572,8 @@ export function BatchesPanel({ openBatchId = null }: { openBatchId?: number | nu
               onDelete={() => setConfirm({ kind: "delete", batch: b })}
             />
           ))}
-        </ul>
+          </ul>
+        </div>
       )}
 
       <BatchDialog open={dialog != null} onOpenChange={(o) => !o && setDialog(null)} batch={dialog?.batch ?? null} />

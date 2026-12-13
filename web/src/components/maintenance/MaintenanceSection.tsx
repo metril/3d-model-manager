@@ -18,6 +18,12 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
+
+// name | Mark done | edit | delete | History. Narrow: the name takes its own line, the buttons keep their columns.
+const TASK_GRID_CONTROL =
+  "grid-cols-[5.5rem_1.75rem_1.75rem_6.5rem] @xl:grid-cols-[minmax(0,1fr)_5.5rem_1.75rem_1.75rem_6.5rem]";
+const TASK_GRID_VIEW = "grid-cols-[6.5rem_minmax(0,1fr)] @xl:grid-cols-[minmax(0,1fr)_6.5rem]";
 
 function remaining(task: MaintenanceTask, t: (key: string, opts?: Record<string, unknown>) => string): string {
   const parts: string[] = [];
@@ -142,8 +148,8 @@ function TaskRow({ task, printerId, canControl }: { task: MaintenanceTask; print
         : "";
   return (
     <li className={`space-y-2 rounded-lg border p-3 ${tone}`} data-status={task.status}>
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="min-w-0 flex-1">
+      <div className={cn("grid items-center gap-2", canControl ? TASK_GRID_CONTROL : TASK_GRID_VIEW)}>
+        <div className="col-span-full min-w-0 @xl:col-span-1">
           <p className="text-sm font-medium text-foreground">{task.name}</p>
           <p className={`text-xs ${task.status === "overdue" ? "font-medium text-destructive" : "text-muted-foreground"}`}>
             {remaining(task, t)}
@@ -151,7 +157,7 @@ function TaskRow({ task, printerId, canControl }: { task: MaintenanceTask; print
         </div>
         {canControl ? (
           <>
-            <Button type="button" size="sm" onClick={() => setNoting(true)}>
+            <Button type="button" size="sm" className="w-full" onClick={() => setNoting(true)}>
               {t("maintenance.markDone")}
             </Button>
             <Button type="button" size="icon-sm" variant="ghost" aria-label={t("maintenance.editTask", { name: task.name })} onClick={() => setEditing(true)}>
@@ -172,7 +178,7 @@ function TaskRow({ task, printerId, canControl }: { task: MaintenanceTask; print
             />
           </>
         ) : null}
-        <Button type="button" size="sm" variant="ghost" onClick={() => setShowLog((v) => !v)}>
+        <Button type="button" size="sm" variant="ghost" className="w-full justify-start" onClick={() => setShowLog((v) => !v)}>
           {showLog ? t("maintenance.hideHistory") : t("maintenance.history")}
         </Button>
       </div>
@@ -271,7 +277,7 @@ export function MaintenanceSection({
             {errText(tasks.error, t("maintenance.loadError"))}
           </p>
         ) : tasks.data?.length ? (
-          <ul className="space-y-2">
+          <ul className="@container space-y-2">
             {tasks.data.map((task) => (
               <TaskRow key={task.id} task={task} printerId={printerId} canControl={canControl} />
             ))}

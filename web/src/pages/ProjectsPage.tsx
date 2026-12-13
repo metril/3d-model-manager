@@ -29,6 +29,7 @@ import { PageContainer } from "@/components/ui/page-container";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCost, formatDate, useDebouncedValue } from "@/lib/format";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 export function ProjectCover({ slug }: { slug: string | null }) {
   const model = useModel(slug ?? "");
@@ -175,7 +176,6 @@ export function ProjectsPage() {
       <div className="flex flex-wrap items-center gap-2">
         <Button
           type="button"
-          size="sm"
           variant={tab === "projects" ? "default" : "outline"}
           onClick={() => setTab("projects")}
         >
@@ -183,7 +183,6 @@ export function ProjectsPage() {
         </Button>
         <Button
           type="button"
-          size="sm"
           variant={tab === "templates" ? "default" : "outline"}
           onClick={() => setTab("templates")}
         >
@@ -193,7 +192,7 @@ export function ProjectsPage() {
           <>
             <select
               aria-label={t("projectsPage.statusFilter")}
-              className="h-8 rounded-md border bg-background ps-2 text-sm"
+              className={nativeSelectClass}
               value={status}
               onChange={(e) => setStatus(e.target.value as ProjectStatus | "")}
             >

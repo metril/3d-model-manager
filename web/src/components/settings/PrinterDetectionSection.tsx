@@ -6,8 +6,9 @@ import { usePrinterDetection, useSavePrinterDetection } from "@/api/detection";
 import type { PrinterOut } from "@/api/types";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
-const selectClass = "h-9 rounded-md border bg-background px-2 text-sm";
+const selectClass = nativeSelectClass;
 
 export function PrinterDetectionSection({ printer }: { printer: PrinterOut }) {
   const { t } = useTranslation();

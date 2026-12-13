@@ -3,8 +3,9 @@ import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
 import { DenseRow } from "@/components/ui/dense-row";
+import { EXPLORER_SLOTS, explorerColumns } from "./rowLayout";
 import { Progress } from "@/components/ui/progress";
-import { humanizeBytes } from "@/lib/format";
+import { EMPTY_VALUE, humanizeBytes } from "@/lib/format";
 import type { QueueItem } from "@/components/upload/UploadQueueItem";
 
 /** One inline pending-upload row at the top of the file list: spinner thumb, name, progress and
@@ -35,6 +36,7 @@ export function UploadRow({
     <DenseRow
       liProps={{ "aria-label": t("explorer.upload.row", { path: item.relPath }) }}
       expander={null}
+      leading={null}
       thumb={
         <div className="flex size-8 items-center justify-center rounded bg-muted">
           {problem ? <AlertTriangleIcon className="size-4 text-destructive" /> : <Loader2Icon className="size-4 animate-spin text-primary" />}
@@ -50,7 +52,8 @@ export function UploadRow({
           <span className={problem ? "truncate text-destructive" : "truncate"}>{status}</span>
         </>
       }
-      columns={[{ key: "size", node: humanizeBytes(item.size), from: "sm", className: "w-16" }]}
+      columns={explorerColumns(humanizeBytes(item.size), EMPTY_VALUE)}
+      {...EXPLORER_SLOTS}
       trailing={
         <>
           {item.status === "duplicate" ? (

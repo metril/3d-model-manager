@@ -9,8 +9,9 @@ import { Field } from "@/components/settings/server/Field";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
-const selectClass = "h-9 rounded-md border bg-background px-2 text-sm";
+const selectClass = nativeSelectClass;
 const MASK = "***";
 const SECURITY: SmtpSecurity[] = ["none", "starttls", "tls"];
 const DEFAULT_PORT: Record<SmtpSecurity, number> = { none: 25, starttls: 587, tls: 465 };

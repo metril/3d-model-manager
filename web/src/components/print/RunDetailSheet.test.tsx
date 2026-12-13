@@ -106,7 +106,7 @@ describe("RunDetailSheet", () => {
     renderSheet();
     expect(screen.getByText("Filament").nextSibling).toHaveTextContent("5.00");
     expect(screen.getByText("Machine").nextSibling).toHaveTextContent("3.00");
-    expect(screen.getByText("Energy").nextSibling).toHaveTextContent("--");
+    expect(screen.getByText("Energy").nextSibling).toHaveTextContent("—");
     expect(screen.getByText("Total").nextSibling).toHaveTextContent("8.00");
     expect(screen.queryByText(/reprint/i)).not.toBeInTheDocument();
   });

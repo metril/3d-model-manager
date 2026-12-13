@@ -7,27 +7,60 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { archiveThumbnailUrl, useArchives } from "@/api/archives";
-import { RunCountBadge } from "@/components/print/ArchiveRuns";
 import { ApiError } from "@/api/client";
 import { usePrinters } from "@/api/printers";
 import type { ArchiveOut, ArchiveResult } from "@/api/types";
 import { CompareBar } from "@/components/print/ArchiveCompareDialog";
 import { useRunSelection } from "@/components/print/useRunSelection";
 import { RunDetailSheet } from "@/components/print/RunDetailSheet";
+import { useSetEntityTags } from "@/api/tags";
 import { EntityTags } from "@/components/tags/EntityTags";
+import { TagPicker } from "@/components/tags/TagPicker";
 import { TagFilter } from "@/components/tags/TagFilter";
 import { EMPTY_TAG_FILTER, type TagFilterValue } from "@/components/tags/tagFilter";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { DenseRow } from "@/components/ui/dense-row";
-import { formatCost, formatDateTime, humanizeDuration } from "@/lib/format";
+import { DenseHeader, DenseRow, type DenseColumn } from "@/components/ui/dense-row";
+import { qualityLabel, resultBadge, runCol } from "@/components/print/runColumns";
+import { EMPTY_VALUE, formatCost, formatDateTime, humanizeDuration } from "@/lib/format";
+import type { TFunction } from "i18next";
 
 const RESULTS: ArchiveResult[] = ["completed", "failed", "canceled", "stopped"];
 const ALL = "all";
+
+/** One column set for rows and header (`run` null = header only), so they cannot drift apart. */
+function historyColumns(t: TFunction, run: ArchiveOut | null, showPrinter: boolean): DenseColumn[] {
+  const label = (k: string) => t(`printJobHistory.col.${k}`);
+  const cols: DenseColumn[] = [
+    runCol("result", label("result"), run ? resultBadge(run.result, t(`resultStatus.${run.result}`, { defaultValue: run.result })) : null),
+  ];
+  if (showPrinter) cols.push(runCol("printer", label("printer"), run?.printer_name || EMPTY_VALUE, { title: run?.printer_name || undefined }));
+  cols.push(
+    runCol("runs", label("runs"), run ? String(run.run_count ?? 1) : null),
+    runCol("rating", label("rating"), run ? qualityLabel(t, run.run?.quality) : null),
+    runCol("filament", label("filament"), run?.run?.filament_g != null ? `${run.run.filament_g} g` : EMPTY_VALUE),
+    runCol("cost", label("cost"), run?.run ? formatCost(run.run.total_cost) : EMPTY_VALUE),
+    runCol("duration", label("duration"), run?.duration_s != null ? humanizeDuration(run.duration_s) : EMPTY_VALUE),
+    runCol("finished", label("finished"), run ? formatDateTime(run.finished_at ?? run.created_at) : null),
+  );
+  return cols;
+}
+
+const TAG_SLOT = "w-8";
+
+/** Add/remove tags without opening the row (the picker toggles, so a ticked tag is removed). */
+function RunTagPicker({ run }: { run: ArchiveOut }) {
+  const setTags = useSetEntityTags();
+  const refs = run.tag_refs ?? [];
+  return (
+    <span onClick={(e) => e.stopPropagation()}>
+      <TagPicker value={refs} onChange={(next) => setTags.mutate({ target: { kind: "archive", id: run.id }, refs: next })} />
+    </span>
+  );
+}
 
 function RunRow({
   run,
@@ -44,7 +77,6 @@ function RunRow({
 }) {
   const { t } = useTranslation();
   const name = run.model_name ?? run.subtask_name ?? t("runDetail.runId", { id: run.id });
-  const finished = formatDateTime(run.finished_at ?? run.created_at);
   return (
     <DenseRow
       selected={selected}
@@ -69,33 +101,18 @@ function RunRow({
           {name}
         </button>
       }
-      nameTitle={name}
+      nameTitle={showPrinter && run.printer_name ? `${name} · ${run.printer_name}` : name}
       meta={
-        <>
-          <Badge variant={run.result === "completed" ? "default" : "destructive"} className="shrink-0">
-            {t(`resultStatus.${run.result}`, { defaultValue: run.result })}
-          </Badge>
-          <RunCountBadge count={run.run_count} />
-          {showPrinter && run.printer_name ? <span className="truncate">{run.printer_name}</span> : null}
-        </>
+        run.tag_refs?.length ? (
+          <span className="hidden items-center @2xl/files:flex">
+            <EntityTags readOnly className="flex-nowrap" maxVisible={2} target={{ kind: "archive", id: run.id }} tags={run.tag_refs} />
+          </span>
+        ) : null
       }
-      columns={[
-        {
-          key: "tags",
-          node: (
-            <span className="flex justify-end" onClick={(e) => e.stopPropagation()}>
-              <EntityTags target={{ kind: "archive", id: run.id }} tags={run.tag_refs} />
-            </span>
-          ),
-          from: "2xl",
-          className: "w-40",
-        },
-        { key: "quality", node: run.run?.quality ?? "", from: "2xl", className: "w-14" },
-        { key: "grams", node: run.run?.filament_g != null ? `${run.run.filament_g} g` : "--", from: "2xl", className: "w-16 font-mono" },
-        { key: "cost", node: run.run ? formatCost(run.run.total_cost) : "--", from: "2xl", className: "w-16 font-mono" },
-        { key: "duration", node: run.duration_s != null ? humanizeDuration(run.duration_s) : "--", from: "lg", className: "w-16 font-mono" },
-        { key: "finished", node: finished, from: "md", className: "w-36" },
-      ]}
+      columns={historyColumns(t, run, showPrinter)}
+      hoverWidth={TAG_SLOT}
+      hoverFrom="md"
+      hoverActions={<RunTagPicker run={run} />}
     />
   );
 }
@@ -182,7 +199,9 @@ export function PrintJobHistory({
         ) : !rows || rows.length === 0 ? (
           <p className="py-4 text-center text-sm text-muted-foreground">{t("printJobHistory.empty")}</p>
         ) : (
-          <ul className="@container/files min-w-0 rounded-lg border border-border">
+          <div className="@container/files min-w-0 overflow-hidden rounded-lg border border-border">
+            <DenseHeader leading thumb nameLabel={t("printJobHistory.col.name")} columns={historyColumns(t, null, fixedPrinterId == null)} hoverWidth={TAG_SLOT} hoverFrom="md" />
+            <ul>
             {rows.map((run) => (
               <RunRow
                 key={run.id}
@@ -193,7 +212,8 @@ export function PrintJobHistory({
                 onToggle={() => selection.toggle(run.id)}
               />
             ))}
-          </ul>
+            </ul>
+          </div>
         )}
       </CardContent>
       <RunDetailSheet archiveId={openId} onOpenChange={(open) => !open && setOpenId(null)} />

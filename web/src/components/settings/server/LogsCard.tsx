@@ -7,12 +7,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 const SERVICES = ["api", "worker-io", "worker-cpu", "beat", "printerd", "virtual-printer"];
 const LEVELS = ["DEBUG", "INFO", "WARNING", "ERROR"];
 const MAX_LINES = 1000;
 const POLL_MS = 2000;
-const selectClass = "h-9 rounded-md border bg-background px-2 text-sm";
+const selectClass = nativeSelectClass;
 
 const levelClass: Record<string, string> = {
   DEBUG: "text-muted-foreground",

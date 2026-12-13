@@ -2,30 +2,137 @@ import type { HTMLAttributes, ReactNode, Ref } from "react";
 
 import { cn } from "@/lib/utils";
 
-/** Container-query breakpoint at which a right-hand column appears. */
-export type ColumnFrom = "sm" | "md" | "lg" | "xl" | "2xl";
+/** Container-query breakpoint at which a right-hand column appears; `always` never hides. */
+export type ColumnFrom = "always" | "xs" | "sm" | "md" | "lg" | "xl" | "2xl" | "3xl" | "4xl" | "5xl" | "6xl" | "7xl";
 
 const FROM: Record<ColumnFrom, string> = {
-  sm: "@sm/files:block",
-  md: "@md/files:block",
-  lg: "@lg/files:block",
-  xl: "@xl/files:block",
-  "2xl": "@2xl/files:block",
+  always: "block",
+  xs: "hidden @xs/files:block",
+  sm: "hidden @sm/files:block",
+  md: "hidden @md/files:block",
+  lg: "hidden @lg/files:block",
+  xl: "hidden @xl/files:block",
+  "2xl": "hidden @2xl/files:block",
+  "3xl": "hidden @3xl/files:block",
+  "4xl": "hidden @4xl/files:block",
+  "5xl": "hidden @5xl/files:block",
+  "6xl": "hidden @6xl/files:block",
+  "7xl": "hidden @7xl/files:block",
 };
 
 export interface DenseColumn {
   key: string;
   node: ReactNode;
-  /** Narrowest enclosing `@container/files` width that still shows this column. */
+  /** Narrowest enclosing `@container/files` width that still shows this column (default `md`). */
   from?: ColumnFrom;
-  /** Tailwind width class, e.g. `w-16`. */
+  /** Tailwind width class, e.g. `w-16`. Size it for the longest realistic value. */
   className?: string;
+  /** Cell and header-label alignment: numbers end, text starts (default `end`). */
+  align?: "start" | "end";
+  /** Header label (only read by `DenseHeader`). */
+  label?: ReactNode;
+  /** Native tooltip for a truncated cell. */
+  title?: string;
+}
+
+/** `after` = an end-aligned column comes earlier in the definitions (shown or not): a start-aligned
+ * cell then gets extra space, so it never reads as part of the number before it. */
+const cellClass = (col: DenseColumn, after = false) =>
+  cn(
+    after && col.align === "start" && "ml-2",
+    "shrink-0 truncate text-xs whitespace-nowrap",
+    FROM[col.from ?? "md"],
+    col.align === "start" ? "text-left" : "text-right",
+    col.className ?? "w-20",
+  );
+
+/** Display classes for the hover-actions slot (flex in rows; the header copy only needs the same visibility). */
+const HOVER_FROM: Record<"always" | "sm" | "md" | "lg" | "2xl", string> = {
+  always: "flex",
+  sm: "hidden @sm/files:flex",
+  md: "hidden @md/files:flex",
+  lg: "hidden @lg/files:flex",
+  "2xl": "hidden @2xl/files:flex",
+};
+
+/** Width of the fixed trailing (split button) slot. */
+export const TRAILING_SLOT = "w-[6.5rem]";
+/** Trailing slot that narrows in a small list (split button primary truncates; pair with `SplitButton fill`). */
+export const TRAILING_SLOT_FLEX = "w-[5.5rem] @md/files:w-[6.5rem]";
+/** Width of the kebab slot. */
+export const KEBAB_SLOT = "w-7";
+
+/** Slot widths shared by `DenseRow` and `DenseHeader`; a slot is only rendered when its width is given. */
+export interface DenseSlots {
+  /** Expander chevron slot. */
+  expander?: boolean;
+  /** Checkbox slot. */
+  leading?: boolean;
+  /** Thumbnail slot. */
+  thumb?: boolean;
+  /** Width class of the hover-actions slot; reserved even on rows with none. */
+  hoverWidth?: string;
+  /** Narrowest container that still shows the hover slot (default `always`); use `md` when the kebab repeats its actions. */
+  hoverFrom?: "always" | "sm" | "md" | "lg" | "2xl";
+  /** Width class of the trailing slot; reserved even on rows with none. */
+  trailingWidth?: string;
+  /** Reserve the kebab slot. */
+  kebab?: boolean;
+}
+
+/**
+ * Column labels built from the same `columns` and slots as the rows, so labels sit exactly over
+ * cells and share their container-query visibility. Render it as a sibling before the `ul`, both
+ * inside one `@container/files` element (a plain div: labels are real text, read in order).
+ */
+export function DenseHeader({
+  columns = [],
+  nameLabel,
+  className,
+  expander,
+  leading,
+  thumb,
+  hoverWidth,
+  hoverFrom = "always",
+  trailingWidth,
+  kebab,
+}: Omit<DenseSlots, "leading"> & {
+  /** `true` reserves the checkbox slot; a node (e.g. a select-all checkbox) fills it. */
+  leading?: ReactNode;
+  columns?: DenseColumn[];
+  nameLabel?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      data-testid="dense-header"
+      className={cn(
+        "flex h-7 min-w-0 items-center gap-2 border-b border-border/50 px-2 text-xs font-medium text-muted-foreground",
+        className,
+      )}
+    >
+      {expander ? <div className="size-6 shrink-0" /> : null}
+      {leading ? <div className="flex w-5 shrink-0 items-center justify-center">{leading === true ? null : leading}</div> : null}
+      {thumb ? <div className="size-8 shrink-0" /> : null}
+      <div data-col="name" className="min-w-10 flex-1 truncate">{nameLabel}</div>
+      {columns.map((col, i) => (
+        <span key={col.key} data-col={col.key} className={cellClass(col, columns.slice(0, i).some((c) => c.align !== "start"))}>
+          {col.label}
+        </span>
+      ))}
+      {hoverWidth ? <div data-col="hover" className={cn("shrink-0", HOVER_FROM[hoverFrom], hoverWidth)} /> : null}
+      {trailingWidth ? <div data-col="trailing" className={cn("shrink-0", trailingWidth)} /> : null}
+      {kebab ? <div data-col="kebab" className={cn("shrink-0", KEBAB_SLOT)} /> : null}
+    </div>
+  );
 }
 
 /**
  * One-line (~44px) list row: checkbox slot (revealed on hover/selection), thumb, name with muted
- * inline meta, right-aligned columns that drop out via container queries, hover-only actions,
- * a trailing slot (split button) and a kebab. Width-agnostic: hosts must sit inside an
+ * inline meta, fixed-width columns that drop out via container queries, hover-only actions,
+ * a trailing slot (split button) and a kebab. Anything comparable between rows goes in `columns`;
+ * `meta` is only for free-form chips. Slots (`hoverWidth`, `trailingWidth`, `kebab`) are reserved
+ * even on rows that leave them empty, so cells line up with their neighbours and with `DenseHeader`. Width-agnostic: hosts must sit inside an
  * `@container/files` ancestor (any list element with that class).
  */
 export function DenseRow({
@@ -39,6 +146,9 @@ export function DenseRow({
   hoverActions,
   trailing,
   kebab,
+  hoverWidth,
+  hoverFrom = "always",
+  trailingWidth,
   selected,
   nested,
   below,
@@ -49,7 +159,7 @@ export function DenseRow({
   /** Always-visible chevron slot (details drawer / group expander), before the checkbox. Pass
    * `null` to keep the column aligned on rows that have nothing to expand. */
   expander?: ReactNode;
-  /** Checkbox (or any control) in the leading slot; hidden until hover/selected/focus. */
+  /** Checkbox (or any control) in the leading slot; hidden until hover/selected/focus. Omit the prop for lists with no checkboxes; `null` reserves the slot on a row without one. */
   leading?: ReactNode;
   thumb?: ReactNode;
   name: ReactNode;
@@ -59,7 +169,14 @@ export function DenseRow({
   columns?: DenseColumn[];
   /** Icon buttons shown on hover/focus (always on touch). */
   hoverActions?: ReactNode;
+  /** Reserve the hover-actions slot at this width class (e.g. `w-16`), even with no actions. */
+  hoverWidth?: string;
+  /** Narrowest container that still shows the hover slot (default `always`). */
+  hoverFrom?: "always" | "sm" | "md" | "lg" | "2xl";
   trailing?: ReactNode;
+  /** Reserve the trailing slot at this width class (e.g. `TRAILING_SLOT`), even with no trailing. */
+  trailingWidth?: string;
+  /** Kebab menu; pass `null` to reserve the slot on rows without one. */
   kebab?: ReactNode;
   selected?: boolean;
   /** Child of an expanded group: indented with an accent bar. */
@@ -85,33 +202,44 @@ export function DenseRow({
     >
       <div className={cn("flex h-11 min-w-0 items-center gap-2 px-2", nested && "pl-5")}>
         {expander !== undefined ? <div className="flex size-6 shrink-0 items-center justify-center">{expander}</div> : null}
-        <div
-          className={cn(
-            "flex w-5 shrink-0 items-center justify-center transition-opacity",
-            !selected && "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 pointer-coarse:opacity-100",
-          )}
-        >
-          {leading}
-        </div>
+        {leading !== undefined ? (
+          <div
+            className={cn(
+              "flex w-5 shrink-0 items-center justify-center transition-opacity",
+              !selected && "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 pointer-coarse:opacity-100",
+            )}
+          >
+            {leading}
+          </div>
+        ) : null}
         {thumb ? <div className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded">{thumb}</div> : null}
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div data-col="name" className="flex min-w-0 flex-1 items-center gap-2">
           <span className="min-w-10 shrink truncate font-mono text-[13px]" title={nameTitle}>
             {name}
           </span>
           {meta ? <span className="flex min-w-0 shrink-[3] items-center gap-1.5 truncate text-xs text-muted-foreground">{meta}</span> : null}
         </div>
-        {columns.map((col) => (
-          <span key={col.key} className={cn("hidden shrink-0 text-right text-xs whitespace-nowrap text-muted-foreground tabular-nums", FROM[col.from ?? "md"], col.className ?? "w-20")}>
+        {columns.map((col, i) => (
+          <span key={col.key} data-col={col.key} className={cn(cellClass(col, columns.slice(0, i).some((c) => c.align !== "start")), "text-muted-foreground tabular-nums")} title={col.title}>
             {col.node}
           </span>
         ))}
-        {hoverActions ? (
-          <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 pointer-coarse:opacity-100">
+        {hoverWidth || hoverActions ? (
+          <div
+            data-col="hover"
+            className={cn(
+              "shrink-0 items-center justify-end opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 pointer-coarse:opacity-100",
+              HOVER_FROM[hoverFrom],
+              hoverWidth,
+            )}
+          >
             {hoverActions}
           </div>
         ) : null}
-        {trailing ? <div className="flex min-w-[6.5rem] shrink-0 items-center justify-end">{trailing}</div> : null}
-        {kebab ? <div className="flex shrink-0 items-center">{kebab}</div> : null}
+        {trailingWidth || trailing ? (
+          <div data-col="trailing" className={cn("flex shrink-0 items-center justify-end", trailingWidth ?? TRAILING_SLOT)}>{trailing}</div>
+        ) : null}
+        {kebab !== undefined ? <div data-col="kebab" className={cn("flex shrink-0 items-center justify-end", KEBAB_SLOT)}>{kebab}</div> : null}
       </div>
       {below}
     </li>

@@ -32,7 +32,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { formatCost, formatDateTime, toDatetimeLocalValue } from "@/lib/format";
+import { EMPTY_VALUE, formatCost, formatDateTime, toDatetimeLocalValue } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+// date | result | printer | material | grams | minutes | cost | edit/delete. Narrow: two columns of the same cells.
+const PRINT_GRID =
+  "grid-cols-2 @3xl:grid-cols-[10.5rem_4.5rem_minmax(0,1fr)_11rem_4.5rem_5.5rem_9.5rem_6rem]";
 
 /** Sentinel `Select` value for "no printer" -- Radix `SelectItem` reserves
  * an empty-string value for "no selection", so it can't represent `null`
@@ -371,29 +376,35 @@ function PrintRow({
 
   return (
     <li className="rounded-lg border border-border p-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <span className="font-medium">{formatDateTime(entry.printed_at)}</span>
+      <div className={cn("grid items-center gap-x-3 gap-y-1.5 text-sm", PRINT_GRID)}>
+        <span className="font-medium tabular-nums">{formatDateTime(entry.printed_at)}</span>
+        <span>
           <Badge variant={badge.variant} className={badge.className}>
             {t(RESULT_LABELS[entry.result])}
           </Badge>
-          {entry.printer_name ? <span className="text-muted-foreground">{entry.printer_name}</span> : null}
+        </span>
+        <span className={cn("col-span-full min-w-0 truncate text-muted-foreground @3xl:col-span-1", !entry.printer_name && "hidden @3xl:block")} title={entry.printer_name ?? undefined}>
+          {entry.printer_name ?? EMPTY_VALUE}
+        </span>
+        <span className={cn("col-span-full min-w-0 overflow-hidden @3xl:col-span-1", !entry.material && !entry.filament && "hidden @3xl:block")}>
           {entry.material ? (
-            <FilamentChip color={entry.material.color ?? undefined} material={entry.material.name} size="sm" />
+            <FilamentChip color={entry.material.color ?? undefined} material={entry.material.name} size="sm" className="max-w-full" />
           ) : entry.filament ? (
-            <span className="text-muted-foreground">{entry.filament}</span>
-          ) : null}
-          {entry.filament_g != null ? (
-            <span className="text-muted-foreground">{entry.filament_g} g</span>
-          ) : null}
-          {entry.duration_min != null ? (
-            <span className="text-muted-foreground">{t("mdPrints.minutes", { n: entry.duration_min })}</span>
-          ) : null}
-          {entry.total_cost != null ? (
-            <span className="text-muted-foreground">{t("mdPrints.estCost", { cost: formatCost(entry.total_cost) })}</span>
-          ) : null}
-        </div>
-        <div className="flex shrink-0 gap-3 text-xs">
+            <span className="block truncate text-muted-foreground" title={entry.filament}>{entry.filament}</span>
+          ) : (
+            <span className="text-muted-foreground">{EMPTY_VALUE}</span>
+          )}
+        </span>
+        <span className={cn("col-span-full text-muted-foreground tabular-nums @3xl:col-span-1 @3xl:text-right", entry.filament_g == null && "hidden @3xl:block")}>
+          {entry.filament_g != null ? `${entry.filament_g} g` : EMPTY_VALUE}
+        </span>
+        <span className={cn("col-span-full text-muted-foreground tabular-nums @3xl:col-span-1 @3xl:text-right", entry.duration_min == null && "hidden @3xl:block")}>
+          {entry.duration_min != null ? t("mdPrints.minutes", { n: entry.duration_min }) : EMPTY_VALUE}
+        </span>
+        <span className={cn("col-span-full text-muted-foreground tabular-nums @3xl:col-span-1 @3xl:text-right", entry.total_cost == null && "hidden @3xl:block")}>
+          {entry.total_cost != null ? t("mdPrints.estCost", { cost: formatCost(entry.total_cost) }) : EMPTY_VALUE}
+        </span>
+        <div className="col-span-full flex gap-3 text-xs @3xl:col-span-1 @3xl:justify-end">
           <button type="button" className="hover:underline" onClick={() => setEditing(true)}>
             {t("common.edit")}
           </button>
@@ -471,7 +482,7 @@ export function PrintsTab({ model }: { model: ModelDetail }) {
       {prints.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("mdPrints.empty")}</p>
       ) : (
-        <ul className="space-y-3">
+        <ul className="@container space-y-3">
           {prints.map((entry) => (
             <PrintRow
               key={entry.id}

@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label";
 import { SwitchRow } from "@/components/ui/switch-row";
 import { cn } from "@/lib/utils";
 import { isScheduleSet, schedulingSummary, type BatchChoice, type ScheduleDraft } from "@/lib/schedule";
+import { nativeSelectClass } from "@/components/ui/native-select";
 
 /** Segmented inherit | on | off preheat control + chamber target. */
 function PreheatField({
@@ -141,7 +142,7 @@ function BatchPicker({ value, onChange }: { value: BatchChoice; onChange: (b: Ba
       <Label htmlFor="sched-batch">{t("queueSched.batch")}</Label>
       <select
         id="sched-batch"
-        className="h-8 w-64 rounded-md border border-input bg-transparent ps-2 text-sm"
+        className={`${nativeSelectClass} w-64`}
         value={selectValue}
         onChange={(e) => {
           const v = e.target.value;

@@ -21,7 +21,7 @@ import { DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
-import { formatCost } from "@/lib/format";
+import { EMPTY_VALUE, formatCost } from "@/lib/format";
 import { CostCenterForm } from "@/components/finance/CostCenterForm";
 import { DepositDialog } from "@/components/finance/DepositDialog";
 
@@ -92,10 +92,10 @@ export function CostCenterTable({
             <TableRow>
               <TableHead>{t("finance.col.name")}</TableHead>
               <TableHead>{t("finance.col.owner")}</TableHead>
-              <TableHead>{t("finance.col.balance")}</TableHead>
-              <TableHead>{t("finance.col.reserved")}</TableHead>
-              <TableHead>{t("finance.col.month")}</TableHead>
-              <TableHead>{t("finance.col.available")}</TableHead>
+              <TableHead className="text-right">{t("finance.col.balance")}</TableHead>
+              <TableHead className="text-right">{t("finance.col.reserved")}</TableHead>
+              <TableHead className="text-right">{t("finance.col.month")}</TableHead>
+              <TableHead className="text-right">{t("finance.col.available")}</TableHead>
               <TableHead>{t("finance.col.active")}</TableHead>
               {isManager && <TableHead className="text-right">{t("finance.col.actions")}</TableHead>}
             </TableRow>
@@ -125,23 +125,25 @@ export function CostCenterTable({
                     ? t("finance.userN", { id: c.owner_user_id })
                     : c.group_id != null
                       ? t("finance.groupN", { id: c.group_id })
-                      : "—"}
+                      : EMPTY_VALUE}
                 </TableCell>
-                <TableCell className="font-mono tabular-nums">{formatCost(c.balance)}</TableCell>
-                <TableCell className="font-mono tabular-nums">{formatCost(c.open_reserved)}</TableCell>
-                <TableCell className="font-mono tabular-nums">
-                  {formatCost(c.month_spent)}
-                  {c.budget_monthly != null ? ` / ${formatCost(c.budget_monthly)}` : ""}
-                  {c.budget_monthly != null && c.budget_monthly > 0 && (
-                    <Progress
-                      className="mt-1 h-1.5 w-24"
-                      aria-label={t("finance.budgetUsage")}
-                      value={Math.min(100, Math.max(0, (c.month_spent / c.budget_monthly) * 100))}
-                    />
-                  )}
+                <TableCell className="text-right font-mono tabular-nums">{formatCost(c.balance)}</TableCell>
+                <TableCell className="text-right font-mono tabular-nums">{formatCost(c.open_reserved)}</TableCell>
+                <TableCell className="text-right font-mono tabular-nums">
+                  <div className="relative ml-auto w-fit">
+                    {formatCost(c.month_spent)}
+                    {c.budget_monthly != null ? ` / ${formatCost(c.budget_monthly)}` : ""}
+                    {c.budget_monthly != null && c.budget_monthly > 0 && (
+                      <Progress
+                        className="absolute inset-x-0 -bottom-1.5 h-1"
+                        aria-label={t("finance.budgetUsage")}
+                        value={Math.min(100, Math.max(0, (c.month_spent / c.budget_monthly) * 100))}
+                      />
+                    )}
+                  </div>
                 </TableCell>
-                <TableCell className="font-mono tabular-nums">
-                  {c.available != null ? formatCost(c.available) : "—"}
+                <TableCell className="text-right font-mono tabular-nums">
+                  {c.available != null ? formatCost(c.available) : EMPTY_VALUE}
                 </TableCell>
                 <TableCell>
                   <Badge variant={c.active ? "outline" : "destructive"}>{c.active ? t("finance.col.active") : t("finance.inactive")}</Badge>
