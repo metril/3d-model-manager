@@ -89,6 +89,7 @@ from app.services import (
     camera_http,
     events,
     maintenance,
+    orcaslicer_proxy,
     printer_events,
     signed_urls,
     spool_inventory,
@@ -176,6 +177,7 @@ async def create_printer(
     await db.commit()
     await db.refresh(printer)
     await maintenance.seed_defaults(db, printer)
+    await orcaslicer_proxy.resync(db, settings)
     await events.publish_event(settings.redis_url, {"type": "orcaslicer.printers_changed"})
     return PrinterOut.from_model(printer)
 
@@ -293,6 +295,7 @@ async def update_printer(
     await db.commit()
     await db.refresh(printer)
     await printer_events.anotify_url(settings.redis_url, printer.id)
+    await orcaslicer_proxy.resync(db, settings)
     await events.publish_event(settings.redis_url, {"type": "orcaslicer.printers_changed"})
     return PrinterOut.from_model(printer)
 
@@ -322,6 +325,7 @@ async def delete_printer(printer_id: int, db: AsyncSession = Depends(get_db)) ->
     )
     await db.delete(printer)
     await db.commit()
+    await orcaslicer_proxy.resync(db, get_settings())
     await events.publish_event(get_settings().redis_url, {"type": "orcaslicer.printers_changed"})
 
 

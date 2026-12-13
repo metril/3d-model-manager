@@ -67,6 +67,12 @@ services:
     build: !reset null
     pull_policy: always
 
+  # OrcaSlicer proxy printers (profile orcaslicer): same image.
+  orcaslicer-printer:
+    image: ghcr.io/metril/3d-model-manager:${IMAGE_TAG:-latest}
+    build: !reset null
+    pull_policy: always
+
   slicer:
     image: ghcr.io/metril/3d-model-manager-slicer:${IMAGE_TAG:-latest}
     build: !reset null

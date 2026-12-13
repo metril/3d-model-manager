@@ -340,6 +340,10 @@ class PrintQueueEntry(Base):
     # Celery task id of the in-flight `slice_file`, so cancel can revoke it.
     slice_task_id: Mapped[str | None] = mapped_column(String)
     ams_mapping: Mapped[dict | None] = mapped_column(JSONB)
+    # Where the entry came from (``orcaslicer`` = printed from the OrcaSlicer sidecar) and the
+    # slots the print uses at intake: ``[{"slot", "color", "material"}]`` (1-based, display only).
+    source: Mapped[str | None] = mapped_column(String)
+    slots: Mapped[list | None] = mapped_column(JSONB)
     print_options: Mapped[dict | None] = mapped_column(JSONB)
     # P7 review/billing plan columns below. `cost_center_id` is the budget
     # this entry reserves/charges against (NULL when billing is off or the

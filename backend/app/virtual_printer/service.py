@@ -1,5 +1,10 @@
 """Runs one virtual printer: SSDP + MQTT + FTPS, correlating a slicer's FTP
-upload with its ``project_file`` command (either arrival order)."""
+upload with its ``project_file`` command (either arrival order).
+
+``internal=True`` is one identity of an OrcaSlicer proxy printer (see
+``app.virtual_printer.internal``): no SSDP, a CA-signed certificate, the real printer's
+filaments mirrored into every report, always IDLE, the OrcaSlicer plugin's ``verify_job``
+probe upload dropped, and prints attributed to the active OrcaSlicer session's user."""
 
 from __future__ import annotations
 
@@ -7,11 +12,14 @@ import asyncio
 import logging
 import socket
 from collections import deque
+from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 from app.config import Settings
 from app.virtual_printer import certs
+from app.virtual_printer.filament import FilamentMirror
 from app.virtual_printer.ftps import FtpsServer
 from app.virtual_printer.intake import IngestResult, VpConfig, VpNetwork, ingest, normalize_name
 from app.virtual_printer.mqtt import MqttBroker
@@ -23,6 +31,8 @@ log = logging.getLogger("virtual_printer")
 # archived, never queued, once this many seconds pass.
 ORPHAN_UPLOAD_S = 30.0
 PENDING_COMMAND_S = 120.0
+# OrcaSlicer's networking plugin uploads this probe before every print; it is never a model.
+PROBE_UPLOAD = "verify_job"
 
 
 def preflight(net: VpNetwork) -> list[str]:
@@ -49,16 +59,32 @@ _MAX_RESULTS = 100  # only a recent-history tail; unbounded growth leaks over we
 
 
 class VirtualPrinterService:
-    def __init__(self, settings: Settings, cfg: VpConfig, net: VpNetwork):
+    def __init__(
+        self,
+        settings: Settings,
+        cfg: VpConfig,
+        net: VpNetwork,
+        *,
+        internal: bool = False,
+        mirror: FilamentMirror | None = None,
+        on_clients: Callable[[int], None] | None = None,
+        resolve_user: Callable[[], int | None] | None = None,
+    ):
         self.settings, self.cfg, self.net = settings, cfg, net
+        self.internal = internal
+        self._resolve_user = resolve_user
         base = settings.data_dir / "virtual-printer"
-        self.upload_dir = base / "uploads"
+        self.upload_dir = base / "uploads" / (f"proxy-{cfg.serial}" if internal else "")
         self.results: deque[IngestResult] = deque(maxlen=_MAX_RESULTS)
         self._uploads: dict[str, Path] = {}
         self._commands: dict[str, dict[str, Any]] = {}
         self._timers: dict[str, asyncio.TimerHandle] = {}
         self._tasks: set[asyncio.Task] = set()
-        cert, key = certs.ensure_cert(base / "certs", cfg.serial)
+        if internal:
+            ips = [i for i in ("127.0.0.1", net.pasv_address) if i]
+            cert, key = certs.ensure_leaf(base / "certs", cfg.serial, ips)
+        else:
+            cert, key = certs.ensure_cert(base / "certs", cfg.serial)
         self.mqtt = MqttBroker(
             serial=cfg.serial,
             model=cfg.model,
@@ -68,6 +94,9 @@ class VirtualPrinterService:
             bind=net.bind,
             port=net.port_mqtt,
             on_print=self._on_print,
+            mirror=mirror,
+            on_clients=on_clients,
+            always_idle=internal,
         )
         self.ftps = FtpsServer(
             upload_dir=self.upload_dir,
@@ -81,23 +110,28 @@ class VirtualPrinterService:
             pasv_address=net.pasv_address,
             on_upload=self._on_upload,
         )
-        self.ssdp = SsdpAnnouncer(
-            name=cfg.name,
-            model=cfg.model,
-            serial=cfg.serial,
-            bind=net.bind,
-            port=net.port_ssdp,
+        self.ssdp = (
+            None
+            if internal
+            else SsdpAnnouncer(
+                name=cfg.name,
+                model=cfg.model,
+                serial=cfg.serial,
+                bind=net.bind,
+                port=net.port_ssdp,
+            )
         )
 
     async def start(self) -> None:
         await self.ftps.start()
         await self.mqtt.start()
-        await self.ssdp.start()
+        if self.ssdp is not None:
+            await self.ssdp.start()
         log.info(
             "virtual printer %r (%s) up: ssdp=%s mqtt=%s ftps=%s mode=%s",
             self.cfg.name,
             self.cfg.serial,
-            self.ssdp.port,
+            self.ssdp.port if self.ssdp else None,
             self.mqtt.port,
             self.ftps.port,
             self.cfg.mode.value,
@@ -106,7 +140,8 @@ class VirtualPrinterService:
     async def stop(self) -> None:
         for t in self._timers.values():
             t.cancel()
-        await self.ssdp.stop()
+        if self.ssdp is not None:
+            await self.ssdp.stop()
         await self.mqtt.stop()
         await self.ftps.stop()
 
@@ -126,6 +161,9 @@ class VirtualPrinterService:
         self._arm(key, PENDING_COMMAND_S, self._expire_command)
 
     async def _on_upload(self, path: Path, _ip: str) -> None:
+        if path.name == PROBE_UPLOAD:
+            await asyncio.to_thread(path.unlink, missing_ok=True)
+            return
         key = normalize_name(path.name)
         self._cancel(key)
         options = self._commands.pop(key, None)
@@ -163,8 +201,17 @@ class VirtualPrinterService:
 
     async def _process(self, key: str, path: Path, options: dict[str, Any] | None) -> None:
         name = path.name
+        cfg = self.cfg
+        if self._resolve_user is not None:
+            try:
+                uid = await asyncio.to_thread(self._resolve_user)
+            except Exception:
+                log.exception("could not resolve the OrcaSlicer session user")
+                uid = None
+            if uid is not None:
+                cfg = replace(cfg, created_by_user_id=uid)
         try:
-            res = await asyncio.to_thread(ingest, self.settings, self.cfg, path, options)
+            res = await asyncio.to_thread(ingest, self.settings, cfg, path, options)
             self.results.append(res)
             log.info("virtual printer ingested %s -> %s", name, res)
         except Exception:

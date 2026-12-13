@@ -202,6 +202,7 @@ def resolve_and_attach_sync(
     *,
     filename: str,
     staged: StagedFile,
+    keep_existing: bool = False,
 ) -> IntakeResult:
     """SYNC twin of ``resolve_and_attach`` for the T5 watcher, given an
     already-staged file (mirrors ``app.tasks.importing``'s use of
@@ -244,6 +245,25 @@ def resolve_and_attach_sync(
     existing = session.execute(
         select(File).where(File.revision_id == revision.id, File.rel_path == rel_path)
     ).scalar_one_or_none()
+    if existing is not None and keep_existing:
+        # A second print of the same plate must not replace (and so delete, with its queue
+        # entry) the first: store this one beside it as ``name (2).gcode.3mf``.
+        taken = set(
+            session.execute(select(File.rel_path).where(File.revision_id == revision.id)).scalars()
+        )
+        stem, ext = (
+            (rel_path[:-10], rel_path[-10:])
+            if rel_path.lower().endswith(".gcode.3mf")
+            else (rel_path.rsplit(".", 1)[0], "." + rel_path.rsplit(".", 1)[1])
+            if "." in rel_path
+            else (rel_path, "")
+        )
+        n = 2
+        while f"{stem} ({n}){ext}" in taken:
+            n += 1
+        rel_path = f"{stem} ({n}){ext}"
+        staged = replace(staged, rel_path=rel_path)
+        existing = None
     action: Action = "created" if created else ("replaced" if existing is not None else "attached")
 
     if existing is not None:

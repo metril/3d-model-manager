@@ -24,13 +24,21 @@ from app.services import billing, slicer_intake
 from app.services.app_config import get_app_config_sync
 from app.services.library import get_live_file_sync
 from app.services.print_plan import estimate_item_sync
+from app.services.printer_state import read_state_sync
 from app.services.queue_position import append_position_sync
+from app.services.redis_pool import get_sync_redis
 from app.services.server_config import ServerConfig, get_server_config_sync
 from app.services.slicer_naming import _safe_basename
 from app.services.storage_backends import resolve_default_backend_sync
 from app.tasks import base
 
 log = logging.getLogger("virtual_printer")
+
+SOURCE_ORCASLICER = "orcaslicer"
+_UNMAPPED = -1
+_EXTERNAL = 254  # global id of the external spool (``spool_inventory.EXTERNAL_SLOT``)
+_MAX_GLOBAL_TRAY = 4 * (128 + 4)  # AMS units 0-3, AMS HT units 128-131
+_MAX_FILAMENTS = 64
 
 
 @dataclass(frozen=True)
@@ -74,6 +82,9 @@ class VpConfig:
     mode: VirtualPrinterMode
     target_printer_id: int | None
     created_by_user_id: int | None
+    # An OrcaSlicer proxy printer: its slots are the real printer's, so the slicer's AMS
+    # mapping is kept (validated) and the entry is tagged ``source="orcaslicer"``.
+    internal: bool = False
 
 
 @dataclass(frozen=True)
@@ -140,7 +151,7 @@ def _ingest(
         with base.sync_session() as s:
             backend, _ = resolve_default_backend_sync(s, settings)
             res = slicer_intake.resolve_and_attach_sync(
-                s, backend, settings, filename=path.name, staged=staged
+                s, backend, settings, filename=path.name, staged=staged, keep_existing=cfg.internal
             )
             entry_id = None
             if options is not None and cfg.mode is not VirtualPrinterMode.ARCHIVE:
@@ -162,16 +173,22 @@ def _enqueue(
     if blob is None or blob.format != BlobFormat.GCODE_3MF:
         return None  # not a sliced file: library only, nothing printable to queue
     mode = cfg.mode
+    if cfg.internal:
+        mode = VirtualPrinterMode.REVIEW  # an OrcaSlicer print always waits for approval
     if mode is VirtualPrinterMode.PROXY and cfg.target_printer_id is None:
         log.warning("virtual printer %r: proxy target is gone; falling back to review", cfg.name)
         mode = VirtualPrinterMode.REVIEW
     proxy = mode is VirtualPrinterMode.PROXY
+    target = cfg.target_printer_id if proxy or cfg.internal else None
+    mapping, slots = (
+        orca_mapping(settings, cfg.target_printer_id, options) if cfg.internal else (None, None)
+    )
     position = append_position_sync(s)
     entry = PrintQueueEntry(
         model_id=model_id,
         file_id=file_id,
         sliced_file_id=file_id,
-        printer_id=cfg.target_printer_id if proxy else None,
+        printer_id=target,
         plate=_plate(options),
         copies=1,
         state=QueueState.READY,
@@ -180,9 +197,13 @@ def _enqueue(
             ReviewState.PENDING if mode is VirtualPrinterMode.REVIEW else ReviewState.NONE
         ),
         created_by_user_id=cfg.created_by_user_id,
+        # A LAN virtual printer has no AMS, so its slicer mapping is meaningless: the
+        # dispatcher plans one against the real printer. An OrcaSlicer proxy mirrors the
+        # real printer's slots, so its (validated) mapping is the user's choice.
+        ams_mapping=mapping,
+        source=SOURCE_ORCASLICER if cfg.internal else None,
+        slots=slots,
     )
-    # The slicer's AMS mapping refers to the virtual printer (no AMS), so it
-    # is never stored: the dispatcher plans one against the real printer.
     s.add(entry)
     s.flush()
     uid = cfg.created_by_user_id
@@ -196,3 +217,87 @@ def _enqueue(
         )
     s.commit()
     return entry.id
+
+
+def _global_tray(ams_id: Any, slot_id: Any) -> int | None:
+    """One ``ams_mapping2`` item -> the repo's global tray id (``unit * 4 + slot``, 254 =
+    external spool, -1 = unused); None when malformed."""
+    if isinstance(ams_id, bool) or isinstance(slot_id, bool):
+        return None
+    if not isinstance(ams_id, int) or not isinstance(slot_id, int):
+        return None
+    if ams_id == 255 and slot_id == 255:
+        return _UNMAPPED  # OrcaSlicer's "this filament is not used"
+    if ams_id in (254, 255):
+        return _EXTERNAL  # the external spool (main/deputy nozzle)
+    if 0 <= ams_id <= 131 and 0 <= slot_id <= 3:
+        return ams_id * 4 + slot_id
+    return None
+
+
+def convert_ams_mapping(options: dict[str, Any]) -> list[int] | None:
+    """OrcaSlicer's ``project_file`` mapping -> the repo's global-slot list (one entry per
+    project filament; -1 unused). ``ams_mapping2`` (``[{ams_id, slot_id}]``) wins; the legacy
+    ``ams_mapping`` (``unit * 4 + slot``, -1 for unused AND external) is the fallback. None
+    when absent or malformed."""
+    v2 = options.get("ams_mapping2")
+    if isinstance(v2, list) and v2:
+        if len(v2) > _MAX_FILAMENTS:
+            return None
+        out = [
+            _global_tray(i.get("ams_id"), i.get("slot_id")) if isinstance(i, dict) else None
+            for i in v2
+        ]
+        return None if any(v is None for v in out) else [int(v) for v in out if v is not None]
+    legacy = options.get("ams_mapping")
+    if (
+        isinstance(legacy, list)
+        and 0 < len(legacy) <= _MAX_FILAMENTS
+        and all(isinstance(v, int) and not isinstance(v, bool) for v in legacy)
+    ):
+        return [v if v >= 0 else _UNMAPPED for v in legacy]
+    return None
+
+
+def orca_mapping(
+    settings: Settings, printer_id: int | None, options: dict[str, Any]
+) -> tuple[list[int] | None, list[dict[str, Any]] | None]:
+    """``(ams_mapping, slots)`` for an OrcaSlicer print on ``printer_id``: the converted mapping,
+    kept only when every slot exists on the real printer (an unknown slot would send the
+    print to the wrong spool), plus the 1-based slots the print uses for the review card."""
+    mapping = convert_ams_mapping(options)
+    if mapping is None:
+        return None, None
+    state = _printer_state(settings, printer_id)
+    trays = {
+        t["slot"]: t
+        for t in (state or {}).get("trays") or []
+        if isinstance(t, dict) and isinstance(t.get("slot"), int)
+    }
+    for v in mapping:
+        if v in (_UNMAPPED, _EXTERNAL):
+            continue
+        if not 0 <= v < _MAX_GLOBAL_TRAY or (trays and v not in trays):
+            log.warning(
+                "orcaslicer print: slot %s is not on printer %s; mapping dropped", v, printer_id
+            )
+            return None, []
+    slots = []
+    for v in dict.fromkeys(v for v in mapping if v not in (_UNMAPPED, _EXTERNAL)):
+        t = trays.get(v) or {}
+        slots.append({"slot": v + 1, "color": t.get("color"), "material": t.get("material")})
+    return mapping, slots
+
+
+def _printer_state(settings: Settings, printer_id: int | None) -> dict | None:
+    if printer_id is None:
+        return None
+    try:
+        client = get_sync_redis(settings.redis_url, socket_timeout=2, socket_connect_timeout=2)
+        try:
+            return read_state_sync(client, printer_id)
+        finally:
+            client.close()
+    except Exception:  # noqa: BLE001
+        log.warning("could not read printer %s state for the OrcaSlicer mapping", printer_id)
+        return None

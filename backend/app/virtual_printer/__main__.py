@@ -1,6 +1,7 @@
 """``python -m app.virtual_printer``: serve the lowest-id enabled virtual
 printer; re-read the DB every 10 s and restart on any change.
 
+``--internal`` serves every OrcaSlicer proxy printer instead (``internal``).
 With no enabled row the process idles and binds nothing. Network settings
 (``vp_*`` in the ``server`` config) hot-reload. Port conflicts surface as an
 ``error`` status, never an exit. Status goes to Redis ``tdmm:vp:status``."""
@@ -79,7 +80,7 @@ def load_active(settings: Settings) -> VpConfig | None:
     with base.sync_session() as s:
         row = s.scalars(
             select(VirtualPrinter)
-            .where(VirtualPrinter.enabled.is_(True))
+            .where(VirtualPrinter.enabled.is_(True), VirtualPrinter.internal.is_(False))
             .order_by(VirtualPrinter.id)
             .limit(1)
         ).first()
@@ -179,9 +180,15 @@ def main() -> None:
     from app.logging_config import LevelPoller, configure_logging
     from app.services.server_config import seed_all_sync_safe
 
-    configure_logging(service="virtual-printer")
+    configure_logging(
+        service="orcaslicer-printer" if "--internal" in sys.argv[1:] else "virtual-printer"
+    )
     settings = get_settings()
     poller = LevelPoller(ttl_s=30)
+    if "--internal" in sys.argv[1:]:
+        from app.virtual_printer.internal import run_internal
+
+        sys.exit(asyncio.run(run_internal(settings, seed=seed_all_sync_safe)))
     sys.exit(
         asyncio.run(run(settings, seed=seed_all_sync_safe, on_poll=lambda: apply_log_level(poller)))
     )
