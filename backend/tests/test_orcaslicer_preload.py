@@ -162,11 +162,18 @@ def test_apply_sets_machine_filaments_and_colors(op, tree) -> None:
     assert "Bambu PLA Basic @BBL A1M" in c["filaments"]  # made visible
 
 
-def test_apply_keeps_flush_data_when_count_same(op, tree) -> None:
+def test_apply_keeps_flush_data_when_colors_same(op, tree) -> None:
+    c = conf()
+    s = op.validate_spec(spec(slot(0, "#000000"), slot(1, "#FFFFFF"), slot(2, "#FF0000")))
+    assert op.apply(c, s, *tree)
+    assert c["orca_presets"][1]["flush_volumes_matrix"] == "0|1|1|0|1|1|0|1|1"
+
+
+def test_apply_drops_flush_data_when_colors_change(op, tree) -> None:
     c = conf()
     s = op.validate_spec(spec(slot(0, "#111111"), slot(1, "#222222"), slot(2, "#333333")))
     assert op.apply(c, s, *tree)
-    assert c["orca_presets"][1]["flush_volumes_matrix"] == "0|1|1|0|1|1|0|1|1"
+    assert "flush_volumes_matrix" not in c["orca_presets"][1]
 
 
 def test_apply_prefers_machine_compatible_preset(op, tree) -> None:

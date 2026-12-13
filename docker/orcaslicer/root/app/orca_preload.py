@@ -165,7 +165,7 @@ def apply(conf: dict, spec: dict, bbl_dir: str = BBL_DIR, user_dir: str = USER_D
     entry["filament_colors"] = colors
     entry["filament_multi_colors"] = colors
     entry["filament_color_types"] = ",".join("1" for _ in names)
-    if old_count != len(names):  # Orca recomputes the purge volumes for the new count
+    if old_colors != colors:  # Orca recomputes the purge volumes for the new filaments
         entry.pop("flush_volumes_matrix", None)
         entry.pop("flush_volumes_vector", None)
 
