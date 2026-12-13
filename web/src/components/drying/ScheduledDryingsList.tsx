@@ -14,10 +14,20 @@ import { cn } from "@/lib/utils";
 
 const LIVE = new Set(["pending", "waiting", "running", "failed"]);
 
-// Wide: [printer] | unit | filament | start | state | source | note | cancel. Narrow: two columns, same cells.
-const GRID_PRINTER =
-  "grid-cols-2 @3xl:grid-cols-[8rem_4.5rem_11rem_12rem_6rem_8rem_minmax(0,1fr)_4.5rem]";
-const GRID_SINGLE = "grid-cols-2 @3xl:grid-cols-[4.5rem_11rem_12rem_6rem_8rem_minmax(0,1fr)_4.5rem]";
+// Wide: [printer] | unit | filament | start | state | source | cancel, the note on its own line below.
+// Narrow: two columns of the same cells. Each template fits its breakpoint: 51rem / 43.5rem of tracks and gaps.
+const LAYOUT = {
+  printer: {
+    grid: "grid-cols-2 @min-[52rem]:grid-cols-[7rem_4.5rem_9rem_9.5rem_6rem_7.5rem_4.5rem]",
+    cancel: "col-start-2 @min-[52rem]:col-auto",
+    when: "@min-[52rem]:truncate",
+  },
+  single: {
+    grid: "grid-cols-2 @min-[44rem]:grid-cols-[4.5rem_9rem_9.5rem_6rem_7.5rem_4.5rem]",
+    cancel: "col-start-2 @min-[44rem]:col-auto",
+    when: "@min-[44rem]:truncate",
+  },
+};
 
 function Row({ s, printerName, showPrinter }: { s: ScheduledDrying; printerName: string; showPrinter: boolean }) {
   const { t } = useTranslation();
@@ -29,29 +39,32 @@ function Row({ s, printerName, showPrinter }: { s: ScheduledDrying; printerName:
     s.status === "failed" && s.error_code
       ? t(`drying.waiting.${s.error_code}`, { defaultValue: t(`drying.failure.${s.error_code}`, { defaultValue: s.error_code }) })
       : null;
+  const L = showPrinter ? LAYOUT.printer : LAYOUT.single;
   return (
-    <li className={cn("grid items-center gap-x-2 gap-y-1 text-sm", showPrinter ? GRID_PRINTER : GRID_SINGLE)} data-testid="dry-schedule">
+    <li className={cn("grid items-center gap-x-2 gap-y-1 text-sm", L.grid)} data-testid="dry-schedule">
       {showPrinter ? <span className="min-w-0 truncate font-medium" title={printerName}>{printerName}</span> : null}
       <span>{unitLabel(s.ams_id)}</span>
       <span className="min-w-0 truncate tabular-nums">
         {s.filament} · {s.temp}°C · {s.duration_hours}h
       </span>
-      <span className="min-w-0 text-muted-foreground tabular-nums @3xl:truncate" title={when}>{when}</span>
+      <span className={cn("min-w-0 text-muted-foreground tabular-nums", L.when)} title={when}>{when}</span>
       <span>
         <Badge variant="secondary">{t(`drying.state.${s.status}`)}</Badge>
       </span>
       <span>{s.source !== "manual" ? <Badge variant="outline">{t(`drying.list.source.${s.source}`)}</Badge> : <span className="text-muted-foreground">{EMPTY_VALUE}</span>}</span>
-      <span className={cn("col-span-full min-w-0 truncate text-xs @3xl:col-span-1", !reason && !failure && "hidden @3xl:block")}>
-        {reason ? <span className="text-muted-foreground">{reason}</span> : null}
-        {failure ? <span className="text-destructive">{failure}</span> : null}
-      </span>
-      <span className="col-start-2 justify-self-end @3xl:col-auto">
+      <span className={cn("justify-self-end", L.cancel)}>
         {(s.status === "pending" || s.status === "waiting") && canPrinter(s.printer_id, "control") ? (
           <Button type="button" size="xs" variant="ghost" disabled={cancel.isPending} onClick={() => cancel.mutate(s)}>
             {t("drying.cancel")}
           </Button>
         ) : null}
       </span>
+      {reason || failure ? (
+        <span className="col-span-full min-w-0 text-xs" title={reason ?? failure ?? undefined}>
+          {reason ? <span className="text-muted-foreground">{reason}</span> : null}
+          {failure ? <span className="text-destructive">{failure}</span> : null}
+        </span>
+      ) : null}
     </li>
   );
 }

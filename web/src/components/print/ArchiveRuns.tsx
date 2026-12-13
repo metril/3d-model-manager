@@ -30,8 +30,8 @@ function runColumns(t: TFunction, r: ArchiveRun | null): DenseColumn[] {
       className: "w-[4.5rem]",
     },
     // Printer and duration are a muted second line in narrow containers (`below`), columns when wide.
-    { key: "printer", label: label("printer"), node: r?.printer_name || EMPTY_VALUE, title: r?.printer_name ?? undefined, from: "md", align: "start", className: "w-28" },
-    { key: "duration", label: label("duration"), node: r?.duration_min != null ? humanizeDuration(r.duration_min * 60) : EMPTY_VALUE, from: "md", className: "w-16" },
+    { key: "printer", label: label("printer"), node: r?.printer_name || EMPTY_VALUE, title: r?.printer_name ?? undefined, from: "xl", align: "start", className: "w-28" },
+    { key: "duration", label: label("duration"), node: r?.duration_min != null ? humanizeDuration(r.duration_min * 60) : EMPTY_VALUE, from: "xl", className: "w-16" },
     { key: "cost", label: label("cost"), node: formatCost(r?.total_cost), from: "always", className: "w-16" },
   ];
 }
@@ -52,12 +52,12 @@ export function ArchiveRuns({ archiveId }: { archiveId: number }) {
               selected={r.is_latest}
               liProps={{ "data-testid": "archive-run", "data-latest": r.is_latest } as React.HTMLAttributes<HTMLLIElement>}
               name={<span className="font-sans text-xs whitespace-nowrap">{formatDateTime(r.finished_at ?? r.printed_at)}</span>}
-              meta={r.is_latest ? <Badge variant="outline">{t("archiveX.runs.latest")}</Badge> : null}
+              meta={r.is_latest ? <Badge variant="outline" className="hidden @xl/files:inline-flex">{t("archiveX.runs.latest")}</Badge> : null}
               columns={runColumns(t, r)}
               below={
-                r.printer_name || r.duration_min != null ? (
-                  <div className="px-2 pb-1.5 text-xs text-muted-foreground @md/files:hidden">
-                    {[r.printer_name, r.duration_min != null ? humanizeDuration(r.duration_min * 60) : null].filter(Boolean).join(" · ")}
+                r.is_latest || r.printer_name || r.duration_min != null ? (
+                  <div className="px-2 pb-1.5 text-xs text-muted-foreground @xl/files:hidden">
+                    {[r.is_latest ? t("archiveX.runs.latest") : null, r.printer_name, r.duration_min != null ? humanizeDuration(r.duration_min * 60) : null].filter(Boolean).join(" · ")}
                   </div>
                 ) : undefined
               }

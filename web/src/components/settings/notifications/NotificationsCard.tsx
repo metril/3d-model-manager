@@ -25,7 +25,7 @@ import { Switch } from "@/components/ui/switch";
 
 // icon | name + kind | switch | Test | edit | delete. Narrow: the controls take a second line at the same columns.
 const ROW_GRID = "grid-cols-[1rem_minmax(0,1fr)] @xl:grid-cols-[1rem_minmax(0,1fr)_2rem_5.5rem_2rem_2rem]";
-const CONTROLS = "col-start-2 grid grid-cols-[2rem_5.5rem_2rem_2rem] items-center gap-3 @xl:contents";
+const CONTROLS = "col-start-2 grid grid-cols-[2rem_minmax(0,5.5rem)_2rem_2rem] items-center gap-2 @xl:contents";
 
 function KindIcon({ kind }: { kind: string }) {
   const cls = "size-4 text-muted-foreground";

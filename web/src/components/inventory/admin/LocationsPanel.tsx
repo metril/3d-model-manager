@@ -312,20 +312,20 @@ function SensorSection({ location, canWrite }: { location: StorageLocation; canW
             return (
               <li key={s.id} className={cn("grid items-center gap-x-3 gap-y-1 rounded-md border px-2 py-1.5 text-sm", SENSOR_GRID)}>
                 <span className="min-w-0 truncate font-medium" title={s.name}>{s.name}</span>
-                <span className="order-1 col-span-full min-w-0 truncate font-mono text-xs text-muted-foreground @3xl:order-none @3xl:col-span-1" title={s.entity_id}>
+                <span className="order-1 col-span-full min-w-0 truncate font-mono text-xs text-muted-foreground @min-[56rem]:order-none @min-[56rem]:col-span-1" title={s.entity_id}>
                   {s.entity_id}
                 </span>
                 <span className="text-right font-mono tabular-nums">
                   {state != null ? `${state}${r?.unit ?? s.unit ?? ""}` : EMPTY_VALUE}
                 </span>
-                <div className="order-2 col-span-full grid grid-cols-[5rem_5rem_minmax(0,1fr)] items-center gap-x-3 @3xl:order-none @3xl:contents">
-                  <span className="@3xl:pl-3">{alerting ? <Badge variant="destructive">{t("spoolAdmin.sensor.alert")}</Badge> : null}</span>
+                <div className="order-2 col-span-full grid grid-cols-[5rem_5rem_minmax(0,1fr)] items-center gap-x-3 @min-[56rem]:order-none @min-[56rem]:contents">
+                  <span className="@min-[56rem]:pl-3">{alerting ? <Badge variant="destructive">{t("spoolAdmin.sensor.alert")}</Badge> : null}</span>
                   <span className="text-xs tabular-nums text-muted-foreground">
                     {s.alert_below != null || s.alert_above != null
                       ? `${s.alert_below != null ? `< ${s.alert_below} ` : ""}${s.alert_above != null ? `> ${s.alert_above}` : ""}`
                       : EMPTY_VALUE}
                   </span>
-                  <span className="min-w-0 text-xs tabular-nums text-muted-foreground @3xl:truncate" title={formatDateTime(r?.last_changed_at ?? s.last_changed_at)}>{formatDateTime(r?.last_changed_at ?? s.last_changed_at)}</span>
+                  <span className="min-w-0 text-xs tabular-nums text-muted-foreground @min-[56rem]:truncate" title={formatDateTime(r?.last_changed_at ?? s.last_changed_at)}>{formatDateTime(r?.last_changed_at ?? s.last_changed_at)}</span>
                 </div>
                 {canWrite ? (
                   <>
@@ -381,7 +381,7 @@ function SensorSection({ location, canWrite }: { location: StorageLocation; canW
 // Sensor rows. Wide: name | entity | state | alert | thresholds | changed | edit | delete.
 // Narrow: name | state | edit | delete, then entity, then alert | thresholds | changed.
 const SENSOR_GRID =
-  "grid-cols-[minmax(0,1fr)_5rem_3.5rem_4rem] @3xl:grid-cols-[minmax(7rem,11rem)_minmax(0,1fr)_5rem_5rem_5rem_10.5rem_3.5rem_4rem]";
+  "grid-cols-[minmax(0,1fr)_5rem_3.5rem_4rem] @min-[56rem]:grid-cols-[minmax(7rem,11rem)_minmax(0,1fr)_5rem_5rem_5rem_10.5rem_3.5rem_4rem]";
 
 export function LocationsPanel() {
   const { t } = useTranslation();

@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils";
 
 // name | Mark done | edit | delete | History. Narrow: the name takes its own line, the buttons keep their columns.
 const TASK_GRID_CONTROL =
-  "grid-cols-[5.5rem_1.75rem_1.75rem_6.5rem] @xl:grid-cols-[minmax(0,1fr)_5.5rem_1.75rem_1.75rem_6.5rem]";
+  "grid-cols-[5rem_1.75rem_1.75rem_minmax(0,1fr)] @xl:grid-cols-[minmax(0,1fr)_5.5rem_1.75rem_1.75rem_6.5rem]";
 const TASK_GRID_VIEW = "grid-cols-[6.5rem_minmax(0,1fr)] @xl:grid-cols-[minmax(0,1fr)_6.5rem]";
 
 function remaining(task: MaintenanceTask, t: (key: string, opts?: Record<string, unknown>) => string): string {
@@ -148,7 +148,7 @@ function TaskRow({ task, printerId, canControl }: { task: MaintenanceTask; print
         : "";
   return (
     <li className={`space-y-2 rounded-lg border p-3 ${tone}`} data-status={task.status}>
-      <div className={cn("grid items-center gap-2", canControl ? TASK_GRID_CONTROL : TASK_GRID_VIEW)}>
+      <div className={cn("grid items-center gap-1.5 @xl:gap-2", canControl ? TASK_GRID_CONTROL : TASK_GRID_VIEW)}>
         <div className="col-span-full min-w-0 @xl:col-span-1">
           <p className="text-sm font-medium text-foreground">{task.name}</p>
           <p className={`text-xs ${task.status === "overdue" ? "font-medium text-destructive" : "text-muted-foreground"}`}>

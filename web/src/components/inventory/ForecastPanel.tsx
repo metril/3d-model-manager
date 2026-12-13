@@ -217,10 +217,10 @@ export function StockForecastWidget(_props: unknown) {
       {top.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("forecast.noHistory")}</p>
       ) : (
-        <ul className="space-y-1 text-sm">
+        <ul className="@container space-y-1 text-sm">
           {top.map((s) => (
-            <li key={`${s.material}|${s.brand}|${s.color}`} className="grid grid-cols-[minmax(0,1fr)_4rem_9rem] items-center gap-2">
-              <span className="min-w-0 truncate" title={skuName(s)}>{skuName(s)}</span>
+            <li key={`${s.material}|${s.brand}|${s.color}`} className="grid grid-cols-[4rem_minmax(0,1fr)] items-center gap-2 @sm:grid-cols-[minmax(0,1fr)_4rem_9rem]">
+              <span className="col-span-full min-w-0 truncate @sm:col-span-1" title={skuName(s)}>{skuName(s)}</span>
               <span className="text-right tabular-nums text-muted-foreground">{days(s.days_remaining, t)}</span>
               <span className="min-w-0 pl-2">
                 <StatusBadge sku={s} />

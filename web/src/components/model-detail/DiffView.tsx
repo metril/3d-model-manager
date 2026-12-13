@@ -35,11 +35,11 @@ export function DiffView({ diff }: { diff: DiffResponse }) {
             {entries.length === 0 ? (
               <p className="text-xs text-muted-foreground">{t("mdDiff.none")}</p>
             ) : (
-              <ul className="divide-y divide-border rounded-md border border-border">
+              <ul className="@container divide-y divide-border rounded-md border border-border">
                 {entries.map((entry) => (
-                  <li key={entry.rel_path} className="grid grid-cols-[minmax(0,1fr)_5rem_6rem] items-center gap-2 px-2.5 py-1.5">
-                    <span className="truncate font-mono text-xs" title={entry.rel_path}>{entry.rel_path}</span>
-                    <span className="text-right text-xs tabular-nums text-muted-foreground">{entrySize(entry)}</span>
+                  <li key={entry.rel_path} className="grid grid-cols-[minmax(0,1fr)_6rem] items-center gap-2 px-2.5 py-1.5 @sm:grid-cols-[minmax(0,1fr)_5rem_6rem]">
+                    <span className="col-span-full truncate font-mono text-xs @sm:col-span-1" title={entry.rel_path}>{entry.rel_path}</span>
+                    <span className="text-xs tabular-nums text-muted-foreground @sm:text-right">{entrySize(entry)}</span>
                     <span className="pl-2">
                       <Badge variant="outline" className={badgeClassName}>
                         {label}

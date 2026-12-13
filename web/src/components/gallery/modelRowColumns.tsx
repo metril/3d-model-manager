@@ -26,4 +26,4 @@ export function modelRowColumns(t: TFunction, model: ModelSummary | null): Dense
 }
 
 /** Slots the row reserves; the list header passes the same ones. */
-export const MODEL_ROW_SLOTS = { hoverWidth: "w-20", kebab: true } as const;
+export const MODEL_ROW_SLOTS = { hoverWidth: "w-28", kebab: true } as const;

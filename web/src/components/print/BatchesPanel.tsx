@@ -387,13 +387,13 @@ function batchColumns(t: TFunction, b: Batch | null): DenseColumn[] {
           {t(`queueSched.batches.status.${b.status}`)}
         </Badge>
       ) : null,
-      from: "sm",
+      from: "md",
       align: "start",
       className: "w-24",
     },
-    { key: "qty", label: label("qty"), node: b ? `${b.progress.done}/${b.quantity}` : null, from: "sm", className: "w-14" },
-    { key: "progress", label: label("progress"), node: b ? <BatchProgressBar batch={b} /> : null, from: "md", align: "start", className: "w-40" },
-    { key: "due", label: label("due"), node: b ? (b.due_date ?? EMPTY_VALUE) : null, from: "lg", className: "mr-2 w-24" },
+    { key: "qty", label: label("qty"), node: b ? `${b.progress.done}/${b.quantity}` : null, from: "lg", className: "w-14" },
+    { key: "progress", label: label("progress"), node: b ? <BatchProgressBar batch={b} /> : null, from: "2xl", align: "start", className: "w-40" },
+    { key: "due", label: label("due"), node: b ? (b.due_date ?? EMPTY_VALUE) : null, from: "3xl", className: "mr-2 w-24" },
   ];
 }
 
@@ -436,6 +436,7 @@ function BatchRow({
   const items: OverflowItem[] = [];
   if (primary.run !== onEdit) items.push({ id: "edit", label: t("queueSched.batches.edit"), onSelect: onEdit });
   const drawerFields: [string, string][] = [
+    [t("queueSched.batches.cols.status"), t(`queueSched.batches.status.${b.status}`)],
     [t("queueSched.batches.cols.source"), source],
     [t("queueSched.batches.cols.qty"), String(b.quantity)],
     [t("queueSched.batches.cols.due"), b.due_date ?? EMPTY_VALUE],
@@ -454,7 +455,7 @@ function BatchRow({
         </button>
       }
       name={
-        <button type="button" className="hover:underline" onClick={onOpen}>
+        <button type="button" className="max-w-full truncate hover:underline" onClick={onOpen}>
           {b.name}
         </button>
       }

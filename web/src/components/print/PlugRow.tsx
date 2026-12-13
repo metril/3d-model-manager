@@ -52,25 +52,26 @@ function PlugRowView({
   }
   const watts = p.last_power_w ?? linkPowerW ?? null;
   const on = p.last_state === "on";
+  const note =
+    p.auto_off && p.off_delay_mode === "time" && p.auto_off_after_min
+      ? t("plugRow.autoOffTime", { min: p.auto_off_after_min })
+      : p.auto_off && p.off_delay_mode === "temperature"
+        ? t("plugRow.autoOffTemp", { temp: p.off_temp_threshold })
+        : null;
   return (
-    // icon | state | watts | auto-off note | switch: fixed tracks so every card lines up.
+    // icon | state | watts | spacer | switch: fixed tracks so every card lines up; the auto-off note gets its own line.
     <div className="grid grid-cols-[1rem_4rem_3.5rem_minmax(0,1fr)_2rem] items-center gap-2 text-sm" data-testid="plug-row">
       <PlugIcon className="size-4 text-muted-foreground" />
       <span className="font-medium">{p.last_state ? (on ? t("plugRow.on") : t("plugRow.off")) : t("plugRow.unknown")}</span>
       <span className="text-right tabular-nums text-muted-foreground">{watts != null ? `${watts.toFixed(0)} W` : EMPTY_VALUE}</span>
-      <span className="truncate pl-1 text-xs text-muted-foreground">
-        {p.auto_off && p.off_delay_mode === "time" && p.auto_off_after_min
-          ? t("plugRow.autoOffTime", { min: p.auto_off_after_min })
-          : p.auto_off && p.off_delay_mode === "temperature"
-            ? t("plugRow.autoOffTemp", { temp: p.off_temp_threshold })
-            : null}
-      </span>
+      <span aria-hidden />
       <Switch
         aria-label={t("plugRow.power")}
         checked={on}
         disabled={!canControl || toggle.isPending}
         onCheckedChange={(v) => toggle.mutate({ id: p.id, on: v })}
       />
+      {note ? <p className="col-span-full pl-6 text-xs text-muted-foreground">{note}</p> : null}
       {p.last_error ? (
         <p role="alert" className="col-span-full text-xs text-destructive">
           {p.last_error}

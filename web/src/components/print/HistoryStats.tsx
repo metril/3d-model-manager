@@ -59,7 +59,7 @@ function Bar({ label, value, max, valueLabel }: { label: string; value: number; 
 // name | grams | cost | sparkline (96px, its own line when narrow): every row's numbers share the same x.
 const SERIES_GRID = "grid-cols-[minmax(0,1fr)_4rem_4.5rem] @lg:grid-cols-[minmax(0,1fr)_4rem_4.5rem_6rem]";
 // Recent prints. Narrow: name | result | date, the material chip drops to its own line.
-const PRINT_GRID = "grid-cols-[minmax(0,1fr)_4.5rem_6rem] @md:grid-cols-[minmax(0,1fr)_4.5rem_10rem_6rem]";
+const PRINT_GRID = "grid-cols-[minmax(0,1fr)_4.5rem_6rem] @min-[30rem]:grid-cols-[minmax(0,1fr)_4.5rem_10rem_6rem]";
 
 const FILAMENT_RANGES = [30, 90, 365] as const;
 type FilamentRange = `${(typeof FILAMENT_RANGES)[number]}`;
@@ -365,7 +365,7 @@ export function HistoryStats() {
                     <Badge variant={badge.variant} className={badge.className}>
                       {t(RESULT_LABELS[entry.result])}
                     </Badge>
-                    <span className={cn("order-3 col-span-full min-w-0 overflow-hidden @md:order-none @md:col-span-1", !entry.material && "hidden @md:block")}>
+                    <span className={cn("order-3 col-span-full min-w-0 overflow-hidden @min-[30rem]:order-none @min-[30rem]:col-span-1", !entry.material && "hidden @min-[30rem]:block")}>
                       {entry.material ? (
                         <FilamentChip
                           size="sm"

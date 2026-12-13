@@ -51,8 +51,8 @@ export function SplitButton({
           aria-label={primaryAriaLabel ?? primaryLabel}
           onClick={onPrimary}
         >
-          {Icon ? <Icon className="size-3.5" /> : null}
-          {primaryLabel}
+          {Icon ? <Icon className="size-3.5 shrink-0" /> : null}
+          <span className="truncate">{primaryLabel}</span>
         </Button>
       ) : null}
       {visible.length > 0 ? (

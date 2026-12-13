@@ -268,7 +268,7 @@ function BomCard({ project, canWrite }: { project: ProjectDetail; canWrite: bool
                       i.name
                     )}
                     <Badge variant="outline" className="ml-2">
-                      {i.kind}
+                      {t(`projectDetail.itemKind.${i.kind}`, { defaultValue: i.kind })}
                     </Badge>
                     {i.file_name && <span className="ml-2 text-xs text-muted-foreground">{i.file_name}</span>}
                     {i.plate && <span className="ml-1 text-xs text-muted-foreground">{t("projectDetail.plate", { plate: i.plate })}</span>}

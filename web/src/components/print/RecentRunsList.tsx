@@ -36,7 +36,7 @@ function recentColumns(t: TFunction, run: ArchiveOut | null): DenseColumn[] {
     runCol("runs", label("runs"), run ? String(run.run_count ?? 1) : null, { from: "4xl" }),
     runCol("filament", label("filament"), grams != null ? `${grams} g` : EMPTY_VALUE, { from: "md" }),
     runCol("cost", label("cost"), formatCost(run?.run?.total_cost), { from: "md" }),
-    runCol("finished", label("finished"), run ? formatDateTime(run.finished_at ?? run.created_at) : null),
+    runCol("finished", label("finished"), run ? formatDateTime(run.finished_at ?? run.created_at) : null, { from: "xl" }),
   ];
 }
 

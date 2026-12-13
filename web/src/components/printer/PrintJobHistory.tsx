@@ -35,7 +35,7 @@ const ALL = "all";
 function historyColumns(t: TFunction, run: ArchiveOut | null, showPrinter: boolean): DenseColumn[] {
   const label = (k: string) => t(`printJobHistory.col.${k}`);
   const cols: DenseColumn[] = [
-    runCol("result", label("result"), run ? resultBadge(run.result, t(`resultStatus.${run.result}`, { defaultValue: run.result })) : null),
+    runCol("result", label("result"), run ? resultBadge(run.result, t(`resultStatus.${run.result}`, { defaultValue: run.result })) : null, { from: "xs" }),
   ];
   if (showPrinter) cols.push(runCol("printer", label("printer"), run?.printer_name || EMPTY_VALUE, { title: run?.printer_name || undefined }));
   cols.push(

@@ -20,7 +20,7 @@ const errText = (e: unknown, fb: string) => (e instanceof ApiError ? e.detail : 
 const NONE = "none";
 
 // status | kind | when | size | git | location | restore. Narrow: two columns of the same cells.
-const RUN_GRID = "grid-cols-2 @3xl:grid-cols-[5rem_6rem_11rem_5rem_5rem_minmax(0,1fr)_9.5rem]";
+const RUN_GRID = "grid-cols-2 @min-[50rem]:grid-cols-[4.5rem_5.5rem_10.5rem_4.5rem_4.5rem_minmax(6rem,1fr)_9rem]";
 
 function fmtSize(n: number | null) {
   if (n == null) return EMPTY_VALUE;
@@ -34,10 +34,10 @@ function RunRow({ run, isAdmin }: { run: BackupRun; isAdmin: boolean }) {
     <li className={cn("grid items-center gap-x-3 gap-y-1 rounded-md border px-3 py-2 text-sm", RUN_GRID)}>
       <span className="font-medium">{t(`settingsBackups.status.${run.status}`, { defaultValue: run.status })}</span>
       <span className="text-muted-foreground">{t(`settingsBackups.kind.${run.kind}`, { defaultValue: run.kind })}</span>
-      <span className="col-span-full text-muted-foreground tabular-nums @3xl:col-span-1">{new Date(run.created_at).toLocaleString()}</span>
-      <span className="text-muted-foreground tabular-nums @3xl:text-right">{fmtSize(run.size_bytes)}</span>
-      <span className="text-muted-foreground @3xl:pl-4">{run.git_pushed ? t("settingsBackups.pushed") : EMPTY_VALUE}</span>
-      <span className="col-span-full min-w-0 @3xl:col-span-1">
+      <span className="col-span-full text-muted-foreground tabular-nums @min-[50rem]:col-span-1">{new Date(run.created_at).toLocaleString()}</span>
+      <span className="text-muted-foreground tabular-nums @min-[50rem]:text-right">{fmtSize(run.size_bytes)}</span>
+      <span className="text-muted-foreground @min-[50rem]:pl-4">{run.git_pushed ? t("settingsBackups.pushed") : EMPTY_VALUE}</span>
+      <span className="col-span-full min-w-0 @min-[50rem]:col-span-1">
         {run.location ? (
           <span className="block truncate text-xs text-muted-foreground" title={run.location}>{run.location}</span>
         ) : (
@@ -45,11 +45,11 @@ function RunRow({ run, isAdmin }: { run: BackupRun; isAdmin: boolean }) {
         )}
         {run.error ? <span className="block text-xs text-destructive">{run.error}</span> : null}
       </span>
-      <span className="col-span-full @3xl:col-span-1 @3xl:justify-self-end">
+      <span className="col-span-full @min-[50rem]:col-span-1 @min-[50rem]:justify-self-end">
         {isAdmin && run.status === "ok" ? (
           <ConfirmDialog
             trigger={
-              <Button type="button" size="sm" variant="outline" className="w-[9.5rem]">
+              <Button type="button" size="sm" variant="outline" className="w-[9rem]">
                 {t("settingsBackups.restoreBtn")}
               </Button>
             }

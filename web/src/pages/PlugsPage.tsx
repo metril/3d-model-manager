@@ -27,7 +27,7 @@ export function PlugsPage() {
   const list = plugs.data ?? [];
   const printerName = (id: number | null) => printers.data?.find((p) => p.id === id)?.name;
   const metaText = (p: (typeof list)[number]) =>
-    `${p.kind}${
+    `${t(`plugsPage.kind.${p.kind}`, { defaultValue: p.kind })}${
       p.printer_id != null
         ? ` - ${printerName(p.printer_id) ?? t("plugsPage.printerId", { id: p.printer_id })}${p.controls_printer_power ? "" : ` ${t("plugsPage.accessory")}`}`
         : ` - ${t("plugsPage.standalone")}`
@@ -69,7 +69,7 @@ export function PlugsPage() {
               ) : (
                 // icon | name | state | [meta | power | energy | edit] | switch; the bracketed
                 // group wraps to its own line in a narrow card but keeps fixed columns.
-                <div className="grid grid-cols-[1rem_minmax(0,1fr)_4.5rem_2rem] items-center gap-x-3 gap-y-1 text-sm @3xl:grid-cols-[1rem_minmax(8rem,1fr)_4.5rem_13rem_4rem_5.5rem_4.5rem_2rem]">
+                <div className="grid grid-cols-[1rem_minmax(0,1fr)_4.5rem_2rem] items-center gap-x-2 gap-y-1 @3xl:gap-x-3 text-sm @3xl:grid-cols-[1rem_minmax(6rem,1fr)_4.5rem_13rem_4rem_5.5rem_4.5rem_2rem]">
                   <PlugIcon className="size-4 text-muted-foreground" />
                   <span className="min-w-0 truncate font-medium" title={label}>{label}</span>
                   <span className="font-medium">{p.last_state ? (on ? t("plugsPage.on") : t("plugsPage.off")) : t("plugsPage.unknown")}</span>
