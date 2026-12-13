@@ -6,6 +6,7 @@ Error bodies follow the house convention ``{"detail": {"code": ...}}``.
 from __future__ import annotations
 
 import contextlib
+import json
 from collections.abc import AsyncIterator
 
 import httpx
@@ -18,7 +19,14 @@ from app.api.deps import AuthContext, require_perm, require_session
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.models.printing import Printer
-from app.services import events, library, orcaslicer_filaments, orcaslicer_sessions
+from app.services import (
+    events,
+    library,
+    orcaslicer_filaments,
+    orcaslicer_plugin,
+    orcaslicer_provision,
+    orcaslicer_sessions,
+)
 from app.services.launcher_token import launcher_headers
 from app.services.printer_state import read_state_async
 from app.services.redis_pool import get_async_redis
@@ -89,6 +97,8 @@ async def _open(
     if not cfg.orcaslicer_enabled:
         raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "orcaslicer_disabled"})
     printer = await _printer_for_open(db, ctx, printer_id)
+    # keep the proxy printers / plugin file current for this launch (never blocks the open)
+    await orcaslicer_provision.refresh(db, settings)
     created = await orcaslicer_sessions.create(
         db,
         settings,
@@ -206,6 +216,7 @@ async def list_printers(
 ) -> list[dict]:
     """Enabled printers the user can see, with the colours loaded in each (the choices for
     "which printer's filaments should OrcaSlicer open with")."""
+    proxy = (await _proxy_status(r)).get("printers") or {}
     out = []
     for p in await orcaslicer_filaments.enabled_printers(db, ctx):
         slots = orcaslicer_filaments.loaded_slots(await read_state_async(r, p.id))
@@ -215,9 +226,59 @@ async def list_printers(
                 "name": p.name,
                 "model": p.model,
                 "colors": [s["color"] for s in slots if s["color"]],
+                # an OrcaSlicer session is connected to this printer's proxy right now
+                "connected": bool((proxy.get(str(p.id)) or {}).get("connected")),
             }
         )
     return out
+
+
+async def _proxy_status(r: aioredis.Redis) -> dict:
+    """The proxy service's heartbeat (``tdmm:orcaslicer:proxy``); {} when it is not running."""
+    with contextlib.suppress(Exception):
+        raw = await r.get("tdmm:orcaslicer:proxy")
+        data = json.loads(raw) if raw else {}
+        return data if isinstance(data, dict) else {}
+    return {}
+
+
+@router.get("/orcaslicer/connection", dependencies=[Depends(require_perm("admin"))])
+async def get_connection(
+    db: AsyncSession = Depends(get_db),
+    r: aioredis.Redis = Depends(_redis),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Is printer sharing on, is the proxy service up, and the state of Bambu's plugin."""
+    cfg = await get_server_config(db)
+    enabled = cfg.orcaslicer_enabled and cfg.orcaslicer_share_printers
+    proxy = await _proxy_status(r)
+    errors = proxy.get("errors") or []
+    running = enabled and bool(proxy.get("running"))
+    error = "; ".join(str(e) for e in errors) if errors and enabled else None
+    if enabled and not running:
+        error = "The orcaslicer-printer service is not running (add it to your compose file)."
+    return {
+        "enabled": enabled,
+        "proxy_running": running,
+        "error": error,
+        "plugin": await orcaslicer_plugin.status(settings),
+    }
+
+
+@router.post(
+    "/orcaslicer/plugin/reinstall",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_perm("admin"))],
+)
+async def reinstall_plugin(
+    db: AsyncSession = Depends(get_db), settings: Settings = Depends(get_settings)
+) -> dict:
+    """Download Bambu's networking plugin again (background; watch ``/orcaslicer/connection``)."""
+    cfg = await get_server_config(db)
+    if not (cfg.orcaslicer_enabled and cfg.orcaslicer_share_printers):
+        raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "sharing_disabled"})
+    await orcaslicer_plugin.ensure(settings, force=True)
+    return {"state": "installing"}
 
 
 @router.get(

@@ -1789,6 +1789,10 @@ export interface QueueEntry {
   printer_hold_reason?: string | null;
   // M6: who queued it, for the review inbox.
   created_by?: { id: number; username: string } | null;
+  /** "orcaslicer" when sent from OrcaSlicer's Print button. */
+  source?: "orcaslicer" | null;
+  /** Filament slots the print uses (1-based, for display). */
+  slots?: { slot: number; color: string | null; material: string | null }[];
   // T4 scheduling (see `QueueSchedulingFields` below).
   scheduled_at?: string | null;
   manual_start?: boolean;

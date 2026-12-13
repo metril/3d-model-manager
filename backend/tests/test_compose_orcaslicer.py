@@ -90,3 +90,34 @@ def test_stale_bambu_autostart_is_replaced(tmp_path):
     )
     assert (cfg / ".config/labwc/autostart").read_text() == "/opt/orcaslicer/AppRun\n"
     assert "something-else" in (cfg / ".config/openbox/autostart").read_text()
+
+
+def test_proxy_printer_service_is_internal_and_profile_gated():
+    svc = _load("compose.yaml")["services"]["orcaslicer-printer"]
+    assert svc["command"] == ["python", "-m", "app.virtual_printer", "--internal"]
+    assert svc["profiles"] == ["orcaslicer"]
+    assert svc["hostname"] == "orcaslicer-printer"  # the name the provision file hands Orca
+    assert "ports" not in svc and svc.get("network_mode") != "host"
+    assert set(svc["networks"]) == {"default", "orcaslicer_net"}
+    assert "healthcheck" in svc and svc["restart"] == "unless-stopped"
+    assert any(v.startswith("tdmm_data:") for v in svc["volumes"])
+    # everything other than the proxy keeps off orcaslicer_net
+    assert set(_load("compose.yaml")["services"]["api"]["networks"]) == {
+        "default",
+        "orcaslicer_net",
+    }
+    assert "orcaslicer_net" not in _load("compose.yaml")["services"]["virtual-printer"].get(
+        "networks", []
+    )
+    prod = _load("compose.prod.yaml")["services"]["orcaslicer-printer"]
+    assert prod["image"].startswith("ghcr.io/metril/3d-model-manager:")
+    assert prod["pull_policy"] == "always"
+
+
+def test_proxy_provision_constants_match_compose():
+    from app.services import orcaslicer_provision
+
+    assert (
+        _load("compose.yaml")["services"]["orcaslicer-printer"]["hostname"]
+        == orcaslicer_provision.PROXY_HOST
+    )

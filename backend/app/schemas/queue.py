@@ -218,6 +218,10 @@ class QueueEntryOut(BaseModel):
     # (`app.models.library`) for the full state machine.
     cost_center_id: int | None = None
     review_state: ReviewState = ReviewState.NONE
+    # ``"orcaslicer"`` when printed from the OrcaSlicer sidecar; the slots it uses (1-based,
+    # display only: ``[{"slot", "color", "material"}]``, ``[]`` when unknown).
+    source: str | None = None
+    slots: list[dict] = []
     reviewed_by: int | None = None
     reviewed_at: datetime | None = None
     review_note: str | None = None

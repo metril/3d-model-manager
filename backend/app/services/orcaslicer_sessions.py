@@ -172,7 +172,11 @@ async def _create(
         "created_at": datetime.now(UTC).isoformat(),
         "printer_id": printer_id,
     }
-    open_body: dict = {"paths": [f"/exchange/{token}/in/{n}" for n in names]}
+    # printer_id: the printer OrcaSlicer selects on start (its proxy identity); None = first
+    open_body: dict = {
+        "paths": [f"/exchange/{token}/in/{n}" for n in names],
+        "printer_id": printer_id,
+    }
     if filaments:
         open_body["filaments"] = filaments
     try:

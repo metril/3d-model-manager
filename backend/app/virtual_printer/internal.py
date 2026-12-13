@@ -1,0 +1,373 @@
+"""``python -m app.virtual_printer --internal``: the OrcaSlicer proxy printers.
+
+Serves every internal ``VirtualPrinter`` row (one per enabled real printer) as TWO
+identities on a stable port block (``proxy_layout``). The Orca container's launcher forwards
+loopback addresses to those ports. Nothing here polls: the loop wakes on a ``tdmm:events``
+message (printer / setting changes, ``orcaslicer.printers_changed``) and restarts only the
+rows that changed; ``printer.status`` / ``printer.delta`` events refresh the filament mirror.
+A slow fallback timer only refreshes the status heartbeat (``STATUS_TTL_S``).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import signal
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import select
+
+from app.config import Settings
+from app.crypto import decrypt_secret
+from app.models import VirtualPrinter
+from app.models.enums import VirtualPrinterMode
+from app.printers.base import state_key
+from app.services.events import CHANNEL, publish_event
+from app.services.redis_pool import get_async_redis, get_sync_redis
+from app.tasks import base
+from app.virtual_printer import proxy_layout
+from app.virtual_printer.filament import FilamentMirror
+from app.virtual_printer.intake import VpConfig, VpNetwork
+from app.virtual_printer.service import VirtualPrinterService, preflight
+
+log = logging.getLogger("virtual_printer.internal")
+
+STATUS_KEY = "tdmm:orcaslicer:proxy"
+STATUS_TTL_S = 90
+HEARTBEAT_S = 30.0
+ACTIVE_KEY = "tdmm:orcaslicer:active"  # == services.orcaslicer_sessions.ACTIVE_KEY
+PRINTERS_CHANGED = "orcaslicer.printers_changed"
+_STATE_EVENTS = frozenset({"printer.status", "printer.delta"})
+_BIND = "0.0.0.0"  # noqa: S104 - reached from the orcaslicer_net container; access-code gated
+
+
+@dataclass(frozen=True)
+class InternalSpec:
+    """One internal row. Frozen so ``wanted != running`` detects any change."""
+
+    cfg: VpConfig  # the primary identity
+    serial_secondary: str
+    slot: int
+
+
+def load_internal(settings: Settings) -> list[InternalSpec]:
+    with base.sync_session() as s:
+        rows = s.scalars(
+            select(VirtualPrinter)
+            .where(
+                VirtualPrinter.internal.is_(True),
+                VirtualPrinter.enabled.is_(True),
+                VirtualPrinter.proxy_slot.is_not(None),
+                VirtualPrinter.serial_secondary.is_not(None),
+                VirtualPrinter.target_printer_id.is_not(None),
+            )
+            .order_by(VirtualPrinter.id)
+        ).all()
+        return [
+            InternalSpec(
+                cfg=VpConfig(
+                    id=r.id,
+                    name=r.name,
+                    model=r.model,
+                    serial=r.serial,
+                    access_code=decrypt_secret(settings, r.access_code_enc),
+                    mode=VirtualPrinterMode.REVIEW,
+                    target_printer_id=r.target_printer_id,
+                    created_by_user_id=None,
+                    internal=True,
+                ),
+                serial_secondary=str(r.serial_secondary),
+                slot=int(r.proxy_slot),
+            )
+            for r in rows
+            if r.proxy_slot is not None and r.proxy_slot < proxy_layout.MAX_SLOTS
+        ]
+
+
+def active_session_user(settings: Settings) -> int | None:
+    """The user of the active OrcaSlicer session (None when none, or unreadable)."""
+    client = get_sync_redis(settings.redis_url, socket_timeout=2, socket_connect_timeout=2)
+    try:
+        token = client.get(ACTIVE_KEY)
+        if token is None:
+            return None
+        token = token.decode() if isinstance(token, bytes) else token
+        raw = client.get(f"tdmm:orcaslicer:session:{token}")
+        uid = json.loads(raw).get("user_id") if raw else None
+        return uid if isinstance(uid, int) and not isinstance(uid, bool) else None
+    finally:
+        client.close()
+
+
+class InternalService:
+    """Both identities of one proxy printer, sharing one filament mirror."""
+
+    def __init__(
+        self,
+        settings: Settings,
+        spec: InternalSpec,
+        on_change: Callable[[], None],
+        make_service: Callable[..., VirtualPrinterService] = VirtualPrinterService,
+        layout_fn: Callable[[int, str], proxy_layout.Layout] = proxy_layout.layout,
+    ):
+        self.spec = spec
+        self.mirror = FilamentMirror()
+        self._counts: dict[str, int] = {}
+        self._on_change = on_change
+        self.services: list[VirtualPrinterService] = []
+        for role, serial in (
+            (proxy_layout.PRIMARY, spec.cfg.serial),
+            (proxy_layout.SECONDARY, spec.serial_secondary),
+        ):
+            lay = layout_fn(spec.slot, role)
+            net = VpNetwork(
+                bind=_BIND,
+                port_ssdp=0,
+                port_mqtt=lay.mqtt,
+                port_ftp=lay.ftps,
+                pasv_min=lay.pasv_min,
+                pasv_max=lay.pasv_max,
+                pasv_address=lay.ip,
+            )
+            self.services.append(
+                make_service(
+                    settings,
+                    _cfg_for(spec.cfg, serial),
+                    net,
+                    internal=True,
+                    mirror=self.mirror,
+                    on_clients=lambda n, r=role: self._clients(r, n),
+                    resolve_user=lambda: active_session_user(settings),
+                )
+            )
+
+    def problems(self) -> list[str]:
+        return [p for svc in self.services for p in preflight(svc.net)]
+
+    @property
+    def connected(self) -> bool:
+        return any(n > 0 for n in self._counts.values())
+
+    def _clients(self, role: str, n: int) -> None:
+        was = self.connected
+        self._counts[role] = n
+        if was != self.connected:
+            self._on_change()
+
+    async def start(self) -> None:
+        started: list[VirtualPrinterService] = []
+        try:
+            for svc in self.services:
+                await svc.start()
+                started.append(svc)
+        except BaseException:
+            for svc in started:
+                await svc.stop()
+            raise
+
+    async def stop(self) -> None:
+        for svc in self.services:
+            with contextlib.suppress(Exception):
+                await svc.stop()
+
+    async def refresh(self, state: dict | None) -> bool:
+        """Adopt the real printer's state; push to connected sessions only when it changed."""
+        if not self.mirror.update(state):
+            return False
+        for svc in self.services:
+            await svc.mqtt.push_all()
+        return True
+
+
+def _cfg_for(cfg: VpConfig, serial: str) -> VpConfig:
+    return replace(cfg, serial=serial)
+
+
+@dataclass
+class _Runner:
+    settings: Settings
+    load: Callable[[Settings], list[InternalSpec]]
+    make_internal: Callable[..., InternalService]
+    running: dict[int, InternalService] = field(default_factory=dict)
+    errors: dict[int, str] = field(default_factory=dict)
+    wake: asyncio.Event = field(default_factory=asyncio.Event)
+    announce: asyncio.Event = field(default_factory=asyncio.Event)
+    _last_connected: dict[int, bool] = field(default_factory=dict)
+
+    async def read_state(self, printer_id: int) -> dict | None:
+        r = get_async_redis(self.settings.redis_url, socket_timeout=3, socket_connect_timeout=3)
+        try:
+            raw = await r.get(state_key(printer_id))
+        finally:
+            await r.aclose()
+        try:
+            return json.loads(raw) if raw else None
+        except (TypeError, ValueError):
+            return None
+
+    async def refresh_state(self, printer_id: int) -> None:
+        for svc in list(self.running.values()):
+            if svc.spec.cfg.target_printer_id == printer_id:
+                with contextlib.suppress(Exception):
+                    await svc.refresh(await self.read_state(printer_id))
+
+    async def reconcile(self) -> None:
+        wanted = {s.cfg.id: s for s in await asyncio.to_thread(self.load, self.settings)}
+        for sid in list(self.running):
+            if sid not in wanted or self.running[sid].spec != wanted[sid]:
+                await self.running.pop(sid).stop()
+                self.errors.pop(sid, None)
+        for sid, spec in wanted.items():
+            if sid in self.running:
+                continue
+            svc = self.make_internal(self.settings, spec, self.announce.set)
+            problems = svc.problems()
+            if problems:
+                self.errors[sid] = "; ".join(problems)
+                log.error("proxy printer %s cannot start: %s", spec.cfg.name, self.errors[sid])
+                continue
+            try:
+                await svc.start()
+            except Exception as exc:  # noqa: BLE001
+                log.exception("proxy printer %s failed to start", spec.cfg.name)
+                self.errors[sid] = f"start failed: {exc}"
+                continue
+            self.errors.pop(sid, None)
+            self.running[sid] = svc
+            await self.refresh_state(spec.cfg.target_printer_id or 0)
+        self.announce.set()
+
+    def status(self) -> dict[str, Any]:
+        printers = {
+            str(s.spec.cfg.target_printer_id): {"connected": s.connected, "error": None}
+            for s in self.running.values()
+        }
+        for sid, err in self.errors.items():
+            printers[f"vp{sid}"] = {"connected": False, "error": err}
+        return {
+            "running": True,
+            "printers": printers,
+            "errors": list(self.errors.values()),
+            "ts": datetime.now(UTC).isoformat(),
+        }
+
+    async def publish(self, *, event: bool) -> None:
+        r = get_async_redis(self.settings.redis_url, socket_timeout=3, socket_connect_timeout=3)
+        came_up = False
+        try:
+            # no previous heartbeat: first start, or it lapsed (Redis restart, long stall)
+            came_up = not await r.set(
+                STATUS_KEY, json.dumps(self.status()), ex=STATUS_TTL_S, get=True
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.warning("could not publish proxy status: %s", exc)
+        finally:
+            await r.aclose()
+        now = {int(s.spec.cfg.target_printer_id or 0): s.connected for s in self.running.values()}
+        if event and now != self._last_connected:
+            await publish_event(
+                self.settings.redis_url, {"type": PRINTERS_CHANGED, "source": "proxy"}
+            )
+        self._last_connected = now
+        if came_up:  # the api turns sharing on (provision + plugin) when it sees this
+            await publish_event(
+                self.settings.redis_url,
+                {"type": PRINTERS_CHANGED, "source": "proxy", "proxy": "up"},
+            )
+
+    async def listen(self, stop: asyncio.Event) -> None:
+        """Wake on config events, refresh the mirror on printer events; resubscribe forever."""
+        while not stop.is_set():
+            r = get_async_redis(self.settings.redis_url)
+            ps = r.pubsub()
+            try:
+                await ps.subscribe(CHANNEL)
+                for svc in list(self.running.values()):  # re-read after a (re)connect
+                    await self.refresh_state(svc.spec.cfg.target_printer_id or 0)
+                async for msg in ps.listen():
+                    if msg.get("type") != "message":
+                        continue
+                    try:
+                        ev = json.loads(msg["data"])
+                    except (TypeError, ValueError):
+                        continue
+                    kind = ev.get("type") if isinstance(ev, dict) else None
+                    if kind in _STATE_EVENTS and isinstance(ev.get("printer_id"), int):
+                        await self.refresh_state(ev["printer_id"])
+                    elif kind == PRINTERS_CHANGED and ev.get("source") != "proxy":
+                        self.wake.set()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                log.warning("proxy event listener failed: %s", type(exc).__name__)
+            finally:
+                with contextlib.suppress(Exception):
+                    await ps.aclose()
+                with contextlib.suppress(Exception):
+                    await r.aclose()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stop.wait(), 2.0)
+
+
+async def run_internal(
+    settings: Settings,
+    *,
+    load: Callable[[Settings], list[InternalSpec]] = load_internal,
+    make_internal: Callable[..., InternalService] = InternalService,
+    stop: asyncio.Event | None = None,
+    seed: Callable[[], None] | None = None,
+    heartbeat_s: float = HEARTBEAT_S,
+) -> int:
+    if seed:
+        await asyncio.to_thread(seed)
+    stop = stop or asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        with contextlib.suppress(NotImplementedError, RuntimeError):
+            loop.add_signal_handler(sig, stop.set)
+    runner = _Runner(settings, load, make_internal)
+    listener = asyncio.create_task(runner.listen(stop))
+    try:
+        while not stop.is_set():
+            try:
+                await runner.reconcile()
+            except Exception:
+                log.exception("could not reconcile the proxy printers")
+            await runner.publish(event=True)
+            runner.wake.clear()
+            runner.announce.clear()
+            wake = asyncio.create_task(runner.wake.wait())
+            ann = asyncio.create_task(runner.announce.wait())
+            stopper = asyncio.create_task(stop.wait())
+            try:
+                while not stop.is_set() and not runner.wake.is_set():
+                    done, _ = await asyncio.wait(
+                        {wake, ann, stopper},
+                        timeout=heartbeat_s,
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    if ann in done:  # a connection opened/closed: tell the UI, keep waiting
+                        runner.announce.clear()
+                        await runner.publish(event=True)
+                        ann = asyncio.create_task(runner.announce.wait())
+                    elif not done:  # heartbeat: reconcile + republish keeps the status key alive
+                        break
+            finally:
+                for t in (wake, ann, stopper):
+                    t.cancel()
+    finally:
+        listener.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await listener
+        for svc in list(runner.running.values()):
+            await svc.stop()
+        with contextlib.suppress(Exception):
+            r = get_async_redis(settings.redis_url, socket_timeout=2)
+            await r.delete(STATUS_KEY)
+            await r.aclose()
+    return 0

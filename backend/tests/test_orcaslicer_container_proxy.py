@@ -1,0 +1,485 @@
+"""Orca container proxy-printer modules (docker/orcaslicer/root/app): provision, seed, cer,
+forwarders, auto-connect with a fake X, init safety."""
+
+import json
+import socket
+import sys
+import threading
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
+
+APP = Path(__file__).resolve().parents[2] / "docker/orcaslicer/root/app"
+sys.path.insert(0, str(APP))
+import orca_connect as oc  # noqa: E402
+import orca_forward as of  # noqa: E402
+import orca_provision as op  # noqa: E402
+import orca_proxy as opx  # noqa: E402
+
+
+def make_pem(cn: str) -> str:
+    key = rsa.generate_private_key(65537, 2048)
+    n = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, cn)])
+    now = datetime.now(UTC)
+    c = (
+        x509.CertificateBuilder()
+        .subject_name(n)
+        .issuer_name(n)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=30))
+        .sign(key, hashes.SHA256())
+    )
+    return c.public_bytes(serialization.Encoding.PEM).decode()
+
+
+def ident(serial, ip, base):
+    return {
+        "serial": serial,
+        "ip": ip,
+        "mqtt": base,
+        "ftps": base + 1,
+        "pasv": [base + 10, base + 12],
+    }
+
+
+def prov_json(plugin=True, enabled=True, n=2):
+    return {
+        "version": 1,
+        "enabled": enabled,
+        "proxy_host": "orcaslicer-printer",
+        "plugin": {"version": "02.03.00.62", "dir": "plugin-02.03.00.62"} if plugin else None,
+        "ca": "ca.pem",
+        "printers": [
+            {
+                "printer_id": i + 1,
+                "name": f"P{i + 1}",
+                "printer_type": "N1",
+                "access_code": "12345678",
+                "primary": ident(f"00PTDM00000000{i + 1}", f"127.0.{i + 1}.1", 21001 + 100 * i),
+                "secondary": ident(f"00STDM00000000{i + 1}", f"127.0.{i + 1}.2", 21501 + 100 * i),
+            }
+            for i in range(n)
+        ],
+    }
+
+
+@pytest.fixture
+def pdir(tmp_path):
+    d = tmp_path / ".provision"
+    d.mkdir()
+    (d / "ca.pem").write_text(make_pem("tdmm CA"))
+    pl = d / "plugin-02.03.00.62"
+    pl.mkdir()
+    (pl / "libbambu_networking.so").write_bytes(b"A" * 10)
+    (pl / "liblive555.so").write_bytes(b"B" * 5)
+    (d / "provision.json").write_text(json.dumps(prov_json()))
+    return d
+
+
+def test_load_valid_and_modes(pdir) -> None:
+    p = op.load(str(pdir))
+    assert p["enabled"] and len(p["printers"]) == 2 and p["plugin"]["version"] == "02.03.00.62"
+    (pdir / "provision.json").write_text(json.dumps(prov_json(enabled=False)))
+    assert op.load(str(pdir)) == {"enabled": False}
+    (pdir / "provision.json").write_text(json.dumps(prov_json(plugin=False)))
+    assert op.load(str(pdir))["plugin"] is None
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda d: d.update(version=2),
+        lambda d: d.update(proxy_host="bad host!"),
+        lambda d: d["printers"][0]["primary"].update(ip="10.0.0.1"),
+        lambda d: d["printers"][0]["primary"].update(mqtt=0),
+        lambda d: d["printers"][0]["primary"].update(pasv=[5, 5000]),
+        lambda d: d["printers"][0].update(access_code=""),
+        lambda d: d["printers"][1].update(printer_id=1),
+        lambda d: d.update(ca="../x"),
+        lambda d: d.update(printers=[]),
+    ],
+)
+def test_load_rejects_invalid(pdir, mutate) -> None:
+    d = prov_json()
+    mutate(d)
+    (pdir / "provision.json").write_text(json.dumps(d))
+    assert op.load(str(pdir)) is None
+
+
+def test_load_missing_corrupt_and_50_printers(pdir) -> None:
+    assert op.load(str(pdir / "nope")) is None
+    (pdir / "provision.json").write_text("{nope")
+    assert op.load(str(pdir)) is None
+    (pdir / "provision.json").write_text(json.dumps(prov_json(n=50)))
+    assert len(op.load(str(pdir))["printers"]) == 50
+
+
+def test_identities_and_rules(pdir) -> None:
+    p = op.load(str(pdir))
+    ids = op.identities(p, 2)
+    assert [i["serial"] for _p, i in ids] == ["00STDM000000001", "00PTDM000000002"]
+    assert op.choose(p, 99) == 0
+    r = op.forward_rules(p, 1)
+    assert r[("127.0.1.1", 8883)] == ("orcaslicer-printer", 21001, "mqtt")
+    assert r[("127.0.1.1", 990)][2] == "ftps" and r[("127.0.1.1", 21011)] == (
+        "orcaslicer-printer",
+        21011,
+        "pasv",
+    )
+    assert ("127.0.1.2", 8883) not in r  # the chosen printer's secondary is not seeded
+
+
+def test_seed_unseed_keeps_user_entries(pdir, tmp_path) -> None:
+    sf = str(tmp_path / "state.json")
+    p = op.load(str(pdir))
+    conf = {
+        "app": {"installed_networking": False, "x": 1},
+        "local_machines": {"USER": {"dev_ip": "1.2.3.4"}},
+        "access_code": {"USER": "abc"},
+    }
+    op.seed(conf, p, 1, sf)
+    assert (
+        conf["app"]["installed_networking"] is True
+        and conf["app"]["network_plugin_version"] == "02.03.00.62"
+    )
+    assert set(conf["local_machines"]) == {"USER", "00PTDM000000001", "00STDM000000002"}
+    op.seed(conf, p, 2, sf)  # switch the chosen printer: old identities go, user's stay
+    assert set(conf["local_machines"]) == {"USER", "00STDM000000001", "00PTDM000000002"}
+    assert set(conf["access_code"]) == {"USER", "00STDM000000001", "00PTDM000000002"}
+    op.seed(conf, None, None, sf)
+    assert conf["local_machines"] == {"USER": {"dev_ip": "1.2.3.4"}} and conf["access_code"] == {
+        "USER": "abc"
+    }
+    assert (
+        conf["app"]["installed_networking"] is False
+        and "network_plugin_version" not in conf["app"]
+        and conf["app"]["x"] == 1
+    )
+
+
+def test_seed_without_plugin_is_unseed(pdir, tmp_path) -> None:
+    sf = str(tmp_path / "s.json")
+    conf: dict = {}
+    op.seed(conf, op.load(str(pdir)), 1, sf)
+    (pdir / "provision.json").write_text(json.dumps(prov_json(plugin=False)))
+    op.seed(conf, op.load(str(pdir)), 1, sf)
+    assert "local_machines" not in conf and "installed_networking" not in conf["app"]
+
+
+def test_install_plugin_renames_and_repairs_same_size(pdir, tmp_path) -> None:
+    dest = tmp_path / "plugins"
+    pl = op.load(str(pdir))["plugin"]
+    assert op.install_plugin(pl, str(dest)) is True
+    assert (dest / "libbambu_networking_02.03.00.62.so").read_bytes() == b"A" * 10 and (
+        dest / "liblive555.so"
+    ).exists()
+    assert op.install_plugin(pl, str(dest)) is False
+    (dest / "liblive555.so").write_bytes(b"Z" * 5)  # corrupt, same size
+    assert (
+        op.install_plugin(pl, str(dest)) is True
+        and (dest / "liblive555.so").read_bytes() == b"B" * 5
+    )
+
+
+def test_rebuild_cer_newlines_and_restore(tmp_path, pdir) -> None:
+    cer = tmp_path / "printer.cer"
+    a, b = make_pem("a"), make_pem("b")
+    cer.write_text(a.strip() + b.strip())  # the broken "no newline between blocks" shape
+    ca = (pdir / "ca.pem").read_text()
+    assert op.rebuild_cer(ca, str(cer)) is True
+    txt = cer.read_text()
+    assert (
+        "-----END CERTIFICATE----------BEGIN" not in txt
+        and txt.count("BEGIN CERT") == 3
+        and txt.endswith("\n")
+    )
+    assert len(op.ca_blocks(txt)) == 3
+    assert op.rebuild_cer(ca, str(cer)) is False
+    op.rebuild_cer(None, str(cer))
+    assert txt != cer.read_text() and cer.read_text().count("BEGIN CERT") == 2
+    cer.write_text("garbage")
+    with pytest.raises(ValueError):
+        op.rebuild_cer(ca, str(tmp_path / "other.cer")) if False else op.rebuild_cer(
+            "junk", str(cer)
+        )
+
+
+def _free() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _echo_server():
+    srv = socket.socket()
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(8)
+
+    def run():
+        while True:
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                return
+            threading.Thread(
+                target=lambda c=c: [c.sendall(d) for d in iter(lambda: c.recv(100), b"")],
+                daemon=True,
+            ).start()
+
+    threading.Thread(target=run, daemon=True).start()
+    return srv
+
+
+def test_forwarders_reconcile_connect_and_no_leak() -> None:
+    import time
+
+    echo = _echo_server()
+    tport = echo.getsockname()[1]
+    p1, p2 = _free(), _free()
+    events = []
+    f = of.Forwarders(on_change=lambda: events.append(1))
+    try:
+        f.reconcile(
+            {
+                ("127.0.0.1", p1): ("127.0.0.1", tport, "mqtt"),
+                ("127.0.0.1", p2): ("127.0.0.1", tport, "pasv"),
+            }
+        )
+        assert f.listening() == {("127.0.0.1", p1), ("127.0.0.1", p2)}
+        c = socket.create_connection(("127.0.0.1", p1))
+        c.sendall(b"hi")
+        assert c.recv(10) == b"hi"
+        assert f.connected() and f.connected("127.0.0.1") and not f.connected("127.0.9.9")
+        # unchanged rule keeps its connection; dropping p2 closes only p2
+        f.reconcile({("127.0.0.1", p1): ("127.0.0.1", tport, "mqtt")})
+        assert f.listening() == {("127.0.0.1", p1)} and f.connected()
+        with pytest.raises(OSError):
+            socket.create_connection(("127.0.0.1", p2), timeout=1)
+        # retargeting closes the live connection
+        f.reconcile({("127.0.0.1", p1): ("127.0.0.1", tport + 0, "pasv")})
+        assert c.recv(10) == b""
+        for _ in range(20):
+            if not f.connected():
+                break
+            time.sleep(0.1)
+        assert not f.connected() and events
+        c.close()
+        f.reconcile({})
+        assert f.listening() == set()
+        with pytest.raises(OSError):
+            socket.create_connection(("127.0.0.1", p1), timeout=1)
+    finally:
+        f.stop()
+        echo.close()
+
+
+def test_forwarder_busy_port_does_not_break_others() -> None:
+    busy = socket.socket()
+    busy.bind(("127.0.0.1", 0))
+    busy.listen(1)
+    ok = _free()
+    f = of.Forwarders()
+    try:
+        f.reconcile(
+            {
+                ("127.0.0.1", busy.getsockname()[1]): ("h", 1, "pasv"),
+                ("127.0.0.1", ok): ("h", 1, "pasv"),
+            }
+        )
+        assert f.listening() == {("127.0.0.1", ok)} and len(f.errors) == 1
+    finally:
+        f.stop()
+        busy.close()
+
+
+# --- Proxy.prepare + init safety --------------------------------------------------------------
+
+
+def _proxy(pdir, tmp_path, monkeypatch):
+    monkeypatch.setattr(op, "PLUGINS_DIR", str(tmp_path / "plugins"))
+    monkeypatch.setattr(op, "STATE_FILE", str(tmp_path / "state.json"))
+    monkeypatch.setattr(op.install_plugin, "__defaults__", (str(tmp_path / "plugins"),))
+    monkeypatch.setattr(op.seed, "__defaults__", (str(tmp_path / "state.json"),))
+    cer = tmp_path / "printer.cer"
+    cer.write_text(make_pem("x"))
+    px = opx.Proxy()
+    px.prov_dir, px.cer = str(pdir), str(cer)
+    return px
+
+
+def test_prepare_degrades_without_plugin_or_provision(pdir, tmp_path, monkeypatch) -> None:
+    px = _proxy(pdir, tmp_path, monkeypatch)
+    conf: dict = {}
+    px.prepare(conf, 1, forwarders=False)
+    assert px.active() and px.health()["printers"] == 2 and px.target_ip() == "127.0.1.1"
+    assert conf["app"]["version_check_url"] == op.NO_UPDATE_URL
+    (pdir / "provision.json").write_text(json.dumps(prov_json(plugin=False)))
+    px.prepare(conf, 1, forwarders=False)
+    assert not px.active() and "local_machines" not in conf and px.target_ip() is None
+    (pdir / "provision.json").write_text("{bad")
+    px.prepare(conf, 1, forwarders=False)
+    assert px.health() == {
+        "enabled": False,
+        "plugin_version": None,
+        "printers": 0,
+        "connected": False,
+    }
+
+
+def test_init_leaves_corrupt_conf_alone_and_writes_atomically(pdir, tmp_path, monkeypatch) -> None:
+    px = _proxy(pdir, tmp_path, monkeypatch)
+    conf = tmp_path / "OrcaSlicer.conf"
+    conf.write_text("{not json")
+    opx._init(str(conf), px)
+    assert conf.read_text() == "{not json"
+    conf.write_text(json.dumps({"app": {"keep": 1}}))
+    opx._init(str(conf), px)
+    d = json.loads(conf.read_text())
+    assert (
+        d["app"]["keep"] == 1
+        and d["app"]["installed_networking"] is True
+        and not (tmp_path / "OrcaSlicer.conf.tmp").exists()
+    )
+    missing = tmp_path / "new.conf"
+    opx._init(str(missing), px)
+    assert missing.exists()
+
+
+# --- auto-connect with a fake X ------------------------------------------------------------------
+
+
+class FakeXdo:
+    def __init__(self, modals=(), strip=None) -> None:
+        self.modals = list(modals)
+        self.clicks: list = []
+        self.strip = strip
+        self.dismissed = False
+
+    def windows(self, pid, regex):
+        if regex == oc.MAIN_TITLE:
+            return [1]
+        return [] if self.dismissed or not self.modals else [9]
+
+    def size(self, wid):
+        return (1024, 742)
+
+    def click(self, wid, x, y):
+        self.clicks.append((wid, x, y))
+        if wid == 9:
+            self.dismissed = True
+        return True
+
+    def grab_strip(self, wid, *a):
+        return self.strip
+
+
+def make_strip(sel: int | None = 1, w: int = 1024):
+    """A synthetic tab bar: Home, Prepare, Preview, Device, Project clusters on a dark band."""
+    rows = oc.STRIP[1] - oc.STRIP[0] + 1
+    bpl = w * 4
+    buf = bytearray(b"\x30\x30\x30\xff" * (w * rows))
+    spans = [(11, 27), (80, 159), (229, 309), (381, 453), (529, 605)]
+    for i, (a, b) in enumerate(spans):
+        for y in range(rows):
+            wy = y + oc.STRIP[0]
+            full = i == sel and wy <= oc.EDGE_ROWS[1]
+            if 44 <= wy <= 60 or full or (i == sel):
+                for x in range(a, b + 1):
+                    o = y * bpl + x * 4
+                    buf[o : o + 3] = b"\xa0\x96\x00" if i == sel else b"\xff\xff\xff"
+    return w, rows, bytes(buf), bpl
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def now(self) -> float:
+        return self.t
+
+    def sleep(self, s: float) -> None:
+        self.t += s
+
+
+def _run(
+    x,
+    connected,
+    current=lambda: True,
+    ip="127.0.1.1",
+    log_dir="/nonexistent",
+    age=lambda pid: 100.0,
+    monkeypatch=None,
+):
+    c = Clock()
+    return oc.autoconnect(
+        5, ip, connected, current, xdo=x, sleep=c.sleep, clock=c.now, age=age, log_dir=log_dir
+    ), c
+
+
+def test_tab_clusters_finds_tabs_and_selection() -> None:
+    w, rows, data, bpl = make_strip(sel=3)
+    clusters, sel = oc.tab_clusters(w, data, bpl, rows)
+    assert len(clusters) == 5 and sel == 3 and clusters[3] == (381, 453)
+
+
+def test_autoconnect_clicks_device_then_restores(monkeypatch) -> None:
+    monkeypatch.setattr(oc, "alive", lambda pid: True)
+    x = FakeXdo(strip=make_strip(sel=1))
+    state = {"n": 0}
+
+    def connected():
+        state["n"] += 1
+        return len(x.clicks) >= 1
+
+    out, _ = _run(x, connected)
+    assert out == "connected"
+    assert x.clicks[0] == (1, 417, 52)  # Device
+    assert len(x.clicks) == 2  # one click to open Device, one to return
+
+
+def test_autoconnect_dismisses_cert_dialog_exactly(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(oc, "alive", lambda pid: True)
+    (tmp_path / "debug_x_5.log.0").write_bytes(b"...process_network_msg, cert_expired\n")
+    x = FakeXdo(modals=[9], strip=make_strip())
+    out, _ = _run(x, lambda: len(x.clicks) > 1, log_dir=str(tmp_path))
+    assert x.clicks[0] == (9, 1024 - 61, 742 - 27)  # the OK button of that window only
+    assert out == "connected"
+
+
+def test_autoconnect_leaves_unknown_modal_alone(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(oc, "alive", lambda pid: True)
+    x = FakeXdo(modals=[9], strip=make_strip())
+    out, _ = _run(x, lambda: False, log_dir=str(tmp_path))  # log has no cert_expired
+    assert x.clicks == []
+
+
+def test_autoconnect_superseded_and_inactive_do_nothing(monkeypatch) -> None:
+    monkeypatch.setattr(oc, "alive", lambda pid: True)
+    x = FakeXdo(strip=make_strip())
+    _run(x, lambda: False, current=lambda: False)
+    assert x.clicks == []
+    x2 = FakeXdo(strip=make_strip())
+    _run(x2, lambda: False, ip=None)
+    assert x2.clicks == []
+
+
+def test_autoconnect_unrecognised_tab_bar_clicks_nothing(monkeypatch) -> None:
+    monkeypatch.setattr(oc, "alive", lambda pid: True)
+    w, rows, data, bpl = make_strip()
+    blank = (w, rows, b"\x30\x30\x30\xff" * (w * rows), bpl)
+    x = FakeXdo(strip=blank)
+    out, _ = _run(x, lambda: False)
+    assert x.clicks == [] and out == "tab bar not recognised"
+
+
+def test_autoconnect_prepare_selected_merges_home(monkeypatch) -> None:
+    w, rows, data, bpl = make_strip(sel=1)
+    clusters, sel = oc.tab_clusters(w, data, bpl, rows)
+    assert sel == 1 and clusters[3] == (381, 453)

@@ -178,6 +178,18 @@ def _celery_eager_mode() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_plugin_download(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Opening OrcaSlicer with printers shared kicks off Bambu's plugin download in the
+    background; no test may touch the network. The plugin tests call ``install`` directly."""
+    from app.services import orcaslicer_plugin
+
+    async def _noop(*_a: object, **_k: object) -> None:
+        return None
+
+    monkeypatch.setattr(orcaslicer_plugin, "ensure", _noop)
+
+
+@pytest.fixture(autouse=True)
 def _short_archive_frame_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     """archive_print (run eagerly by printerd tests on every terminal
     transition) would otherwise poll 12s for a camera frame that no test

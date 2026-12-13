@@ -108,7 +108,8 @@ async def test_create_session(authenticated_client, db_session, seed_file, excha
     assert (exchange / token / "in" / "part.stl").read_bytes() == b"solid x\nendsolid x\n"
     assert route.calls.last.request.headers["X-Launcher-Token"] == "tok"
     assert json.loads(route.calls.last.request.content) == {
-        "paths": [f"/exchange/{token}/in/part.stl"]
+        "paths": [f"/exchange/{token}/in/part.stl"],
+        "printer_id": None,
     }
     assert rds.get(ss.ACTIVE_KEY).decode() == token
     assert json.loads(rds.get(ss.session_key(token)))["files"] == [
@@ -147,7 +148,8 @@ async def test_launcher_down_leaves_no_state(
     assert r.status_code == 502 and r.json()["detail"]["code"] == "launcher_unreachable"
     assert rds.get(ss.ACTIVE_KEY) is None
     assert rds.keys("tdmm:orcaslicer:session:*") == []
-    assert list(exchange.iterdir()) == []
+    # only the provision dir (written on every open) may remain
+    assert [p.name for p in exchange.iterdir()] == [".provision"]
 
 
 @respx.mock
@@ -410,7 +412,8 @@ async def test_multi_file_create_dedupes_basenames(
     assert [x["name"] for x in body["files"]] == ["part.stl", "part (2).stl"]
     tok = body["token"]
     assert json.loads(route.calls.last.request.content) == {
-        "paths": [f"/exchange/{tok}/in/part.stl", f"/exchange/{tok}/in/part (2).stl"]
+        "paths": [f"/exchange/{tok}/in/part.stl", f"/exchange/{tok}/in/part (2).stl"],
+        "printer_id": None,
     }
     assert (exchange / tok / "in" / "part (2).stl").read_bytes() == b"solid 2\nendsolid 2\n"
     rec = json.loads(rds.get(ss.session_key(tok)))
@@ -684,7 +687,7 @@ async def test_open_without_printer_data_matches_old_body(
     url = f"/api/models/{model.slug}/files/{f.id}/orcaslicer"
     r = await authenticated_client.post(url)  # no printers at all
     assert r.status_code == 201 and r.json()["printer_id"] is None
-    assert set(json.loads(route.calls.last.request.content)) == {"paths"}
+    assert set(json.loads(route.calls.last.request.content)) == {"paths", "printer_id"}
     a = await _printer(db_session, "A")
     b = await _printer(db_session, "B")
     _state(rds, a, [_tray(0, "#111111")])
@@ -693,7 +696,7 @@ async def test_open_without_printer_data_matches_old_body(
     assert json.loads(route.calls.last.request.content)["filaments"]["slots"][0]["slot"] == 0
     r = await authenticated_client.post(url, params={"printer_id": b.id})  # chosen, no state yet
     assert r.status_code == 201 and r.json()["printer_id"] == b.id
-    assert set(json.loads(route.calls.last.request.content)) == {"paths"}
+    assert set(json.loads(route.calls.last.request.content)) == {"paths", "printer_id"}
 
 
 @respx.mock
@@ -754,5 +757,11 @@ async def test_orcaslicer_printers_list(authenticated_client, db_session, rds) -
     r = await authenticated_client.get("/api/orcaslicer/printers")
     assert r.status_code == 200
     assert r.json() == [
-        {"id": a.id, "name": "A", "model": "A1 mini", "colors": ["#161616", "#FFFFFF"]}
+        {
+            "id": a.id,
+            "name": "A",
+            "model": "A1 mini",
+            "colors": ["#161616", "#FFFFFF"],
+            "connected": False,
+        }
     ]

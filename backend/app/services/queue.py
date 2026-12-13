@@ -336,6 +336,8 @@ async def _to_out(
                 stage=e.stage,
                 skipped_reason=e.hold_reason if e.state == QueueState.SKIPPED else None,
                 waiting_reason=_waiting_reason(e, now, plate_blocked, failed_blocked),
+                source=e.source,
+                slots=e.slots or [],
                 filaments=details_by_entry[e.id].filaments if e.id in details_by_entry else [],
                 colour_mismatch=e.id in details_by_entry and details_by_entry[e.id].colour_mismatch,
                 estimated_cost=details_by_entry[e.id].estimated_cost

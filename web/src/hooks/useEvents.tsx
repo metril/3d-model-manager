@@ -128,6 +128,7 @@ export function EventsProvider({ children }: { children: ReactNode }) {
 
         if (parsed.type === "orcaslicer.printers_changed") {
           void queryClient.invalidateQueries({ queryKey: ["orcaslicer", "printers"] });
+          void queryClient.invalidateQueries({ queryKey: ["orcaslicer", "connection"] });
           void queryClient.invalidateQueries({ queryKey: ["printers"] });
           return;
         }

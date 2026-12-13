@@ -37,6 +37,8 @@ export interface OrcaSlicerPrinter {
   name: string;
   model: string | null;
   colors: string[];
+  /** OrcaSlicer is connected to this printer right now. */
+  connected?: boolean;
 }
 
 export interface AddToOrcaSlicerOut {
@@ -80,6 +82,32 @@ export const orcaslicerPrintersQueryOptions = queryOptions({
 
 export function useOrcaSlicerPrinters(opts: { enabled?: boolean } = {}) {
   return useQuery({ ...orcaslicerPrintersQueryOptions, enabled: opts.enabled ?? true });
+}
+
+export type PluginState = "installed" | "installing" | "missing" | "error";
+
+export interface OrcaSlicerConnection {
+  enabled: boolean;
+  proxy_running: boolean;
+  error: string | null;
+  plugin: { state: PluginState; version: string | null; error: string | null };
+}
+
+export const orcaslicerConnectionQueryOptions = queryOptions({
+  queryKey: ["orcaslicer", "connection"] as const,
+  queryFn: () => api.get<OrcaSlicerConnection>("/orcaslicer/connection"),
+});
+
+export function useOrcaSlicerConnection(opts: { enabled?: boolean } = {}) {
+  return useQuery({ ...orcaslicerConnectionQueryOptions, enabled: opts.enabled ?? true });
+}
+
+export function useReinstallPlugin() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<void>("/orcaslicer/plugin/reinstall", {}),
+    onSuccess: () => qc.invalidateQueries({ queryKey: orcaslicerConnectionQueryOptions.queryKey }),
+  });
 }
 
 export function useOpenFilesInOrcaSlicer(slug: string) {

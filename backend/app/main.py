@@ -64,11 +64,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         apply_level(server_cfg.log_level)
         await reencrypt_secrets_at_rest(session, settings)
         await backfill_profile_meta_async(session)
+    await _sync_orcaslicer_proxy(get_settings())
     poll_task = asyncio.create_task(_poll_log_level())
     offline_task = asyncio.create_task(offline_watcher.watch(get_settings().redis_url))
+    from app.services import orcaslicer_proxy
+
+    proxy_task = asyncio.create_task(orcaslicer_proxy.watch(get_settings()))
     try:
         yield
     finally:
+        proxy_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await proxy_task
         offline_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await offline_task
@@ -76,6 +83,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         poll_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await poll_task
+
+
+async def _sync_orcaslicer_proxy(settings) -> None:
+    """Reconcile the OrcaSlicer proxy printers and the provision file at start (best effort)."""
+    from app.services import orcaslicer_proxy
+
+    try:
+        async with get_sessionmaker()() as session:
+            await orcaslicer_proxy.resync(session, settings)
+    except Exception:  # noqa: BLE001
+        logger.warning("OrcaSlicer proxy sync at startup failed", exc_info=True)
 
 
 _LEVEL_POLL_INTERVAL_S = 15.0

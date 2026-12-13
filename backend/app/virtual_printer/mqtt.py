@@ -21,12 +21,14 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.virtual_printer.catalog import product_name
+from app.virtual_printer.filament import FilamentMirror
 
 log = logging.getLogger("virtual_printer.mqtt")
 
 PrintCallback = Callable[[str, dict[str, Any]], Awaitable[None] | None]
 _PERIODIC_PUSH_S = 5.0
 MAX_PACKET = 1 << 20
+MAX_CLIENTS = 16  # simultaneous sessions per broker; further connections are refused
 
 
 def _varint(n: int) -> bytes:
@@ -57,8 +59,17 @@ class MqttBroker:
         bind: str,
         port: int,
         on_print: PrintCallback | None = None,
+        mirror: FilamentMirror | None = None,
+        on_clients: Callable[[int], None] | None = None,
+        always_idle: bool = False,
     ):
         self.serial, self.model, self.access_code = serial, model, access_code
+        # OrcaSlicer proxy: the real printer's filaments/nozzle; None = a plain LAN printer.
+        self.mirror = mirror
+        # Proxy: report IDLE whatever happens, so sending to review is never blocked and the
+        # plugin never sits on "Downloading 0%" (the print ack still says PREPARE).
+        self.always_idle = always_idle
+        self.on_clients = on_clients  # called with the authed session count on every change
         self.cert_path, self.key_path = cert_path, key_path
         self.bind, self.port = bind, port
         self.on_print = on_print
@@ -93,7 +104,20 @@ class MqttBroker:
             self._server.close()
             await self._server.wait_closed()
 
+    @property
+    def connected(self) -> bool:
+        return bool(self._clients)
+
+    def _clients_changed(self) -> None:
+        if self.on_clients is not None:
+            try:
+                self.on_clients(len(self._clients))
+            except Exception:
+                log.exception("clients callback failed")
+
     def set_state(self, state: str, filename: str = "", percent: str = "0") -> None:
+        if self.always_idle:
+            return
         self.gcode_state, self.current_file, self.prepare_percent = state, filename, percent
 
     async def push_all(self) -> None:
@@ -104,6 +128,7 @@ class MqttBroker:
     def status_report(self) -> dict:
         self._seq += 1
         name = self.current_file
+        extra = self.mirror.fields() if self.mirror is not None else {}
         return {
             "print": {
                 "sequence_id": str(self._seq),
@@ -144,6 +169,7 @@ class MqttBroker:
                 "lights_report": [{"node": "chamber_light", "mode": "on"}],
                 "nozzle_diameter": "0.4",
                 "nozzle_type": "hardened_steel",
+                **extra,
             }
         }
 
@@ -155,6 +181,18 @@ class MqttBroker:
             ("rv1126", "00.00.27.38", "AP05"),
             ("th", "00.00.04.00", "TH07"),
             ("mc", "00.00.10.00", "MC07"),
+        ]
+        modules = [
+            {
+                "name": n,
+                "product_name": pn,
+                "sw_ver": sw,
+                "sw_new_ver": "",
+                "hw_ver": hw,
+                "sn": serial,
+                "flag": 0,
+            }
+            for n, sw, hw, pn in (self.mirror.modules() if self.mirror is not None else [])
         ]
         return {
             "info": {
@@ -171,7 +209,8 @@ class MqttBroker:
                         "flag": 0,
                     }
                     for n, sw, hw in mods
-                ],
+                ]
+                + modules,
             }
         }
 
@@ -249,10 +288,15 @@ class MqttBroker:
                         w.write(b"\x20\x02\x00\x05")
                         await w.drain()
                         break
+                    if len(self._clients) >= MAX_CLIENTS:
+                        w.write(b"\x20\x02\x00\x03")  # server unavailable
+                        await w.drain()
+                        break
                     authed = True
                     w.write(b"\x20\x02\x00\x00")
                     await w.drain()
                     self._clients[w] = self.serial
+                    self._clients_changed()
                 elif not authed:
                     break
                 elif ptype == 8:  # SUBSCRIBE
@@ -274,7 +318,8 @@ class MqttBroker:
         except Exception:
             log.exception("mqtt session error")
         finally:
-            self._clients.pop(w, None)
+            if self._clients.pop(w, None) is not None:
+                self._clients_changed()
             with contextlib.suppress(OSError):
                 w.close()
 

@@ -318,6 +318,48 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
+  # OrcaSlicer proxy printers (docs/orcaslicer.md): each registered printer appears in
+  # OrcaSlicer as a printer that mirrors the real one's filaments and turns "Print" into a
+  # review-inbox entry. Internal: no published ports, reachable only from the orcaslicer
+  # container over orcaslicer_net (its launcher forwards loopback addresses here); the
+  # container is semi-trusted, so it can reach nothing but these ports. Not host-networked,
+  # unlike virtual-printer, so db/redis resolve by name. Wakes on events, not polling.
+  orcaslicer-printer:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: tdmm:local
+    profiles: [orcaslicer]
+    hostname: orcaslicer-printer
+    command: ["python", "-m", "app.virtual_printer", "--internal"]
+    env_file:
+      - .env
+    environment:
+      PUID: ${PUID:-}
+      PGID: ${PGID:-}
+    networks:
+      - default
+      - orcaslicer_net
+    volumes:
+      - tdmm_data:/data
+      - ./library:/library
+    depends_on:
+      api:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      # the service refreshes tdmm:orcaslicer:proxy (90 s TTL) at least every 30 s
+      test: ["CMD", "python3", "-c", "import os,sys,redis; sys.exit(0 if redis.Redis.from_url(os.environ['REDIS_URL'], socket_timeout=3).exists('tdmm:orcaslicer:proxy') else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    restart: unless-stopped
+    logging: *default-logging
+
   db:
     image: postgres:16-alpine
     environment:

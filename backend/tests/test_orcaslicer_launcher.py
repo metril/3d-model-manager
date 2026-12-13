@@ -283,7 +283,9 @@ def test_open_handler_validates_filaments_from_body(launcher, exroot, monkeypatc
     a.write_text("x")
     launcher.TOKEN = "t"
     got = []
-    monkeypatch.setattr(launcher, "relaunch", lambda paths, fil=None: got.append(fil) or 1)
+    monkeypatch.setattr(
+        launcher, "relaunch", lambda paths, fil=None, pid=None: got.append(fil) or 1
+    )
 
     class Req(launcher.H):
         def __init__(self, body):
@@ -302,3 +304,38 @@ def test_open_handler_validates_filaments_from_body(launcher, exroot, monkeypatc
         r.do_POST()
         assert r.sent == 202
     assert got[0] is None and got[1] is None and got[2]["slots"][0]["slot"] == 0
+
+
+def test_open_passes_printer_id_and_health_has_proxy(launcher, exroot, monkeypatch) -> None:
+    import io
+    import json
+
+    assert launcher.health()["proxy"] == {
+        "enabled": False,
+        "plugin_version": None,
+        "printers": 0,
+        "connected": False,
+    }
+    a = exroot / "tok/in/a.stl"
+    a.write_text("x")
+    launcher.TOKEN = "t"
+    got = []
+    monkeypatch.setattr(
+        launcher, "relaunch", lambda paths, fil=None, pid=None: got.append(pid) or 1
+    )
+
+    class Req(launcher.H):
+        def __init__(self, body):
+            data = json.dumps(body).encode()
+            self.rfile = io.BytesIO(data)
+            self.headers = {"Content-Length": str(len(data)), "X-Launcher-Token": "t"}
+            self.path = "/open"
+            self.wfile = io.BytesIO()
+            self.sent = None
+
+        def _send(self, code, body):
+            self.sent = code
+
+    for extra in ({"printer_id": 7}, {"printer_id": True}, {"printer_id": "x"}, {}):
+        assert Req({"paths": [str(a)], **extra}).do_POST() is None
+    assert got == [7, None, None, None]

@@ -154,6 +154,8 @@ class ServerConfig(BaseModel):
     orcaslicer_url: str = "http://orcaslicer:3000"
     orcaslicer_launcher_url: str = "http://orcaslicer:3010"
     orcaslicer_launcher_token: SecretStr | None = None
+    # Share the registered printers with OrcaSlicer as proxy printers (needs orcaslicer_enabled).
+    orcaslicer_share_printers: bool = True
     vp_bind: str = "0.0.0.0"  # noqa: S104
     vp_port_ssdp: int = Field(default=2021, ge=1, le=65535)
     vp_port_mqtt: int = Field(default=8883, ge=1, le=65535)

@@ -13,6 +13,7 @@ export function fakeServer(over: Partial<ServerSettingsOut["config"]> = {}, rest
       slicer_url: "http://slicer:3001",
       slice_timeout_s: 600,
       orcaslicer_enabled: false,
+      orcaslicer_share_printers: true,
       orcaslicer_url: "http://orcaslicer:3000",
       orcaslicer_launcher_url: "http://orcaslicer:3010",
       orcaslicer_launcher_token: null,

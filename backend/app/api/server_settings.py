@@ -31,7 +31,7 @@ from app.schemas.settings import (
     SlicerTestOut,
     VpStatusOut,
 )
-from app.services import mailer, obico
+from app.services import events, mailer, obico, orcaslicer_provision
 from app.services.redis_pool import get_async_redis
 from app.services.server_config import (
     ENV_SEED,
@@ -126,6 +126,14 @@ async def put_server_settings(
     )
     await db.commit()
     apply_level(new.log_level)
+    if (old.orcaslicer_enabled, old.orcaslicer_share_printers) != (
+        new.orcaslicer_enabled,
+        new.orcaslicer_share_printers,
+    ):
+        await orcaslicer_provision.refresh(db, get_settings())
+        await events.publish_event(
+            get_settings().redis_url, {"type": "orcaslicer.printers_changed"}
+        )
     return await _out(db, request)
 
 

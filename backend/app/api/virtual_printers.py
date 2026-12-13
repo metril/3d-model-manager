@@ -54,7 +54,7 @@ async def _validate(
 
 async def _get(db: AsyncSession, vp_id: int) -> VirtualPrinter:
     row = await db.get(VirtualPrinter, vp_id)
-    if row is None:
+    if row is None or row.internal:  # OrcaSlicer proxy rows are not LAN printers
         raise HTTPException(status.HTTP_404_NOT_FOUND, "virtual printer not found")
     return row
 
@@ -63,7 +63,13 @@ async def _get(db: AsyncSession, vp_id: int) -> VirtualPrinter:
 async def list_virtual_printers(
     db: AsyncSession = Depends(get_db), settings: Settings = Depends(get_settings)
 ) -> list[VirtualPrinterOut]:
-    rows = (await db.scalars(select(VirtualPrinter).order_by(VirtualPrinter.id))).all()
+    rows = (
+        await db.scalars(
+            select(VirtualPrinter)
+            .where(VirtualPrinter.internal.is_(False))
+            .order_by(VirtualPrinter.id)
+        )
+    ).all()
     return [_out(settings, r) for r in rows]
 
 

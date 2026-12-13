@@ -1,0 +1,7 @@
+#!/usr/bin/with-contenv bash
+# Runs as root before services (after 10-orcaslicer-prefs): when the api provisioned proxy
+# printers, install the Bambu network plugin, add our CA to printer.cer and seed the printers
+# into OrcaSlicer.conf before the autostarted OrcaSlicer reads it. Never fails the boot.
+python3 /app/orca_proxy.py init || echo "[orcaslicer-proxy] init failed (OrcaSlicer starts as before)"
+chown -R abc:abc /config/.config/OrcaSlicer 2>/dev/null || true
+exit 0

@@ -5,7 +5,18 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Boolean, ForeignKey, Identity, String, Text, func, true
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    ForeignKey,
+    Identity,
+    SmallInteger,
+    String,
+    Text,
+    false,
+    func,
+    true,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, str_enum
@@ -31,6 +42,13 @@ class VirtualPrinter(Base):
     created_by_user_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # OrcaSlicer proxy rows (one per enabled real printer, managed by
+    # ``app.services.orcaslicer_proxy``): hidden from the LAN virtual-printer API and
+    # served by ``python -m app.virtual_printer --internal`` as TWO identities (``serial``
+    # = primary, ``serial_secondary``) on the stable port block ``proxy_slot``.
+    internal: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    serial_secondary: Mapped[str | None] = mapped_column(String, unique=True)
+    proxy_slot: Mapped[int | None] = mapped_column(SmallInteger, unique=True)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         server_default=func.now(), onupdate=func.now(), nullable=False

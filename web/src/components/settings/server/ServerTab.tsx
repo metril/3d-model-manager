@@ -11,6 +11,7 @@ import { ServicesCard } from "@/components/settings/server/ServicesCard";
 import { SmtpCard } from "@/components/settings/server/SmtpCard";
 import { SlicerServerCard } from "@/components/settings/server/SlicerServerCard";
 import { OrcaSlicerServerCard } from "@/components/settings/server/OrcaSlicerServerCard";
+import { OrcaPrintersCard } from "@/components/settings/server/OrcaPrintersCard";
 import { VpNetworkCard } from "@/components/settings/server/VpNetworkCard";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -45,6 +46,7 @@ export function ServerTab() {
       <LimitsCard data={data} />
       <SlicerServerCard data={data} />
       <OrcaSlicerServerCard data={data} />
+      <OrcaPrintersCard data={data} />
       <SmtpCard data={data} />
       <ObicoServerCard />
       <VpNetworkCard data={data} />
