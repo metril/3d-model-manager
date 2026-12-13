@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.37.0](https://github.com/metril/3d-model-manager/compare/v0.36.2...v0.37.0) (2026-12-13)
+
+
+### Features
+
+* **orcaslicer:** open OrcaSlicer with the printer's loaded filaments ([#425](https://github.com/metril/3d-model-manager/issues/425)) ([200e9f0](https://github.com/metril/3d-model-manager/commit/200e9f07dddc1e13ab8e5f5c2ab6add02d8dfe6c))
+* **orcaslicer:** proxy printers with mirrored filaments ([#428](https://github.com/metril/3d-model-manager/issues/428)) ([8956092](https://github.com/metril/3d-model-manager/commit/895609262647126b5fccb0ecdcfdf86511cbc3c0))
+
 ## [0.36.2](https://github.com/metril/3d-model-manager/compare/v0.36.1...v0.36.2) (2026-12-13)
 
 
