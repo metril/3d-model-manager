@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.38.1](https://github.com/metril/3d-model-manager/compare/v0.38.0...v0.38.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **orcaslicer:** connect to the printer reliably when OrcaSlicer opens ([#433](https://github.com/metril/3d-model-manager/issues/433)) ([cd83adb](https://github.com/metril/3d-model-manager/commit/cd83adb6de4fb168c0a8bed60f3406e739191067))
+
 ## [0.38.0](https://github.com/metril/3d-model-manager/compare/v0.37.1...v0.38.0) (2026-12-13)
 
 
