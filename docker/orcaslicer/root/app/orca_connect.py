@@ -33,7 +33,9 @@ CONNECT_WAIT = 25.0
 POLL = 0.2  # dialog polling while a launch is young (a window list is ~30 ms)
 IDLE_FOR = 0.35  # the user's pointer must have stood still this long before we click
 IDLE_MAX = 6.0  # ... but never wait longer than this for it
-TRIES = 4  # verified attempts to open the Device tab
+TRIES = 6  # verified attempts to open the Device tab
+RETRY_MAX = 8.0  # longest pause between those attempts
+DRAW_WAIT = 45.0  # an unrecognised tab bar is only given up on this long after launch
 MAX_BLOCKED = 900.0  # a user who sits on a question dialog this long gets no auto-connect
 MIN_W, MIN_H = 400, 300
 STRIP = (36, 70)  # window rows holding the tab bar (grabbed alone: the 3D canvas must stay out)
@@ -262,8 +264,9 @@ def autoconnect(
             sig = (tuple(cl), sel, size)
             if len(cl) > DEVICE and sig == prev:  # the same twice in a row: drawn and settled
                 if sel == DEVICE:
-                    st["opened"], restore = True, None  # already there (the user, or earlier)
-                    t_open = clock()
+                    # the user's own choice, or an earlier click of ours that landed late (then
+                    # ``restore`` is set and we still go back)
+                    st["opened"], t_open = True, clock()
                 else:
                     if restore is None:
                         restore = (sel if sel is not None else PREPARE, cl)
@@ -275,12 +278,14 @@ def autoconnect(
                         st["opened"], t_open = True, clock()
                     elif st["tries"] >= TRIES:
                         why, target_ip = f"Device tab not selected after {TRIES} tries", None
+                    else:  # a busy UI (still loading the model) handles clicks late
+                        sleep(min(2.0 ** st["tries"], RETRY_MAX))
                 prev = None
             else:
                 prev = sig
-                if len(cl) <= DEVICE:  # still drawing: a few tries, then leave the UI alone
+                if len(cl) <= DEVICE:  # still drawing (slow starts take a while), or unknown
                     st["misses"] += 1
-                    if st["misses"] >= 15:
+                    if st["misses"] >= 15 and age(pid) > DRAW_WAIT:
                         why, target_ip = (
                             ("tab bar not recognised" if st["shot"] else "no screenshot"),
                             None,

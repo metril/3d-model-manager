@@ -53,7 +53,11 @@ ASSET_SHA256 = "c1c78d2c74fa2530779606d410729d740e775fd4f2f45d6719fc082ea7c632ef
 HOSTS = frozenset(
     {"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 )
-CLIENT_HEADERS = {"User-Agent": "3d-model-manager", "Accept": "application/octet-stream"}
+# Generic client headers: nothing identifying about this installation.
+CLIENT_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64)",
+    "Accept": "application/octet-stream",
+}
 # Member of the archive -> file name written into the plugin dir.
 _LIB = "obn-linux-x64/lib/v02.03.00/"
 MEMBERS = {

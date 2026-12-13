@@ -744,6 +744,34 @@ def test_autoconnect_superseded_and_inactive_do_nothing(monkeypatch) -> None:
     assert x2.clicks == []
 
 
+def test_autoconnect_returns_to_the_users_tab_after_a_late_click(monkeypatch) -> None:
+    """A busy UI handles our click only after we checked: still go back to the user's tab."""
+    monkeypatch.setattr(oc, "alive", lambda pid: True)
+    x = FakeXdo(sel=1, ignore_clicks=1)
+    real = x.grab_strip
+
+    def late(wid, *a):
+        if x.clicks and x.ignore_clicks == 0 and len(x.clicks) == 1 and x.clock() > x.times[0] + 1:
+            x.sel = 3
+        return real(wid, *a)
+
+    x.grab_strip = late
+    out, _ = _run(x, lambda: x.sel == 3)
+    assert out.startswith("connected")
+    assert x.clicks == [(1, 417, 52), (1, 119, 52)] and x.sel == 1
+
+
+def test_autoconnect_waits_for_a_slowly_drawn_tab_bar(monkeypatch) -> None:
+    monkeypatch.setattr(oc, "alive", lambda pid: True)
+    w, rows, _data, bpl = make_strip()
+    x = FakeXdo(sel=1)
+    real = x.grab_strip
+    blank = (w, rows, b"\x30\x30\x30\xff" * (w * rows), bpl)
+    x.grab_strip = lambda wid, *a: blank if x.clock() < 30 else real(wid, *a)
+    out, _ = _run(x, lambda: x.sel == 3, age=lambda pid: x.clock())
+    assert out.startswith("connected") and min(x.times) >= 30
+
+
 def test_autoconnect_unrecognised_tab_bar_clicks_nothing(monkeypatch) -> None:
     monkeypatch.setattr(oc, "alive", lambda pid: True)
     w, rows, data, bpl = make_strip()
