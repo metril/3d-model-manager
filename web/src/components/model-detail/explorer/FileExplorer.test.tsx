@@ -653,6 +653,21 @@ describe("FileExplorer -- folders, filters and view settings", () => {
     expect(screen.queryByText("1 selected")).not.toBeInTheDocument();
   });
 
+  it("reveals a part from a print's details: opens its folder and group, flashes the row", () => {
+    const part = (rel_path: string, id: number, format = "stl", kind = "mesh") => ({ ...VERIFIED_FILE, id, rel_path, format, kind }) as FileOut;
+    const print = {
+      ...part("pod.gcode.3mf", 30, "gcode_3mf", "sliced"),
+      parts: [{ file_id: 31, name: "pod.stl", count: 1 }],
+    } as FileOut;
+    renderExplorer([print, part("deep/pod.stl", 31), part("deep/pod.3mf", 32, "3mf")]);
+    fireEvent.click(screen.getByRole("button", { name: "Show details for pod.gcode.3mf" }));
+    fireEvent.click(screen.getByRole("button", { name: "Show pod in the file list" }));
+    // now inside deep/, with the pod group open and its stl row highlighted
+    expect(screen.queryByText("pod.gcode.3mf")).not.toBeInTheDocument();
+    const row = screen.getByText("pod.stl").closest("li");
+    expect(row?.className).toContain("ring-primary");
+  });
+
   it("keeps its viewport-based height unless it fills a panel", () => {
     const { unmount } = renderExplorer([VERIFIED_FILE]);
     expect(screen.getByTestId("file-explorer").className).toContain("clamp(");

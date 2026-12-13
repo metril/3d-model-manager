@@ -33,17 +33,44 @@ function formatRank(file: FileOut): number {
   return i === -1 ? FORMAT_ORDER.length : i;
 }
 
+const REPEAT_RE = /^(.+) \((\d+)\)$/;
+const isPrint = (file: FileOut) => file.format === "gcode_3mf" || file.format === "gcode";
+const isSource = (file: FileOut) => file.kind === "mesh" || file.kind === "cad" || file.format === "3mf";
+const groupKey = (file: FileOut, stem = stemOf(file.rel_path)) => `${dirName(file.rel_path)}\0${stem.toLowerCase()}`;
+
+/** Newest first: modified time, then id (newer uploads have larger ids). */
+const newestFirst = (a: FileOut, b: FileOut) => (b.mtime ?? "").localeCompare(a.mtime ?? "") || b.id - a.id;
+
 /** Groups files by folder + stem. Items keep the order of each group's first file;
- * groups of one collapse back to plain files. Members are ordered by format. */
+ * groups of one collapse back to plain files. Members are ordered by format, then newest first.
+ * A print `x (2).gcode.3mf` (a repeat print of `x`) joins the group of `x` in its folder unless
+ * a real source file `x (2).stl|.3mf|...` exists, which keeps its own group with its print. */
 export function groupFiles(files: FileOut[]): FileItem[] {
   const buckets = new Map<string, FileOut[]>();
   const order: (string | FileOut)[] = [];
+  const present = new Set<string>();
+  const sources = new Set<string>();
+  for (const file of files) {
+    if (!isModel(file) && file.kind !== "image") continue;
+    present.add(groupKey(file));
+    if (isSource(file)) sources.add(groupKey(file));
+  }
+  const repeats = new Set<FileOut>();
+  const keyOf = (file: FileOut): string => {
+    const own = groupKey(file);
+    const m = isPrint(file) ? REPEAT_RE.exec(stemOf(file.rel_path)) : null;
+    if (!m || sources.has(own)) return own;
+    const base = groupKey(file, m[1]);
+    if (!present.has(base)) return own;
+    repeats.add(file);
+    return base;
+  };
   for (const file of files) {
     if (!isModel(file) && file.kind !== "image") {
       order.push(file);
       continue;
     }
-    const key = `${dirName(file.rel_path)}\0${stemOf(file.rel_path).toLowerCase()}`;
+    const key = keyOf(file);
     const bucket = buckets.get(key);
     if (bucket) bucket.push(file);
     else {
@@ -56,13 +83,9 @@ export function groupFiles(files: FileOut[]): FileItem[] {
     const members = buckets.get(entry)!;
     if (members.length === 1) return [{ type: "file", file: members[0] }];
     if (!members.some(isModel)) return members.map((file) => ({ type: "file", file }));
-    const sorted = [...members].sort((a, b) => formatRank(a) - formatRank(b));
-    return [
-      {
-        type: "group",
-        group: { key: entry, folder: dirName(sorted[0].rel_path), stem: stemOf(sorted[0].rel_path), files: sorted },
-      },
-    ];
+    const sorted = [...members].sort((a, b) => formatRank(a) - formatRank(b) || newestFirst(a, b));
+    const anchor = sorted.find((file) => !repeats.has(file)) ?? sorted[0];
+    return [{ type: "group", group: { key: entry, folder: dirName(anchor.rel_path), stem: stemOf(anchor.rel_path), files: sorted } }];
   });
 }
 

@@ -20,7 +20,7 @@ from app.config import Settings
 from app.importers.download import stage_local_file
 from app.models.enums import BlobFormat, QueueState, ReviewState, VirtualPrinterMode
 from app.models.library import Blob, File, Model, PrintQueueEntry, Revision
-from app.services import billing, events, slicer_intake
+from app.services import billing, events, file_parts, slicer_intake
 from app.services.app_config import get_app_config_sync
 from app.services.library import get_live_file_sync
 from app.services.print_plan import estimate_item_sync
@@ -97,6 +97,7 @@ class SessionTarget:
     model_id: int | None = None
     revision_id: int | None = None
     names: tuple[str, ...] = ()  # the session files' names
+    files: tuple[tuple[int, str], ...] = ()  # (file id, name) of the session files
 
 
 @dataclass(frozen=True)
@@ -155,13 +156,39 @@ def ingest(
         raise
 
 
+def _printed_plate(path: Path, options: dict[str, Any] | None) -> int | None:
+    plate = _plate(options or {})
+    if plate is None and (m := re.search(r"_plate_(\d+)\.gcode\.3mf$", path.name, re.I)):
+        plate = int(m.group(1))
+    return plate
+
+
+def _plan_parts(
+    s,
+    path: Path,
+    options: dict[str, Any] | None,
+    target: tuple[Model, Revision],
+    sess: SessionTarget | None,
+    filename: str,
+) -> tuple[list[file_parts.PartLink], str]:
+    """The printed plate's parts matched to the revision's files, and the folder to store
+    the print in; ``([], "")`` (top folder, no links) on any problem."""
+    try:
+        found = print_name.plate_objects(path, _printed_plate(path, options))
+        parts = print_name.part_counts(found[0]) if found else []
+        opened = sess.files if sess else ()
+        return file_parts.plan_sync(s, target[1].id, parts, opened, filename)
+    except Exception:  # noqa: BLE001
+        log.warning("could not match the print's parts", exc_info=True)
+        s.rollback()  # a failed query must not take the print down with it
+        return [], ""
+
+
 def _print_filename(path: Path, options: dict[str, Any] | None, sess: SessionTarget | None) -> str:
     """The name an OrcaSlicer print is stored under (see ``print_name``); Orca's own on any
     problem."""
     try:
-        plate = _plate(options or {})
-        if plate is None and (m := re.search(r"_plate_(\d+)\.gcode\.3mf$", path.name, re.I)):
-            plate = int(m.group(1))
+        plate = _printed_plate(path, options)
         found = print_name.plate_objects(path, plate)
         if found is None:
             return path.name
@@ -193,6 +220,9 @@ def _ingest(
             target = _session_target(s, cfg.session) if cfg.internal else None
             # without a session the model is matched by Orca's own name, so keep that name
             filename = _print_filename(path, options, cfg.session) if target else path.name
+            links, folder = (
+                _plan_parts(s, path, options, target, cfg.session, filename) if target else ([], "")
+            )
             res = slicer_intake.resolve_and_attach_sync(
                 s,
                 backend,
@@ -201,7 +231,9 @@ def _ingest(
                 staged=staged,
                 keep_existing=cfg.internal,
                 target=target,
+                folder=folder,
             )
+            file_parts.record_sync(s, res.file_id, links)
             if cfg.internal and res.action != "reused":
                 model, file = s.get(Model, res.model_id), s.get(File, res.file_id)
                 if model is not None and file is not None:

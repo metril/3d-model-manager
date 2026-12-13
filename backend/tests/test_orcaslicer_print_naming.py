@@ -211,7 +211,7 @@ def test_read_session(redis_url: str):
     rec = {"user_id": 3, "model_id": 4, "revision_id": 5, "files": [{"id": 1, "name": "a.stl"}]}
     r.set("tdmm:orcaslicer:active", "tok")
     r.set("tdmm:orcaslicer:session:tok", json.dumps(rec))
-    assert read_session(get_settings()) == SessionTarget(3, 4, 5, ("a.stl",))
+    assert read_session(get_settings()) == SessionTarget(3, 4, 5, ("a.stl",), ((1, "a.stl"),))
     r.set("tdmm:orcaslicer:session:tok", b"garbage")
     with pytest.raises(ValueError):
         read_session(get_settings())  # service.py catches this and falls back

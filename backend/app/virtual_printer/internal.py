@@ -109,14 +109,15 @@ def read_session(settings: Settings) -> SessionTarget | None:
         files = rec.get("files")
         if files is None and "file_id" in rec:  # legacy single-file record
             files = [{"name": rec.get("file_name")}]
-        names = tuple(
-            f["name"] for f in files or () if isinstance(f, dict) and isinstance(f.get("name"), str)
-        )
+        named = [f for f in files or () if isinstance(f, dict) and isinstance(f.get("name"), str)]
+        names = tuple(f["name"] for f in named)
+        opened = tuple((i, f["name"]) for f in named if (i := _int(f.get("id"))) is not None)
         return SessionTarget(
             user_id=_int(rec.get("user_id")),
             model_id=_int(rec.get("model_id")),
             revision_id=_int(rec.get("revision_id")),
             names=names,
+            files=opened,
         )
     finally:
         client.close()

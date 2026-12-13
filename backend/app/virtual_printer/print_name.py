@@ -57,6 +57,15 @@ def print_name(
     return stem + SUFFIX if stem else name
 
 
+def part_counts(objects: Iterable[str], limit: int = 100) -> list[tuple[str, int]]:
+    """``objects`` (one entry per copy) as ``(name, copies)``, in order of first appearance."""
+    counts: dict[str, int] = {}
+    for obj in objects:
+        if obj := obj.strip()[:255]:
+            counts[obj] = counts.get(obj, 0) + 1
+    return list(counts.items())[:limit]
+
+
 def plate_objects(path: Path, plate: int | None) -> tuple[list[str], list[str]] | None:
     """``(objects on the printed plate, every object name in the project)`` of a sliced
     3MF, skipped objects ignored; ``None`` when the file cannot be read."""

@@ -1,4 +1,4 @@
-import { memo, useState } from "react";
+import { memo, useContext, useState } from "react";
 import { BoxesIcon, ChevronRightIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -7,6 +7,7 @@ import { FileEntry, SELECT_CHECKBOX_CLASS, type FileEntryProps } from "@/compone
 import { FileThumb } from "@/components/model-detail/explorer/FileThumb";
 import { fileMetaLine } from "@/components/model-detail/explorer/fileMeta";
 import { otherOrcaVariants, pickGroupThumb, pickOrcaVariant, type FileGroup } from "@/components/model-detail/explorer/groupFiles";
+import { RevealContext } from "@/components/model-detail/explorer/explorerContext";
 import { checkState, fileKey } from "@/components/model-detail/explorer/selection";
 import { useFileRowActions } from "@/components/model-detail/explorer/useFileRowActions";
 import { baseName } from "@/components/model-detail/explorer/tree";
@@ -55,8 +56,15 @@ export const FileGroupEntry = memo(function FileGroupEntry({
   ...entry
 }: FileGroupEntryProps) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
   const { files } = group;
+  // A reveal of one of our files opens the group (state adjusted during render, once per request).
+  const reveal = useContext(RevealContext);
+  const [open, setOpen] = useState(() => !!reveal && files.some((file) => file.id === reveal.id));
+  const [seenReveal, setSeenReveal] = useState(reveal);
+  if (reveal !== seenReveal) {
+    setSeenReveal(reveal);
+    if (reveal && files.some((file) => file.id === reveal.id)) setOpen(true);
+  }
   const { layout, model, selectable } = entry;
   const keys = files.map((file) => fileKey(file.id));
   const state = checkState(selectedKeys, keys);

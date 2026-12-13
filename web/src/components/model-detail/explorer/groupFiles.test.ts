@@ -26,6 +26,41 @@ describe("stemOf", () => {
   });
 });
 
+describe("groupFiles repeat prints", () => {
+  const print = (path: string, mtime: string | null = null) => ({ ...f(path, "gcode_3mf", "sliced"), mtime }) as FileOut;
+  const first = (items: ReturnType<typeof groupFiles>) => {
+    const item = items[0];
+    if (item.type !== "group") throw new Error("expected group");
+    return item.group;
+  };
+  it("joins x (2) prints to the group of x, newest first", () => {
+    const older = print("d/x.gcode.3mf", "2026-01-01T00:00:00Z");
+    const newer = print("d/x (2).gcode.3mf", "2026-02-01T00:00:00Z");
+    const group = first(groupFiles([f("d/x.stl", "stl"), older, newer]));
+    expect(group.stem).toBe("x");
+    expect(group.files.map((file) => file.rel_path)).toEqual(["d/x.stl", "d/x (2).gcode.3mf", "d/x.gcode.3mf"]);
+    // same result whatever the input order
+    expect(first(groupFiles([newer, older, f("d/x.stl", "stl")])).files.map((file) => file.rel_path)).toEqual(group.files.map((file) => file.rel_path));
+  });
+  it("groups prints alone when there is no source, keeping the base stem", () => {
+    const group = first(groupFiles([print("x (3).gcode.3mf"), print("x.gcode.3mf")]));
+    expect(group.stem).toBe("x");
+    expect(group.files).toHaveLength(2);
+  });
+  it("keeps a real x (2) source with its own print", () => {
+    const items = groupFiles([f("x.stl", "stl"), f("x (2).stl", "stl"), print("x (2).gcode.3mf")]);
+    expect(items).toHaveLength(2);
+    expect(items.map((i) => (i.type === "group" ? i.group.stem : "file"))).toEqual(["file", "x (2)"]);
+  });
+  it("does not join across folders or without a base file", () => {
+    expect(groupFiles([f("a/x.stl", "stl"), print("b/x (2).gcode.3mf")]).every((i) => i.type === "file")).toBe(true);
+    expect(groupFiles([f("y.stl", "stl"), print("x (2).gcode.3mf")]).every((i) => i.type === "file")).toBe(true);
+  });
+  it("only prints are joined", () => {
+    expect(groupFiles([f("x.stl", "stl"), f("x (2).stl", "stl")]).every((i) => i.type === "file")).toBe(true);
+  });
+});
+
 describe("groupFiles", () => {
   it("groups variants in one folder, ordered by format", () => {
     const items = groupFiles([f("x.gcode.3mf", "gcode_3mf", "sliced"), f("x.3mf", "3mf"), f("x.stl", "stl"), f("x.step", "step", "cad")]);
