@@ -757,5 +757,11 @@ async def test_orcaslicer_printers_list(authenticated_client, db_session, rds) -
     r = await authenticated_client.get("/api/orcaslicer/printers")
     assert r.status_code == 200
     assert r.json() == [
-        {"id": a.id, "name": "A", "model": "A1 mini", "colors": ["#161616", "#FFFFFF"]}
+        {
+            "id": a.id,
+            "name": "A",
+            "model": "A1 mini",
+            "colors": ["#161616", "#FFFFFF"],
+            "connected": False,
+        }
     ]

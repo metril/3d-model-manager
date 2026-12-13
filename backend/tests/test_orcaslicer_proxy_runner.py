@@ -106,6 +106,7 @@ async def test_restarts_only_what_changed_and_wakes_on_events(redis_url):
         )
     )
     await _until(lambda: Fake.log.count(("start", 1)) and Fake.log.count(("start", 2)))
+    await _until(lambda: _status(redis_url))  # published after the starts
     st = _status(redis_url)
     assert st and st["running"] and set(st["printers"]) == {"101", "102"}
     n = len(loads)
@@ -120,7 +121,7 @@ async def test_restarts_only_what_changed_and_wakes_on_events(redis_url):
     wanted.pop()  # a printer removed
     _publish(redis_url, {"type": "orcaslicer.printers_changed"})
     await _until(lambda: ("stop", 2) in Fake.log)
-    assert set(_status(redis_url)["printers"]) == {"101"}
+    await _until(lambda: set(_status(redis_url)["printers"]) == {"101"})
 
     # the proxy's own connect/disconnect events do not make it reload
     n = len(loads)
@@ -149,7 +150,8 @@ async def test_port_conflict_and_failed_start_are_errors_not_exits(redis_url):
             heartbeat_s=600,
         )
     )
-    await _until(lambda: ("start", 3) in Fake.log)
+    await _until(lambda: (_status(redis_url) or {}).get("errors"))  # published after the starts
+    assert ("start", 3) in Fake.log
     st = _status(redis_url)
     assert (
         st["errors"] and "port busy" in " ".join(st["errors"]) and "boom" in " ".join(st["errors"])
