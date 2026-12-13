@@ -18,26 +18,40 @@ async def test_single_rating_backfill(scratch_db) -> None:
         )
         pid = await conn.fetchval("SELECT id FROM printers")
 
-        async def arc(result="completed", verdict=None, override=None, quality=None, run="success"):
+        async def arc(
+            result="completed",
+            verdict=None,
+            override=None,
+            quality=None,
+            run="success",
+            source=None,
+            token=None,
+            reason=None,
+        ):
             j = await conn.fetchval(
                 "INSERT INTO print_jobs (printer_id, state) VALUES ($1,'finished') RETURNING id",
                 pid,
             )
             a = await conn.fetchval(
                 "INSERT INTO print_archives (print_job_id, result, user_verdict, result_override,"
-                " confirm_requested) VALUES ($1,$2,$3,$4,true) RETURNING id",
+                " user_verdict_source, confirm_token, confirm_requested)"
+                " VALUES ($1,$2,$3,$4,$5,$6,true) RETURNING id",
                 j,
                 result,
                 verdict,
                 override,
+                source,
+                token,
             )
             r = await conn.fetchval(
-                "INSERT INTO prints (print_job_id, archive_id, source, quality, result)"
-                " VALUES ($1,$2,'auto',$3,$4) RETURNING id",
+                "INSERT INTO prints"
+                " (print_job_id, archive_id, source, quality, result, failure_reason)"
+                " VALUES ($1,$2,'auto',$3,$4,$5) RETURNING id",
                 j,
                 a,
                 quality,
                 run,
+                reason,
             )
             return a, r
 
@@ -48,6 +62,24 @@ async def test_single_rating_backfill(scratch_db) -> None:
         a_conf, r_conf = await arc(verdict="good", quality="reject")
         # verdict, no label -> label backfilled
         a_ver, r_ver = await arc(result="failed", verdict="bad", override=None)
+        # automatic verdicts lose to a user's label; explicit ones win
+        a_auto, r_auto = await arc(
+            result="completed",
+            verdict="bad",
+            override="failed",
+            quality="good",
+            run="fail",
+            source="plate_clear",
+            reason="old",
+        )
+        a_apinull, r_apinull = await arc(
+            verdict="good", quality="reject", source="api", token="tok"
+        )
+        a_explicit, r_explicit = await arc(verdict="good", quality="reject", source="dialog")
+        # an existing bad verdict the user later overrode: results stay as they are
+        a_oldbad, r_oldbad = await arc(
+            verdict="bad", override="completed", run="success", source="card"
+        )
         # older archived run (no verdict row of its own) rejected
         old = await conn.fetchval(
             "INSERT INTO prints (archive_id, source, quality, result)"
@@ -92,8 +124,34 @@ async def test_single_rating_backfill(scratch_db) -> None:
             r = await a_row(a_conf)
             assert r["user_verdict"] == "good" and r["user_verdict_source"] is None
             assert dict(await p_row(r_conf)) == {"quality": "good", "result": "success"}
-            assert dict(await p_row(r_ver)) == {"quality": "reject", "result": "fail"}
+            assert dict(await p_row(r_ver)) == {
+                "quality": "reject",
+                "result": "success",
+            }  # untouched
             assert (await p_row(old))["result"] == "fail"
+            r = await a_row(a_auto)
+            assert (r["user_verdict"], r["user_verdict_source"]) == ("good", "card")
+            assert r["result_override"] is None
+            assert dict(await p_row(r_auto)) == {"quality": "good", "result": "success"}
+            assert (
+                await conn.fetchval("SELECT failure_reason FROM prints WHERE id=$1", r_auto)
+            ) is None
+            r = await a_row(a_apinull)
+            assert (r["user_verdict"], r["user_verdict_source"], r["result_override"]) == (
+                "bad",
+                "card",
+                "failed",
+            )
+            assert await conn.fetchval(
+                "SELECT confirm_token_used_at IS NOT NULL FROM print_archives WHERE id=$1",
+                a_apinull,
+            )
+            r = await a_row(a_explicit)
+            assert (r["user_verdict"], r["user_verdict_source"]) == ("good", "dialog")
+            assert dict(await p_row(r_explicit)) == {"quality": "good", "result": "success"}
+            r = await a_row(a_oldbad)
+            assert r["user_verdict"] == "bad" and r["result_override"] == "completed"
+            assert dict(await p_row(r_oldbad)) == {"quality": "reject", "result": "success"}
             assert dict(await p_row(manual)) == {"quality": "reject", "result": "success"}
         finally:
             await conn.close()

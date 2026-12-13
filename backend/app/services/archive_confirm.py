@@ -78,7 +78,10 @@ def apply_verdict(
     clear remove it."""
     prior = arc.user_verdict
     if verdict == ArchiveVerdict.BAD:
-        arc.result_override = None if arc.result == ArchiveResult.FAILED else ArchiveResult.FAILED
+        if prior != ArchiveVerdict.BAD:
+            arc.result_override = (
+                None if arc.result == ArchiveResult.FAILED else ArchiveResult.FAILED
+            )
     elif prior == ArchiveVerdict.BAD and arc.result_override == ArchiveResult.FAILED:
         arc.result_override = None
     arc.user_verdict = verdict

@@ -79,9 +79,10 @@ export function useArchiveRuns(id: number | null, enabled = true) {
   });
 }
 
-export function usePatchRun() {
+export function usePatchRun(silentError = false) {
   const qc = useQueryClient();
   return useMutation({
+    meta: silentError ? { silentError: true } : undefined,
     mutationFn: ({ id, patch }: { id: number; patch: PrintPatchIn }) =>
       api.patch<PrintEntry>(`/prints/${id}`, patch),
     onSuccess: () => invalidateRunData(qc),
@@ -102,9 +103,10 @@ export const archiveTimelapseUrl = (id: number): string => `/api/archives/${id}/
 export const archivePhotoUrl = (id: number, filename: string): string =>
   `/api/archives/${id}/photos/${encodeURIComponent(filename)}`;
 
-export function usePatchArchive() {
+export function usePatchArchive(silentError = false) {
   const qc = useQueryClient();
   return useMutation({
+    meta: silentError ? { silentError: true } : undefined,
     mutationFn: ({ id, patch }: { id: number; patch: ArchivePatchIn }) =>
       api.patch<ArchiveOut>(`/archives/${id}`, patch),
     onSuccess: () => invalidateRunData(qc),

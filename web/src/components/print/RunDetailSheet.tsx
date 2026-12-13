@@ -91,7 +91,7 @@ function FailureReason({ archive, initial }: { archive: ArchiveOut; initial: str
       <Label htmlFor="run-failure-reason">{t("runDetail.failureReason")}</Label>
       <div className="flex gap-2">
         <Input id="run-failure-reason" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
-        <Button size="sm" className="self-center" disabled={verdict.isPending || reason.trim() === initial.trim()} onClick={save}>
+        <Button className="self-center" disabled={verdict.isPending || reason.trim() === initial.trim()} onClick={save}>
           {t("runDetail.save")}
         </Button>
       </div>
@@ -101,7 +101,7 @@ function FailureReason({ archive, initial }: { archive: ArchiveOut; initial: str
 
 function ActualGrams({ run }: { run: PrintEntry }) {
   const { t } = useTranslation();
-  const patch = usePatchRun();
+  const patch = usePatchRun(true);
   const [grams, setGrams] = useState(run.filament_g != null ? String(run.filament_g) : "");
   const value = grams.trim() === "" ? NaN : Number(grams);
   return (
@@ -119,7 +119,6 @@ function ActualGrams({ run }: { run: PrintEntry }) {
         />
       </div>
       <Button
-        size="sm"
         variant="outline"
         disabled={patch.isPending || !Number.isFinite(value) || value < 0}
         onClick={() =>
@@ -156,7 +155,7 @@ function Body({ archive, onDeleted }: { archive: ArchiveOut; onDeleted: () => vo
   const note = FETCH_NOTE[archive.fetch_state];
 
   return (
-    <div className="space-y-5 overflow-y-auto px-4 pb-6 text-sm">
+    <div className="space-y-5 overflow-y-auto pb-6 text-sm">
       {archive.has_thumbnail ? (
         <img src={archiveThumbnailUrl(archive.id)} alt="" className="max-h-48 rounded-lg border border-border" />
       ) : null}

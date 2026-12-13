@@ -11,10 +11,10 @@ import { archiveRating, manualOverride } from "@/lib/rating";
 export function useRateArchive(source: NonNullable<VerdictIn["source"]> = "card") {
   const { t } = useTranslation();
   const verdict = useArchiveVerdict(true);
-  const patch = usePatchArchive();
+  const patch = usePatchArchive(true);
   const fail = (e: unknown) => toast.error(e instanceof ApiError ? e.detail : t("archiveX.verdict.failed"));
 
-  const rate = async (archive: ArchiveOut, next: ArchiveVerdict | null) => {
+  const rate = async (archive: ArchiveOut, next: ArchiveVerdict | null): Promise<boolean> => {
     const prev = archiveRating(archive);
     const prevReason = archive.run?.failure_reason ?? null;
     const manual = manualOverride(archive);
@@ -22,7 +22,7 @@ export function useRateArchive(source: NonNullable<VerdictIn["source"]> = "card"
       await verdict.mutateAsync({ id: archive.id, verdict: next, source });
     } catch (e) {
       fail(e);
-      return;
+      return false;
     }
     const undo = async () => {
       try {
@@ -32,13 +32,15 @@ export function useRateArchive(source: NonNullable<VerdictIn["source"]> = "card"
           source,
           ...(prev === "bad" ? { failure_reason: prevReason } : {}),
         });
-        if (next === "bad" && manual != null) await patch.mutateAsync({ id: archive.id, patch: { result_override: manual } });
+        if (manual != null && (prev === "bad" || next === "bad")) await patch.mutateAsync({ id: archive.id, patch: { result_override: manual } });
       } catch (e) {
         fail(e);
       }
     };
     const message = next === "good" ? "markedGood" : next === "bad" ? "markedBad" : "cleared";
-    toast.success(t(`archiveX.verdict.${message}`), { action: { label: t("archiveX.verdict.undo"), onClick: () => void undo() } });
+    // One toast per archive: a newer rating replaces an older one (and its Undo).
+    toast.success(t(`archiveX.verdict.${message}`), { id: `rating-${archive.id}`, action: { label: t("archiveX.verdict.undo"), onClick: () => void undo() } });
+    return true;
   };
 
   return { rate, pending: verdict.isPending || patch.isPending };

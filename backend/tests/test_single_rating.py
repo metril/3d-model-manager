@@ -67,14 +67,29 @@ async def test_good_keeps_manual_override_and_removes_reason(authenticated_clien
     arc_id, run_id, _ = await _setup(db_session, result=ArchiveResult.COMPLETED)
     arc = await db_session.get(PrintArchive, arc_id)
     arc.result_override = ArchiveResult.FAILED
+    run = await db_session.get(Print, run_id)
+    run.failure_reason = "spaghetti"
     await db_session.commit()
     c = authenticated_client
     await c.post(f"/api/archives/{arc_id}/verdict", json={"verdict": "good"})
     arc, run = await _state(db_session, arc_id, run_id)
     assert arc.result_override == ArchiveResult.FAILED and run.quality == PrintQuality.GOOD
+    assert run.failure_reason is None
     # clear on a manual-override archive leaves the override (verdict wasn't bad)
     await c.post(f"/api/archives/{arc_id}/verdict", json={"verdict": None})
     assert (await _state(db_session, arc_id, run_id))[0].result_override == ArchiveResult.FAILED
+
+
+async def test_rebad_with_reason_keeps_manual_override(authenticated_client, db_session):
+    arc_id, run_id, _ = await _setup(db_session, result=ArchiveResult.COMPLETED)
+    c = authenticated_client
+    await c.post(f"/api/archives/{arc_id}/verdict", json={"verdict": "bad"})
+    arc = await db_session.get(PrintArchive, arc_id)
+    arc.result_override = ArchiveResult.CANCELED
+    await db_session.commit()
+    await c.post(f"/api/archives/{arc_id}/verdict", json={"verdict": "bad", "failure_reason": "x"})
+    arc, run = await _state(db_session, arc_id, run_id)
+    assert arc.result_override == ArchiveResult.CANCELED and run.failure_reason == "x"
 
 
 async def test_reprint_keeps_old_run_rating(authenticated_client, db_session):

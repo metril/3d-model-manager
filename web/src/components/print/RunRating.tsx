@@ -1,4 +1,5 @@
 /** A print's rating in one fixed-size slot: Good/Bad buttons while unrated, a chip with a change/clear menu once rated. */
+import { useEffect, useRef } from "react";
 import { CheckIcon, ChevronDownIcon, ThumbsDownIcon, ThumbsUpIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -32,8 +33,21 @@ const TEXT_TONE: Record<ArchiveVerdict, string> = { good: "text-state-finished",
 export function RunRating({ archive, source = "card", wide = false, className }: { archive: ArchiveOut; source?: "card" | "dialog"; wide?: boolean; className?: string }) {
   const { t } = useTranslation();
   const { data: me } = useAuth();
-  const { rate, pending } = useRateArchive(source);
+  const { rate: send, pending } = useRateArchive(source);
+  const box = useRef<HTMLDivElement>(null);
+  const refocus = useRef(false);
   const rating = archiveRating(archive);
+  // Buttons and chip replace each other, so hand keyboard focus to the new control.
+  useEffect(() => {
+    if (refocus.current) {
+      refocus.current = false;
+      box.current?.querySelector("button")?.focus();
+    }
+  }, [rating]);
+  const rate = async (a: ArchiveOut, v: ArchiveVerdict | null) => {
+    refocus.current = true;
+    if (!(await send(a, v))) refocus.current = false;
+  };
   const label = (v: ArchiveVerdict) => t(v === "good" ? "archiveX.verdict.goodBtn" : "archiveX.verdict.badBtn");
   const iconOnly = wide ? "hidden" : "@md/files:hidden";
   const textOnly = wide ? "" : "hidden @md/files:inline";
@@ -50,7 +64,7 @@ export function RunRating({ archive, source = "card", wide = false, className }:
   if (rating) {
     const RatingIcon = ICON[rating];
     return (
-      <div className={root} onClick={(e) => e.stopPropagation()}>
+      <div ref={box} className={root} onClick={(e) => e.stopPropagation()}>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button
@@ -108,7 +122,7 @@ export function RunRating({ archive, source = "card", wide = false, className }:
 
   return (
     <TooltipProvider>
-      <div className={cn(root, "gap-1")} onClick={(e) => e.stopPropagation()}>
+      <div ref={box} className={cn(root, "gap-1")} onClick={(e) => e.stopPropagation()}>
         {button("good")}
         {button("bad")}
       </div>

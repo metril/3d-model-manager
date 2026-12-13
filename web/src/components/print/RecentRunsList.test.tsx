@@ -39,7 +39,6 @@ vi.mock("@/api/archives", async (importOriginal) => ({
 // tree, so it's stubbed out here (unit-tested on its own in
 // `PrintDialog.test.tsx`).
 vi.mock("@/components/print/ArchiveExtras", () => ({
-  VerdictCard: ({ canWrite }: { canWrite: boolean }) => <div data-testid="verdict-card">{String(canWrite)}</div>,
   ArchiveEditor: ({ canWrite, canOverride, isAdmin }: { canWrite: boolean; canOverride: boolean; isAdmin: boolean }) => (
     <div data-testid="archive-editor">{`${canWrite}/${canOverride}/${isAdmin}`}</div>
   ),
