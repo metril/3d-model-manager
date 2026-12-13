@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.40.0](https://github.com/metril/3d-model-manager/compare/v0.39.0...v0.40.0) (2026-12-13)
+
+
+### Features
+
+* **print:** one Good/Bad rating per print ([#439](https://github.com/metril/3d-model-manager/issues/439)) ([2d60bfc](https://github.com/metril/3d-model-manager/commit/2d60bfc06eb2e5596c777396553dfee8815c113f))
+
+
+### Bug Fixes
+
+* **web:** line up columns in every list and table ([#438](https://github.com/metril/3d-model-manager/issues/438)) ([e58e3bd](https://github.com/metril/3d-model-manager/commit/e58e3bded3caf8d6276572ab29d3418e618465f0))
+
 ## [0.39.0](https://github.com/metril/3d-model-manager/compare/v0.38.1...v0.39.0) (2026-12-13)
 
 
