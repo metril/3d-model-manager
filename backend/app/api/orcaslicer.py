@@ -10,15 +10,17 @@ from collections.abc import AsyncIterator
 
 import httpx
 import redis.asyncio as aioredis
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, require_perm, require_session
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.services import events, library, orcaslicer_sessions
+from app.models.printing import Printer
+from app.services import events, library, orcaslicer_filaments, orcaslicer_sessions
 from app.services.launcher_token import launcher_headers
+from app.services.printer_state import read_state_async
 from app.services.redis_pool import get_async_redis
 from app.services.server_config import ServerConfig, get_server_config
 
@@ -47,6 +49,23 @@ async def _orcaslicer_running(cfg: ServerConfig) -> bool:
 
 class OpenBody(BaseModel):
     file_ids: list[int] = Field(min_length=1, max_length=MAX_FILES)
+    # The printer whose loaded filaments OrcaSlicer opens with. Omitted: the only enabled
+    # printer the user can see, else none (OrcaSlicer opens as configured).
+    printer_id: int | None = None
+
+
+async def _printer_for_open(
+    db: AsyncSession, ctx: AuthContext, printer_id: int | None
+) -> Printer | None:
+    printers = await orcaslicer_filaments.enabled_printers(db, ctx)
+    if printer_id is not None:
+        # 404 for hidden, disabled or unknown alike: ids of printers the user can't see
+        # are not enumerable
+        match = next((p for p in printers if p.id == printer_id), None)
+        if match is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "printer not found")
+        return match
+    return printers[0] if len(printers) == 1 else None
 
 
 async def _open(
@@ -56,6 +75,7 @@ async def _open(
     settings: Settings,
     r: aioredis.Redis,
     ctx: AuthContext,
+    printer_id: int | None = None,
 ) -> dict:
     model = await library.get_model_by_slug(db, slug)
     files = []
@@ -68,8 +88,18 @@ async def _open(
     cfg = await get_server_config(db)
     if not cfg.orcaslicer_enabled:
         raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "orcaslicer_disabled"})
+    printer = await _printer_for_open(db, ctx, printer_id)
     created = await orcaslicer_sessions.create(
-        db, settings, cfg, r, model=model, revision=revision, files=files, user_id=ctx.user.id
+        db,
+        settings,
+        cfg,
+        r,
+        model=model,
+        revision=revision,
+        files=files,
+        user_id=ctx.user.id,
+        printer_id=printer.id if printer else None,
+        filaments=await orcaslicer_filaments.build_spec(r, printer) if printer else None,
     )
     await events.publish_event(
         settings.redis_url,
@@ -85,6 +115,7 @@ async def _open(
         "token": created.token,
         "iframe_path": "/slicer/",
         "replaced_session": created.replaced,
+        "printer_id": printer.id if printer else None,
         "files": created.files,
         "file": created.files[0],
     }
@@ -115,7 +146,7 @@ async def open_files_in_orcaslicer(
     r: aioredis.Redis = Depends(_redis),
     ctx: AuthContext = Depends(require_session),
 ) -> dict:
-    return await _open(slug, body.file_ids, db, settings, r, ctx)
+    return await _open(slug, body.file_ids, db, settings, r, ctx, body.printer_id)
 
 
 @router.post(
@@ -130,8 +161,9 @@ async def open_in_orcaslicer(
     settings: Settings = Depends(get_settings),
     r: aioredis.Redis = Depends(_redis),
     ctx: AuthContext = Depends(require_session),
+    printer_id: int | None = Query(default=None),
 ) -> dict:
-    return await _open(slug, [file_id], db, settings, r, ctx)
+    return await _open(slug, [file_id], db, settings, r, ctx, printer_id)
 
 
 @router.post(
@@ -164,6 +196,31 @@ async def add_to_orcaslicer(
 
 
 @router.get(
+    "/orcaslicer/printers",
+    dependencies=[Depends(require_perm("admin"))],
+)
+async def list_printers(
+    db: AsyncSession = Depends(get_db),
+    r: aioredis.Redis = Depends(_redis),
+    ctx: AuthContext = Depends(require_session),
+) -> list[dict]:
+    """Enabled printers the user can see, with the colours loaded in each (the choices for
+    "which printer's filaments should OrcaSlicer open with")."""
+    out = []
+    for p in await orcaslicer_filaments.enabled_printers(db, ctx):
+        slots = orcaslicer_filaments.loaded_slots(await read_state_async(r, p.id))
+        out.append(
+            {
+                "id": p.id,
+                "name": p.name,
+                "model": p.model,
+                "colors": [s["color"] for s in slots if s["color"]],
+            }
+        )
+    return out
+
+
+@router.get(
     "/orcaslicer/session",
     response_model=None,
     dependencies=[Depends(require_perm("admin"))],
@@ -180,6 +237,7 @@ async def get_session(
         "model_slug": rec["model_slug"],
         "model_id": rec["model_id"],
         "revision_id": rec["revision_id"],
+        "printer_id": rec.get("printer_id"),
         "files": [{"id": f["id"], "name": f["name"]} for f in rec["files"]],
         "created_at": rec["created_at"],
         "expires_at": rec["expires_at"],

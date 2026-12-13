@@ -19,6 +19,9 @@ from sqlalchemy import select
 from app.config import get_settings
 from app.db import get_sessionmaker
 from app.models import File, Model, Revision
+from app.models.enums import PrinterKind
+from app.models.printing import Printer
+from app.printers.base import state_key
 from app.services import orcaslicer_sessions as ss
 from app.services import server_config as sc
 from app.tasks.orcaslicer_exchange import scan_orcaslicer_exchange
@@ -587,3 +590,169 @@ async def test_multi_file_input_save_ingests_only_changed(
     _drop(exchange / tok / "in" / "copy.stl", b"solid 2\nendsolid 2\n")
     scan_orcaslicer_exchange()
     assert len(await _names(db_session, rev)) == 4
+
+
+async def _printer(db, name="A1M", model="A1 mini", enabled=True, nozzle=0.4) -> Printer:
+    p = Printer(
+        name=name,
+        kind=PrinterKind.BAMBU_LAN,
+        host="10.0.0.1",
+        serial=f"S-{name}",
+        access_code_enc="x",
+        model=model,
+        nozzle_mm=nozzle,
+        enabled=enabled,
+    )
+    db.add(p)
+    await db.commit()
+    await db.refresh(p)
+    return p
+
+
+def _state(rds, printer: Printer, trays: list[dict], nozzle=0.4) -> None:
+    rds.set(state_key(printer.id), json.dumps({"trays": trays, "nozzle_mm": nozzle}))
+
+
+def _tray(slot, color, mat="PLA", idx="GFL99", unit=0) -> dict:
+    return {
+        "slot": slot,
+        "ams_unit": unit,
+        "tray": slot,
+        "color": color,
+        "material": mat,
+        "tray_info_idx": idx,
+    }
+
+
+@respx.mock
+async def test_open_sends_filaments_of_the_only_printer(
+    authenticated_client, db_session, seed_file, exchange, rds
+) -> None:
+    model, _, f = await _model(db_session, seed_file, "st-fil")
+    await _enable()
+    p = await _printer(db_session)
+    _state(
+        rds,
+        p,
+        [
+            _tray(0, "#161616"),
+            _tray(1, "#FFFFFF"),
+            _tray(2, None, None, None),  # empty
+            _tray(254, "#FF0000", unit=255),  # external: ignored while the AMS has filament
+        ],
+    )
+    route = respx.post(f"{LAUNCHER}/open").respond(202, json={"pid": 1})
+    r = await authenticated_client.post(f"/api/models/{model.slug}/files/{f.id}/orcaslicer")
+    assert r.status_code == 201, r.text
+    assert r.json()["printer_id"] == p.id
+    body = json.loads(route.calls.last.request.content)
+    assert body["filaments"] == {
+        "printer_model": "A1 mini",
+        "nozzle_mm": 0.4,
+        "slots": [
+            {"slot": 0, "tray_info_idx": "GFL99", "material": "PLA", "color": "#161616"},
+            {"slot": 1, "tray_info_idx": "GFL99", "material": "PLA", "color": "#FFFFFF"},
+        ],
+    }
+    rec = json.loads(rds.get(ss.session_key(r.json()["token"])))
+    assert rec["printer_id"] == p.id
+
+
+@respx.mock
+async def test_open_external_spool_only_when_alone(
+    authenticated_client, db_session, seed_file, exchange, rds
+) -> None:
+    model, _, f = await _model(db_session, seed_file, "st-ext")
+    await _enable()
+    p = await _printer(db_session)
+    _state(rds, p, [_tray(254, "#FF0000", unit=255)])
+    route = respx.post(f"{LAUNCHER}/open").respond(202, json={"pid": 1})
+    r = await authenticated_client.post(f"/api/models/{model.slug}/files/{f.id}/orcaslicer")
+    assert r.status_code == 201
+    slots = json.loads(route.calls.last.request.content)["filaments"]["slots"]
+    assert [s["slot"] for s in slots] == [254]
+
+
+@respx.mock
+async def test_open_without_printer_data_matches_old_body(
+    authenticated_client, db_session, seed_file, exchange, rds
+) -> None:
+    """No printer / no state / several printers without a choice: no `filaments` field."""
+    model, _, f = await _model(db_session, seed_file, "st-nofil")
+    await _enable()
+    route = respx.post(f"{LAUNCHER}/open").respond(202, json={"pid": 1})
+    url = f"/api/models/{model.slug}/files/{f.id}/orcaslicer"
+    r = await authenticated_client.post(url)  # no printers at all
+    assert r.status_code == 201 and r.json()["printer_id"] is None
+    assert set(json.loads(route.calls.last.request.content)) == {"paths"}
+    a = await _printer(db_session, "A")
+    b = await _printer(db_session, "B")
+    _state(rds, a, [_tray(0, "#111111")])
+    r = await authenticated_client.post(url)  # two printers, none chosen
+    assert r.status_code == 201 and r.json()["printer_id"] is None
+    assert set(json.loads(route.calls.last.request.content)) == {"paths"}
+    r = await authenticated_client.post(url, params={"printer_id": b.id})  # chosen, no state yet
+    assert r.status_code == 201 and r.json()["printer_id"] == b.id
+    assert set(json.loads(route.calls.last.request.content)) == {"paths"}
+
+
+@respx.mock
+async def test_open_with_chosen_printer_and_validation(
+    authenticated_client, db_session, seed_file, exchange, rds
+) -> None:
+    model, _, f = await _model(db_session, seed_file, "st-pick")
+    await _enable()
+    a = await _printer(db_session, "A")
+    b = await _printer(db_session, "B", model="P1S")
+    off = await _printer(db_session, "Off", enabled=False)
+    _state(rds, a, [_tray(0, "#111111")])
+    _state(rds, b, [_tray(0, "#222222", "PETG", "GFG99")])
+    route = respx.post(f"{LAUNCHER}/open").respond(202, json={"pid": 1})
+    r = await authenticated_client.post(
+        f"/api/models/{model.slug}/orcaslicer", json={"file_ids": [f.id], "printer_id": b.id}
+    )
+    assert r.status_code == 201 and r.json()["printer_id"] == b.id
+    sent = json.loads(route.calls.last.request.content)["filaments"]
+    assert sent["printer_model"] == "P1S" and sent["slots"][0]["material"] == "PETG"
+    n = route.call_count
+    for bad in (off.id, 999999):  # disabled / unknown printer
+        r = await authenticated_client.post(
+            f"/api/models/{model.slug}/orcaslicer", json={"file_ids": [f.id], "printer_id": bad}
+        )
+        assert r.status_code == 404
+    assert route.call_count == n  # rejected before the launcher was asked
+
+
+@respx.mock
+async def test_add_keeps_session_printer_and_session_reports_it(
+    authenticated_client, db_session, seed_file, exchange, rds
+) -> None:
+    model, rev, f = await _model(db_session, seed_file, "st-addp")
+    g = await seed_file(model, rev, "b.stl", b"solid y\nendsolid y\n")
+    await _enable()
+    p = await _printer(db_session)
+    respx.post(f"{LAUNCHER}/open").respond(202, json={"pid": 1})
+    respx.post(f"{LAUNCHER}/add").respond(202, json={"mode": "handoff"})
+    r = await authenticated_client.post(
+        f"/api/models/{model.slug}/orcaslicer", json={"file_ids": [f.id], "printer_id": p.id}
+    )
+    assert r.status_code == 201
+    assert (
+        await authenticated_client.post(f"/api/models/{model.slug}/files/{g.id}/orcaslicer/add")
+    ).status_code == 200
+    rec = json.loads(rds.get(ss.session_key(r.json()["token"])))
+    assert rec["printer_id"] == p.id and len(rec["files"]) == 2
+    respx.get(f"{LAUNCHER}/health").respond(200, json={"orcaslicer_running": True})
+    s = await authenticated_client.get("/api/orcaslicer/session")
+    assert s.json()["printer_id"] == p.id
+
+
+async def test_orcaslicer_printers_list(authenticated_client, db_session, rds) -> None:
+    a = await _printer(db_session, "A")
+    await _printer(db_session, "Off", enabled=False)
+    _state(rds, a, [_tray(0, "#161616"), _tray(1, None, None, None), _tray(2, "#FFFFFF")])
+    r = await authenticated_client.get("/api/orcaslicer/printers")
+    assert r.status_code == 200
+    assert r.json() == [
+        {"id": a.id, "name": "A", "model": "A1 mini", "colors": ["#161616", "#FFFFFF"]}
+    ]

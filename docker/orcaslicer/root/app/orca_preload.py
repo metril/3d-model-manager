@@ -1,0 +1,188 @@
+"""Preload a printer's loaded filaments into OrcaSlicer.conf (stdlib only).
+
+The api sends ``{"printer_model", "nozzle_mm", "slots": [{"slot", "tray_info_idx",
+"material", "color"}]}`` with /open. ``validate_spec`` sanitises it (the launcher runs as
+root and the body is untrusted); ``apply`` rewrites an already-parsed conf dict while Orca
+is stopped: the printer preset, and that machine's ``orca_presets`` entry (filament,
+filament_01.., colours). Presets are matched by ``filament_id`` (following ``inherits``) and
+``compatible_printers``, falling back to the generic preset for the material. Anything
+unresolvable leaves the conf untouched (``apply`` returns False).
+"""
+
+import json
+import os
+import re
+
+BBL_DIR = "/opt/orcaslicer/resources/profiles/BBL"
+USER_DIR = "/config/.config/OrcaSlicer/user/default"
+MAX_SLOTS = 16
+DEFAULT_COLOR = "#26A69A"  # Orca's own placeholder
+_IDX = re.compile(r"^[A-Za-z0-9_.-]{1,16}$")
+_MATERIAL = re.compile(r"^[A-Za-z0-9+_.-]{1,16}$")
+_COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
+_MODEL = re.compile(r"^[A-Za-z0-9 +_.-]{1,48}$")
+_FILAMENT_KEY = re.compile(r"^filament_\d\d$")
+
+
+def validate_spec(raw) -> dict | None:
+    """The sanitised spec, or None when absent/invalid/empty."""
+    if not isinstance(raw, dict):
+        return None
+    model, nozzle, slots = raw.get("printer_model"), raw.get("nozzle_mm"), raw.get("slots")
+    if not isinstance(model, str) or not _MODEL.match(model.strip()):
+        return None
+    if isinstance(nozzle, bool) or not isinstance(nozzle, (int, float)) or not 0.1 <= nozzle <= 2:
+        return None
+    if not isinstance(slots, list) or not 1 <= len(slots) <= 64:
+        return None
+    clean = []
+    for s in slots:
+        if not isinstance(s, dict):
+            return None
+        slot = s.get("slot")
+        if isinstance(slot, bool) or not isinstance(slot, int):
+            return None
+        idx, mat, color = s.get("tray_info_idx"), s.get("material"), s.get("color")
+        idx = idx if isinstance(idx, str) and _IDX.match(idx) else ""
+        mat = mat if isinstance(mat, str) and _MATERIAL.match(mat) else ""
+        color = color.upper() if isinstance(color, str) and _COLOR.match(color) else None
+        if mat or color:  # an empty tray has neither
+            clean.append({"slot": slot, "tray_info_idx": idx, "material": mat, "color": color})
+    clean.sort(key=lambda s: s["slot"])
+    if not clean or len(clean) > MAX_SLOTS:
+        return None
+    return {"printer_model": model.strip(), "nozzle_mm": float(nozzle), "slots": clean}
+
+
+def _scan(directory: str, user: bool) -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    try:
+        names = sorted(os.listdir(directory))
+    except OSError:
+        return out
+    for fn in names:
+        if not fn.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(directory, fn), encoding="utf-8") as f:
+                d = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(d, dict) and isinstance(d.get("name"), str):
+            d["_user"] = user
+            out[d["name"]] = d
+    return out
+
+
+def _chain(name: str, profiles: dict[str, dict]):
+    seen: set[str] = set()
+    while name in profiles and name not in seen:
+        seen.add(name)
+        yield profiles[name]
+        inh = profiles[name].get("inherits")
+        if not isinstance(inh, str):
+            return
+        name = inh
+
+
+def _inherited(name: str, profiles: dict[str, dict], key: str):
+    for d in _chain(name, profiles):
+        if key in d:
+            return d[key]
+    return None
+
+
+def _compatible(name: str, profiles: dict[str, dict], machine: str) -> bool:
+    cp = _inherited(name, profiles, "compatible_printers")
+    return not cp or machine in cp  # empty/absent = every printer
+
+
+def resolve_machine(model: str, nozzle: float, machines: dict[str, dict]) -> tuple[str, str] | None:
+    """(machine preset name, its printer_model) for a printer model + nozzle, or None."""
+    base = model.removeprefix("Bambu Lab ").strip()
+    name = f"Bambu Lab {base} {nozzle:g} nozzle"
+    d = machines.get(name)
+    if d is None or d.get("instantiation") == "false":
+        return None
+    pm = _inherited(name, machines, "printer_model")
+    return name, pm if isinstance(pm, str) and pm else f"Bambu Lab {base}"
+
+
+def pick_filament(slot: dict, machine: str, profiles: dict[str, dict]) -> str | None:
+    """Best preset for a tray: same ``filament_id`` and compatible, else the generic one."""
+    usable = [
+        n
+        for n, d in profiles.items()
+        if d.get("instantiation") != "false" and _compatible(n, profiles, machine)
+    ]
+    idx = slot["tray_info_idx"]
+    cands = [n for n in usable if idx and _inherited(n, profiles, "filament_id") == idx]
+    if not cands and slot["material"]:
+        generic = re.compile(rf"^Generic {re.escape(slot['material'])}( @.*)?$")
+        cands = [n for n in usable if generic.match(n)]
+    if not cands:
+        return None
+    return min(cands, key=lambda n: (not profiles[n]["_user"], len(n), n))
+
+
+def apply(conf: dict, spec: dict, bbl_dir: str = BBL_DIR, user_dir: str = USER_DIR) -> bool:
+    """Write the spec into ``conf`` in place. False (conf untouched) if it can't be resolved."""
+    machines = _scan(os.path.join(bbl_dir, "machine"), False)
+    found = resolve_machine(spec["printer_model"], spec["nozzle_mm"], machines)
+    if found is None:
+        return False
+    machine, printer_model = found
+    filaments = _scan(os.path.join(bbl_dir, "filament"), False)
+    filaments.update(_scan(os.path.join(user_dir, "filament"), True))
+    picks = [pick_filament(s, machine, filaments) for s in spec["slots"]]
+    if not picks or None in picks:
+        return False
+    names: list[str] = picks  # type: ignore[assignment]
+
+    entries = conf.get("orca_presets")
+    if not isinstance(entries, list):
+        entries = conf["orca_presets"] = []
+    entry = next((e for e in entries if isinstance(e, dict) and e.get("machine") == machine), None)
+    if entry is None:
+        entry = {
+            "curr_bed_type": "3",
+            "extruder_ams_count": "1#0|4#0,1#0|4#0",
+            "machine": machine,
+        }
+        entries.append(entry)
+    old_count = (
+        len(str(entry.get("filament_colors", "")).split(",")) if entry.get("filament_colors") else 0
+    )
+    for k in [k for k in entry if _FILAMENT_KEY.match(k)]:
+        del entry[k]
+    entry["filament"] = names[0]
+    for i, n in enumerate(names[1:], 1):
+        entry[f"filament_{i:02d}"] = n
+    colors = ",".join(s["color"] or DEFAULT_COLOR for s in spec["slots"])
+    entry["filament_colors"] = colors
+    entry["filament_multi_colors"] = colors
+    entry["filament_color_types"] = ",".join("1" for _ in names)
+    if old_count != len(names):  # Orca recomputes the purge volumes for the new count
+        entry.pop("flush_volumes_matrix", None)
+        entry.pop("flush_volumes_vector", None)
+
+    conf.setdefault("presets", {})["machine"] = machine
+    # A preset that is not installed is invisible in Orca: make the printer and filaments visible.
+    models = conf.get("models")
+    if not isinstance(models, list):
+        models = conf["models"] = []
+    nozzle = f"{spec['nozzle_mm']:g}"
+    m = next((m for m in models if isinstance(m, dict) and m.get("model") == printer_model), None)
+    if m is None:
+        models.append({"model": printer_model, "nozzle_diameter": nozzle, "vendor": "BBL"})
+    else:
+        have = [x for x in str(m.get("nozzle_diameter", "")).split(";") if x]
+        if nozzle not in have:
+            m["nozzle_diameter"] = ";".join(sorted({*have, nozzle}, key=float))
+    installed = conf.get("filaments")
+    if not isinstance(installed, list):
+        installed = conf["filaments"] = []
+    for n in names:
+        if n not in installed:
+            installed.append(n)
+    return True

@@ -140,15 +140,23 @@ async def create(
     revision: Revision,
     files: list[File],
     user_id: int,
+    printer_id: int | None = None,
+    filaments: dict | None = None,
 ) -> CreatedSession:
+    """``printer_id``/``filaments``: the printer chosen for this session and its loaded
+    filaments, preloaded into OrcaSlicer by the launcher (older launchers ignore them)."""
     lock_token = await _locked(r)
     try:
-        return await _create(db, settings, cfg, r, model, revision, files, user_id)
+        return await _create(
+            db, settings, cfg, r, model, revision, files, user_id, printer_id, filaments
+        )
     finally:
         await _unlock(r, lock_token)
 
 
-async def _create(db, settings, cfg, r, model, revision, files, user_id) -> CreatedSession:
+async def _create(
+    db, settings, cfg, r, model, revision, files, user_id, printer_id=None, filaments=None
+) -> CreatedSession:
     token = secrets.token_urlsafe(16)
     names = unique_basenames([f.rel_path for f in files])
     root = settings.orcaslicer_exchange_dir / token
@@ -162,7 +170,11 @@ async def _create(db, settings, cfg, r, model, revision, files, user_id) -> Crea
         ],
         "user_id": user_id,
         "created_at": datetime.now(UTC).isoformat(),
+        "printer_id": printer_id,
     }
+    open_body: dict = {"paths": [f"/exchange/{token}/in/{n}" for n in names]}
+    if filaments:
+        open_body["filaments"] = filaments
     try:
         for f, n in zip(files, names, strict=True):
             backend = await resolve_backend_for_file(db, settings, f)
@@ -172,7 +184,7 @@ async def _create(db, settings, cfg, r, model, revision, files, user_id) -> Crea
             cfg,
             "POST",
             "/open",
-            json={"paths": [f"/exchange/{token}/in/{n}" for n in names]},
+            json=open_body,
         )
         if resp.status_code == 409:
             raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "launcher_busy"})

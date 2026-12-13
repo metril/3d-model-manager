@@ -7,6 +7,7 @@ import { useAddToOrcaSlicer, useOpenFilesInOrcaSlicer, useOrcaSlicerSession } fr
 import type { FileOut } from "@/api/types";
 import { usePortalContainer } from "@/lib/portalContainer";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { usePrinterChoice } from "@/components/orcaslicer/usePrinterChoice";
 import { isInsecureOrcaSlicerContext, openOrcaSlicerWindow, readOrcaSlicerMode, type OrcaSlicerOpenMode } from "@/components/orcaslicer/orcaslicerNav";
 
 function errorKey(e: unknown): string | null {
@@ -48,6 +49,7 @@ export function useOrcaSlicerLauncher(slug: string, enabled: boolean): OrcaSlice
   const open = useOpenFilesInOrcaSlicer(slug);
   const addMut = useAddToOrcaSlicer(slug);
   const session = useOrcaSlicerSession({ enabled });
+  const { selectedId: printerId } = usePrinterChoice(enabled);
   const container = usePortalContainer();
   const [pending, setPending] = useState<{ files: FileOut[]; mode: OrcaSlicerOpenMode } | null>(null);
 
@@ -63,7 +65,7 @@ export function useOrcaSlicerLauncher(slug: string, enabled: boolean): OrcaSlice
     const host = view && !view.closed ? view : window;
     if (!openOrcaSlicerWindow(mode, host)) toast.warning(t("orcaslicer.popupBlocked"));
     open.mutate(
-      files.map((f) => f.id),
+      { fileIds: files.map((f) => f.id), printerId },
       {
         onSuccess: (out) => {
           toast.success(out.files.length === 1 ? t("orcaslicer.opening", { name: out.files[0].name }) : t("orcaslicer.openingFiles", { count: out.files.length }));

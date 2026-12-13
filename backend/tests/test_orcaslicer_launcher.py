@@ -211,3 +211,94 @@ def test_add_validation_not_running_and_wrong_session(launcher, addenv, exroot) 
     finally:
         launcher.lock.release()
     assert calls == []
+
+
+def _preload_env(launcher, exroot, monkeypatch, conf_obj):
+    import json
+
+    a = exroot / "tok/in/a.stl"
+    a.write_text("x")
+    conf = exroot / "OrcaSlicer.conf"
+    conf.write_text(json.dumps(conf_obj))
+    monkeypatch.setattr(launcher, "CONF", str(conf))
+    monkeypatch.setattr(launcher.subprocess, "run", lambda *a, **k: None)
+    return a, conf
+
+
+FIL = {
+    "printer_model": "A1 mini",
+    "nozzle_mm": 0.4,
+    "slots": [{"slot": 0, "tray_info_idx": "GFL99", "material": "PLA", "color": "#161616"}],
+}
+
+
+def test_prepare_session_preloads_filaments(launcher, exroot, monkeypatch) -> None:
+    import json
+
+    a, conf = _preload_env(launcher, exroot, monkeypatch, {})
+    seen = {}
+
+    def fake_apply(c, spec, *rest):
+        seen["spec"] = spec
+        c["presets"] = {"machine": "m"}
+        return True
+
+    monkeypatch.setattr(launcher.orca_preload, "apply", fake_apply)
+    launcher.prepare_session([str(a)], launcher.orca_preload.validate_spec(FIL))
+    c = json.loads(conf.read_text())
+    assert c["presets"]["machine"] == "m" and c["app"]["single_instance"] is True
+    assert seen["spec"]["slots"][0]["color"] == "#161616"
+
+
+def test_preload_failure_never_blocks_open(launcher, exroot, monkeypatch) -> None:
+    import json
+
+    a, conf = _preload_env(launcher, exroot, monkeypatch, {"keep": 1})
+
+    def boom(c, spec, *rest):
+        c["half"] = True  # a partial mutation must not leak
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(launcher.orca_preload, "apply", boom)
+    launcher.prepare_session([str(a)], launcher.orca_preload.validate_spec(FIL))
+    c = json.loads(conf.read_text())
+    assert "half" not in c and c["keep"] == 1 and c["app"]["single_instance"] is True
+
+
+def test_prepare_session_without_filaments_is_unchanged(launcher, exroot, monkeypatch) -> None:
+    import json
+
+    a, conf = _preload_env(launcher, exroot, monkeypatch, {})
+    monkeypatch.setattr(launcher.orca_preload, "apply", lambda *a, **k: pytest.fail("called"))
+    launcher.prepare_session([str(a)])
+    assert "presets" not in json.loads(conf.read_text())
+
+
+def test_open_handler_validates_filaments_from_body(launcher, exroot, monkeypatch) -> None:
+    """Old api (no field), junk field and a good field all reach relaunch correctly."""
+    import io
+    import json
+
+    a = exroot / "tok/in/a.stl"
+    a.write_text("x")
+    launcher.TOKEN = "t"
+    got = []
+    monkeypatch.setattr(launcher, "relaunch", lambda paths, fil=None: got.append(fil) or 1)
+
+    class Req(launcher.H):
+        def __init__(self, body):
+            data = json.dumps(body).encode()
+            self.rfile = io.BytesIO(data)
+            self.headers = {"Content-Length": str(len(data)), "X-Launcher-Token": "t"}
+            self.path = "/open"
+            self.wfile = io.BytesIO()
+            self.sent = None
+
+        def _send(self, code, body):
+            self.sent = code
+
+    for extra in ({}, {"filaments": "junk"}, {"filaments": FIL}):
+        r = Req({"paths": [str(a)], **extra})
+        r.do_POST()
+        assert r.sent == 202
+    assert got[0] is None and got[1] is None and got[2]["slots"][0]["slot"] == 0

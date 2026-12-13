@@ -4,7 +4,7 @@
  * groups are skipped; groups are separated by a rule.
  */
 import { Fragment, type ComponentProps } from "react";
-import { MoreHorizontalIcon, type LucideIcon } from "lucide-react";
+import { CheckIcon, MoreHorizontalIcon, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { visibleGroups } from "@/lib/overflowGroups";
@@ -35,6 +35,11 @@ export interface OverflowItem {
   /** Accessible name when the visible label is ambiguous (per-row paths). */
   ariaLabel?: string;
   title?: string;
+  /** Radio-style choice: shows a check on the selected item (`false` = a blank gap, so a
+   * group of choices lines up). Leave undefined for a normal action. */
+  checked?: boolean;
+  /** Colour dots shown after the label (e.g. a printer's loaded filaments). */
+  swatches?: string[];
 }
 
 export interface OverflowGroup {
@@ -85,12 +90,7 @@ export function OverflowGroups({ groups }: { groups: OverflowGroup[] }) {
           {g.label ? <DropdownMenuLabel className="text-xs text-muted-foreground">{g.label}</DropdownMenuLabel> : null}
           {g.items.map((item) => {
             const Icon = item.icon;
-            const body = (
-              <>
-                {Icon ? <Icon className="size-4" /> : null}
-                {item.label}
-              </>
-            );
+            const body = <ItemBody item={item} Icon={Icon} />;
             const common = {
               "aria-label": item.ariaLabel,
               title: item.title,
@@ -108,6 +108,24 @@ export function OverflowGroups({ groups }: { groups: OverflowGroup[] }) {
           })}
         </Fragment>
       ))}
+    </>
+  );
+}
+
+/** The icon/check, label and colour dots of one menu item (shared with the context menu). */
+export function ItemBody({ item, Icon }: { item: OverflowItem; Icon?: LucideIcon }) {
+  return (
+    <>
+      {item.checked !== undefined ? <CheckIcon className={item.checked ? "size-4" : "size-4 opacity-0"} aria-hidden /> : null}
+      {Icon ? <Icon className="size-4" /> : null}
+      {item.label}
+      {item.swatches?.length ? (
+        <span className="ml-auto flex gap-1 pl-3" aria-hidden>
+          {item.swatches.map((c, i) => (
+            <span key={i} className="size-3 rounded-full ring-1 ring-foreground/20" style={{ backgroundColor: c }} />
+          ))}
+        </span>
+      ) : null}
     </>
   );
 }
