@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { serverSettingsQueryOptions, type ServerSettingsOut, type ServerStatusOut } from "@/api/serverSettings";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { fakeServer, fakeStatus } from "@/components/settings/server/fixtures";
+import { OrcaPrintersCard } from "@/components/settings/server/OrcaPrintersCard";
 import { LimitsCard } from "@/components/settings/server/LimitsCard";
 import { ObicoServerCard } from "@/components/settings/server/ObicoServerCard";
 import { PublicUrlCard } from "@/components/settings/server/PublicUrlCard";
@@ -66,6 +67,34 @@ beforeEach(() => {
   putMock.mockImplementation((path: string, body: unknown) =>
     Promise.resolve(path === "/settings/server" ? { ...current, config: body } : body),
   );
+});
+
+const PLUGIN = {
+  state: "installed",
+  name: "Open Bamboo Networking",
+  release: "v2.4.1",
+  source: "https://github.com/ClusterM/open-bamboo-networking",
+  license: "AGPL-3.0",
+  version: "02.03.00.99",
+  error: null,
+};
+
+describe("OrcaPrintersCard", () => {
+  it("names the plugin, its version, licence and source, and says it is downloaded", async () => {
+    getMock.mockImplementation((path: string) => {
+      if (path === "/orcaslicer/connection") return Promise.resolve({ enabled: true, proxy_running: true, error: null, plugin: PLUGIN });
+      if (path === "/orcaslicer/printers") return Promise.resolve([]);
+      return Promise.resolve(null);
+    });
+    const data = fakeServer();
+    ui(<OrcaPrintersCard data={{ ...data, config: { ...data.config, orcaslicer_enabled: true, orcaslicer_share_printers: true } }} />);
+    expect(await screen.findByText("Installed, Open Bamboo Networking v2.4.1")).toBeTruthy();
+    expect(screen.getByText(/AGPL-3\.0 licence/).textContent).toMatch(/downloads it when first needed; it is not part of our images/);
+    const link = screen.getByRole("link", { name: "Source code" });
+    expect(link.getAttribute("href")).toBe(PLUGIN.source);
+    expect(link.getAttribute("rel")).toContain("noopener");
+    expect(screen.queryByText(/Bambu/)).toBeNull();
+  });
 });
 
 describe("PublicUrlCard", () => {

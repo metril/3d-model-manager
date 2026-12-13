@@ -1,30 +1,34 @@
-"""Download Bambu's Linux network plugin for the OrcaSlicer sidecar.
+"""Download the Open Bamboo Networking plugin for the OrcaSlicer sidecar.
 
-OrcaSlicer only talks to a (proxy) Bambu printer through Bambu's closed networking plugin. It
-is never in git or in our images: the api fetches it from Bambu's CDN into
-``<exchange>/.provision/plugin-<version>/`` and the sidecar's launcher installs it from there.
+OrcaSlicer talks to a (proxy) printer through a "Bambu network plugin". We use the open-source
+Open Bamboo Networking plugin (AGPL-3.0, https://github.com/ClusterM/open-bamboo-networking)
+instead of Bambu's closed one. It is never in git or in our images: the api fetches the pinned
+release into ``<exchange>/.provision/plugin-<version>/`` and the sidecar's launcher installs
+it from there.
 
-Hardening, because this downloads native code that a root launcher later copies:
-the version is pinned (Bambu serving another one is an error, not an upgrade); the manifest
-and every redirect must be https, the file host must be under ``bblmw.com``, redirects are
-followed by hand and re-checked, the download is size-capped, the archive is extracted flat
-with strict names (no paths, links or oversize members) and must contain the expected files.
-The download runs in the background (``ensure``), single-flight across api workers (Redis
-lock) and is retried at most every ``RETRY_AFTER_S`` after a failure.
+Hardening, because this downloads native code that a root launcher later copies: the release
+and the file's sha256 are pinned (the hash is checked before the archive is opened); every
+request and redirect must be https on a GitHub host; redirects are followed by hand and
+re-checked; the download is size-capped; only three exact member names are read out of the
+archive (regular files, size-capped) and written flat. The download runs in the background
+(``ensure``), single-flight across api workers (Redis lock) and is retried at most every
+``RETRY_AFTER_S`` after a failure.
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
+import gzip
+import hashlib
 import json
 import logging
 import os
 import re
 import shutil
+import tarfile
 import tempfile
 import time
-import zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -36,28 +40,40 @@ from app.services.redis_pool import get_async_redis
 
 log = logging.getLogger(__name__)
 
-PLUGIN_VERSION = "02.03.00.62"
-MANIFEST_VERSION = "02.03.00.00"
-MANIFEST_URL = (
-    "https://api.bambulab.com/v1/iot-service/api/slicer/resource"
-    f"?slicer/plugins/cloud={MANIFEST_VERSION}"
+PLUGIN_NAME = "Open Bamboo Networking"
+PLUGIN_RELEASE = "v2.4.1"
+# The version string OrcaSlicer selects the plugin file by (``libbambu_networking_<it>.so``).
+# It is the ABI Orca 2.4 expects (02.03.00) plus the ".99" suffix the plugin's own installer uses.
+PLUGIN_VERSION = "02.03.00.99"
+PLUGIN_SOURCE = "https://github.com/ClusterM/open-bamboo-networking"
+PLUGIN_LICENSE = "AGPL-3.0"
+ASSET_URL = f"{PLUGIN_SOURCE}/releases/download/{PLUGIN_RELEASE}/obn-linux-x64.tar.gz"
+# GitHub's own digest for the release asset (``gh api`` / the releases API), checked by hand.
+ASSET_SHA256 = "c1c78d2c74fa2530779606d410729d740e775fd4f2f45d6719fc082ea7c632ef"
+HOSTS = frozenset(
+    {"github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"}
 )
-MANIFEST_HEADERS = {"X-BBL-OS-Type": "linux"}
-# Generic browser-like client headers: nothing identifying about this installation.
-CLIENT_HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64)", "Accept": "*/*"}
-FILE_HOST_SUFFIX = "bblmw.com"
-REQUIRED_FILES = frozenset({"libbambu_networking.so", "libBambuSource.so", "liblive555.so"})
-MAX_DOWNLOAD_BYTES = 150 * 1024 * 1024
-MAX_UNPACKED_BYTES = 300 * 1024 * 1024
-MAX_FILES = 32
+CLIENT_HEADERS = {"User-Agent": "3d-model-manager", "Accept": "application/octet-stream"}
+# Member of the archive -> file name written into the plugin dir.
+_LIB = "obn-linux-x64/lib/v02.03.00/"
+MEMBERS = {
+    _LIB + "libbambu_networking.so": "libbambu_networking.so",
+    _LIB + "libBambuSource.so": "libBambuSource.so",
+    _LIB + "liblive555.so": "liblive555.so",
+}
+REQUIRED_FILES = frozenset(MEMBERS.values())
+MAX_DOWNLOAD_BYTES = 64 * 1024 * 1024
+MAX_STREAM_BYTES = 200 * 1024 * 1024  # decompressed bytes read while scanning the archive
+MAX_MEMBER_BYTES = 16 * 1024 * 1024
 MAX_REDIRECTS = 3
-TIMEOUT_S = 60.0
+TIMEOUT_S = 120.0
 RETRY_AFTER_S = 600
 PROVISION_DIRNAME = ".provision"
 STATE_KEY = "tdmm:orcaslicer:plugin"
 LOCK_KEY = "tdmm:orcaslicer:plugin:lock"
 LOCK_TTL_S = 900
-_NAME = re.compile(r"^[A-Za-z0-9._+-]{1,80}$")
+# Plugin directories this module creates (older releases used the same pattern).
+_OWN_DIR = re.compile(r"^plugin-\d{2}\.\d{2}\.\d{2}\.\d{1,3}$")
 
 _tasks: set[asyncio.Task] = set()
 
@@ -83,23 +99,22 @@ def is_installed(settings: Settings) -> bool:
     return not d.is_symlink() and all((d / n).is_file() for n in REQUIRED_FILES)
 
 
-def _host_ok(url: str, *, suffix: str | None) -> bool:
+def _host_ok(url: str) -> bool:
     parts = urlsplit(url)
     host = (parts.hostname or "").lower()
-    if parts.scheme != "https" or parts.username or parts.password or not host:
+    if parts.scheme != "https" or parts.username or parts.password:
         return False
-    if parts.port not in (None, 443):
-        return False
-    return suffix is None or host == suffix or host.endswith("." + suffix)
+    return host in HOSTS and parts.port in (None, 443)
 
 
-async def _get(client: httpx.AsyncClient, url: str, *, headers: dict, suffix: str | None):
+async def _get(client: httpx.AsyncClient, url: str):
     """GET ``url`` following redirects by hand: every hop must pass ``_host_ok``."""
     for _ in range(MAX_REDIRECTS + 1):
-        if not _host_ok(url, suffix=suffix):
+        if not _host_ok(url):
             raise PluginError("unexpected download address")
-        req = client.build_request("GET", url, headers=headers)
-        resp = await client.send(req, stream=True)
+        resp = await client.send(
+            client.build_request("GET", url, headers=CLIENT_HEADERS), stream=True
+        )
         if resp.is_redirect and resp.headers.get("location"):
             await resp.aclose()
             url = str(httpx.URL(url).join(resp.headers["location"]))
@@ -108,83 +123,88 @@ async def _get(client: httpx.AsyncClient, url: str, *, headers: dict, suffix: st
     raise PluginError("too many redirects")
 
 
-async def _manifest_url(client: httpx.AsyncClient) -> str:
-    resp = await _get(
-        client, MANIFEST_URL, headers={**CLIENT_HEADERS, **MANIFEST_HEADERS}, suffix=None
-    )
-    try:
-        if resp.status_code != 200:
-            raise PluginError(f"manifest request failed ({resp.status_code})")
-        body = await resp.aread()
-    finally:
-        await resp.aclose()
-    if len(body) > 256 * 1024:
-        raise PluginError("manifest too large")
-    try:
-        items = json.loads(body).get("resources") or []
-    except (ValueError, AttributeError) as exc:
-        raise PluginError("manifest is not valid JSON") from exc
-    offered = [r for r in items if isinstance(r, dict) and r.get("type") == "slicer/plugins/cloud"]
-    for r in offered:
-        if r.get("version") == PLUGIN_VERSION and isinstance(r.get("url"), str):
-            return r["url"]
-    seen = ", ".join(str(r.get("version")) for r in offered) or "none"
-    raise PluginError(f"Bambu does not offer plugin {PLUGIN_VERSION} (offers: {seen})")
-
-
-async def _download(client: httpx.AsyncClient, url: str, dest: Path) -> None:
-    resp = await _get(client, url, headers=CLIENT_HEADERS, suffix=FILE_HOST_SUFFIX)
+async def _download(client: httpx.AsyncClient, dest: Path) -> str:
+    """Download the release asset to ``dest``; returns its sha256 hex digest."""
+    resp = await _get(client, ASSET_URL)
     try:
         if resp.status_code != 200:
             raise PluginError(f"download failed ({resp.status_code})")
-        declared = int(resp.headers.get("content-length") or 0)
-        if declared > MAX_DOWNLOAD_BYTES:
+        if int(resp.headers.get("content-length") or 0) > MAX_DOWNLOAD_BYTES:
             raise PluginError("download too large")
         total = 0
+        digest = hashlib.sha256()
         with dest.open("wb") as fh:
             async for chunk in resp.aiter_bytes(65536):
                 total += len(chunk)
                 if total > MAX_DOWNLOAD_BYTES:
                     raise PluginError("download too large")
+                digest.update(chunk)
                 fh.write(chunk)
+        return digest.hexdigest()
     finally:
         await resp.aclose()
 
 
-def extract_zip(archive: Path, dest: Path) -> None:
-    """Flat, strict extraction into the existing dir ``dest``; raises ``PluginError``."""
-    try:
-        zf = zipfile.ZipFile(archive)
-    except zipfile.BadZipFile as exc:
-        raise PluginError("downloaded file is not a zip archive") from exc
-    with zf:
-        infos = [i for i in zf.infolist() if not i.is_dir()]
-        if not 0 < len(infos) <= MAX_FILES:
-            raise PluginError("unexpected plugin archive contents")
-        if sum(i.file_size for i in infos) > MAX_UNPACKED_BYTES:
+class _Capped:
+    """File wrapper that fails once more than ``limit`` bytes have been read."""
+
+    def __init__(self, fh, limit: int) -> None:
+        self.fh, self.left = fh, limit
+
+    def read(self, n: int = -1) -> bytes:
+        data = self.fh.read(n)
+        self.left -= len(data)
+        if self.left < 0:
             raise PluginError("plugin archive too large when unpacked")
-        for info in infos:
-            name = info.filename
-            mode = (info.external_attr >> 16) & 0o170000
-            if (
-                not _NAME.match(name)  # also rejects "/" and ".."
-                or name in (".", "..")
-                or mode not in (0, 0o100000)  # regular files only (no links/devices)
-            ):
-                raise PluginError(f"unsafe file name in plugin archive: {name!r}")
-        missing = REQUIRED_FILES - {i.filename for i in infos}
-        if missing:
-            raise PluginError(f"plugin archive lacks {', '.join(sorted(missing))}")
-        for info in infos:
-            out = dest / info.filename
-            written = 0
-            fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-            with os.fdopen(fd, "wb") as fh, zf.open(info) as src:
-                while chunk := src.read(65536):
-                    written += len(chunk)
-                    if written > info.file_size + 1 or written > MAX_UNPACKED_BYTES:
-                        raise PluginError("plugin archive member larger than declared")
-                    fh.write(chunk)
+        return data
+
+
+def extract_tar(archive: Path, dest: Path) -> None:
+    """Write the three plugin libraries from ``archive`` flat into the existing dir ``dest``.
+
+    Only the exact member names in ``MEMBERS`` are read, and only as regular files (no links,
+    devices, directories or odd names); everything else in the archive is skipped unread.
+    Raises ``PluginError``."""
+    found: set[str] = set()
+    try:
+        with gzip.open(archive, "rb") as gz:
+            tf = tarfile.open(fileobj=_Capped(gz, MAX_STREAM_BYTES), mode="r|")  # noqa: SIM115
+            with tf:
+                for info in tf:
+                    target = MEMBERS.get(info.name)
+                    if target is None:
+                        continue
+                    if not info.isreg() or info.size > MAX_MEMBER_BYTES or target in found:
+                        raise PluginError(f"unsafe member in plugin archive: {info.name!r}")
+                    src = tf.extractfile(info)
+                    if src is None:
+                        raise PluginError(f"unreadable member in plugin archive: {info.name!r}")
+                    fd = os.open(dest / target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    written = 0
+                    with os.fdopen(fd, "wb") as fh, src:
+                        while chunk := src.read(65536):
+                            written += len(chunk)
+                            if written > info.size:
+                                raise PluginError("plugin archive member larger than declared")
+                            fh.write(chunk)
+                    found.add(target)
+    except PluginError:
+        raise
+    except (tarfile.TarError, OSError, EOFError) as exc:
+        raise PluginError("downloaded file is not a valid plugin archive") from exc
+    missing = REQUIRED_FILES - found
+    if missing:
+        raise PluginError(f"plugin archive lacks {', '.join(sorted(missing))}")
+
+
+def _remove_old_dirs(prov: Path, keep: Path) -> None:
+    """Drop plugin directories of earlier releases (the Bambu plugin of older installs)."""
+    for entry in prov.iterdir():
+        if entry != keep and _OWN_DIR.match(entry.name):
+            if entry.is_symlink() or entry.is_file():
+                entry.unlink(missing_ok=True)
+            else:
+                shutil.rmtree(entry, ignore_errors=True)
 
 
 def _install_blocking(settings: Settings, archive: Path) -> None:
@@ -194,7 +214,7 @@ def _install_blocking(settings: Settings, archive: Path) -> None:
         prov.chmod(0o700)
     stage = Path(tempfile.mkdtemp(prefix=".plugin-", dir=prov))
     try:
-        extract_zip(archive, stage)
+        extract_tar(archive, stage)
         final = plugin_dir(settings)
         old = None
         if final.exists() or final.is_symlink():
@@ -203,6 +223,8 @@ def _install_blocking(settings: Settings, archive: Path) -> None:
         stage.rename(final)
         if old is not None:
             shutil.rmtree(old, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            _remove_old_dirs(prov, final)
     except BaseException:
         shutil.rmtree(stage, ignore_errors=True)
         raise
@@ -241,6 +263,10 @@ async def status(settings: Settings) -> dict:
         state = "missing"
     return {
         "state": state,
+        "name": PLUGIN_NAME,
+        "release": PLUGIN_RELEASE,
+        "source": PLUGIN_SOURCE,
+        "license": PLUGIN_LICENSE,
         "version": PLUGIN_VERSION if installed else None,
         "error": rec.get("error") if state == "error" else None,
     }
@@ -251,10 +277,11 @@ async def install(settings: Settings) -> None:
     await _set_state(settings, "installing")
     try:
         async with httpx.AsyncClient(timeout=TIMEOUT_S, follow_redirects=False) as client:
-            url = await _manifest_url(client)
             with tempfile.TemporaryDirectory(prefix="tdmm-plugin-") as tmp:
-                archive = Path(tmp) / "plugin.zip"
-                await _download(client, url, archive)
+                archive = Path(tmp) / "plugin.tar.gz"
+                digest = await _download(client, archive)
+                if digest != ASSET_SHA256:
+                    raise PluginError("downloaded plugin does not match the pinned checksum")
                 await asyncio.to_thread(_install_blocking, settings, archive)
     except PluginError as exc:
         log.warning("OrcaSlicer plugin install failed: %s", exc)

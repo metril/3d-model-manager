@@ -1,6 +1,7 @@
 """Orca container proxy-printer modules (docker/orcaslicer/root/app): provision, seed, cer,
 forwarders, auto-connect with a fake X, init safety."""
 
+import hashlib
 import json
 import socket
 import sys
@@ -46,7 +47,18 @@ def ident(serial, ip, base):
         "mqtt": base,
         "ftps": base + 1,
         "pasv": [base + 10, base + 12],
+        "pin": f"pin-{serial}.pem",
     }
+
+
+VER = "02.03.00.99"
+
+
+def write_pins(d: Path, prov: dict, pem: str | None = None) -> None:
+    """The pin files an api would write: one certificate per identity."""
+    for p in prov.get("printers", []):
+        for role in ("primary", "secondary"):
+            (d / p[role]["pin"]).write_text(pem or make_pem(p[role]["serial"]))
 
 
 def prov_json(plugin=True, enabled=True, n=2):
@@ -54,8 +66,7 @@ def prov_json(plugin=True, enabled=True, n=2):
         "version": 1,
         "enabled": enabled,
         "proxy_host": "orcaslicer-printer",
-        "plugin": {"version": "02.03.00.62", "dir": "plugin-02.03.00.62"} if plugin else None,
-        "ca": "ca.pem",
+        "plugin": {"version": VER, "dir": f"plugin-{VER}"} if plugin else None,
         "printers": [
             {
                 "printer_id": i + 1,
@@ -74,18 +85,18 @@ def prov_json(plugin=True, enabled=True, n=2):
 def pdir(tmp_path):
     d = tmp_path / ".provision"
     d.mkdir()
-    (d / "ca.pem").write_text(make_pem("tdmm CA"))
-    pl = d / "plugin-02.03.00.62"
+    pl = d / f"plugin-{VER}"
     pl.mkdir()
     (pl / "libbambu_networking.so").write_bytes(b"A" * 10)
     (pl / "liblive555.so").write_bytes(b"B" * 5)
     (d / "provision.json").write_text(json.dumps(prov_json()))
+    write_pins(d, prov_json())
     return d
 
 
 def test_load_valid_and_modes(pdir) -> None:
     p = op.load(str(pdir))
-    assert p["enabled"] and len(p["printers"]) == 2 and p["plugin"]["version"] == "02.03.00.62"
+    assert p["enabled"] and len(p["printers"]) == 2 and p["plugin"]["version"] == VER
     (pdir / "provision.json").write_text(json.dumps(prov_json(enabled=False)))
     assert op.load(str(pdir)) == {"enabled": False}
     (pdir / "provision.json").write_text(json.dumps(prov_json(plugin=False)))
@@ -102,7 +113,10 @@ def test_load_valid_and_modes(pdir) -> None:
         lambda d: d["printers"][0]["primary"].update(pasv=[5, 5000]),
         lambda d: d["printers"][0].update(access_code=""),
         lambda d: d["printers"][1].update(printer_id=1),
-        lambda d: d.update(ca="../x"),
+        lambda d: d["printers"][0]["primary"].update(pin="../x"),
+        lambda d: d["printers"][0]["primary"].update(pin="pin-missing.pem"),
+        lambda d: d["printers"][0]["primary"].pop("pin"),
+        lambda d: d["printers"][0]["secondary"].update(pin=7),
         lambda d: d.update(printers=[]),
     ],
 )
@@ -113,11 +127,33 @@ def test_load_rejects_invalid(pdir, mutate) -> None:
     assert op.load(str(pdir)) is None
 
 
+def test_load_requires_exactly_one_valid_certificate_per_pin(pdir) -> None:
+    pin = pdir / "pin-00PTDM000000001.pem"
+    good = make_pem("00PTDM000000001")
+    for bad in (
+        "",
+        "garbage",
+        good + make_pem("extra"),
+        "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+    ):
+        pin.write_text(bad)
+        assert op.load(str(pdir)) is None, bad
+    pin.write_text(good)
+    p = op.load(str(pdir))
+    assert p["printers"][0]["primary"]["pin"] == good.strip() + "\n"
+    assert "ca" not in p
+    pin.unlink()
+    pin.symlink_to(pdir / "pin-00STDM000000001.pem")  # a link is not a pin file
+    assert op.load(str(pdir)) is None
+
+
 def test_load_missing_corrupt_and_50_printers(pdir) -> None:
     assert op.load(str(pdir / "nope")) is None
     (pdir / "provision.json").write_text("{nope")
     assert op.load(str(pdir)) is None
-    (pdir / "provision.json").write_text(json.dumps(prov_json(n=50)))
+    big = prov_json(n=50)
+    write_pins(pdir, big)
+    (pdir / "provision.json").write_text(json.dumps(big))
     assert len(op.load(str(pdir))["printers"]) == 50
 
 
@@ -147,7 +183,8 @@ def test_seed_unseed_keeps_user_entries(pdir, tmp_path) -> None:
     op.seed(conf, p, 1, sf)
     assert (
         conf["app"]["installed_networking"] is True
-        and conf["app"]["network_plugin_version"] == "02.03.00.62"
+        and conf["app"]["network_plugin_version"] == VER
+        and conf["app"]["network_plugin_update_prompts_disabled"] is True
     )
     assert set(conf["local_machines"]) == {"USER", "00PTDM000000001", "00STDM000000002"}
     op.seed(conf, p, 2, sf)  # switch the chosen printer: old identities go, user's stay
@@ -160,6 +197,7 @@ def test_seed_unseed_keeps_user_entries(pdir, tmp_path) -> None:
     assert (
         conf["app"]["installed_networking"] is False
         and "network_plugin_version" not in conf["app"]
+        and "network_plugin_update_prompts_disabled" not in conf["app"]
         and conf["app"]["x"] == 1
     )
 
@@ -176,39 +214,162 @@ def test_seed_without_plugin_is_unseed(pdir, tmp_path) -> None:
 def test_install_plugin_renames_and_repairs_same_size(pdir, tmp_path) -> None:
     dest = tmp_path / "plugins"
     pl = op.load(str(pdir))["plugin"]
-    assert op.install_plugin(pl, str(dest)) is True
-    assert (dest / "libbambu_networking_02.03.00.62.so").read_bytes() == b"A" * 10 and (
-        dest / "liblive555.so"
-    ).exists()
-    assert op.install_plugin(pl, str(dest)) is False
+    got = op.install_plugin(pl, str(dest))
+    assert set(got) == {f"libbambu_networking_{VER}.so", "liblive555.so"}
+    assert (dest / f"libbambu_networking_{VER}.so").read_bytes() == b"A" * 10
+    assert got["liblive555.so"] == hashlib.sha256(b"B" * 5).hexdigest()
+    assert op.install_plugin(pl, str(dest)) == got
     (dest / "liblive555.so").write_bytes(b"Z" * 5)  # corrupt, same size
-    assert (
-        op.install_plugin(pl, str(dest)) is True
-        and (dest / "liblive555.so").read_bytes() == b"B" * 5
+    op.install_plugin(pl, str(dest))
+    assert (dest / "liblive555.so").read_bytes() == b"B" * 5
+
+
+def _state(path) -> dict:
+    return json.loads(Path(path).read_text())
+
+
+def _plugin(pdir):
+    return op.load(str(pdir))["plugin"]
+
+
+def test_sync_plugin_removes_only_what_it_installed(pdir, tmp_path) -> None:
+    dest, sf = tmp_path / "plugins", str(tmp_path / "state.json")
+    dest.mkdir()
+    (dest / "libuser.so").write_bytes(b"mine")
+    op.sync_plugin(_plugin(pdir), str(dest), sf)
+    assert (dest / f"libbambu_networking_{VER}.so").exists()
+    # sharing turned off: our files go, the user's stay, a file we no longer own stays too
+    (dest / "liblive555.so").write_bytes(b"changed by someone")
+    op.sync_plugin(None, str(dest), sf)
+    assert sorted(p.name for p in dest.iterdir()) == ["liblive555.so", "libuser.so"]
+    assert _state(sf)["plugin_files"] == {}
+
+
+def test_sync_plugin_upgrade_from_the_bambu_plugin(pdir, tmp_path, monkeypatch) -> None:
+    """0.38.1 left the Bambu plugin's files and no record; only byte-identical ones go."""
+    dest, sf = tmp_path / "plugins", str(tmp_path / "state.json")
+    dest.mkdir()
+    old = {
+        "libbambu_networking_02.03.00.62.so": b"bambu",
+        "libagora_rtc_sdk.so": b"agora",
+        "libagora-fdkaac.so": b"fdk",
+        "libBambuSource.so": b"bambusrc",
+    }
+    monkeypatch.setattr(
+        op, "OLD_PLUGIN_FILES", {n: hashlib.sha256(d).hexdigest() for n, d in old.items()}
     )
+    for name, data in old.items():
+        (dest / name).write_bytes(data)
+    (dest / "libagora-fdkaac.so").write_bytes(b"the user replaced it")
+    (dest / "libuser.so").write_bytes(b"mine")
+    op.sync_plugin(_plugin(pdir), str(dest), sf)
+    assert sorted(p.name for p in dest.iterdir()) == sorted(
+        [
+            "libuser.so",
+            "libagora-fdkaac.so",  # changed since: not ours to delete
+            f"libbambu_networking_{VER}.so",
+            "liblive555.so",
+        ]
+    )  # the old libBambuSource.so is gone too: the new plugin dir here does not have one
 
 
-def test_rebuild_cer_newlines_and_restore(tmp_path, pdir) -> None:
+def test_old_plugin_hashes_are_the_real_ones() -> None:
+    assert set(op.OLD_PLUGIN_FILES) == {
+        "libbambu_networking_02.03.00.62.so",
+        "libagora-fdkaac.so",
+        "libagora_rtc_sdk.so",
+        "libBambuSource.so",
+        "liblive555.so",
+    }
+    assert all(len(h) == 64 and int(h, 16) >= 0 for h in op.OLD_PLUGIN_FILES.values())
+
+
+def test_sync_plugin_replaces_an_older_version_of_ours(pdir, tmp_path) -> None:
+    dest, sf = tmp_path / "plugins", str(tmp_path / "state.json")
+    dest.mkdir()
+    Path(sf).write_text(
+        json.dumps(
+            {
+                "plugin_files": {
+                    "libbambu_networking_02.03.00.50.so": hashlib.sha256(b"x").hexdigest()
+                }
+            }
+        )
+    )
+    (dest / "libbambu_networking_02.03.00.50.so").write_bytes(b"x")
+    op.sync_plugin(_plugin(pdir), str(dest), sf)
+    assert not (dest / "libbambu_networking_02.03.00.50.so").exists()
+
+
+def test_sync_pins_writes_removes_and_leaves_other_files(pdir, tmp_path) -> None:
+    certs, sf = tmp_path / "certs", str(tmp_path / "state.json")
+    certs.mkdir()
+    (certs / "00XUSER00000001.pem").write_text("the user's own")
+    p = op.load(str(pdir))
+    op.sync_pins(p, 1, str(certs), sf)
+    assert sorted(f.name for f in certs.iterdir()) == [
+        "00PTDM000000001.pem",
+        "00STDM000000002.pem",
+        "00XUSER00000001.pem",
+    ]
+    pem = (certs / "00PTDM000000001.pem").read_text()
+    assert pem == p["printers"][0]["primary"]["pin"] and "BEGIN CERTIFICATE" in pem
+    assert (certs / "00PTDM000000001.pem").stat().st_mode & 0o777 == 0o644
+    op.sync_pins(p, 2, str(certs), sf)  # the other printer chosen: identities swap
+    assert sorted(f.name for f in certs.iterdir()) == [
+        "00PTDM000000002.pem",
+        "00STDM000000001.pem",
+        "00XUSER00000001.pem",
+    ]
+    # a changed certificate is rewritten; turning sharing off removes only ours
+    (certs / "00PTDM000000002.pem").write_text("stale")
+    op.sync_pins(p, 2, str(certs), sf)
+    assert (certs / "00PTDM000000002.pem").read_text() == p["printers"][1]["primary"]["pin"]
+    op.sync_pins(None, None, str(certs), sf)
+    assert [f.name for f in certs.iterdir()] == ["00XUSER00000001.pem"]
+
+
+def test_sync_pins_failure_raises(pdir, tmp_path) -> None:
+    blocked = tmp_path / "certs"
+    blocked.write_text("a file where the directory should be")
+    with pytest.raises(OSError):
+        op.sync_pins(op.load(str(pdir)), 1, str(blocked), str(tmp_path / "s.json"))
+
+
+def test_obn_conf_is_explicit_quiet_and_removed_when_off(tmp_path) -> None:
+    conf, sf = tmp_path / "obn.conf", str(tmp_path / "s.json")
+    op.sync_obn_conf(True, str(conf), sf)
+    lines = {
+        ln.split(" = ")[0]: ln.split(" = ")[1]
+        for ln in conf.read_text().splitlines()
+        if " = " in ln
+    }
+    assert lines["block_cloud"] == "1" and lines["lan_tls_skip_verify"] == "0"
+    assert lines["log_to_file"] == "0" and lines["log_level"] == "warn"
+    op.sync_obn_conf(False, str(conf), sf)
+    assert not conf.exists()
+    conf.write_text("the user's")
+    op.sync_obn_conf(False, str(conf), sf)  # never ours: left alone
+    assert conf.read_text() == "the user's"
+
+
+def test_sweep_tmp_removes_only_trust_files(tmp_path, monkeypatch) -> None:
+    for name in ("obn-trust-1-2.pem", "obn-trust-9.pem", "other.pem"):
+        (tmp_path / name).write_text("x")
+    monkeypatch.setattr(op, "TMP_GLOB", str(tmp_path / "obn-trust-*.pem"))
+    op.sweep_tmp()
+    assert [f.name for f in tmp_path.iterdir()] == ["other.pem"]
+
+
+def test_restore_cer_puts_the_pristine_bundle_back(tmp_path) -> None:
     cer = tmp_path / "printer.cer"
     a, b = make_pem("a"), make_pem("b")
-    cer.write_text(a.strip() + b.strip())  # the broken "no newline between blocks" shape
-    ca = (pdir / "ca.pem").read_text()
-    assert op.rebuild_cer(ca, str(cer)) is True
-    txt = cer.read_text()
-    assert (
-        "-----END CERTIFICATE----------BEGIN" not in txt
-        and txt.count("BEGIN CERT") == 3
-        and txt.endswith("\n")
-    )
-    assert len(op.ca_blocks(txt)) == 3
-    assert op.rebuild_cer(ca, str(cer)) is False
-    op.rebuild_cer(None, str(cer))
-    assert txt != cer.read_text() and cer.read_text().count("BEGIN CERT") == 2
-    cer.write_text("garbage")
-    with pytest.raises(ValueError):
-        op.rebuild_cer(ca, str(tmp_path / "other.cer")) if False else op.rebuild_cer(
-            "junk", str(cer)
-        )
+    assert op.restore_cer(str(cer)) is False  # never modified: nothing to do
+    (tmp_path / "printer.cer.tdmm-orig").write_text(a.strip() + b.strip())  # broken newlines
+    cer.write_text(a + b + make_pem("old tdmm CA"))  # what 0.38.1 left behind
+    assert op.restore_cer(str(cer)) is True
+    assert len(op.ca_blocks(cer.read_text())) == 2 and cer.read_text().endswith("\n")
+    assert op.restore_cer(str(cer)) is False
 
 
 def _free() -> int:
@@ -303,14 +464,15 @@ def test_forwarder_busy_port_does_not_break_others() -> None:
 
 
 def _proxy(pdir, tmp_path, monkeypatch):
-    monkeypatch.setattr(op, "PLUGINS_DIR", str(tmp_path / "plugins"))
-    monkeypatch.setattr(op, "STATE_FILE", str(tmp_path / "state.json"))
-    monkeypatch.setattr(op.install_plugin, "__defaults__", (str(tmp_path / "plugins"),))
-    monkeypatch.setattr(op.seed, "__defaults__", (str(tmp_path / "state.json"),))
     cer = tmp_path / "printer.cer"
     cer.write_text(make_pem("x"))
     px = opx.Proxy()
     px.prov_dir, px.cer = str(pdir), str(cer)
+    px.plugins_dir = str(tmp_path / "plugins")
+    px.certs_dir = str(tmp_path / "certs")
+    px.obn_conf = str(tmp_path / "obn.conf")
+    px.state_file = str(tmp_path / "state.json")
+    monkeypatch.setattr(op, "TMP_GLOB", str(tmp_path / "obn-trust-*.pem"))
     return px
 
 
@@ -331,6 +493,58 @@ def test_prepare_degrades_without_plugin_or_provision(pdir, tmp_path, monkeypatc
         "printers": 0,
         "connected": False,
     }
+
+
+def test_prepare_pins_installs_and_cleans_up(pdir, tmp_path, monkeypatch) -> None:
+    px = _proxy(pdir, tmp_path, monkeypatch)
+    (tmp_path / "printer.cer.tdmm-orig").write_text(make_pem("bambu"))
+    Path(px.cer).write_text(make_pem("bambu") + make_pem("our old CA"))  # 0.38.1 left this
+    (tmp_path / "obn-trust-1-2.pem").write_text("x")  # a killed Orca's temp file
+    conf: dict = {}
+    px.prepare(conf, 1, forwarders=False)
+    assert px.active()
+    certs = tmp_path / "certs"
+    assert sorted(f.name for f in certs.iterdir()) == ["00PTDM000000001.pem", "00STDM000000002.pem"]
+    assert (tmp_path / "obn.conf").read_text().count("block_cloud = 1") == 1
+    assert (tmp_path / "plugins" / f"libbambu_networking_{VER}.so").exists()
+    assert len(op.ca_blocks(Path(px.cer).read_text())) == 1  # pristine again
+    assert not (tmp_path / "obn-trust-1-2.pem").exists()
+    px.prepare(conf, 2, forwarders=False)  # the other printer chosen
+    assert sorted(f.name for f in certs.iterdir()) == ["00PTDM000000002.pem", "00STDM000000001.pem"]
+    # sharing off: everything we put there goes
+    (pdir / "provision.json").write_text(json.dumps(prov_json(enabled=False)))
+    px.prepare(conf, 2, forwarders=False)
+    assert not px.active() and not list(certs.iterdir()) and not (tmp_path / "obn.conf").exists()
+    assert not list((tmp_path / "plugins").iterdir()) and "local_machines" not in conf
+
+
+def test_prepare_does_not_sweep_while_orca_may_be_running(pdir, tmp_path, monkeypatch) -> None:
+    px = _proxy(pdir, tmp_path, monkeypatch)
+    (tmp_path / "obn-trust-1-2.pem").write_text("x")
+    px.prepare(None, None, forwarders=False)  # the boot auto-connect path: Orca is up
+    assert (tmp_path / "obn-trust-1-2.pem").exists()
+
+
+def test_prepare_fails_closed_when_a_pin_cannot_be_written(pdir, tmp_path, monkeypatch) -> None:
+    """Without a pin the plugin would trust the first certificate it sees: no printers then."""
+    px = _proxy(pdir, tmp_path, monkeypatch)
+    (tmp_path / "certs").write_text("a file where the directory should be")
+    conf: dict = {}
+    px.prepare(conf, 1, forwarders=False)
+    assert not px.active() and px.target_ip() is None
+    assert "local_machines" not in conf and "installed_networking" not in conf.get("app", {})
+
+
+def test_prepare_rejects_a_provision_with_a_bad_pin(pdir, tmp_path, monkeypatch) -> None:
+    px = _proxy(pdir, tmp_path, monkeypatch)
+    (pdir / "pin-00PTDM000000001.pem").write_text(make_pem("a") + make_pem("b"))
+    px.prepare({}, 1, forwarders=False)
+    assert not px.active() and not (tmp_path / "certs").exists()
+
+
+def test_no_certificate_dialog_code_is_left() -> None:
+    assert not hasattr(oc, "log_says_cert_expired") and not hasattr(oc.Xdo, "quit")
+    assert not (APP / "orca_xclose.py").exists()
 
 
 def test_init_leaves_corrupt_conf_alone_and_writes_atomically(pdir, tmp_path, monkeypatch) -> None:
@@ -356,52 +570,29 @@ def test_init_leaves_corrupt_conf_alone_and_writes_atomically(pdir, tmp_path, mo
 
 
 class FakeXdo:
-    """A fake display: a main window (1) with a tab bar, the plugin's dialog (9), and Orca's
-    own question dialog (7) that sits on top until ``question_until`` (fake seconds)."""
+    """A fake display: a main window (1) with a tab bar, and Orca's own question dialog (7)
+    that sits on top until ``question_until`` (fake seconds)."""
 
     SPANS = [(11, 27), (80, 159), (229, 309), (381, 453), (529, 605)]
 
-    def __init__(
-        self,
-        modals=(),
-        sel=1,
-        quit_works=True,
-        question_until=0.0,
-        ignore_clicks=0,
-        still_after=0.0,
-    ) -> None:
-        self.modals = list(modals)
+    def __init__(self, sel=1, question_until=0.0, ignore_clicks=0, still_after=0.0) -> None:
         self.clicks: list = []
-        self.quits: list = []
         self.sel = sel
-        self.quit_works = quit_works
         self.question_until = question_until
         self.ignore_clicks = ignore_clicks  # main-window clicks that do nothing (swallowed)
         self.still_after = still_after  # the user's pointer moves until this fake time
-        self.dismissed = False
         self.strip = None  # force an unrecognisable strip when set
         self.clock = lambda: 1e9
         self.times: list = []
         self._p = 0
 
-    def _modal(self) -> bool:
-        return bool(self.modals) and not self.dismissed
-
     def windows(self, pid, regex):
         if regex == oc.MAIN_TITLE:
             return [1]
-        if regex == ".*":
-            return (
-                [1]
-                + ([9] if self._modal() else [])
-                + ([7] if self.clock() < self.question_until else [])
-            )
-        return [9] if self._modal() else []
+        return [1] + ([7] if self.clock() < self.question_until else [])
 
     def active(self):
-        if self.clock() < self.question_until:
-            return 7
-        return 9 if self._modal() else 1
+        return 7 if self.clock() < self.question_until else 1
 
     def pointer(self):
         if self.clock() < self.still_after:
@@ -415,9 +606,7 @@ class FakeXdo:
     def click(self, wid, x, y, restore=None):
         self.clicks.append((wid, x, y))
         self.times.append(self.clock())
-        if wid == 9:
-            self.dismissed = True
-        elif wid == 1 and self.clock() >= self.question_until:
+        if wid == 1 and self.clock() >= self.question_until:
             if self.ignore_clicks:
                 self.ignore_clicks -= 1
             else:
@@ -425,12 +614,6 @@ class FakeXdo:
                     if a <= x <= b:
                         self.sel = i
         return True
-
-    def quit(self, wid):
-        self.quits.append(wid)
-        if self.quit_works:
-            self.dismissed = True
-        return self.quit_works
 
     def grab_strip(self, wid, *a):
         return self.strip if self.strip is not None else make_strip(self.sel)
@@ -469,19 +652,10 @@ class Clock:
         self.t += s
 
 
-def _run(
-    x,
-    connected,
-    current=lambda: True,
-    ip="127.0.1.1",
-    log_dir="/nonexistent",
-    age=lambda pid: 100.0,
-):
+def _run(x, connected, current=lambda: True, ip="127.0.1.1", age=lambda pid: 100.0):
     c = Clock()
     x.clock = c.now
-    return oc.autoconnect(
-        5, ip, connected, current, xdo=x, sleep=c.sleep, clock=c.now, age=age, log_dir=log_dir
-    ), c
+    return oc.autoconnect(5, ip, connected, current, xdo=x, sleep=c.sleep, clock=c.now, age=age), c
 
 
 def test_tab_clusters_finds_tabs_and_selection() -> None:
@@ -497,6 +671,15 @@ def test_autoconnect_clicks_device_verifies_then_restores(monkeypatch) -> None:
     assert out.startswith("connected")
     assert x.clicks == [(1, 417, 52), (1, 119, 52)]  # Device, then back to Prepare
     assert x.sel == 1
+
+
+def test_autoconnect_clicks_a_young_launch_at_once(monkeypatch) -> None:
+    """No settle delay: nothing pops up that needs waiting out, so the click comes as soon as
+    the tab bar has been seen twice, ~1 s after the window exists, not ~14 s into the launch."""
+    monkeypatch.setattr(oc, "alive", lambda pid: True)
+    x = FakeXdo(sel=1)
+    out, c = _run(x, lambda: len(x.clicks) >= 1, age=lambda pid: 3.0)
+    assert out.startswith("connected") and x.times[0] < 3.0
 
 
 def test_autoconnect_retries_a_swallowed_click(monkeypatch) -> None:
@@ -549,49 +732,6 @@ def test_autoconnect_already_on_device_clicks_nothing(monkeypatch) -> None:
     x = FakeXdo(sel=3)
     out, _ = _run(x, lambda: True)
     assert out.startswith("connected") and x.clicks == []
-
-
-def test_autoconnect_closes_cert_dialog_without_the_pointer(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(oc, "alive", lambda pid: True)
-    (tmp_path / "debug_x_5.log.0").write_bytes(b"...process_network_msg, cert_expired\n")
-    x = FakeXdo(modals=[9])
-    out, _ = _run(x, lambda: x.sel == 3, log_dir=str(tmp_path))
-    assert x.quits == [9] and all(c[0] != 9 for c in x.clicks)
-    assert out.startswith("connected") and "certificate dialog closed" in out
-
-
-def test_autoconnect_cert_dialog_falls_back_to_its_ok_button(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(oc, "alive", lambda pid: True)
-    (tmp_path / "debug_x_5.log.0").write_bytes(b"...process_network_msg, cert_expired\n")
-    x = FakeXdo(modals=[9], quit_works=False)
-    out, _ = _run(x, lambda: x.sel == 3, log_dir=str(tmp_path))
-    assert x.clicks[0] == (9, 1024 - 61, 742 - 27)  # the OK button of that window only
-    assert "certificate dialog closed" in out
-
-
-def test_autoconnect_cert_dialog_waits_for_a_lagging_log(monkeypatch) -> None:
-    monkeypatch.setattr(oc, "alive", lambda pid: True)
-    x = FakeXdo(modals=[9])
-    monkeypatch.setattr(oc, "log_says_cert_expired", lambda pid, d=None: x.clock() > 1.0)
-    out, _ = _run(x, lambda: x.sel == 3)
-    assert x.quits == [9] and "certificate dialog closed" in out
-
-
-def test_cert_log_check_needs_it_to_be_the_newest_message(tmp_path) -> None:
-    f = tmp_path / "debug_x_5.log.0"
-    f.write_bytes(b"a process_network_msg, cert_expired\nb\n")
-    assert oc.log_says_cert_expired(5, str(tmp_path))
-    f.write_bytes(b"process_network_msg, cert_expired\nprocess_network_msg, update_fixed_studio\n")
-    assert not oc.log_says_cert_expired(5, str(tmp_path))
-    assert not oc.log_says_cert_expired(6, str(tmp_path))
-
-
-def test_autoconnect_leaves_unknown_modal_alone(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(oc, "alive", lambda pid: True)
-    x = FakeXdo(modals=[9])
-    out, _ = _run(x, lambda: False, log_dir=str(tmp_path))  # log has no cert_expired
-    assert x.clicks == [] and x.quits == []
-    assert "dialog left alone" in out
 
 
 def test_autoconnect_superseded_and_inactive_do_nothing(monkeypatch) -> None:

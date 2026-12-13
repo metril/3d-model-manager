@@ -1,13 +1,15 @@
 """Glue between the launcher and the proxy printers (stdlib only).
 
 ``Proxy.prepare`` runs while OrcaSlicer is stopped (before every launch, and from the
-container-init hook at boot): load + validate the provision, install the plugin, rebuild
-printer.cer, seed the conf, reconcile the loopback forwarders. Each step is isolated: a failure
-is logged and degrades to "Orca opens as today" (plus preload), never to "Orca does not open".
+container-init hook at boot): load + validate the provision, install the plugin and its
+config, pin the proxy certificates, seed the conf, reconcile the loopback forwarders. Each step
+is isolated: a failure is logged and degrades to "Orca opens as today" (plus preload), never
+to "Orca does not open".
 
 ``python3 orca_proxy.py init`` is the boot hook (no forwarders: the launcher owns those).
 """
 
+import contextlib
 import json
 import os
 import sys
@@ -27,6 +29,10 @@ class Proxy:
         self.lock = threading.Lock()
         self.prov_dir = prov.PROV_DIR
         self.cer = prov.CER
+        self.plugins_dir = prov.PLUGINS_DIR
+        self.certs_dir = prov.CERTS_DIR
+        self.obn_conf = prov.OBN_CONF
+        self.state_file = prov.STATE_FILE
 
     def forwarders(self):
         if self.fwd is None:
@@ -51,32 +57,33 @@ class Proxy:
             if not (p and p.get("enabled")):
                 p = None
             self.plugin_ok = False
-            if p:
-                try:
-                    if p["plugin"]:
-                        prov.install_plugin(p["plugin"])
-                        self.plugin_ok = True
-                    else:
-                        self._log("plugin not available yet; proxy printers off")
-                except Exception as e:  # noqa: BLE001
-                    self._log(f"plugin install failed: {e}")
-                try:
-                    prov.rebuild_cer(p["ca"], self.cer)
-                except Exception as e:  # noqa: BLE001
-                    self._log(f"printer.cer rebuild failed: {e}")
-                    self.plugin_ok = False  # without our CA the plugin would reject the proxy
-            else:
-                try:
-                    if os.path.exists(self.cer + ".tdmm-orig"):
-                        prov.rebuild_cer(None, self.cer)  # back to the pristine bundle
-                except Exception as e:  # noqa: BLE001
-                    self._log(f"printer.cer restore failed: {e}")
+            if conf is not None:  # OrcaSlicer is stopped: nothing is using its temp files
+                with contextlib.suppress(Exception):
+                    prov.sweep_tmp()
+            if p and not p["plugin"]:
+                self._log("plugin not available yet; proxy printers off")
+            try:
+                prov.sync_plugin(p["plugin"] if p else None, self.plugins_dir, self.state_file)
+                active = bool(p and p["plugin"])
+                prov.sync_obn_conf(active, self.obn_conf, self.state_file)
+                # Fail closed: without a pin for every identity the plugin would trust the
+                # first certificate it sees, so any failure here turns the proxy printers off.
+                prov.sync_pins(p if active else None, printer_id, self.certs_dir, self.state_file)
+                self.plugin_ok = active
+            except Exception as e:  # noqa: BLE001
+                self._log(f"plugin setup failed: {e}")
+                with contextlib.suppress(Exception):
+                    prov.sync_pins(None, printer_id, self.certs_dir, self.state_file)
+            try:
+                prov.restore_cer(self.cer)  # older versions appended our CA to printer.cer
+            except Exception as e:  # noqa: BLE001
+                self._log(f"printer.cer restore failed: {e}")
             self.prov = p
             self.printer_id = printer_id
             if conf is not None:
                 try:
                     prov.disable_update_dialog(conf)
-                    prov.seed(conf, p if self.plugin_ok else None, printer_id)
+                    prov.seed(conf, p if self.plugin_ok else None, printer_id, self.state_file)
                 except Exception as e:  # noqa: BLE001
                     self._log(f"conf seed failed: {e}")
             if forwarders:

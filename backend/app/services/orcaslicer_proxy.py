@@ -104,10 +104,11 @@ async def resync(db: AsyncSession, settings: Settings) -> None:
 
 
 async def watch(settings: Settings) -> None:
-    """Api background task: when the proxy service announces it is up (start, or its heartbeat
-    came back), rewrite the provision file and start the plugin download, so the first
-    OrcaSlicer session already has the printers. Turning sharing OFF when the proxy goes away
-    stays lazy (next refresh) so a quick proxy restart does not flap."""
+    """Api background task: when the proxy service announces itself (it came up, or a printer
+    started or changed: its certificates now exist), rewrite the provision file and start the
+    plugin download, so the first OrcaSlicer session already has the printers. Turning
+    sharing OFF when the proxy goes away stays lazy (next refresh) so a quick proxy restart
+    does not flap."""
     import asyncio
     import json
 
@@ -127,7 +128,7 @@ async def watch(settings: Settings) -> None:
                     ev = json.loads(msg["data"])
                 except (TypeError, ValueError):
                     continue
-                if isinstance(ev, dict) and ev.get("proxy") == "up":
+                if isinstance(ev, dict) and ev.get("source") == "proxy":
                     from app.services import orcaslicer_provision
 
                     async with get_sessionmaker()() as db:
