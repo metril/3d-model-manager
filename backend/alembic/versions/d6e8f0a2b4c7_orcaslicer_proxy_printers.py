@@ -25,7 +25,9 @@ def upgrade() -> None:
     op.create_unique_constraint(
         "uq_virtual_printers_serial_secondary", "virtual_printers", ["serial_secondary"]
     )
-    op.create_unique_constraint("uq_virtual_printers_proxy_slot", "virtual_printers", ["proxy_slot"])
+    op.create_unique_constraint(
+        "uq_virtual_printers_proxy_slot", "virtual_printers", ["proxy_slot"]
+    )
     op.add_column("print_queue", sa.Column("source", sa.String(), nullable=True))
     op.add_column("print_queue", sa.Column("slots", postgresql.JSONB(), nullable=True))
 
