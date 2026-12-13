@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Grab a horizontal strip of one X window (stdlib ctypes + libX11).
 
-usage: orca_xgrab.py WINDOW_ID Y0 Y1  -> stdout: "W H BYTES_PER_LINE\\n" + BGRA rows
+usage: orca_xgrab.py WINDOW_ID Y0 Y1 [X0 X1]  -> stdout: "W H BYTES_PER_LINE\\n" + BGRA rows
 Unlike ``xwd`` this reads only the strip, so a GL child window elsewhere in the window (the 3D
 canvas) cannot make the request fail with BadMatch.
 """
@@ -62,8 +62,9 @@ def main() -> int:
     )
     if not x.XGetGeometry(d, wid, *[ctypes.byref(v) for v in (root, gx, gy, gw, gh, bw, depth)]):
         return 1
-    w = gw.value
-    img = x.XGetImage(d, wid, 0, y0, w, y1 - y0 + 1, 0xFFFFFFFF, 2)  # ZPixmap
+    x0 = int(sys.argv[4]) if len(sys.argv) > 5 else 0
+    w = (int(sys.argv[5]) + 1 if len(sys.argv) > 5 else gw.value) - x0
+    img = x.XGetImage(d, wid, x0, y0, w, y1 - y0 + 1, 0xFFFFFFFF, 2)  # ZPixmap
     if not img:
         return 1
     im = img.contents

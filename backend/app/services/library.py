@@ -413,6 +413,7 @@ def store_imported_file_sync(
     pipeline. ``staged.token`` is the spool token AND the job id (so a retry
     re-finds the spool), mirroring ``app.api.uploads``."""
     from app.services import jobs as jobs_service
+    from app.tasks import celery_app as _celery_app  # noqa: F401  (must load before ingest: cycle)
     from app.tasks.ingest import store_to_backend
 
     lock_model_row_sync(session, model.id)
