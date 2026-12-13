@@ -65,7 +65,9 @@ class Forwarders:
                 continue
             writers: set = set()
             try:
-                srv = await asyncio.start_server(self._handler(key, target, writers), key[0], key[1])
+                srv = await asyncio.start_server(
+                    self._handler(key, target, writers), key[0], key[1]
+                )
             except OSError as e:  # one busy port must not take the others down
                 self.errors[key] = str(e)
                 print(f"forwarder {key[0]}:{key[1]} failed: {e}", flush=True)
@@ -97,7 +99,7 @@ class Forwarders:
             try:
                 try:
                     up_r, up = await asyncio.wait_for(asyncio.open_connection(host, port), 10)
-                except (OSError, asyncio.TimeoutError):
+                except (TimeoutError, OSError):
                     return
                 writers.add(up)
                 if kind == "mqtt":

@@ -1,5 +1,5 @@
 """Auto-connect OrcaSlicer's Device tab to the proxy printer, and dismiss the plugin's
-"certificate has expired" dialog (stdlib only; drives the X display with xdotool + a ctypes strip grab).
+"certificate has expired" dialog (stdlib only; xdotool + a ctypes strip grab drive the display).
 
 Why: the Bambu network plugin only connects a LAN printer when the Device tab is first shown,
 and without egress (production) it always raises a modal "The certificate has expired" about 8 s
@@ -41,13 +41,22 @@ class Xdo:
     """xdotool and orca_xgrab as the unprivileged user that owns the display session."""
 
     def __init__(self, env: dict | None = None, user: str = "abc") -> None:
-        self.env = env or {"PATH": "/usr/local/bin:/usr/bin:/bin", "DISPLAY": ":0", "HOME": "/config", "LC_ALL": "C"}
+        self.env = env or {
+            "PATH": "/usr/local/bin:/usr/bin:/bin",
+            "DISPLAY": ":0",
+            "HOME": "/config",
+            "LC_ALL": "C",
+        }
         self.prefix = ["s6-setuidgid", user]
 
     def run(self, *args, timeout: float = 8.0) -> bytes | None:
         try:
             r = subprocess.run(
-                [*self.prefix, *args], env=self.env, capture_output=True, timeout=timeout, stdin=subprocess.DEVNULL
+                [*self.prefix, *args],
+                env=self.env,
+                capture_output=True,
+                timeout=timeout,
+                stdin=subprocess.DEVNULL,
             )
         except (OSError, subprocess.SubprocessError):
             return None
@@ -58,7 +67,9 @@ class Xdo:
         return [int(x) for x in (out or b"").split() if x.isdigit()]
 
     def size(self, wid: int) -> tuple[int, int] | None:
-        out = (self.run("xdotool", "getwindowgeometry", "--shell", str(wid)) or b"").decode(errors="ignore")
+        out = (self.run("xdotool", "getwindowgeometry", "--shell", str(wid)) or b"").decode(
+            errors="ignore"
+        )
         m = dict(re.findall(r"^(WIDTH|HEIGHT)=(\d+)$", out, re.M))
         return (int(m["WIDTH"]), int(m["HEIGHT"])) if len(m) == 2 else None
 
@@ -76,7 +87,9 @@ class Xdo:
                 time.sleep(0.3)
         return True
 
-    def grab_strip(self, wid: int, y0: int = STRIP[0], y1: int = STRIP[1]) -> tuple[int, int, bytes, int] | None:
+    def grab_strip(
+        self, wid: int, y0: int = STRIP[0], y1: int = STRIP[1]
+    ) -> tuple[int, int, bytes, int] | None:
         """(width, rows, BGRA bytes, bytes_per_line) of window rows y0..y1 (see orca_xgrab)."""
         d = self.run("python3", XGRAB, str(wid), str(y0), str(y1), timeout=15.0)
         if not d or b"\n" not in d:
@@ -92,7 +105,9 @@ class Xdo:
 # --- tab bar recognition -------------------------------------------------------------------
 
 
-def tab_clusters(width: int, data: bytes, bpl: int, rows: int, y0: int = STRIP[0]) -> tuple[list[tuple[int, int]], int | None]:
+def tab_clusters(
+    width: int, data: bytes, bpl: int, rows: int, y0: int = STRIP[0]
+) -> tuple[list[tuple[int, int]], int | None]:
     """Left-to-right ``[(x0, x1)]`` clusters of ink in the tab row (Home, Prepare, Preview,
     Device, ...) and the index of the selected (filled) one, or ``([], None)``. ``data`` is a
     strip whose first row is window row ``y0``."""
@@ -113,11 +128,11 @@ def tab_clusters(width: int, data: bytes, bpl: int, rows: int, y0: int = STRIP[0
     bg = max(counts, key=counts.get)
 
     def differs(c: bytes) -> bool:
-        return sum(abs(a - b) for a, b in zip(c, bg)) > 60
+        return sum(abs(a - b) for a, b in zip(c, bg, strict=True)) > 60
 
     ink = [any(differs(px(x, y)) for y in range(r0, r1 + 1, 2)) for x in range(width)]
     clusters: list[list[int]] = []
-    last = -10**9
+    last = -(10**9)
     for x, v in enumerate(ink):
         if not v:
             continue
@@ -126,11 +141,11 @@ def tab_clusters(width: int, data: bytes, bpl: int, rows: int, y0: int = STRIP[0
         else:
             clusters[-1][1] = x
         last = x
-    clusters = [c for c in clusters if c[1] - c[0] >= 5]
+    clusters = [(c[0], c[1]) for c in clusters if c[1] - c[0] >= 5]
     sel = None
     best = 0.0
     e0, e1 = EDGE_ROWS
-    for i, (a, b) in enumerate(clusters):
+    for i, (a, b) in enumerate(clusters[:5]):  # the slice/print pills further right are not tabs
         cols = range(a, b + 1)
         covered = sum(1 for x in cols if any(differs(px(x, y)) for y in range(e0, e1 + 1)))
         frac = covered / len(cols)

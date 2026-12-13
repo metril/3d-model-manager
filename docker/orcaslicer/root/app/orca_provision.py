@@ -7,6 +7,8 @@ our CA, and seeds / unseeds the printers in ``OrcaSlicer.conf``. Every function 
 for its caller: a failure must never stop OrcaSlicer opening.
 """
 
+import contextlib
+import filecmp
 import json
 import os
 import re
@@ -25,7 +27,7 @@ _NAME = re.compile(r"^[A-Za-z0-9._+-]{1,80}$")
 _SERIAL = re.compile(r"^[A-Za-z0-9]{8,32}$")
 _TYPE = re.compile(r"^[A-Za-z0-9 +_.-]{1,24}$")
 _PEM = re.compile(r"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----", re.S)
-MAX_PRINTERS = 16
+MAX_PRINTERS = 50  # the backend's proxy_layout.MAX_SLOTS
 MAX_PASV = 200
 PLUGIN_LIB = "libbambu_networking.so"
 
@@ -98,7 +100,11 @@ def load(prov_dir: str = PROV_DIR) -> dict | None:
     plugin = None
     pl = d.get("plugin")
     if pl is not None:
-        if not (isinstance(pl, dict) and isinstance(pl.get("version"), str) and _VER.match(pl["version"])):
+        if not (
+            isinstance(pl, dict)
+            and isinstance(pl.get("version"), str)
+            and _VER.match(pl["version"])
+        ):
             return None
         sub = pl.get("dir")
         if not (isinstance(sub, str) and _NAME.match(sub) and sub not in (".", "..")):
@@ -124,24 +130,44 @@ def load(prov_dir: str = PROV_DIR) -> dict | None:
     for it in items:
         if not isinstance(it, dict):
             return None
-        pid, name, ptype, code = (it.get(k) for k in ("printer_id", "name", "printer_type", "access_code"))
+        pid, name, ptype, code = (
+            it.get(k) for k in ("printer_id", "name", "printer_type", "access_code")
+        )
         prim, sec = _identity(it.get("primary")), _identity(it.get("secondary"))
         if (
             not isinstance(pid, int)
             or isinstance(pid, bool)
             or not (isinstance(name, str) and 1 <= len(name) <= 64 and name.isprintable())
             or not (isinstance(ptype, str) and _TYPE.match(ptype))
-            or not (isinstance(code, str) and 1 <= len(code) <= 32 and code.isascii() and code.isprintable())
+            or not (
+                isinstance(code, str)
+                and 1 <= len(code) <= 32
+                and code.isascii()
+                and code.isprintable()
+            )
             or not prim
             or not sec
         ):
             return None
         printers.append(
-            {"printer_id": pid, "name": name, "printer_type": ptype, "access_code": code, "primary": prim, "secondary": sec}
+            {
+                "printer_id": pid,
+                "name": name,
+                "printer_type": ptype,
+                "access_code": code,
+                "primary": prim,
+                "secondary": sec,
+            }
         )
     if len({p["printer_id"] for p in printers}) != len(printers):
         return None
-    return {"enabled": True, "host": host, "plugin": plugin, "ca": "\n".join(blocks) + "\n", "printers": printers}
+    return {
+        "enabled": True,
+        "host": host,
+        "plugin": plugin,
+        "ca": "\n".join(blocks) + "\n",
+        "printers": printers,
+    }
 
 
 def choose(prov: dict, printer_id) -> int:
@@ -155,7 +181,9 @@ def choose(prov: dict, printer_id) -> int:
 def identities(prov: dict, printer_id) -> list[tuple[dict, dict]]:
     """``[(printer, identity)]``: the chosen printer as primary, all others as secondary."""
     sel = choose(prov, printer_id)
-    return [(p, p["primary"] if i == sel else p["secondary"]) for i, p in enumerate(prov["printers"])]
+    return [
+        (p, p["primary"] if i == sel else p["secondary"]) for i, p in enumerate(prov["printers"])
+    ]
 
 
 def forward_rules(prov: dict, printer_id) -> dict[tuple[str, int], tuple[str, int, str]]:
@@ -174,10 +202,8 @@ def forward_rules(prov: dict, printer_id) -> dict[tuple[str, int], tuple[str, in
 
 
 def _chown(path: str) -> None:
-    try:
+    with contextlib.suppress(OSError, LookupError):
         shutil.chown(path, "abc", "abc")
-    except (OSError, LookupError):
-        pass
 
 
 def install_plugin(plugin: dict, dest: str = PLUGINS_DIR) -> bool:
@@ -197,7 +223,7 @@ def install_plugin(plugin: dict, dest: str = PLUGINS_DIR) -> bool:
     changed = False
     for target, p in files.items():
         out = os.path.join(dest, target)
-        if os.path.isfile(out) and os.path.getsize(out) == os.path.getsize(p):
+        if os.path.isfile(out) and filecmp.cmp(p, out, shallow=False):
             continue
         tmp = out + ".tmp"
         shutil.copyfile(p, tmp)
@@ -229,7 +255,9 @@ def rebuild_cer(ca_pem: str | None, cer: str = CER) -> bool:
             raise ValueError("CA does not parse")
         blocks += [b for b in extra if b not in blocks]
     data = "\n".join(blocks) + "\n"
-    if ca_blocks(data) != blocks or data.count("BEGIN CERTIFICATE") != data.count("END CERTIFICATE"):
+    if ca_blocks(data) != blocks or data.count("BEGIN CERTIFICATE") != data.count(
+        "END CERTIFICATE"
+    ):
         raise ValueError("rebuilt printer.cer does not parse")
     try:
         with open(cer, encoding="ascii", errors="ignore") as f:
@@ -309,7 +337,11 @@ def seed(conf: dict, prov: dict | None, printer_id=None, state_file: str = STATE
         app[k] = v
     serials = []
     for p, ident in identities(prov, printer_id):
-        local[ident["serial"]] = {"dev_name": p["name"], "dev_ip": ident["ip"], "printer_type": p["printer_type"]}
+        local[ident["serial"]] = {
+            "dev_name": p["name"],
+            "dev_ip": ident["ip"],
+            "printer_type": p["printer_type"],
+        }
         codes[ident["serial"]] = p["access_code"]
         serials.append(ident["serial"])
     _save_state(state_file, {"serials": serials, "app": saved})

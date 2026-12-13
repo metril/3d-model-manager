@@ -88,6 +88,10 @@ The stream uses WebCodecs, which needs a secure context: serve the app over HTTP
 - **Exchange folder**: `ORCASLICER_EXCHANGE_HOST_DIR` (default `./orcaslicer-exchange`) is mounted at `/exchange` in api, worker-io and orcaslicer. OrcaSlicer runs as `PUID:PGID` and writes there as that user; run all three with the same PUID/PGID so each can read, delete and chmod what the others wrote. On each open the launcher chowns the session folder `/exchange/<token>` to OrcaSlicer's user and points OrcaSlicer's save/export dialogs at it (`/exchange` is the fallback default).
 - Memory cap `ORCASLICER_MEM_LIMIT` (default 4g); the image is ~6 GB on disk.
 
+## Launch behaviour with proxy printers
+
+For about a minute after each launch (and after a container boot) the launcher opens OrcaSlicer's Device tab once, waits until the proxy printer's connection is up, then returns to the tab that was selected. It also dismisses the Bambu plugin's "certificate has expired" dialog, which the plugin raises without internet access and nothing can prevent: only a window titled exactly "Orca Slicer info" whose log line confirms it, by one click on OK. Nothing else is clicked or typed, and nothing happens later in the session. OrcaSlicer's own update check is disabled (its version-check URL is pointed at an unusable address), so no "new version" dialog appears. If the plugin or the proxy is unavailable, OrcaSlicer opens as it always did.
+
 ## Troubleshooting
 - **Blank/black stream, "insecure context"**: WebCodecs needs HTTPS (`localhost` is fine). See HTTPS above.
 - **OrcaSlicer shows down in Settings -> Services**: `docker compose logs orcaslicer`. The healthcheck is the launcher's `:3010/health` (`start_period` 40s); the first start also pulls a ~6 GB image.

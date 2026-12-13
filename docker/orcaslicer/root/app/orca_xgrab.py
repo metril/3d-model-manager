@@ -34,7 +34,16 @@ def main() -> int:
     x.XOpenDisplay.restype = ctypes.c_void_p
     x.XOpenDisplay.argtypes = [ctypes.c_char_p]
     x.XGetImage.restype = ctypes.POINTER(XImage)
-    x.XGetImage.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.c_uint, ctypes.c_uint, ctypes.c_ulong, ctypes.c_int]
+    x.XGetImage.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint,
+        ctypes.c_uint,
+        ctypes.c_ulong,
+        ctypes.c_int,
+    ]
     x.XGetGeometry.argtypes = [ctypes.c_void_p, ctypes.c_ulong] + [ctypes.c_void_p] * 7
     x.XSetErrorHandler.restype = ctypes.c_void_p
     handler = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda d, e: 0)
@@ -42,7 +51,15 @@ def main() -> int:
     d = x.XOpenDisplay(None)
     if not d:
         return 1
-    root, gx, gy, gw, gh, bw, depth = (ctypes.c_ulong(), ctypes.c_int(), ctypes.c_int(), ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint())
+    root, gx, gy, gw, gh, bw, depth = (
+        ctypes.c_ulong(),
+        ctypes.c_int(),
+        ctypes.c_int(),
+        ctypes.c_uint(),
+        ctypes.c_uint(),
+        ctypes.c_uint(),
+        ctypes.c_uint(),
+    )
     if not x.XGetGeometry(d, wid, *[ctypes.byref(v) for v in (root, gx, gy, gw, gh, bw, depth)]):
         return 1
     w = gw.value

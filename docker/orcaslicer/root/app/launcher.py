@@ -3,9 +3,9 @@
 
 GET /health -> {"ok", "orcaslicer_running", "mode": "relaunch", "last_exit", "crashed",
     "proxy": {"enabled", "plugin_version", "printers", "connected"}}
-POST /open {"paths":[...], "filaments": {...}?, "printer_id": int|null?} (legacy {"path"}) -> 202 {"pid"}
-    | 400 | 401 | 409 (relaunch in progress); optional "filaments" preloads a printer + its filaments
-    (orca_preload); "printer_id" picks the proxy printer Orca opens connected to (null = first)
+POST /open {"paths":[...], "filaments": {...}?, "printer_id": int|null?} (legacy {"path"})
+    -> 202 {"pid"} | 400 | 401 | 409 (relaunch in progress); optional "filaments" preloads a printer
+    + its filaments (orca_preload); "printer_id" picks the proxy printer Orca opens connected to
 POST /add {"path"} -> 202 {"mode":"handoff"} | 400 | 409 (not running / relaunch in progress) | 502
     native single-instance handoff: prepare_session sets "single_instance": true, so a second
     AppRun <path> forwards the file to the running instance and exits (rc 255, or 0).
@@ -186,7 +186,9 @@ def start_autoconnect(pid: int, gen: int) -> None:
 
     def work() -> None:
         try:
-            out = orca_connect.autoconnect(pid, ip, lambda: bool(PROXY.fwd and PROXY.fwd.connected(ip)), current)
+            out = orca_connect.autoconnect(
+                pid, ip, lambda: bool(PROXY.fwd and PROXY.fwd.connected(ip)), current
+            )
             print(f"autoconnect: {out}", flush=True)
         except Exception as e:  # noqa: BLE001
             print(f"autoconnect failed: {e}", flush=True)

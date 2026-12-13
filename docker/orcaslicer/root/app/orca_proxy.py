@@ -103,17 +103,37 @@ class Proxy:
         }
 
 
-def _init() -> None:
-    """Container-init hook: seed the conf (and plugin, cer) before OrcaSlicer's autostart."""
-    conf_path = "/config/.config/OrcaSlicer/OrcaSlicer.conf"
+def write_conf_atomic(path: str, conf: dict) -> None:
+    """Temp file + os.replace, keeping the original's owner and mode."""
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(conf, f, indent=4)
+    try:
+        st = os.stat(path)
+        os.chmod(tmp, st.st_mode & 0o777)
+        os.chown(tmp, st.st_uid, st.st_gid)
+    except OSError:
+        pass
+    os.replace(tmp, path)
+
+
+def _init(
+    conf_path: str = "/config/.config/OrcaSlicer/OrcaSlicer.conf", proxy: "Proxy | None" = None
+) -> None:
+    """Container-init hook: seed the conf (and plugin, cer) before OrcaSlicer's autostart.
+    A missing conf starts from {}; an unreadable or corrupt one is left untouched."""
     try:
         with open(conf_path) as f:
             conf = json.load(f)
-    except (OSError, ValueError):
+        if not isinstance(conf, dict):
+            raise ValueError("conf is not an object")
+    except FileNotFoundError:
         conf = {}
-    Proxy().prepare(conf, None, forwarders=False)
-    with open(conf_path, "w") as f:
-        json.dump(conf, f, indent=4)
+    except (OSError, ValueError) as e:
+        print(f"proxy init: {conf_path} unreadable ({e}); left untouched", flush=True)
+        return
+    (proxy or Proxy()).prepare(conf, None, forwarders=False)
+    write_conf_atomic(conf_path, conf)
 
 
 if __name__ == "__main__":
