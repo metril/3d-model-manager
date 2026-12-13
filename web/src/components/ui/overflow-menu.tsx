@@ -3,11 +3,12 @@
  * ghost-icon trigger and labeled groups of items. Hidden items and empty
  * groups are skipped; groups are separated by a rule.
  */
-import { Fragment, type ComponentProps } from "react";
+import { Fragment, useState, type ComponentProps } from "react";
 import { MoreHorizontalIcon, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { visibleGroups } from "@/lib/overflowGroups";
+import { useOnRelocate } from "@/lib/windowRelocate";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -58,10 +59,13 @@ export function OverflowMenu({
   variant?: ComponentProps<typeof Button>["variant"];
 }) {
   const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  // The menu is anchored to the old window's document once the panel moves.
+  useOnRelocate(() => setOpen(false));
   const visible = visibleGroups(groups);
   if (visible.length === 0) return null;
   return (
-    <DropdownMenu>
+    <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <Button type="button" variant={variant} size={size} className={triggerClassName} aria-label={ariaLabel ?? t("common.moreActions")}>
           <MoreHorizontalIcon className="size-4" />

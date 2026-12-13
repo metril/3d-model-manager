@@ -59,11 +59,14 @@ function SelectTrigger({
 function SelectContent({
   className,
   children,
-  position = "item-aligned",
+  position: requestedPosition = "item-aligned",
   align = "center",
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {
   const container = usePortalContainer()
+  // item-aligned measures the main window's viewport, so in a pop-out the list
+  // lands off-screen; popper positions against the element's own window.
+  const position = container ? "popper" : requestedPosition
   return (
     <SelectPrimitive.Portal container={container}>
       <SelectPrimitive.Content

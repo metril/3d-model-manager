@@ -7,6 +7,8 @@ FROM node:26-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184
 
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
+# patch-package runs from the postinstall hook and needs the patches.
+COPY web/patches/ ./patches/
 RUN --mount=type=cache,target=/root/.npm npm ci
 COPY web/ ./
 RUN npm run build
