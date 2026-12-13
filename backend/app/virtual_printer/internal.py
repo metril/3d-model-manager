@@ -258,8 +258,12 @@ class _Runner:
 
     async def publish(self, *, event: bool) -> None:
         r = get_async_redis(self.settings.redis_url, socket_timeout=3, socket_connect_timeout=3)
+        came_up = False
         try:
-            await r.set(STATUS_KEY, json.dumps(self.status()), ex=STATUS_TTL_S)
+            # no previous heartbeat: first start, or it lapsed (Redis restart, long stall)
+            came_up = not await r.set(
+                STATUS_KEY, json.dumps(self.status()), ex=STATUS_TTL_S, get=True
+            )
         except Exception as exc:  # noqa: BLE001
             log.warning("could not publish proxy status: %s", exc)
         finally:
@@ -270,6 +274,11 @@ class _Runner:
                 self.settings.redis_url, {"type": PRINTERS_CHANGED, "source": "proxy"}
             )
         self._last_connected = now
+        if came_up:  # the api turns sharing on (provision + plugin) when it sees this
+            await publish_event(
+                self.settings.redis_url,
+                {"type": PRINTERS_CHANGED, "source": "proxy", "proxy": "up"},
+            )
 
     async def listen(self, stop: asyncio.Event) -> None:
         """Wake on config events, refresh the mirror on printer events; resubscribe forever."""
@@ -322,7 +331,6 @@ async def run_internal(
         with contextlib.suppress(NotImplementedError, RuntimeError):
             loop.add_signal_handler(sig, stop.set)
     runner = _Runner(settings, load, make_internal)
-    announced_up = False
     listener = asyncio.create_task(runner.listen(stop))
     try:
         while not stop.is_set():
@@ -331,12 +339,6 @@ async def run_internal(
             except Exception:
                 log.exception("could not reconcile the proxy printers")
             await runner.publish(event=True)
-            if not announced_up:  # the api turns sharing on (provision + plugin) when it sees this
-                announced_up = True
-                await publish_event(
-                    settings.redis_url,
-                    {"type": PRINTERS_CHANGED, "source": "proxy", "proxy": "up"},
-                )
             runner.wake.clear()
             runner.announce.clear()
             wake = asyncio.create_task(runner.wake.wait())

@@ -177,3 +177,36 @@ async def test_config_read_failure_keeps_running(redis_url):
     await _until(lambda: ("start", 1) in Fake.log)  # recovered on the heartbeat reload
     stop.set()
     await asyncio.wait_for(task, 10)
+
+
+async def test_announces_itself_on_start_and_when_its_heartbeat_returns(redis_url):
+    c = redis_lib.Redis.from_url(redis_url)
+    c.delete(vp_internal.STATUS_KEY)
+    ps = c.pubsub(ignore_subscribe_messages=True)
+    ps.subscribe("tdmm:events")
+    ups: list[dict] = []
+
+    def count() -> int:
+        while (msg := ps.get_message(timeout=0.01)) is not None:
+            ev = json.loads(msg["data"])
+            if ev.get("proxy") == "up":
+                ups.append(ev)
+        return len(ups)
+
+    stop = asyncio.Event()
+    task = asyncio.create_task(
+        vp_internal.run_internal(
+            get_settings(), load=lambda _s: [], make_internal=Fake, stop=stop, heartbeat_s=0.2
+        )
+    )
+    try:
+        await _until(lambda: count() == 1)
+        await asyncio.sleep(0.7)
+        assert count() == 1  # ordinary heartbeats stay quiet
+        c.delete(vp_internal.STATUS_KEY)  # it lapsed (Redis restart, long stall)
+        await _until(lambda: count() == 2)
+    finally:
+        stop.set()
+        await asyncio.wait_for(task, 10)
+        ps.close()
+        c.close()
