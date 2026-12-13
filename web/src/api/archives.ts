@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/api/client";
+import { invalidateRunData } from "@/api/invalidate";
 import { appendTagParams, type TagMode } from "@/api/tags";
 import type {
   RepriceResult,
@@ -83,13 +84,7 @@ export function usePatchRun() {
   return useMutation({
     mutationFn: ({ id, patch }: { id: number; patch: PrintPatchIn }) =>
       api.patch<PrintEntry>(`/prints/${id}`, patch),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["archives"] });
-      void qc.invalidateQueries({ queryKey: ["prints"] });
-      // P3 Task 3: the overview's `last_runs`/`recent_runs` embed ArchiveOut
-      // rows -- a quality/notes patch should show up there too.
-      void qc.invalidateQueries({ queryKey: ["printers", "overview"] });
-    },
+    onSuccess: () => invalidateRunData(qc),
   });
 }
 
@@ -112,10 +107,7 @@ export function usePatchArchive() {
   return useMutation({
     mutationFn: ({ id, patch }: { id: number; patch: ArchivePatchIn }) =>
       api.patch<ArchiveOut>(`/archives/${id}`, patch),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["archives"] });
-      void qc.invalidateQueries({ queryKey: ["printers", "overview"] });
-    },
+    onSuccess: () => invalidateRunData(qc),
   });
 }
 
@@ -138,10 +130,7 @@ export function useDeleteArchive() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => api.delete<void>(`/archives/${id}`),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ["archives"] });
-      void qc.invalidateQueries({ queryKey: ["printers", "overview"] });
-    },
+    onSuccess: () => invalidateRunData(qc),
   });
 }
 
@@ -163,13 +152,20 @@ export function useArchiveCalendar(from: string, to: string) {
   });
 }
 
+/** `failure_reason`: key absent keeps it, `null` removes it, text sets it (Bad only). */
+export interface VerdictIn {
+  verdict: ArchiveVerdict | null;
+  source?: "dialog" | "card" | "api";
+  failure_reason?: string | null;
+}
+
+/** `POST /archives/{id}/verdict`, the one way the UI rates a print (`null` clears the rating). */
 export function useArchiveVerdict(silentError = false) {
   const qc = useQueryClient();
   return useMutation({
     meta: silentError ? { silentError: true } : undefined,
-    mutationFn: ({ id, verdict, source }: { id: number; verdict: ArchiveVerdict; source: "dialog" | "card" | "api" }) =>
-      api.post<ArchiveOut>(`/archives/${id}/verdict`, { verdict, source }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ["archives"] }),
+    mutationFn: ({ id, ...body }: VerdictIn & { id: number }) => api.post<ArchiveOut>(`/archives/${id}/verdict`, body),
+    onSuccess: () => invalidateRunData(qc),
   });
 }
 

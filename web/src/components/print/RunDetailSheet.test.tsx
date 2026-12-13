@@ -1,18 +1,20 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ArchiveOut, PrintEntry } from "@/api/types";
 import { RunDetailSheet } from "@/components/print/RunDetailSheet";
 
-const { archiveMock, patchMock, authMock } = vi.hoisted(() => ({
+const { archiveMock, patchMock, postMock, authMock } = vi.hoisted(() => ({
   archiveMock: vi.fn(),
   patchMock: vi.fn(),
+  postMock: vi.fn(),
   authMock: vi.fn(),
 }));
 vi.mock("@/components/print/LinkModelDialog", () => ({ LinkModelDialog: () => null }));
 vi.mock("@/components/print/SourceFiles", () => ({ SourceFiles: () => null }));
-vi.mock("@/api/archives", () => ({
+vi.mock("@/api/archives", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/archives")>()),
   useArchive: () => ({ data: archiveMock() }),
   usePatchRun: () => ({ mutate: patchMock, isPending: false }),
   archiveThumbnailUrl: (id: number) => `/t/${id}`,
@@ -21,12 +23,15 @@ vi.mock("@/api/archives", () => ({
   archiveTimelapseUrl: (id: number) => `/v/${id}`,
 }));
 vi.mock("@/api/auth", () => ({ useAuth: () => authMock() }));
+vi.mock("@/api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/client")>()),
+  api: { post: postMock, patch: vi.fn() },
+}));
 // `PrintDialog` is unit-tested on its own (`PrintDialog.test.tsx`) -- here
 // it's stubbed to just a visible marker when open, so this file only
 // asserts RunDetailSheet's OWN logic: whether Reprint shows, and that
 // clicking it opens the dialog with the archive source.
 vi.mock("@/components/print/ArchiveExtras", () => ({
-  VerdictCard: ({ canWrite }: { canWrite: boolean }) => <div data-testid="verdict-card">{String(canWrite)}</div>,
   ArchiveEditor: ({ canWrite, canOverride, isAdmin }: { canWrite: boolean; canOverride: boolean; isAdmin: boolean }) => (
     <div data-testid="archive-editor">{`${canWrite}/${canOverride}/${isAdmin}`}</div>
   ),
@@ -65,12 +70,13 @@ const archive = {
   has_thumbnail: true,
   has_file: true,
   created_by_user_id: 1,
+  printer_id: 1,
   run,
 } as unknown as ArchiveOut;
 
 function auth(over: { id?: number; role?: string; writer?: boolean; canPrint?: boolean }) {
   authMock.mockReturnValue({
-    data: { id: over.id ?? 1, role: over.role ?? "member" },
+    data: { id: over.id ?? 1, role: over.role ?? "member", permissions: over.canPrint ? ["printers:print"] : [], printer_access: over.role === "admin" ? null : {} },
     can: (p: string) =>
       p === "library:write"
         ? (over.writer ?? true)
@@ -89,6 +95,7 @@ function renderSheet() {
 
 beforeEach(() => {
   patchMock.mockReset();
+  postMock.mockReset().mockResolvedValue({});
   archiveMock.mockReturnValue(archive);
   auth({});
 });
@@ -119,20 +126,34 @@ describe("RunDetailSheet", () => {
     renderSheet();
     expect(screen.queryByText("Energy used")).not.toBeInTheDocument();
   });
-  it("Good patches quality", () => {
+  it("Good posts the verdict", async () => {
     renderSheet();
     fireEvent.click(screen.getByRole("button", { name: "Good" }));
-    expect(patchMock).toHaveBeenCalledWith({ id: 7, patch: { quality: "good" } }, expect.anything());
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/archives/3/verdict", { verdict: "good", source: "card" }));
   });
-  it("Reject asks for a failure reason", () => {
+  it("a bad run shows an emptiable failure reason with Save", async () => {
+    archiveMock.mockReturnValue({ ...archive, user_verdict: "bad", user_verdict_source: "plate_clear", verdict_at: "2026-10-20T10:00:00Z", run: { ...run, failure_reason: "spaghetti" } });
     renderSheet();
-    fireEvent.click(screen.getByRole("button", { name: "Reject" }));
-    fireEvent.change(screen.getByLabelText("Failure reason"), { target: { value: "spaghetti" } });
+    expect(screen.getByText(/via plate clear/)).toBeInTheDocument();
+    const field = screen.getByLabelText("Failure reason");
+    expect(field).toHaveValue("spaghetti");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    fireEvent.change(field, { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(patchMock).toHaveBeenCalledWith(
-      { id: 7, patch: { quality: "reject", failure_reason: "spaghetti" } },
-      expect.anything(),
+    await waitFor(() =>
+      expect(postMock).toHaveBeenCalledWith("/archives/3/verdict", { verdict: "bad", source: "card", failure_reason: null }),
     );
+  });
+  it("follows a failure reason changed elsewhere", () => {
+    archiveMock.mockReturnValue({ ...archive, user_verdict: "bad", run: { ...run, failure_reason: "one" } });
+    const { rerender } = renderSheet();
+    archiveMock.mockReturnValue({ ...archive, user_verdict: "bad", run: { ...run, failure_reason: "two" } });
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <RunDetailSheet archiveId={3} onOpenChange={() => {}} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByLabelText("Failure reason")).toHaveValue("two");
   });
   it("saves actual grams", () => {
     renderSheet();
@@ -140,17 +161,22 @@ describe("RunDetailSheet", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save grams" }));
     expect(patchMock).toHaveBeenCalledWith({ id: 7, patch: { filament_g: 10.5 } }, expect.anything());
   });
-  it("hides grading for viewers and non-owner members", () => {
-    auth({ writer: false });
-    const { unmount } = renderSheet();
-    expect(screen.queryByRole("button", { name: "Good" })).not.toBeInTheDocument();
-    unmount();
+  it("hides rating for viewers and non-owner members", () => {
     auth({ id: 2 });
     renderSheet();
     expect(screen.queryByRole("button", { name: "Good" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Actual grams")).not.toBeInTheDocument();
   });
-  it("lets admins grade others' runs", () => {
+  it("lets members with print access to the printer rate others' runs", () => {
+    auth({ id: 2, canPrint: true });
+    authMock.mockReturnValue({
+      ...authMock(),
+      data: { id: 2, role: "member", permissions: ["printers:print"], printer_access: { "1": { print: true, control: false, requires_review: false } } },
+    });
+    renderSheet();
+    expect(screen.getByRole("button", { name: "Good" })).toBeInTheDocument();
+  });
+  it("lets admins rate others' runs", () => {
     auth({ id: 2, role: "admin" });
     renderSheet();
     expect(screen.getByRole("button", { name: "Good" })).toBeInTheDocument();
@@ -198,7 +224,6 @@ describe("RunDetailSheet", () => {
   it("wires the archive extras: members who own the run can edit, delete is admin-only", () => {
     auth({ canPrint: false });
     renderSheet();
-    expect(screen.getByTestId("verdict-card")).toHaveTextContent("true");
     expect(screen.getByTestId("archive-editor")).toHaveTextContent("true/true/false");
   });
 

@@ -243,20 +243,18 @@ function PrintFields({
  * "omit if untouched -> server now"). */
 function PrintComposer({
   modelId,
-  slug,
   printers,
   materials,
   onLogged,
 }: {
   modelId: number;
-  slug: string;
   printers: PrinterOut[];
   materials: MaterialOut[];
   onLogged: (result: PrintResult) => void;
 }) {
   const [draft, setDraft] = useState<PrintDraft>(emptyDraft);
   const [printedAtTouched, setPrintedAtTouched] = useState(false);
-  const logPrint = useLogPrint(modelId, slug);
+  const logPrint = useLogPrint(modelId);
   const { t } = useTranslation();
 
   function handleFieldChange<K extends keyof PrintDraft>(key: K, value: PrintDraft[K]) {
@@ -424,8 +422,8 @@ export function PrintsTab({ model }: { model: ModelDetail }) {
   const printersQuery = usePrinters();
   const materialsQuery = useMaterials();
   const queueQuery = useQueue();
-  const patchPrint = usePatchPrint(model.id, model.slug);
-  const deletePrint = useDeletePrint(model.id, model.slug);
+  const patchPrint = usePatchPrint();
+  const deletePrint = useDeletePrint();
   const removeQueueEntry = useRemoveQueueEntry();
   // R13a wireframe: history shows first -- the composer is a collapsed
   // header toggle rather than always-expanded, closing itself again once a
@@ -469,7 +467,6 @@ export function PrintsTab({ model }: { model: ModelDetail }) {
       {composerOpen && (
         <PrintComposer
           modelId={model.id}
-          slug={model.slug}
           printers={printers}
           materials={materials}
           onLogged={(result) => {

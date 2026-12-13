@@ -5,15 +5,13 @@
  * send-to-printer telemetry (`printers.ts`, M4). Mirrors `queue.ts`'s hook
  * conventions -- `useQuery`/`useMutation` + `queryClient.invalidateQueries`.
  *
- * Every mutation also invalidates the model-detail query (`modelQueryOptions`
- * from `library.ts`) since `ModelDetail.print_count`/`last_printed_at` are
- * server-computed aggregates over these rows -- a bare `["prints", modelId]`
- * invalidation wouldn't refresh the header chip that reads them.
+ * Every mutation refreshes all run-derived data (`invalidateRunData`): the model
+ * detail's `print_count`/`last_printed_at` are server-computed over these rows.
  */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/api/client";
-import { modelQueryOptions } from "@/api/library";
+import { invalidateRunData } from "@/api/invalidate";
 import type { PrintCreateIn, PrintEntry, PrintPatchIn } from "@/api/types";
 
 function printsQueryKey(modelId: number) {
@@ -28,36 +26,27 @@ export function usePrints(modelId: number) {
   });
 }
 
-export function useLogPrint(modelId: number, slug: string) {
+export function useLogPrint(modelId: number) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (payload: PrintCreateIn) => api.post<PrintEntry>(`/models/${modelId}/prints`, payload),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: printsQueryKey(modelId) });
-      void queryClient.invalidateQueries({ queryKey: modelQueryOptions(slug).queryKey });
-    },
+    onSuccess: () => invalidateRunData(queryClient),
   });
 }
 
-export function usePatchPrint(modelId: number, slug: string) {
+export function usePatchPrint() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: ({ id, patch }: { id: number; patch: PrintPatchIn }) =>
       api.patch<PrintEntry>(`/prints/${id}`, patch),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: printsQueryKey(modelId) });
-      void queryClient.invalidateQueries({ queryKey: modelQueryOptions(slug).queryKey });
-    },
+    onSuccess: () => invalidateRunData(queryClient),
   });
 }
 
-export function useDeletePrint(modelId: number, slug: string) {
+export function useDeletePrint() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => api.delete<void>(`/prints/${id}`),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: printsQueryKey(modelId) });
-      void queryClient.invalidateQueries({ queryKey: modelQueryOptions(slug).queryKey });
-    },
+    onSuccess: () => invalidateRunData(queryClient),
   });
 }

@@ -449,8 +449,8 @@ describe("PrintDashboardPage SSE refresh", () => {
   });
 });
 
-describe("PrintDashboardPage recent runs grading", () => {
-  it("clicking Good PATCHes /prints/{id} with quality good", async () => {
+describe("PrintDashboardPage recent runs rating", () => {
+  it("clicking Good posts the archive verdict", async () => {
     overviewBox.current = {
       printers: [printerItem(1)],
       up_next: [],
@@ -515,7 +515,7 @@ describe("PrintDashboardPage recent runs grading", () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Good" }));
 
-    await waitFor(() => expect(patchMock).toHaveBeenCalledExactlyOnceWith("/prints/77", { quality: "good" }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledExactlyOnceWith("/archives/9/verdict", { verdict: "good", source: "card" }));
   });
 });
 

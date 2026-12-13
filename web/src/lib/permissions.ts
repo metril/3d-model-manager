@@ -40,3 +40,12 @@ export function needsReview(me: Me | undefined, printerId: number | null): boole
   }
   return Object.values(me.printer_access).some((flags) => flags.requires_review === true);
 }
+
+/** Whether `me` may rate / edit an archive: admin, the archive's creator, or `printers:print` plus
+ * print access to its printer. Mirrors the server's `require_writer`. */
+export function canRateArchive(me: Me | undefined, archive: { created_by_user_id: number | null; printer_id: number }): boolean {
+  if (!me) return false;
+  if (can(me, "admin")) return true;
+  if (archive.created_by_user_id != null && archive.created_by_user_id === me.id) return true;
+  return canPrinter(me, archive.printer_id, "print");
+}

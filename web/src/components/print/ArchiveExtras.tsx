@@ -5,7 +5,6 @@ import { toast } from "sonner";
 
 import {
   archivePhotoUrl,
-  useArchiveVerdict,
   useDeleteArchive,
   useDeletePhoto,
   usePatchArchive,
@@ -18,50 +17,12 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { formatDateTime } from "@/lib/format";
 import { Input } from "@/components/ui/input";
 import { nativeSelectClass } from "@/components/ui/native-select";
 
 const RESULTS: ArchiveResult[] = ["completed", "failed", "canceled", "stopped"];
 const selectClass = nativeSelectClass;
 const errText = (e: unknown, fb: string) => (e instanceof ApiError ? e.detail : fb);
-
-export function VerdictCard({ archive, canWrite }: { archive: ArchiveOut; canWrite: boolean }) {
-  const { t } = useTranslation();
-  const verdict = useArchiveVerdict();
-  if (archive.user_verdict) {
-    return (
-      <section className="rounded-md border p-3 text-sm">
-        <p className="font-medium">
-          {archive.user_verdict === "good" ? t("archiveX.verdict.good") : t("archiveX.verdict.bad")}
-        </p>
-        <p className="text-xs text-muted-foreground">
-          {t("archiveX.verdict.via", { source: t(`archiveX.verdict.sources.${archive.user_verdict_source ?? "api"}`) })}
-          {archive.verdict_at ? ` · ${formatDateTime(archive.verdict_at)}` : ""}
-        </p>
-      </section>
-    );
-  }
-  if (!archive.confirm_requested || !canWrite) return null;
-  const send = (v: "good" | "bad") =>
-    verdict.mutate(
-      { id: archive.id, verdict: v, source: "card" },
-      { onError: (e) => toast.error(errText(e, t("archiveX.verdict.failed"))) },
-    );
-  return (
-    <section className="space-y-2 rounded-md border p-3 text-sm">
-      <p className="font-medium">{t("archiveX.verdict.question")}</p>
-      <div className="flex gap-2">
-        <Button size="sm" onClick={() => send("good")} disabled={verdict.isPending}>
-          {t("archiveX.verdict.goodBtn")}
-        </Button>
-        <Button size="sm" variant="destructive" onClick={() => send("bad")} disabled={verdict.isPending}>
-          {t("archiveX.verdict.badBtn")}
-        </Button>
-      </div>
-    </section>
-  );
-}
 
 export function ArchiveEditor({
   archive,
