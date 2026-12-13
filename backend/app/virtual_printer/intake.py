@@ -166,7 +166,7 @@ def _print_filename(path: Path, options: dict[str, Any] | None, sess: SessionTar
         if found is None:
             return path.name
         live, every = found
-        return print_name.print_name(path.name, live, [*every, *(sess.names if sess else ())])
+        return print_name.print_name(path.name, live, every, sess.names if sess else ())
     except Exception:  # noqa: BLE001
         log.warning("could not name the print after its objects", exc_info=True)
         return path.name
@@ -185,12 +185,14 @@ def _session_target(s, sess: SessionTarget | None) -> tuple[Model, Revision] | N
 def _ingest(
     settings: Settings, cfg: VpConfig, path: Path, options: dict[str, Any] | None
 ) -> IngestResult:
-    filename = _print_filename(path, options, cfg.session) if cfg.internal else path.name
-    staged = stage_local_file(settings, path, rel_path=_safe_basename(filename))
+    staged = stage_local_file(settings, path, rel_path=_safe_basename(path.name))
     returned: dict[str, Any] | None = None
     try:
         with base.sync_session() as s:
             backend, _ = resolve_default_backend_sync(s, settings)
+            target = _session_target(s, cfg.session) if cfg.internal else None
+            # without a session the model is matched by Orca's own name, so keep that name
+            filename = _print_filename(path, options, cfg.session) if target else path.name
             res = slicer_intake.resolve_and_attach_sync(
                 s,
                 backend,
@@ -198,7 +200,7 @@ def _ingest(
                 filename=filename,
                 staged=staged,
                 keep_existing=cfg.internal,
-                target=_session_target(s, cfg.session) if cfg.internal else None,
+                target=target,
             )
             if cfg.internal and res.action != "reused":
                 model, file = s.get(Model, res.model_id), s.get(File, res.file_id)

@@ -26,12 +26,18 @@ def _clean(name: str) -> str:
     return _UNSAFE.sub("_", strip_known_ext(name)).strip(" ._")
 
 
-def print_name(name: str, objects: Iterable[str], known: Iterable[str]) -> str:
+def print_name(
+    name: str, objects: Iterable[str], known: Iterable[str], opened: Iterable[str] = ()
+) -> str:
     """``name`` (the upload's file name) or, when it is only Orca's default, one built from
     ``objects`` (the printed plate's, in order). Default = the stem minus ``_plate_<N>``
-    equals the stem of one of ``known`` (case-insensitive)."""
-    base = _PLATE_SUFFIX.sub("", strip_known_ext(name))
-    if base.lower() not in {strip_known_ext(k).lower() for k in known}:
+    equals (case-insensitive) the stem of a ``known`` object or of an ``opened`` file. An
+    opened ``.3mf`` is a project with a name of its own, which is kept."""
+    base = _PLATE_SUFFIX.sub("", strip_known_ext(name)).lower()
+    opened = list(opened)
+    if base in {strip_known_ext(o).lower() for o in opened if o.lower().endswith(".3mf")}:
+        return name
+    if base not in {strip_known_ext(k).lower() for k in (*known, *opened)}:
         return name
     parts: dict[str, str] = {}
     for obj in objects:

@@ -216,3 +216,19 @@ def test_read_session(redis_url: str):
     with pytest.raises(ValueError):
         read_session(get_settings())  # service.py catches this and falls back
     r.close()
+
+
+def test_an_opened_project_keeps_its_own_name():
+    objs = ["pod.stl", "foot.stl", "set_1.stl"]
+    for name in ("Set_1.gcode.3mf", "set_1_plate_2.gcode.3mf"):
+        assert print_name.print_name(name, objs, objs, ["set_1.3mf"]) == name
+    # the same name from a loose STL is only Orca's default
+    assert print_name.print_name("set_1.gcode.3mf", objs, objs, ["set_1.stl"]) == (
+        "pod + 2 more.gcode.3mf"
+    )
+
+
+def test_without_a_session_orcas_name_picks_the_model(tmp_path: Path, events):
+    mid, _ = _model("a")
+    res = _print(tmp_path, _cfg(), "a.gcode.3mf", _3mf({1: [("a.stl", False), ("b.stl", False)]}))
+    assert res.model_id == mid and _names(mid) == ["a.gcode.3mf"]
