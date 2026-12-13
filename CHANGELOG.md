@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.37.1](https://github.com/metril/3d-model-manager/compare/v0.37.0...v0.37.1) (2026-12-13)
+
+
+### Bug Fixes
+
+* **orcaslicer:** prints from Orca land on the model they came from ([#429](https://github.com/metril/3d-model-manager/issues/429)) ([33e3aef](https://github.com/metril/3d-model-manager/commit/33e3aef09a57b5c35b8112b472572b7610fd4a10))
+
 ## [0.37.0](https://github.com/metril/3d-model-manager/compare/v0.36.2...v0.37.0) (2026-12-13)
 
 
