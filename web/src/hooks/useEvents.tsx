@@ -31,7 +31,7 @@ export const RECONNECT_MAX_MS = 30_000;
 /** Everything the stream keeps fresh; refetched after a re-open. */
 const RESYNC_KEYS = [
   "queue", "jobs", "models", "printers", "print-jobs",
-  "archives", "spools", "imports", "scan", "revisions", "slice-job",
+  "archives", "spools", "imports", "scan", "revisions", "slice-job", "orcaslicer",
 ];
 
 export function EventsProvider({ children }: { children: ReactNode }) {
@@ -123,6 +123,12 @@ export function EventsProvider({ children }: { children: ReactNode }) {
 
         if (parsed.type === "orcaslicer.session_started" || parsed.type === "orcaslicer.session_updated") {
           void queryClient.invalidateQueries({ queryKey: ["orcaslicer", "session"] });
+          return;
+        }
+
+        if (parsed.type === "orcaslicer.printers_changed") {
+          void queryClient.invalidateQueries({ queryKey: ["orcaslicer", "printers"] });
+          void queryClient.invalidateQueries({ queryKey: ["printers"] });
           return;
         }
 

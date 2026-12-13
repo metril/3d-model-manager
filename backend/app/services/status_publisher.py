@@ -35,6 +35,18 @@ _WAKE_TYPES = frozenset({STATE_CHANGED, "print_job.updated"})
 RESUBSCRIBE_BACKOFF_S = 2.0
 
 
+PRINTERS_CHANGED = json.dumps({"type": "orcaslicer.printers_changed"})
+
+
+def _loaded(doc: dict) -> list:
+    """What the tray chips show (colour/material/preset per slot), not the volatile rest."""
+    return [
+        (t.get("slot"), t.get("color"), t.get("material"), t.get("tray_info_idx"))
+        for t in doc.get("trays") or []
+        if isinstance(t, dict)
+    ]
+
+
 class StatusPublisher:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -213,6 +225,10 @@ class StatusPublisher:
         # never misses a change (merge patches are idempotent when replayed).
         await r.set(status_doc_key(printer_id), json.dumps(doc))
         self._last[printer_id] = cmp
+        if last is None or _loaded(cmp) != _loaded(last):
+            # the filaments OrcaSlicer's printer choice shows: tell open pages (best effort)
+            with contextlib.suppress(Exception):
+                await r.publish(CHANNEL, PRINTERS_CHANGED)
         if last is None:
             # Nothing stored before (first build / fresh Redis): clients holding a
             # bare offline snapshot need the whole status, not a patch.

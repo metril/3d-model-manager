@@ -2,7 +2,8 @@
 """OrcaSlicer launcher: relaunch OrcaSlicer on a file under /exchange (stdlib only).
 
 GET /health -> {"ok", "orcaslicer_running", "mode": "relaunch", "last_exit", "crashed"}
-POST /open {"paths":[...]} (legacy {"path"}) -> 202 {"pid"} | 400 | 401 | 409 (relaunch in progress)
+POST /open {"paths":[...], "filaments": {...}?} (legacy {"path"}) -> 202 {"pid"} | 400 | 401 | 409
+    (relaunch in progress); optional "filaments" preloads a printer + its filaments (orca_preload)
 POST /add {"path"} -> 202 {"mode":"handoff"} | 400 | 409 (not running / relaunch in progress) | 502
     native single-instance handoff: prepare_session sets "single_instance": true, so a second
     AppRun <path> forwards the file to the running instance and exits (rc 255, or 0).
@@ -13,14 +14,19 @@ POST /stop -> kill OrcaSlicer
 """
 
 import contextlib
+import copy
 import hmac
 import json
 import os
 import signal
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import orca_preload  # noqa: E402
 
 APPRUN = "/opt/orcaslicer/AppRun"  # sets GDK_BACKEND=x11 + runtime libs, then execs BIN
 BIN = "/opt/orcaslicer/bin/orca-slicer"
@@ -90,9 +96,10 @@ def session_dir(path: str) -> str:
     return os.path.dirname(d) if os.path.basename(d) == "in" else d
 
 
-def prepare_session(paths: list[str]) -> None:
+def prepare_session(paths: list[str], filaments: dict | None = None) -> None:
     """Chown the session dir (parent of in/) to abc; point OrcaSlicer's last dirs at it:
-    open/import dialogs land in <session>/in, export/save in <session>."""
+    open/import dialogs land in <session>/in, export/save in <session>. `filaments` (a
+    validated orca_preload spec) preloads the printer + its loaded filaments."""
     path = paths[0]
     d = os.path.dirname(path)
     sess = session_dir(path)
@@ -114,6 +121,8 @@ def prepare_session(paths: list[str]) -> None:
             sec = c.setdefault(section, {})
             sec["last_opened_folder"] = opened
             sec["last_export_path"] = sess
+        if filaments:
+            preload(c, filaments)
         with open(CONF, "w") as f:
             json.dump(c, f, indent=4)
         subprocess.run(["chown", "abc:abc", CONF])
@@ -121,10 +130,23 @@ def prepare_session(paths: list[str]) -> None:
         print(f"conf rewrite skipped: {e}", flush=True)
 
 
-def relaunch(paths: list[str]) -> int:
+def preload(conf: dict, filaments: dict) -> None:
+    """Best-effort: a preload problem must never stop OrcaSlicer opening."""
+    try:
+        trial = copy.deepcopy(conf)  # all-or-nothing: never leave a half-applied conf
+        done = orca_preload.apply(trial, filaments)
+        if done:
+            conf.clear()
+            conf.update(trial)
+        print(f"filament preload {'applied' if done else 'skipped (unresolved)'}", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"filament preload failed: {e}", flush=True)
+
+
+def relaunch(paths: list[str], filaments: dict | None = None) -> int:
     global child_pid, child_session, last
     kill()  # OrcaSlicer must be dead first: it rewrites the conf on exit
-    prepare_session(paths)
+    prepare_session(paths, filaments)
     p = subprocess.Popen(
         ["s6-setuidgid", "abc", "nohup", APPRUN, *paths],
         env=ENV,
@@ -288,10 +310,11 @@ class H(BaseHTTPRequestHandler):
         if not lock.acquire(blocking=False):
             return self._send(409, {"error": "relaunch in progress"})
         out: dict = {}
+        filaments = orca_preload.validate_spec(body.get("filaments"))
 
         def work():
             try:
-                out["pid"] = relaunch(reals)
+                out["pid"] = relaunch(reals, filaments)
             except Exception as e:  # noqa: BLE001
                 out["error"] = str(e)
                 print(f"relaunch failed: {e}", flush=True)

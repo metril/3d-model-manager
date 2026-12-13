@@ -7,9 +7,10 @@ import { ApiError } from "@/api/client";
 import { isOrcaSlicerOpenable, useEndOrcaSlicerSession, useOrcaSlicerEnabled, useOrcaSlicerSession } from "@/api/orcaslicer";
 import type { FileOut } from "@/api/types";
 import { readOrcaSlicerMode, type OrcaSlicerOpenMode } from "@/components/orcaslicer/orcaslicerNav";
+import { usePrinterChoice } from "@/components/orcaslicer/usePrinterChoice";
 import { useOrcaSlicerLauncher } from "@/components/orcaslicer/useOrcaSlicerLauncher";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 /** "Open in OrcaSlicer" split button: the main action uses the last-chosen mode (tab by
@@ -29,6 +30,7 @@ export function OrcaSlicerSplitButton({
   const { launch, dialog } = useOrcaSlicerLauncher(slug, enabled);
   const session = useOrcaSlicerSession({ enabled }).data;
   const end = useEndOrcaSlicerSession();
+  const printer = usePrinterChoice(enabled);
   const [mode, setMode] = useState<OrcaSlicerOpenMode>(readOrcaSlicerMode);
   if (!enabled || !file.verified_at || !isOrcaSlicerOpenable(file)) return null;
 
@@ -55,7 +57,7 @@ export function OrcaSlicerSplitButton({
         </TooltipTrigger>
         <TooltipContent>{t("orcaslicer.open")}</TooltipContent>
       </Tooltip>
-      <DropdownMenu>
+      <DropdownMenu onOpenChange={(o) => o && printer.refresh()}>
         <DropdownMenuTrigger asChild>
           <Button
             type="button"
@@ -70,6 +72,26 @@ export function OrcaSlicerSplitButton({
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={() => open("tab")}>{t("orcaslicer.tab")}</DropdownMenuItem>
           <DropdownMenuItem onSelect={() => open("window")}>{t("orcaslicer.window")}</DropdownMenuItem>
+          {printer.printers.length > 0 ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{t("orcaslicer.printer")}</DropdownMenuLabel>
+              <DropdownMenuRadioGroup value={String(printer.selectedId)} onValueChange={(v) => printer.select(Number(v))}>
+                {printer.printers.map((p) => (
+                  <DropdownMenuRadioItem key={p.id} value={String(p.id)} onSelect={(e) => e.preventDefault()} aria-label={t("orcaslicer.printerOptionAria", { name: p.name })}>
+                    {p.name}
+                    {p.colors.length > 0 ? (
+                      <span className="ml-auto flex gap-1 pl-3" aria-hidden>
+                        {p.colors.map((c, i) => (
+                          <span key={i} className="size-3 rounded-full ring-1 ring-foreground/20" style={{ backgroundColor: c }} />
+                        ))}
+                      </span>
+                    ) : null}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </>
+          ) : null}
           <DropdownMenuSeparator />
           <DropdownMenuLabel className="max-w-64 text-xs font-normal text-muted-foreground whitespace-normal">
             {t("orcaslicer.saveHint")}

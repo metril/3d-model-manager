@@ -17,6 +17,8 @@ export interface OrcaSlicerSession {
   model_id: number;
   revision_id: number;
   files: OrcaSlicerSessionFile[];
+  /** The printer whose filaments OrcaSlicer opened with (null = none). */
+  printer_id?: number | null;
   created_at: string;
   expires_at: string;
   orcaslicer_running: boolean;
@@ -27,6 +29,14 @@ export interface OpenInOrcaSlicerOut {
   iframe_path: string;
   replaced_session: boolean;
   files: OrcaSlicerSessionFile[];
+}
+
+/** An enabled printer the user can see, with the colours loaded in it. */
+export interface OrcaSlicerPrinter {
+  id: number;
+  name: string;
+  model: string | null;
+  colors: string[];
 }
 
 export interface AddToOrcaSlicerOut {
@@ -62,11 +72,22 @@ export function useOrcaSlicerSession(opts: { enabled?: boolean } = {}) {
   });
 }
 
+export const orcaslicerPrintersQueryOptions = queryOptions({
+  queryKey: ["orcaslicer", "printers"] as const,
+  queryFn: async () => (await api.get<OrcaSlicerPrinter[] | undefined>("/orcaslicer/printers")) ?? [],
+  staleTime: 30_000,
+});
+
+export function useOrcaSlicerPrinters(opts: { enabled?: boolean } = {}) {
+  return useQuery({ ...orcaslicerPrintersQueryOptions, enabled: opts.enabled ?? true });
+}
+
 export function useOpenFilesInOrcaSlicer(slug: string) {
   const qc = useQueryClient();
   return useMutation({
     meta: { silentError: true },
-    mutationFn: (fileIds: number[]) => api.post<OpenInOrcaSlicerOut>(`/models/${slug}/orcaslicer`, { file_ids: fileIds }),
+    mutationFn: ({ fileIds, printerId }: { fileIds: number[]; printerId?: number | null }) =>
+      api.post<OpenInOrcaSlicerOut>(`/models/${slug}/orcaslicer`, { file_ids: fileIds, ...(printerId ? { printer_id: printerId } : {}) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: orcaslicerSessionQueryOptions.queryKey }),
   });
 }

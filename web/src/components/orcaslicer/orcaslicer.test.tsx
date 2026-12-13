@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
 import { serverSettingsQueryOptions } from "@/api/serverSettings";
-import type { OrcaSlicerSession } from "@/api/orcaslicer";
+import type { OrcaSlicerPrinter, OrcaSlicerSession } from "@/api/orcaslicer";
 import type { FileOut, ModelDetail } from "@/api/types";
 import { FileActionsMenu } from "@/components/model-detail/fileActionsHarness.test-util";
 import { fakeServer } from "@/components/settings/server/fixtures";
@@ -39,10 +39,16 @@ const session: OrcaSlicerSession = {
   orcaslicer_running: true,
 };
 
-function mockGet({ enabled = true, sess = null as OrcaSlicerSession | null, admin = true } = {}) {
+const printers: OrcaSlicerPrinter[] = [
+  { id: 7, name: "A1 Mini", model: "A1 mini", colors: ["#161616", "#FFFFFF"] },
+  { id: 9, name: "P1S", model: "P1S", colors: ["#FF0000"] },
+];
+
+function mockGet({ enabled = true, sess = null as OrcaSlicerSession | null, admin = true, plist = [] as OrcaSlicerPrinter[] } = {}) {
   getMock.mockImplementation((path: string) => {
     if (path === "/auth/me") return Promise.resolve({ id: 1, role: admin ? "admin" : "member", permissions: [] });
     if (path === "/features") return Promise.resolve({ printer_enabled: false, watch_dir: null, watch_enabled: false, orcaslicer_configured: enabled });
+    if (path === "/orcaslicer/printers") return Promise.resolve(plist);
     if (path === "/orcaslicer/session") return Promise.resolve(sess ?? undefined);
     return Promise.resolve(undefined);
   });
@@ -424,5 +430,62 @@ describe("Open from a pop-out window", () => {
     fireEvent.click(screen.getByRole("button", { name: "go" }));
     expect(popOpen).not.toHaveBeenCalled();
     expect(openMock).toHaveBeenCalledWith("/slicer/", "tdmm-orcaslicer");
+  });
+});
+
+describe("Printer choice", () => {
+  const out = { token: "t", iframe_path: "/slicer/", replaced_session: false, files: [{ id: 2, name: "b.stl" }] };
+
+  async function renderSplit(plist: OrcaSlicerPrinter[]) {
+    mockGet({ plist });
+    wrap(<OrcaSlicerSplitButton file={file()} slug="m" />);
+    await screen.findByRole("button", { name: /Open b.stl in OrcaSlicer/ });
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith("/orcaslicer/printers"));
+    await new Promise((r) => setTimeout(r, 20));
+  }
+
+  it("offers no choice (and sends no printer) with a single printer", async () => {
+    postMock.mockResolvedValue(out);
+    await renderSplit([printers[0]]);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "OrcaSlicer options" }), { button: 0 });
+    await screen.findByRole("menuitem", { name: "Open in a tab" });
+    expect(screen.queryByText("Printer")).not.toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: /Open b.stl in OrcaSlicer/ }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/models/m/orcaslicer", { file_ids: [2] }));
+  });
+
+  it("lists printers with colours, remembers the pick and sends it", async () => {
+    postMock.mockResolvedValue(out);
+    await renderSplit(printers);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "OrcaSlicer options" }), { button: 0 });
+    const a1 = await screen.findByRole("menuitemradio", { name: "Open OrcaSlicer with A1 Mini's filaments" });
+    expect(a1).toHaveAttribute("aria-checked", "true"); // no choice yet: the first
+    expect(a1.querySelectorAll("span[style]")).toHaveLength(2); // loaded colours
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Open OrcaSlicer with P1S's filaments" }));
+    await waitFor(() => expect(localStorage.getItem("tdmm.orcaslicer.printerId")).toBe("9"));
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: /Open b.stl in OrcaSlicer/ }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/models/m/orcaslicer", { file_ids: [2], printer_id: 9 }));
+  });
+
+  it("falls back to the first printer when the remembered one is gone", async () => {
+    postMock.mockResolvedValue(out);
+    localStorage.setItem("tdmm.orcaslicer.printerId", "42");
+    await renderSplit(printers);
+    fireEvent.click(screen.getByRole("button", { name: /Open b.stl in OrcaSlicer/ }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/models/m/orcaslicer", { file_ids: [2], printer_id: 7 }));
+  });
+
+  it("is offered in the file row menu and shares the remembered choice", async () => {
+    mockGet({ plist: printers });
+    wrap(<FileActionsMenu file={file()} model={model} />);
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith("/orcaslicer/printers"));
+    await new Promise((r) => setTimeout(r, 20));
+    fireEvent.pointerDown(screen.getByRole("button", { name: /More actions/ }), { button: 0 });
+    const p1s = await screen.findByRole("menuitem", { name: "Open OrcaSlicer with P1S's filaments" });
+    expect(screen.getByRole("menuitem", { name: "Open OrcaSlicer with A1 Mini's filaments" })).toBeInTheDocument();
+    fireEvent.click(p1s);
+    await waitFor(() => expect(localStorage.getItem("tdmm.orcaslicer.printerId")).toBe("9"));
   });
 });

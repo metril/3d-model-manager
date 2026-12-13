@@ -19,6 +19,7 @@ import { canAddToSession, isOrcaSlicerOpenable, useOrcaSlicerEnabled, useOrcaSli
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import type { OverflowItem } from "@/components/ui/overflow-menu";
 import { useOrcaSlicerLauncher } from "@/components/orcaslicer/useOrcaSlicerLauncher";
+import { usePrinterChoice } from "@/components/orcaslicer/usePrinterChoice";
 import { canArrange } from "@/components/plate/arrangeable";
 import { isStudioViewable } from "@/components/viewer/viewable";
 import type { FileOut, ModelDetail } from "@/api/types";
@@ -51,6 +52,7 @@ export function useFileActionItems({
   const orcaslicerEnabled = useOrcaSlicerEnabled();
   const orcaslicer = useOrcaSlicerLauncher(model.slug, orcaslicerEnabled);
   const orcaSession = useOrcaSlicerSession({ enabled: orcaslicerEnabled }).data;
+  const printerChoice = usePrinterChoice(orcaslicerEnabled);
   const showOrcaSlicer = orcaslicerEnabled && !isDoc && !!file.verified_at && isOrcaSlicerOpenable(file);
 
   const showViewIn3D = !isDoc && !!onViewIn3D && isStudioViewable(file);
@@ -105,6 +107,19 @@ export function useFileActionItems({
       ariaLabel: t("mdFileActions.openOrcaAria", { path: file.rel_path }),
       onSelect: () => orcaslicer.launch([file]),
     },
+    ...printerChoice.printers.map((p) => ({
+      id: `orca-printer-${p.id}`,
+      label: t("orcaslicer.printerOption", { name: p.name }),
+      ariaLabel: t("orcaslicer.printerOptionAria", { name: p.name }),
+      hidden: !showOrcaSlicer,
+      checked: p.id === printerChoice.selectedId,
+      swatches: p.colors,
+      // a choice, not an action: keep the menu open so the new selection is visible
+      onSelect: (e: Event) => {
+        e.preventDefault();
+        printerChoice.select(p.id);
+      },
+    })),
     {
       id: "download",
       label: t("mdFileActions.download"),

@@ -21,6 +21,34 @@ export function readOrcaSlicerMode(): OrcaSlicerOpenMode {
   }
 }
 
+export const ORCASLICER_PRINTER_KEY = "tdmm.orcaslicer.printerId";
+const printerListeners = new Set<() => void>();
+
+/** The last printer chosen for OrcaSlicer's preloaded filaments (null = none chosen yet). */
+export function readOrcaSlicerPrinter(): number | null {
+  try {
+    const n = Number(localStorage.getItem(ORCASLICER_PRINTER_KEY));
+    return Number.isInteger(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeOrcaSlicerPrinter(id: number): void {
+  try {
+    localStorage.setItem(ORCASLICER_PRINTER_KEY, String(id));
+  } catch {
+    // Storage unavailable: the choice just isn't remembered.
+  }
+  printerListeners.forEach((l) => l());
+}
+
+/** `useSyncExternalStore` subscription so every menu shows the same choice at once. */
+export function subscribeOrcaSlicerPrinter(listener: () => void): () => void {
+  printerListeners.add(listener);
+  return () => printerListeners.delete(listener);
+}
+
 let slicerWin: Window | null = null;
 
 function isBlank(win: Window): boolean {

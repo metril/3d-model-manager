@@ -1,7 +1,7 @@
 import { Fragment, useState, type ReactNode } from "react";
 import { ContextMenu } from "radix-ui";
 
-import type { OverflowGroup } from "@/components/ui/overflow-menu";
+import { ItemBody, type OverflowGroup } from "@/components/ui/overflow-menu";
 import { visibleGroups } from "@/lib/overflowGroups";
 import { usePortalContainer } from "@/lib/portalContainer";
 import { cn } from "@/lib/utils";
@@ -37,8 +37,7 @@ export function OverflowContextMenu({ groups, children }: { groups: OverflowGrou
                     className={cn(ITEM)}
                     onSelect={item.onSelect}
                   >
-                    {Icon ? <Icon className="size-4" /> : null}
-                    {item.label}
+                    <ItemBody item={item} Icon={Icon} />
                   </ContextMenu.Item>
                 );
               })}

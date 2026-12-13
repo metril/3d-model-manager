@@ -69,4 +69,11 @@ describe("orcaslicer events", () => {
     expect(spy).toHaveBeenCalledWith({ queryKey: ["orcaslicer", "session"] });
     expect(toastMock).not.toHaveBeenCalled();
   });
+
+  it("refreshes the printer choices when printers or their trays change", () => {
+    const { spy, send } = setup();
+    send({ type: "orcaslicer.printers_changed" });
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["orcaslicer", "printers"] });
+    expect(toastMock).not.toHaveBeenCalled();
+  });
 });
