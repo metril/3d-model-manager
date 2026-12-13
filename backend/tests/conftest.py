@@ -7,6 +7,7 @@ applying the actual Alembic baseline migration (not
 itself.
 """
 
+import asyncio
 import os
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
 from datetime import UTC, datetime
@@ -17,6 +18,7 @@ import httpx
 import pytest
 from alembic.config import Config
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from alembic import command
@@ -215,6 +217,20 @@ def migrated_db(postgres_url: str) -> str:
     return postgres_url
 
 
+async def _record_blockers(pid: int, out: list[str]) -> None:
+    """After 10s, note which connections block backend ``pid`` and their last statement."""
+    await asyncio.sleep(10)
+    async with get_engine().connect() as conn:
+        rows = await conn.execute(
+            text(
+                "SELECT pid, application_name, state, now() - xact_start AS age, query "
+                "FROM pg_stat_activity WHERE pid = ANY(pg_blocking_pids(:pid))"
+            ),
+            {"pid": pid},
+        )
+        out.extend(str(dict(r._mapping)) for r in rows)
+
+
 @pytest.fixture(autouse=True)
 async def _truncate_all_tables(migrated_db: str) -> AsyncGenerator[None, None]:
     """Empty every app table before each test function runs."""
@@ -229,8 +245,20 @@ async def _truncate_all_tables(migrated_db: str) -> AsyncGenerator[None, None]:
     ha_entities.clear_cache()
     table_names = ", ".join(f'"{t.name}"' for t in Base.metadata.sorted_tables)
     engine = get_engine()
-    async with engine.begin() as conn:
-        await conn.execute(text(f"TRUNCATE TABLE {table_names} RESTART IDENTITY CASCADE"))
+    blockers: list[str] = []
+    # The outer cap covers waits that are not locks; its traceback shows where.
+    async with asyncio.timeout(60), engine.begin() as conn:
+        # A connection an earlier test left open would block TRUNCATE forever. Fail fast
+        # and name it, rather than hang until pytest-timeout kills the whole worker.
+        await conn.execute(text("SET LOCAL lock_timeout = '20s'"))
+        pid = (await conn.execute(text("SELECT pg_backend_pid()"))).scalar_one()
+        watch = asyncio.create_task(_record_blockers(pid, blockers))
+        try:
+            await conn.execute(text(f"TRUNCATE TABLE {table_names} RESTART IDENTITY CASCADE"))
+        except DBAPIError as exc:
+            raise RuntimeError(f"TRUNCATE blocked by: {blockers or 'unknown'}") from exc
+        finally:
+            watch.cancel()
         # Controller decision 4: tests that assume "no slicer" get it via a
         # seeded `server` row (the production default is slicer_enabled=true).
         # Per-field overlay keeps every other field at its default.

@@ -1271,6 +1271,8 @@ export interface OrcaSlicerFileReturnedEvent {
   file_id: number;
   name: string;
   sliced: boolean;
+  /** Set when the file is a print sent to the review inbox rather than a save. */
+  source?: "print";
 }
 
 /** `orcaslicer.session_started`: an OrcaSlicer session was opened (possibly from another tab). */

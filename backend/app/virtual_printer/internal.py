@@ -32,7 +32,7 @@ from app.services.redis_pool import get_async_redis, get_sync_redis
 from app.tasks import base
 from app.virtual_printer import proxy_layout
 from app.virtual_printer.filament import FilamentMirror
-from app.virtual_printer.intake import VpConfig, VpNetwork
+from app.virtual_printer.intake import SessionTarget, VpConfig, VpNetwork
 from app.virtual_printer.service import VirtualPrinterService, preflight
 
 log = logging.getLogger("virtual_printer.internal")
@@ -89,8 +89,13 @@ def load_internal(settings: Settings) -> list[InternalSpec]:
         ]
 
 
-def active_session_user(settings: Settings) -> int | None:
-    """The user of the active OrcaSlicer session (None when none, or unreadable)."""
+def _int(v: Any) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def read_session(settings: Settings) -> SessionTarget | None:
+    """The active OrcaSlicer session: user, model, revision and file names (None when
+    there is none, or it is unreadable)."""
     client = get_sync_redis(settings.redis_url, socket_timeout=2, socket_connect_timeout=2)
     try:
         token = client.get(ACTIVE_KEY)
@@ -98,8 +103,21 @@ def active_session_user(settings: Settings) -> int | None:
             return None
         token = token.decode() if isinstance(token, bytes) else token
         raw = client.get(f"tdmm:orcaslicer:session:{token}")
-        uid = json.loads(raw).get("user_id") if raw else None
-        return uid if isinstance(uid, int) and not isinstance(uid, bool) else None
+        rec = json.loads(raw) if raw else None
+        if not isinstance(rec, dict):
+            return None
+        files = rec.get("files")
+        if files is None and "file_id" in rec:  # legacy single-file record
+            files = [{"name": rec.get("file_name")}]
+        names = tuple(
+            f["name"] for f in files or () if isinstance(f, dict) and isinstance(f.get("name"), str)
+        )
+        return SessionTarget(
+            user_id=_int(rec.get("user_id")),
+            model_id=_int(rec.get("model_id")),
+            revision_id=_int(rec.get("revision_id")),
+            names=names,
+        )
     finally:
         client.close()
 
@@ -142,7 +160,7 @@ class InternalService:
                     internal=True,
                     mirror=self.mirror,
                     on_clients=lambda n, r=role: self._clients(r, n),
-                    resolve_user=lambda: active_session_user(settings),
+                    resolve_session=lambda: read_session(settings),
                 )
             )
 

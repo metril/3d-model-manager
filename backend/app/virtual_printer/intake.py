@@ -19,8 +19,8 @@ from typing import Any
 from app.config import Settings
 from app.importers.download import stage_local_file
 from app.models.enums import BlobFormat, QueueState, ReviewState, VirtualPrinterMode
-from app.models.library import Blob, PrintQueueEntry
-from app.services import billing, slicer_intake
+from app.models.library import Blob, File, Model, PrintQueueEntry, Revision
+from app.services import billing, events, slicer_intake
 from app.services.app_config import get_app_config_sync
 from app.services.library import get_live_file_sync
 from app.services.print_plan import estimate_item_sync
@@ -31,6 +31,7 @@ from app.services.server_config import ServerConfig, get_server_config_sync
 from app.services.slicer_naming import _safe_basename
 from app.services.storage_backends import resolve_default_backend_sync
 from app.tasks import base
+from app.virtual_printer import print_name
 
 log = logging.getLogger("virtual_printer")
 
@@ -85,6 +86,17 @@ class VpConfig:
     # An OrcaSlicer proxy printer: its slots are the real printer's, so the slicer's AMS
     # mapping is kept (validated) and the entry is tagged ``source="orcaslicer"``.
     internal: bool = False
+    session: SessionTarget | None = None  # set per print, never part of the stored row
+
+
+@dataclass(frozen=True)
+class SessionTarget:
+    """The active OrcaSlicer session, read once per print (see ``internal.read_session``)."""
+
+    user_id: int | None = None
+    model_id: int | None = None
+    revision_id: int | None = None
+    names: tuple[str, ...] = ()  # the session files' names
 
 
 @dataclass(frozen=True)
@@ -143,16 +155,65 @@ def ingest(
         raise
 
 
+def _print_filename(path: Path, options: dict[str, Any] | None, sess: SessionTarget | None) -> str:
+    """The name an OrcaSlicer print is stored under (see ``print_name``); Orca's own on any
+    problem."""
+    try:
+        plate = _plate(options or {})
+        if plate is None and (m := re.search(r"_plate_(\d+)\.gcode\.3mf$", path.name, re.I)):
+            plate = int(m.group(1))
+        found = print_name.plate_objects(path, plate)
+        if found is None:
+            return path.name
+        live, every = found
+        return print_name.print_name(path.name, live, every, sess.names if sess else ())
+    except Exception:  # noqa: BLE001
+        log.warning("could not name the print after its objects", exc_info=True)
+        return path.name
+
+
+def _session_target(s, sess: SessionTarget | None) -> tuple[Model, Revision] | None:
+    """The session's model and revision, unless gone, trashed or mismatched."""
+    if sess is None or sess.model_id is None or sess.revision_id is None:
+        return None
+    model, revision = s.get(Model, sess.model_id), s.get(Revision, sess.revision_id)
+    if model is None or model.deleted_at is not None or revision is None:
+        return None
+    return (model, revision) if revision.model_id == model.id else None
+
+
 def _ingest(
     settings: Settings, cfg: VpConfig, path: Path, options: dict[str, Any] | None
 ) -> IngestResult:
     staged = stage_local_file(settings, path, rel_path=_safe_basename(path.name))
+    returned: dict[str, Any] | None = None
     try:
         with base.sync_session() as s:
             backend, _ = resolve_default_backend_sync(s, settings)
+            target = _session_target(s, cfg.session) if cfg.internal else None
+            # without a session the model is matched by Orca's own name, so keep that name
+            filename = _print_filename(path, options, cfg.session) if target else path.name
             res = slicer_intake.resolve_and_attach_sync(
-                s, backend, settings, filename=path.name, staged=staged, keep_existing=cfg.internal
+                s,
+                backend,
+                settings,
+                filename=filename,
+                staged=staged,
+                keep_existing=cfg.internal,
+                target=target,
             )
+            if cfg.internal and res.action != "reused":
+                model, file = s.get(Model, res.model_id), s.get(File, res.file_id)
+                if model is not None and file is not None:
+                    returned = {
+                        "type": "orcaslicer.file_returned",
+                        "model_slug": model.slug,
+                        "model_id": model.id,
+                        "file_id": file.id,
+                        "name": file.rel_path,
+                        "sliced": True,
+                        "source": "print",
+                    }
             entry_id = None
             if options is not None and cfg.mode is not VirtualPrinterMode.ARCHIVE:
                 entry_id = _enqueue(s, settings, cfg, res.model_id, res.file_id, options)
@@ -160,6 +221,8 @@ def _ingest(
         staged.spool_path.unlink(missing_ok=True)
         raise
     path.unlink(missing_ok=True)
+    if returned is not None:
+        events.publish_event_sync(settings.redis_url, returned)
     return IngestResult(res.model_id, res.file_id, entry_id)
 
 

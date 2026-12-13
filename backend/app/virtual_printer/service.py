@@ -21,7 +21,14 @@ from app.config import Settings
 from app.virtual_printer import certs
 from app.virtual_printer.filament import FilamentMirror
 from app.virtual_printer.ftps import FtpsServer
-from app.virtual_printer.intake import IngestResult, VpConfig, VpNetwork, ingest, normalize_name
+from app.virtual_printer.intake import (
+    IngestResult,
+    SessionTarget,
+    VpConfig,
+    VpNetwork,
+    ingest,
+    normalize_name,
+)
 from app.virtual_printer.mqtt import MqttBroker
 from app.virtual_printer.ssdp import SsdpAnnouncer
 
@@ -68,11 +75,11 @@ class VirtualPrinterService:
         internal: bool = False,
         mirror: FilamentMirror | None = None,
         on_clients: Callable[[int], None] | None = None,
-        resolve_user: Callable[[], int | None] | None = None,
+        resolve_session: Callable[[], SessionTarget | None] | None = None,
     ):
         self.settings, self.cfg, self.net = settings, cfg, net
         self.internal = internal
-        self._resolve_user = resolve_user
+        self._resolve_session = resolve_session
         base = settings.data_dir / "virtual-printer"
         self.upload_dir = base / "uploads" / (f"proxy-{cfg.serial}" if internal else "")
         self.results: deque[IngestResult] = deque(maxlen=_MAX_RESULTS)
@@ -202,14 +209,16 @@ class VirtualPrinterService:
     async def _process(self, key: str, path: Path, options: dict[str, Any] | None) -> None:
         name = path.name
         cfg = self.cfg
-        if self._resolve_user is not None:
+        if self._resolve_session is not None:
             try:
-                uid = await asyncio.to_thread(self._resolve_user)
+                sess = await asyncio.to_thread(self._resolve_session)
             except Exception:
-                log.exception("could not resolve the OrcaSlicer session user")
-                uid = None
-            if uid is not None:
-                cfg = replace(cfg, created_by_user_id=uid)
+                log.exception("could not read the OrcaSlicer session")
+                sess = None
+            if sess is not None:
+                cfg = replace(cfg, session=sess)
+                if sess.user_id is not None:
+                    cfg = replace(cfg, created_by_user_id=sess.user_id)
         try:
             res = await asyncio.to_thread(ingest, self.settings, cfg, path, options)
             self.results.append(res)

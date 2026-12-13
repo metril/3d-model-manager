@@ -42,7 +42,7 @@ if TYPE_CHECKING:
 # model with an empty/blank one.
 FALLBACK_MODEL_NAME = "Imported model"
 
-Action = Literal["created", "attached", "replaced"]
+Action = Literal["created", "attached", "replaced", "reused"]
 
 
 class UnsupportedIntake(Exception):
@@ -203,10 +203,15 @@ def resolve_and_attach_sync(
     filename: str,
     staged: StagedFile,
     keep_existing: bool = False,
+    target: tuple[Model, Revision] | None = None,
 ) -> IntakeResult:
     """SYNC twin of ``resolve_and_attach`` for the T5 watcher, given an
     already-staged file (mirrors ``app.tasks.importing``'s use of
     ``create_imported_model_sync``/``store_imported_file_sync``).
+
+    ``target`` (a live model and one of its revisions) skips the name match;
+    ``keep_existing`` also stores a second print beside the first and reuses a file
+    that already holds the same bytes.
 
     ``staged.rel_path`` is overridden with the sanitized ORIGINAL basename
     (matching the async path's ``rel_path`` choice) -- the watcher stages
@@ -217,7 +222,7 @@ def resolve_and_attach_sync(
     staged = replace(staged, rel_path=rel_path)
     stripped_name = model_name_from_filename(filename) or FALLBACK_MODEL_NAME
 
-    model = _find_model_by_name_ci_sync(session, stripped_name)
+    model = target[0] if target else _find_model_by_name_ci_sync(session, stripped_name)
     created = model is None
     if model is None:
         # `commit=False` (M2 fix-review): defers the Model+Revision insert
@@ -239,8 +244,26 @@ def resolve_and_attach_sync(
             commit=False,
         )
 
-    revision = session.get(Revision, model.current_revision_id)
+    revision = target[1] if target else session.get(Revision, model.current_revision_id)
     assert revision is not None  # every model created above/matched here has a current revision
+
+    if keep_existing:
+        same = session.scalar(
+            select(File.id).where(
+                File.revision_id == revision.id, File.blob_hash == staged.blob_hash
+            )
+        )
+        if same is not None:
+            staged.spool_path.unlink(missing_ok=True)
+            return IntakeResult(
+                model_id=model.id,
+                model_name=model.name,
+                file_id=same,
+                blob_hash=staged.blob_hash,
+                size=staged.size,
+                job_id=staged.token,
+                action="reused",
+            )
 
     existing = session.execute(
         select(File).where(File.revision_id == revision.id, File.rel_path == rel_path)
