@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.36.2](https://github.com/metril/3d-model-manager/compare/v0.36.1...v0.36.2) (2026-12-13)
+
+
+### Bug Fixes
+
+* **web:** menus, selects and dialogs work in pop-out windows ([#424](https://github.com/metril/3d-model-manager/issues/424)) ([ae11df7](https://github.com/metril/3d-model-manager/commit/ae11df749b6abb5f57d55af7c80dddd252e7e199))
+
 ## [0.36.1](https://github.com/metril/3d-model-manager/compare/v0.36.0...v0.36.1) (2026-12-12)
 
 
