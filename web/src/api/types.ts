@@ -901,6 +901,9 @@ export interface SpoolOut {
   suppliers?: SpoolSupplierLink[];
   low_stock_g: number;
   tray_uuid: string | null;
+  tray_info_idx?: string | null;
+  nozzle_temp_min?: number | null;
+  nozzle_temp_max?: number | null;
   spoolman_id?: number | null;
   archived_at: string | null;
   last_used_at: string | null;
@@ -927,6 +930,9 @@ export interface SpoolCreate {
   location_id?: number | null;
   low_stock_g?: number;
   tray_uuid?: string | null;
+  tray_info_idx?: string | null;
+  nozzle_temp_min?: number | null;
+  nozzle_temp_max?: number | null;
 }
 
 export interface SpoolUpdate {
@@ -942,6 +948,9 @@ export interface SpoolUpdate {
   location_id?: number | null;
   low_stock_g?: number;
   tray_uuid?: string | null;
+  tray_info_idx?: string | null;
+  nozzle_temp_min?: number | null;
+  nozzle_temp_max?: number | null;
   archived?: boolean;
   last_dried_at?: string | null;
   last_dried_temp_c?: number | null;

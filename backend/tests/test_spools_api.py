@@ -288,3 +288,28 @@ async def test_last_dried_patch_clears_and_needs_drying_filter(
     )
     r = await authenticated_client.get("/api/spools", params={"needs_drying": True})
     assert sorted(s["id"] for s in r.json()) == sorted([never["id"], old["id"]])
+
+
+async def test_moving_a_spool_wakes_both_printers(
+    authenticated_client: httpx.AsyncClient, db_session: AsyncSession, monkeypatch
+):
+    from app.api import printers as printers_api
+
+    sent: list[int] = []
+
+    async def _spy(url, pid):
+        sent.append(pid)
+
+    monkeypatch.setattr(printers_api.printer_events, "anotify_spools_url", _spy)
+    p1, p2 = await _printer(db_session, "MoveA"), await _printer(db_session, "MoveB")
+    spool = await _create_spool(authenticated_client)
+    r = await authenticated_client.put(
+        f"/api/printers/{p1.id}/slots/0/0", json={"spool_id": spool["id"]}
+    )
+    assert r.status_code == 200, r.text
+    sent.clear()
+    r = await authenticated_client.put(
+        f"/api/printers/{p2.id}/slots/0/1", json={"spool_id": spool["id"]}
+    )
+    assert r.status_code == 200, r.text
+    assert sorted(sent) == sorted({p1.id, p2.id})

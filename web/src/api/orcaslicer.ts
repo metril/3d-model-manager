@@ -22,6 +22,8 @@ export interface OrcaSlicerSession {
   created_at: string;
   expires_at: string;
   orcaslicer_running: boolean;
+  /** Latest filament preload; "skipped" = the printer/filament presets could not be resolved. */
+  preload?: { status: "applied" | "skipped" | "failed" | "none"; at: number | null; mode: string | null } | null;
 }
 
 export interface OpenInOrcaSlicerOut {
@@ -44,6 +46,8 @@ export interface OrcaSlicerPrinter {
 export interface AddToOrcaSlicerOut {
   mode: "handoff" | "import";
   file: OrcaSlicerSessionFile;
+  /** Filament preload outcome of this add; filaments apply on the next OrcaSlicer launch. */
+  preload?: "applied" | "skipped" | "failed" | null;
 }
 
 /** Formats OrcaSlicer can open (the backend answers 400 for anything else). */

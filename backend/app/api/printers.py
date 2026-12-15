@@ -44,7 +44,7 @@ from app.config import Settings, get_settings
 from app.crypto import encrypt_secret
 from app.db import get_db, get_sessionmaker
 from app.models import OverlayToken, Printer, PrintJob, Setting, SmartPlug, User
-from app.models.inventory import Spool
+from app.models.inventory import Spool, SpoolSlot
 from app.printers import discovery, probe
 from app.printers.base import command_channel
 from app.printers.camera_rtsp import BETA as RTSP_BETA
@@ -435,8 +435,15 @@ async def set_slot(
     # against the async session. A concurrent duplicate assignment racing
     # past the read-then-write above surfaces as a DB-level IntegrityError
     # (the `spool_slots` unique constraints) -- caught as a 409, not a 500.
-    def _assign() -> None:
+    def _assign() -> set[int]:
+        """The printers whose slots changed (a moved spool also frees its old slot)."""
         with base.sync_session() as s:
+            affected = {printer_id}
+            if payload.spool_id is not None:
+                moved = s.scalars(
+                    select(SpoolSlot.printer_id).where(SpoolSlot.spool_id == payload.spool_id)
+                ).all()
+                affected.update(moved)
             old_row = spool_inventory._slot_row(s, printer_id, unit, slot)
             old_spool_id = old_row.spool_id if old_row is not None else None
             try:
@@ -445,13 +452,15 @@ async def set_slot(
                 s.rollback()
                 raise
             spoolman.on_slot_change(s, printer_id, unit, slot, old_spool_id, payload.spool_id)
+            return affected
 
     if assign_db:
         try:
-            await anyio.to_thread.run_sync(_assign)
+            affected = await anyio.to_thread.run_sync(_assign)
         except IntegrityError as e:
             raise HTTPException(status.HTTP_409_CONFLICT, "slot already assigned") from e
-        await printer_events.anotify_url(settings.redis_url, printer_id)
+        for pid in sorted(affected):
+            await printer_events.anotify_spools_url(settings.redis_url, pid)
         with contextlib.suppress(Exception):  # T2: fresh assignment -> fixer starts over
             flags = get_async_redis(settings.redis_url)
             try:

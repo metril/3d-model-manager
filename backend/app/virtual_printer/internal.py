@@ -28,7 +28,9 @@ from app.models import VirtualPrinter
 from app.models.enums import VirtualPrinterMode
 from app.printers.base import state_key
 from app.services.events import CHANNEL, publish_event
+from app.services.printer_events import SPOOLS_CHANGED
 from app.services.redis_pool import get_async_redis, get_sync_redis
+from app.services.spool_overlay import load_overlay, overlay_state
 from app.tasks import base
 from app.virtual_printer import proxy_layout
 from app.virtual_printer.filament import FilamentMirror
@@ -42,7 +44,7 @@ STATUS_TTL_S = 90
 HEARTBEAT_S = 30.0
 ACTIVE_KEY = "tdmm:orcaslicer:active"  # == services.orcaslicer_sessions.ACTIVE_KEY
 PRINTERS_CHANGED = "orcaslicer.printers_changed"
-_STATE_EVENTS = frozenset({"printer.status", "printer.delta"})
+_STATE_EVENTS = frozenset({"printer.status", "printer.delta", SPOOLS_CHANGED})
 _BIND = "0.0.0.0"  # noqa: S104 - reached from the orcaslicer_net container; access-code gated
 
 
@@ -229,11 +231,21 @@ class _Runner:
         except (TypeError, ValueError):
             return None
 
+    def _overlay(self, printer_id: int) -> dict:
+        with base.sync_session() as s:
+            return load_overlay(s, printer_id)
+
     async def refresh_state(self, printer_id: int) -> None:
         for svc in list(self.running.values()):
             if svc.spec.cfg.target_printer_id == printer_id:
                 with contextlib.suppress(Exception):
-                    await svc.refresh(await self.read_state(printer_id))
+                    state = await self.read_state(printer_id)
+                    try:  # the spools assigned in the app beat the printer's own data
+                        overlay = await asyncio.to_thread(self._overlay, printer_id)
+                        state = overlay_state(state, overlay)
+                    except Exception as exc:  # noqa: BLE001
+                        log.warning("spool overlay unavailable: %s", type(exc).__name__)
+                    await svc.refresh(state)
 
     async def reconcile(self) -> None:
         wanted = {s.cfg.id: s for s in await asyncio.to_thread(self.load, self.settings)}

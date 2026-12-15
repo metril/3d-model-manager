@@ -67,6 +67,10 @@ launch_gen = 0  # bumped by every launch: an older auto-connect thread sees it a
 # child pid in `stopped_pids` first, so an intentional stop (/stop or relaunch) is never a crash.
 state_lock = threading.Lock()
 last: dict | None = None
+# Outcome of the latest filament preload: {"status": applied|skipped|failed|none, "at", "mode"}
+preload_state: dict = {"status": "none", "at": None, "mode": None}
+# Latest /add re-check against the running instance (never overwrites the launch outcome)
+handoff_state: dict = {"status": "none", "at": None, "mode": "handoff"}
 child_pid: int | None = None
 child_session: str | None = None  # session dir of the running child's launch path
 ADD_TIMEOUT = 20.0
@@ -138,17 +142,46 @@ def prepare_session(paths: list[str], filaments: dict | None = None, printer_id=
         print(f"conf rewrite skipped: {e}", flush=True)
 
 
-def preload(conf: dict, filaments: dict) -> None:
-    """Best-effort: a preload problem must never stop OrcaSlicer opening."""
+def _set_preload(status: str, mode: str) -> None:
+    with state_lock:
+        (handoff_state if mode == "handoff" else preload_state).update(
+            status=status, at=time.time(), mode=mode
+        )
+
+
+def preload(conf: dict, filaments: dict, mode: str = "launch") -> str:
+    """Best-effort: a preload problem must never stop OrcaSlicer opening. Returns the outcome
+    (applied | skipped = unresolved presets, conf untouched | failed)."""
     try:
         trial = copy.deepcopy(conf)  # all-or-nothing: never leave a half-applied conf
         done = orca_preload.apply(trial, filaments)
         if done:
             conf.clear()
             conf.update(trial)
+        status = "applied" if done else "skipped"
         print(f"filament preload {'applied' if done else 'skipped (unresolved)'}", flush=True)
     except Exception as e:  # noqa: BLE001
+        status = "failed"
         print(f"filament preload failed: {e}", flush=True)
+    _set_preload(status, mode)
+    return status
+
+
+def check_preload(filaments: dict) -> str:
+    """Handoff (a running instance only reads its conf at start): resolve the spec against the
+    installed presets without touching the conf, so the outcome is still reported."""
+    try:
+        with open(CONF) as f:
+            conf = json.load(f)
+    except (OSError, ValueError):
+        conf = {}
+    try:
+        status = "applied" if orca_preload.apply(conf, filaments) else "skipped"
+    except Exception as e:  # noqa: BLE001
+        status = "failed"
+        print(f"filament preload failed: {e}", flush=True)
+    _set_preload(status, "handoff")
+    return status
 
 
 def relaunch(paths: list[str], filaments: dict | None = None, printer_id=None) -> int:
@@ -221,6 +254,8 @@ def health() -> dict:
         "last_exit": rc,
         "crashed": crashed,
         "proxy": PROXY.health(),
+        "preload": dict(preload_state),
+        "handoff_preload": dict(handoff_state),
     }
 
 
@@ -242,8 +277,9 @@ def validate_paths(raw) -> list[str] | None:
     return reals
 
 
-def add_file(raw) -> tuple[int, dict]:
-    """Hand one file to the running instance (single_instance). Returns (status, body)."""
+def add_file(raw, filaments: dict | None = None) -> tuple[int, dict]:
+    """Hand one file to the running instance (single_instance). Returns (status, body).
+    ``filaments``: re-resolved on every add so the outcome (applied/skipped) is reported."""
     reals = validate_paths([raw])
     if reals is None:
         return 400, {"error": "paths must be existing files under /exchange"}
@@ -255,6 +291,7 @@ def add_file(raw) -> tuple[int, dict]:
         if child_session is None or session_dir(reals[0]) != child_session:
             return 400, {"error": "path not in the running session"}
         subprocess.run(["chown", "abc:abc", reals[0]])
+        pre = check_preload(filaments) if filaments else None
         try:
             p = subprocess.Popen(
                 ["s6-setuidgid", "abc", APPRUN, reals[0]],
@@ -275,7 +312,7 @@ def add_file(raw) -> tuple[int, dict]:
         except OSError as e:
             return 502, {"error": str(e)}
         if rc in (0, 255):
-            return 202, {"mode": "handoff"}
+            return 202, {"mode": "handoff", **({"preload": pre} if pre else {})}
         return 502, {"error": f"handoff failed rc={rc}"}
     finally:
         lock.release()
@@ -324,7 +361,9 @@ class H(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(n) or b"{}")
             if self.path == "/add":
-                code, out = add_file(body.get("path"))
+                code, out = add_file(
+                    body.get("path"), orca_preload.validate_spec(body.get("filaments"))
+                )
                 return self._send(code, out)
             if self.path == "/chown":
                 raw = [body.get("path")]

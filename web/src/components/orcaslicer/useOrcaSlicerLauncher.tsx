@@ -86,9 +86,12 @@ export function useOrcaSlicerLauncher(slug: string, enabled: boolean): OrcaSlice
   async function add(files: FileOut[]) {
     let added = 0;
     let last: "handoff" | "import" = "handoff";
+    let preload: string | null = null;
     for (const f of files) {
       try {
-        last = (await addMut.mutateAsync(f.id)).mode;
+        const out = await addMut.mutateAsync(f.id);
+        last = out.mode;
+        preload = out.preload ?? preload;
         added += 1;
       } catch (e) {
         fail(e, t("orcaslicer.errAdd"));
@@ -98,6 +101,8 @@ export function useOrcaSlicerLauncher(slug: string, enabled: boolean): OrcaSlice
     if (added === 0) return;
     if (added > 1) toast.success(t("orcaslicer.addedMany", { count: added }));
     else toast.success(t(last === "import" ? "orcaslicer.addedImport" : "orcaslicer.addedHandoff"));
+    // a running OrcaSlicer reads its filament config only at start (no relaunch endpoint to offer)
+    if (last === "handoff" && preload === "applied") toast.info(t("orcaslicer.filamentsNextLaunch"));
   }
 
   const dialog = (

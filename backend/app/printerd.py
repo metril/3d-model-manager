@@ -596,9 +596,14 @@ class PrinterWorker:
         self._tray_sig = sig
         # spool_inventory.auto_assign_from_trays takes the adapter's tray
         # dicts as-is -- its "slot" key is already the GLOBAL tray id.
+        changed = False
         try:
             with base.sync_session() as session:
-                spool_inventory.auto_assign_from_trays(session, self.printer_id, public.trays)
+                changed = spool_inventory.auto_assign_from_trays(
+                    session, self.printer_id, public.trays
+                )
+            if changed:
+                printer_events.notify_spools_url(self.settings.redis_url, self.printer_id)
         except Exception:
             log.exception("printerd: RFID auto-assign failed for printer %s", self.printer_id)
 

@@ -23,6 +23,8 @@ import { LocationCombobox } from "@/components/inventory/LocationCombobox";
 import { SupplierListEditor } from "@/components/inventory/SupplierListEditor";
 import { useAuth } from "@/api/auth";
 import { SpoolKProfilesSection } from "@/components/inventory/SpoolKProfilesSection";
+import { FilamentPresetField } from "@/components/inventory/FilamentPresetField";
+import { genericPreset } from "@/lib/filamentPresets";
 import { Button } from "@/components/ui/button";
 import { ColorField } from "@/components/ui/color-field";
 import { Input } from "@/components/ui/input";
@@ -62,6 +64,9 @@ function fieldsFor(spool: SpoolOut | undefined, prefill: SpoolFormPrefill | unde
     locationId: spool?.location_id ?? null,
     lowStockG: String(spool?.low_stock_g ?? 100),
     trayUuid: spool?.tray_uuid ?? prefill?.tray_uuid ?? "",
+    trayInfoIdx: spool?.tray_info_idx ?? "",
+    nozzleMin: spool?.nozzle_temp_min != null ? String(spool.nozzle_temp_min) : "",
+    nozzleMax: spool?.nozzle_temp_max != null ? String(spool.nozzle_temp_max) : "",
     lastDried: toLocalInput(spool?.last_dried_at),
   };
 }
@@ -152,6 +157,9 @@ export function SpoolForm({
       location_id: fields.locationId,
       low_stock_g: Number(fields.lowStockG) || 0,
       tray_uuid: fields.trayUuid.trim() || null,
+      tray_info_idx: fields.trayInfoIdx.trim() || null,
+      nozzle_temp_min: fields.nozzleMin.trim() === "" ? null : Number(fields.nozzleMin),
+      nozzle_temp_max: fields.nozzleMax.trim() === "" ? null : Number(fields.nozzleMax),
     };
     // Only a hand-edited stamp is sent: the server then drops the stale temp/hours.
     const dryingEdited = isEdit && fields.lastDried !== toLocalInput(spool.last_dried_at);
@@ -392,6 +400,20 @@ export function SpoolForm({
                 disabled={!canWrite || rfidLocked}
                 readOnly={rfidLocked}
               />
+            )}
+          </SettingsRow>
+          <SettingsRow label={t("spoolForm.preset")} width="full" controlId="spool-preset" {...track("trayInfoIdx")}>
+            {(id) => (
+              <FilamentPresetField id={id} value={fields.trayInfoIdx} onChange={(v) => setFields((f) => ({ ...f, trayInfoIdx: v }))} disabled={!canWrite} />
+            )}
+          </SettingsRow>
+          <SettingsRow label={t("spoolForm.nozzleTemp")} width="full" controlId="spool-nozzle-min" {...track("nozzleMin")}>
+            {(id) => (
+              <div className="flex items-center gap-2">
+                <Input id={id} type="number" min={0} value={fields.nozzleMin} placeholder={String(genericPreset(fields.materialType)?.min ?? "")} onChange={(e) => setFields((f) => ({ ...f, nozzleMin: e.target.value }))} disabled={!canWrite} />
+                <span>-</span>
+                <Input aria-label={t("spoolForm.nozzleMax")} type="number" min={0} value={fields.nozzleMax} placeholder={String(genericPreset(fields.materialType)?.max ?? "")} onChange={(e) => setFields((f) => ({ ...f, nozzleMax: e.target.value }))} disabled={!canWrite} />
+              </div>
             )}
           </SettingsRow>
           <div className="col-span-2 flex flex-col gap-1.5 py-2">
