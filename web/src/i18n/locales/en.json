@@ -1765,6 +1765,7 @@
     "openingFiles_other": "Opening {{count}} files in OrcaSlicer",
     "addToSession": "Add to OrcaSlicer session",
     "addSelected": "Add to session",
+    "filamentsNextLaunch": "Filament changes apply the next time OrcaSlicer opens (end the session and open again).",
     "addedHandoff": "Added to the OrcaSlicer plate",
     "addedImport": "Copied into the session. In OrcaSlicer use File > Import (Ctrl+I)",
     "addedMany_one": "Added {{count}} file to the session",
@@ -4511,6 +4512,13 @@
     "done": "Done"
   },
   "spoolForm": {
+    "preset": "Slicer filament preset",
+    "presetAuto": "Auto (from material)",
+    "presetSearch": "Search presets or type an id",
+    "presetNone": "No match",
+    "presetUse": "Use id \"{{id}}\"",
+    "nozzleTemp": "Nozzle temp min - max (C)",
+    "nozzleMax": "Nozzle temp max",
     "edit": "Edit spool",
     "new": "New spool",
     "desc": "Track a physical filament spool: label weight, used grams, and where it lives.",

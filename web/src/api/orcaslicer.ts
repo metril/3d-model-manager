@@ -46,6 +46,8 @@ export interface OrcaSlicerPrinter {
 export interface AddToOrcaSlicerOut {
   mode: "handoff" | "import";
   file: OrcaSlicerSessionFile;
+  /** Filament preload outcome of this add; filaments apply on the next OrcaSlicer launch. */
+  preload?: "applied" | "skipped" | "failed" | null;
 }
 
 /** Formats OrcaSlicer can open (the backend answers 400 for anything else). */
