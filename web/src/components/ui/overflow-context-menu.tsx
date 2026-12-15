@@ -22,7 +22,7 @@ export function OverflowContextMenu({ groups, children }: { groups: OverflowGrou
     <ContextMenu.Root open={open} onOpenChange={setOpen}>
       <ContextMenu.Trigger asChild>{children}</ContextMenu.Trigger>
       <ContextMenu.Portal container={container}>
-        <ContextMenu.Content className="z-50 min-w-44 overflow-hidden rounded-lg bg-popover p-1 text-popover-foreground shadow-elevation-2 ring-1 ring-foreground/10">
+        <ContextMenu.Content className="z-(--z-overlay) min-w-44 overflow-hidden rounded-lg bg-popover p-1 text-popover-foreground shadow-elevation-2 ring-1 ring-foreground/10">
           {visible.map((group, gi) => (
             <Fragment key={group.label ?? gi}>
               {gi > 0 ? <ContextMenu.Separator className="-mx-1 my-1 h-px bg-border" /> : null}
