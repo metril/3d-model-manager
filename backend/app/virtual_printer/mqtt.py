@@ -423,7 +423,8 @@ class MqttBroker:
         for section in DEVICE_SECTIONS:
             body = data.get(section)
             if isinstance(body, dict) and body.get("command"):
-                if len(self._device_tasks) >= MAX_DEVICE_TASKS:
+                urgent = section == "print" and body.get("command") in ALWAYS_NOW
+                if not urgent and len(self._device_tasks) >= MAX_DEVICE_TASKS:
                     task = asyncio.create_task(self._reject(w, serial, section, body))
                 else:
                     task = asyncio.create_task(self._run_device(w, serial, section, body))

@@ -367,7 +367,8 @@ async def test_stop_bypasses_the_device_lock_and_pending_tasks_are_capped():
     b._device(None, "S", {"print": {"command": "stop", "sequence_id": "99"}})
     await asyncio.sleep(0.1)
     rejected = [g for g in got if g["print"]["reason"] == "too many pending commands"]
-    assert len(rejected) == 3  # 8 slots: the stop also arrived over the cap
+    assert len(rejected) == 2  # 8 slots; stop/pause/resume are never capped
+    assert "stop" in seen
     gate.set()
     await asyncio.gather(*b._print_tasks)
 
