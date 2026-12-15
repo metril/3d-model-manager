@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.41.0](https://github.com/metril/3d-model-manager/compare/v0.40.0...v0.41.0) (2026-12-15)
+
+
+### Features
+
+* **orcaslicer:** camera liveview relay to the Device tab ([#445](https://github.com/metril/3d-model-manager/issues/445)) ([b3c632f](https://github.com/metril/3d-model-manager/commit/b3c632fe103c8b635bb3c1f2587ecc62fbdc00c5))
+* **orcaslicer:** relay live printer status to OrcaSlicer's Device tab ([#443](https://github.com/metril/3d-model-manager/issues/443)) ([7bb7432](https://github.com/metril/3d-model-manager/commit/7bb7432117afc1e34955ddcef4319a0c11f5f8e3))
+* **orcaslicer:** sync filament edits and presets from OrcaSlicer back to the app ([#446](https://github.com/metril/3d-model-manager/issues/446)) ([683b769](https://github.com/metril/3d-model-manager/commit/683b7699328a549401b308a3ee8250121b1acad6))
+
+
+### Bug Fixes
+
+* **orcaslicer:** sync app spools into the preload and proxy AMS report ([#442](https://github.com/metril/3d-model-manager/issues/442)) ([c54e1a8](https://github.com/metril/3d-model-manager/commit/c54e1a8fd896270200ea65a7a3a36c3157ae1e83))
+* **web:** slot picker opens above dock layers and lists all spools ([#441](https://github.com/metril/3d-model-manager/issues/441)) ([12b77b1](https://github.com/metril/3d-model-manager/commit/12b77b1bcce96bbe8d054cb25ecbd7d25c43e57e))
+
 ## [0.40.0](https://github.com/metril/3d-model-manager/compare/v0.39.0...v0.40.0) (2026-12-13)
 
 
