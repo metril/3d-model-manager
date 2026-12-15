@@ -44,6 +44,7 @@ STATUS_TTL_S = 90
 HEARTBEAT_S = 30.0
 ACTIVE_KEY = "tdmm:orcaslicer:active"  # == services.orcaslicer_sessions.ACTIVE_KEY
 PRINTERS_CHANGED = "orcaslicer.printers_changed"
+LIVE_DEBOUNCE_S = 1.0
 _STATE_EVENTS = frozenset({"printer.status", "printer.delta", SPOOLS_CHANGED})
 _BIND = "0.0.0.0"  # noqa: S104 - reached from the orcaslicer_net container; access-code gated
 
@@ -139,6 +140,7 @@ class InternalService:
         self.spec = spec
         self.mirror = FilamentMirror()
         self._counts: dict[str, int] = {}
+        self._live_task: asyncio.Task | None = None
         self._on_change = on_change
         self.services: list[VirtualPrinterService] = []
         for role, serial in (
@@ -192,17 +194,38 @@ class InternalService:
             raise
 
     async def stop(self) -> None:
+        self._cancel_live_push()
         for svc in self.services:
             with contextlib.suppress(Exception):
                 await svc.stop()
 
     async def refresh(self, state: dict | None) -> bool:
         """Adopt the real printer's state; push to connected sessions only when it changed."""
-        if not self.mirror.update(state):
-            return False
-        for svc in self.services:
-            await svc.mqtt.push_all()
-        return True
+        filaments = self.mirror.update(state)
+        if filaments:
+            self._cancel_live_push()
+            for svc in self.services:
+                await svc.mqtt.push_all()
+        elif self.mirror.live_changed and self.connected and self._live_task is None:
+            self._live_task = asyncio.create_task(self._live_push())
+        return filaments
+
+    def _cancel_live_push(self) -> None:
+        if self._live_task is not None:
+            self._live_task.cancel()
+            self._live_task = None
+
+    async def _live_push(self) -> None:
+        """Debounced re-push of live temps/progress: one push folds a burst of deltas."""
+        try:
+            await asyncio.sleep(LIVE_DEBOUNCE_S)
+            for svc in self.services:
+                await svc.mqtt.push_all()
+        except asyncio.CancelledError:
+            pass
+        finally:
+            if self._live_task is asyncio.current_task():
+                self._live_task = None
 
 
 def _cfg_for(cfg: VpConfig, serial: str) -> VpConfig:

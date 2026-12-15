@@ -26,6 +26,8 @@ from app.virtual_printer.filament import FilamentMirror
 log = logging.getLogger("virtual_printer.mqtt")
 
 PrintCallback = Callable[[str, dict[str, Any]], Awaitable[None] | None]
+FilamentCommand = Callable[[dict[str, Any]], Awaitable[None]]
+FILAMENT_COMMANDS = frozenset({"ams_filament_setting", "extrusion_cali_sel", "ams_change_filament"})
 _PERIODIC_PUSH_S = 5.0
 MAX_PACKET = 1 << 20
 MAX_CLIENTS = 16  # simultaneous sessions per broker; further connections are refused
@@ -62,6 +64,7 @@ class MqttBroker:
         mirror: FilamentMirror | None = None,
         on_clients: Callable[[int], None] | None = None,
         always_idle: bool = False,
+        on_filament_command: FilamentCommand | None = None,
     ):
         self.serial, self.model, self.access_code = serial, model, access_code
         # OrcaSlicer proxy: the real printer's filaments/nozzle; None = a plain LAN printer.
@@ -69,6 +72,7 @@ class MqttBroker:
         # Proxy: report IDLE whatever happens, so sending to review is never blocked and the
         # plugin never sits on "Downloading 0%" (the print ack still says PREPARE).
         self.always_idle = always_idle
+        self._on_filament_command = on_filament_command
         self.on_clients = on_clients  # called with the authed session count on every change
         self.cert_path, self.key_path = cert_path, key_path
         self.bind, self.port = bind, port
@@ -129,48 +133,58 @@ class MqttBroker:
         self._seq += 1
         name = self.current_file
         extra = self.mirror.fields() if self.mirror is not None else {}
+        live = self.mirror.live if self.mirror is not None else None
+        rep = self._stub_report(name)
+        if live:  # the real printer's state; the static stub is only the offline fallback
+            live = dict(live)
+            if self.always_idle:  # Orca disables Send while RUNNING/PAUSE/PREPARE
+                live.pop("gcode_state")
+            rep.update(live)
+            rep["stg_cur"] = live["stg_cur"]
+            rep.setdefault("subtask_name", name.removesuffix(".3mf").removesuffix(".gcode"))
+        rep.update(extra)
+        return {"print": rep}
+
+    def _stub_report(self, name: str) -> dict:
         return {
-            "print": {
-                "sequence_id": str(self._seq),
-                "command": "push_status",
-                "msg": 0,
-                "gcode_state": self.gcode_state,
-                "gcode_file": name,
-                "gcode_file_prepare_percent": self.prepare_percent,
-                "subtask_name": name.removesuffix(".3mf").removesuffix(".gcode"),
-                "mc_print_stage": "",
-                "mc_percent": 0,
-                "mc_remaining_time": 0,
-                "wifi_signal": "-44dBm",
-                "print_error": 0,
-                "print_type": "",
-                "bed_temper": 25.0,
-                "bed_target_temper": 0.0,
-                "nozzle_temper": 25.0,
-                "nozzle_target_temper": 0.0,
-                "chamber_temper": 25.0,
-                "cooling_fan_speed": "0",
-                "big_fan1_speed": "0",
-                "big_fan2_speed": "0",
-                "heatbreak_fan_speed": "0",
-                "spd_lvl": 1,
-                "spd_mag": 100,
-                "stg": [],
-                "stg_cur": 0,
-                "layer_num": 0,
-                "total_layer_num": 0,
-                "home_flag": 256,  # bit 8: SD card present
-                "hw_switch_state": 0,
-                "online": {"ahb": False, "rfid": False, "version": 7},
-                "ams_status": 0,
-                "sdcard": True,
-                "storage": {"free": 1_000_000_000, "total": 32_000_000_000},
-                "ipcam": {"ipcam_dev": "1", "ipcam_record": "enable", "resolution": "1080p"},
-                "lights_report": [{"node": "chamber_light", "mode": "on"}],
-                "nozzle_diameter": "0.4",
-                "nozzle_type": "hardened_steel",
-                **extra,
-            }
+            "sequence_id": str(self._seq),
+            "command": "push_status",
+            "msg": 0,
+            "gcode_state": self.gcode_state,
+            "gcode_file": name,
+            "gcode_file_prepare_percent": self.prepare_percent,
+            "subtask_name": name.removesuffix(".3mf").removesuffix(".gcode"),
+            "mc_print_stage": "",
+            "mc_percent": 0,
+            "mc_remaining_time": 0,
+            "wifi_signal": "-44dBm",
+            "print_error": 0,
+            "print_type": "",
+            "bed_temper": 25.0,
+            "bed_target_temper": 0.0,
+            "nozzle_temper": 25.0,
+            "nozzle_target_temper": 0.0,
+            "chamber_temper": 25.0,
+            "cooling_fan_speed": "0",
+            "big_fan1_speed": "0",
+            "big_fan2_speed": "0",
+            "heatbreak_fan_speed": "0",
+            "spd_lvl": 1,
+            "spd_mag": 100,
+            "stg": [],
+            "stg_cur": 0,
+            "layer_num": 0,
+            "total_layer_num": 0,
+            "home_flag": 256,  # bit 8: SD card present
+            "hw_switch_state": 0,
+            "online": {"ahb": False, "rfid": False, "version": 7},
+            "ams_status": 0,
+            "sdcard": True,
+            "storage": {"free": 1_000_000_000, "total": 32_000_000_000},
+            "ipcam": {"ipcam_dev": "1", "ipcam_record": "enable", "resolution": "1080p"},
+            "lights_report": [{"node": "chamber_light", "mode": "on"}],
+            "nozzle_diameter": "0.4",
+            "nozzle_type": "hardened_steel",
         }
 
     def version_report(self, sequence_id: str, serial: str) -> dict:
@@ -376,6 +390,23 @@ class MqttBroker:
         pr = data.get("print")
         if isinstance(pr, dict) and pr.get("command") in ("project_file", "gcode_file"):
             await self._on_project_file(w, serial, pr)
+        elif isinstance(pr, dict) and pr.get("command") in FILAMENT_COMMANDS:
+            await self.on_filament_command(pr)
+        else:
+            self._log_ignored(data)
+
+    async def on_filament_command(self, payload: dict[str, Any]) -> None:
+        """AMS filament commands from the slicer; a no-op unless a handler is injected."""
+        if self._on_filament_command is not None:
+            await self._on_filament_command(payload)
+
+    @staticmethod
+    def _log_ignored(data: dict) -> None:
+        """Control commands never reach the real printer: the proxy only mirrors it."""
+        for section in ("print", "system", "camera", "xcam", "upgrade"):
+            body = data.get(section)
+            if isinstance(body, dict) and body.get("command"):
+                log.info("ignored %s command from slicer: %s", section, body["command"])
 
     async def _on_project_file(self, w: asyncio.StreamWriter, serial: str, pr: dict) -> None:
         name = str(pr.get("subtask_name") or "")
