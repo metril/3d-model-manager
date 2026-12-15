@@ -130,6 +130,9 @@ class StatusPublisher:
             for h in self._timers.values():
                 h.cancel()
             drain.cancel()
+            # Let the drain unwind (closing its session) before the engine goes,
+            # else its connection is orphaned "idle in transaction" on the server.
+            await asyncio.gather(drain, return_exceptions=True)
             with contextlib.suppress(Exception):
                 await r.aclose()
             with contextlib.suppress(Exception):
@@ -211,7 +214,10 @@ class StatusPublisher:
                 self._last.pop(printer_id, None)
                 await r.delete(status_doc_key(printer_id))
                 return False
-            out = await build_status(db, self.settings, printer, state, redis=r)
+            # No redis here: awaiting it inside the session would hold the
+            # connection "idle in transaction" across network IO.
+            out = await build_status(db, self.settings, printer, state)
+        out.camera_state = await camera_state.acamera_state(r, printer_id)
         self.builds += 1
         await self._arm_deadline(r, printer_id)
         doc = out.model_dump(mode="json")

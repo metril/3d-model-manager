@@ -74,7 +74,12 @@ def _publisher(monkeypatch, docs: list[dict]):
         return None
 
     monkeypatch.setattr(pub, "_sessions", sessions)
+
+    async def cam(*_a, **_k):
+        return "off"
+
     monkeypatch.setattr(sp, "build_status", build)
+    monkeypatch.setattr(sp.camera_state, "acamera_state", cam)
     monkeypatch.setattr(pub, "_arm_deadline", no_deadline)
     r = _FakeRedis()
     r.kv[state_key(1)] = "{}"
