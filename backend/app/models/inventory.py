@@ -54,6 +54,11 @@ class Spool(Base):
     )
     low_stock_g: Mapped[float] = mapped_column(Float, nullable=False, server_default=text("100"))
     tray_uuid: Mapped[str | None] = mapped_column(String, unique=True)
+    # Slicer filament preset id (Bambu/Orca ``filament_id``, e.g. GFA00): what a tray this spool
+    # sits in reports as ``tray_info_idx``; NULL = the generic id for its material.
+    tray_info_idx: Mapped[str | None] = mapped_column(String)
+    nozzle_temp_min: Mapped[int | None] = mapped_column(Integer)
+    nozzle_temp_max: Mapped[int | None] = mapped_column(Integer)
     # Linked Spoolman spool id (Q9); NULL = not linked.
     spoolman_id: Mapped[int | None] = mapped_column(BigInteger, unique=True)
     archived_at: Mapped[datetime | None]

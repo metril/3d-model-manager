@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.printers.ams_types import describe
+from app.printers.filament_ids import generic_filament_id
 
 EXTERNAL_UNIT = 255
 EXTERNAL_TRAY_ID = "254"
@@ -66,7 +67,9 @@ def _tray_report(t: dict, tray_id: str) -> dict:
     uuid = t.get("tray_uuid")
     return {
         "id": tray_id,
-        "tray_info_idx": t.get("tray_info_idx") or GENERIC_INFO_IDX,
+        "tray_info_idx": t.get("tray_info_idx")
+        or generic_filament_id(material)
+        or GENERIC_INFO_IDX,
         "tray_color": _rgba(t.get("color")),
         "tray_type": material,
         "tray_sub_brands": t.get("sub_brand") or material,

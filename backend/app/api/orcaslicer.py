@@ -44,15 +44,16 @@ async def _redis(settings: Settings = Depends(get_settings)) -> AsyncIterator[ai
         await r.aclose()
 
 
-async def _orcaslicer_running(cfg: ServerConfig) -> bool:
+async def _launcher_health(cfg: ServerConfig) -> dict:
     if not cfg.orcaslicer_enabled:
-        return False
+        return {}
     headers = launcher_headers(cfg)
     with contextlib.suppress(httpx.HTTPError, ValueError):
         async with httpx.AsyncClient(timeout=3.0, follow_redirects=False) as c:
             resp = await c.get(f"{cfg.orcaslicer_launcher_url.rstrip('/')}/health", headers=headers)
-        return resp.status_code == 200 and bool(resp.json().get("orcaslicer_running"))
-    return False
+        body = resp.json() if resp.status_code == 200 else {}
+        return body if isinstance(body, dict) else {}
+    return {}
 
 
 class OpenBody(BaseModel):
@@ -109,7 +110,7 @@ async def _open(
         files=files,
         user_id=ctx.user.id,
         printer_id=printer.id if printer else None,
-        filaments=await orcaslicer_filaments.build_spec(r, printer) if printer else None,
+        filaments=await orcaslicer_filaments.build_spec(r, printer, db) if printer else None,
     )
     await events.publish_event(
         settings.redis_url,
@@ -192,7 +193,13 @@ async def add_to_orcaslicer(
     cfg = await get_server_config(db)
     if not cfg.orcaslicer_enabled:
         raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "orcaslicer_disabled"})
-    res = await orcaslicer_sessions.add(db, settings, cfg, r, model=model, file=file)
+    rec = await orcaslicer_sessions.get_active(r)
+    pid = rec.get("printer_id") if rec else None
+    printer = await db.get(Printer, pid) if pid else None
+    spec = await orcaslicer_filaments.build_spec(r, printer, db) if printer else None
+    res = await orcaslicer_sessions.add(
+        db, settings, cfg, r, model=model, file=file, filaments=spec
+    )
     await events.publish_event(
         settings.redis_url,
         {
@@ -202,7 +209,7 @@ async def add_to_orcaslicer(
             "files": res["files"],
         },
     )
-    return {"mode": res["mode"], "file": res["file"]}
+    return {"mode": res["mode"], "file": res["file"], "preload": res.get("preload")}
 
 
 @router.get(
@@ -293,6 +300,7 @@ async def get_session(
     if rec is None:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     cfg = await get_server_config(db)
+    health = await _launcher_health(cfg)
     return {
         "token": rec["token"],
         "model_slug": rec["model_slug"],
@@ -302,7 +310,10 @@ async def get_session(
         "files": [{"id": f["id"], "name": f["name"]} for f in rec["files"]],
         "created_at": rec["created_at"],
         "expires_at": rec["expires_at"],
-        "orcaslicer_running": await _orcaslicer_running(cfg),
+        "orcaslicer_running": bool(health.get("orcaslicer_running")),
+        # latest filament preload: {status: applied|skipped|failed|none, at, mode}; "skipped"
+        # = the printer/filament presets could not be resolved, OrcaSlicer opened as configured
+        "preload": health.get("preload"),
     }
 
 

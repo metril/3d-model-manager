@@ -218,6 +218,7 @@ async def add(
     *,
     model: Model,
     file: File,
+    filaments: dict | None = None,
 ) -> dict:
     """Add ``file`` to the active session (same model only). Returns
     ``{"mode": "handoff"|"import", "file": {"id", "name"}, "token", "files"}``.
@@ -260,12 +261,18 @@ async def add(
             raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "no_session"})
         lpath = f"/exchange/{token}/in/{name}"
         mode = "import"
+        preload = None
+        add_body: dict = {"path": lpath}
+        if filaments:  # re-resolved on every add; the launcher reports the outcome
+            add_body["filaments"] = filaments
         try:  # never fail the add because of the handoff (404 old launcher, 409, 5xx, network)
             resp = await _launcher(
-                cfg, "POST", "/add", json={"path": lpath}, timeout=LAUNCHER_ADD_TIMEOUT_S
+                cfg, "POST", "/add", json=add_body, timeout=LAUNCHER_ADD_TIMEOUT_S
             )
             if resp.status_code == status.HTTP_202_ACCEPTED:
                 mode = "handoff"
+                with contextlib.suppress(ValueError, AttributeError):
+                    preload = resp.json().get("preload")
         except HTTPException:
             pass
         if mode == "import":
@@ -274,6 +281,7 @@ async def add(
                 await _launcher(cfg, "POST", "/chown", json={"path": lpath})
         return {
             "mode": mode,
+            "preload": preload,
             "token": token,
             "file": {"id": file.id, "name": name},
             "files": [{"id": f["id"], "name": f["name"]} for f in files],

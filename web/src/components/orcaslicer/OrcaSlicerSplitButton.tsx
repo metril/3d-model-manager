@@ -109,6 +109,11 @@ export function OrcaSlicerSplitButton({
                 </TooltipTrigger>
                 {session.files.length > 1 ? <TooltipContent>{session.files.map((f) => f.name).join(", ")}</TooltipContent> : null}
               </Tooltip>
+              {session.preload?.status === "skipped" || session.preload?.status === "failed" ? (
+                <DropdownMenuLabel className="max-w-64 text-xs font-normal text-amber-600 whitespace-normal">
+                  {t("orcaslicer.preloadSkipped")}
+                </DropdownMenuLabel>
+              ) : null}
               <DropdownMenuItem
                 disabled={end.isPending}
                 onSelect={() =>

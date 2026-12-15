@@ -451,7 +451,7 @@ async def set_slot(
             await anyio.to_thread.run_sync(_assign)
         except IntegrityError as e:
             raise HTTPException(status.HTTP_409_CONFLICT, "slot already assigned") from e
-        await printer_events.anotify_url(settings.redis_url, printer_id)
+        await printer_events.anotify_spools_url(settings.redis_url, printer_id)
         with contextlib.suppress(Exception):  # T2: fresh assignment -> fixer starts over
             flags = get_async_redis(settings.redis_url)
             try:

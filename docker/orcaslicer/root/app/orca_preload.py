@@ -18,7 +18,8 @@ USER_DIR = "/config/.config/OrcaSlicer/user/default"
 MAX_SLOTS = 16
 DEFAULT_COLOR = "#26A69A"  # Orca's own placeholder
 _IDX = re.compile(r"^[A-Za-z0-9_.-]{1,16}$")
-_MATERIAL = re.compile(r"^[A-Za-z0-9+_.-]{1,16}$")
+_MATERIAL = re.compile(r"^[A-Za-z0-9+_. -]{1,24}$")
+_BRAND = re.compile(r"^[A-Za-z0-9+_.()/ -]{1,64}$")
 _COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 _MODEL = re.compile(r"^[A-Za-z0-9 +_.-]{1,48}$")
 _FILAMENT_KEY = re.compile(r"^filament_\d\d$")
@@ -46,8 +47,13 @@ def validate_spec(raw) -> dict | None:
         idx = idx if isinstance(idx, str) and _IDX.match(idx) else ""
         mat = mat if isinstance(mat, str) and _MATERIAL.match(mat) else ""
         color = color.upper() if isinstance(color, str) and _COLOR.match(color) else None
+        brand = s.get("sub_brand")
+        brand = brand.strip() if isinstance(brand, str) and _BRAND.match(brand.strip()) else ""
         if mat or color:  # an empty tray has neither
-            clean.append({"slot": slot, "tray_info_idx": idx, "material": mat, "color": color})
+            entry = {"slot": slot, "tray_info_idx": idx, "material": mat, "color": color}
+            if brand:
+                entry["sub_brand"] = brand
+            clean.append(entry)
     clean.sort(key=lambda s: s["slot"])
     if not clean or len(clean) > MAX_SLOTS:
         return None
@@ -108,8 +114,14 @@ def resolve_machine(model: str, nozzle: float, machines: dict[str, dict]) -> tup
     return name, pm if isinstance(pm, str) and pm else f"Bambu Lab {base}"
 
 
+def _norm(name: str) -> str:
+    """A preset name without its ``@printer`` suffix, lower-cased and single-spaced."""
+    return " ".join(name.split(" @")[0].lower().split())
+
+
 def pick_filament(slot: dict, machine: str, profiles: dict[str, dict]) -> str | None:
-    """Best preset for a tray: same ``filament_id`` and compatible, else the generic one."""
+    """Best preset for a tray: same ``filament_id`` and compatible, else a preset named like the
+    tray's sub-brand, else the generic one for its material (variants such as PETG-CF kept)."""
     usable = [
         n
         for n, d in profiles.items()
@@ -117,9 +129,16 @@ def pick_filament(slot: dict, machine: str, profiles: dict[str, dict]) -> str | 
     ]
     idx = slot["tray_info_idx"]
     cands = [n for n in usable if idx and _inherited(n, profiles, "filament_id") == idx]
-    if not cands and slot["material"]:
-        generic = re.compile(rf"^Generic {re.escape(slot['material'])}( @.*)?$")
-        cands = [n for n in usable if generic.match(n)]
+    brand = _norm(slot.get("sub_brand") or "")
+    if not cands and brand:
+        cands = [n for n in usable if _norm(n) == brand]
+    material = slot["material"]
+    if not cands and material:
+        for mat in dict.fromkeys([material, re.split(r"[-+ ]", material)[0]]):
+            generic = re.compile(rf"^Generic {re.escape(mat)}( @.*)?$", re.IGNORECASE)
+            cands = [n for n in usable if generic.match(n)]
+            if cands:
+                break
     if not cands:
         return None
     return min(cands, key=lambda n: (not profiles[n]["_user"], len(n), n))

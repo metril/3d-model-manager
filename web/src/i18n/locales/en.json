@@ -1755,6 +1755,7 @@
     "returned": "{{name}} returned from OrcaSlicer",
     "viewModel": "View model",
     "editing": "Editing",
+    "preloadSkipped": "Filaments were not preloaded: the printer or filament presets could not be matched.",
     "editingFiles_one": "{{count}} file",
     "editingFiles_other": "{{count}} files",
     "openSelected": "Open in OrcaSlicer",

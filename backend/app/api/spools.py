@@ -191,7 +191,7 @@ async def _slot_printer_ids(db: AsyncSession, spool_id: int) -> list[int]:
 async def _wake_slot_printers(db: AsyncSession, settings: Settings, spool_id: int) -> None:
     """The spool shows on its printer's AMS tray in the status: refresh it."""
     for pid in await _slot_printer_ids(db, spool_id):
-        await printer_events.anotify_url(settings.redis_url, pid)
+        await printer_events.anotify_spools_url(settings.redis_url, pid)
 
 
 @router.patch(
@@ -250,7 +250,7 @@ async def delete_spool(
     await db.delete(spool)
     await db.commit()
     for pid in pids:
-        await printer_events.anotify_url(settings.redis_url, pid)
+        await printer_events.anotify_spools_url(settings.redis_url, pid)
 
 
 @router.post(

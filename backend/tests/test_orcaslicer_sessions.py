@@ -441,7 +441,11 @@ async def test_add_to_session(authenticated_client, db_session, seed_file, excha
     ).json()["token"]
     r = await authenticated_client.post(add_url)
     assert r.status_code == 200, r.text
-    assert r.json() == {"mode": "handoff", "file": {"id": f2.id, "name": "second.stl"}}
+    assert r.json() == {
+        "mode": "handoff",
+        "file": {"id": f2.id, "name": "second.stl"},
+        "preload": None,
+    }
     assert json.loads(add.calls.last.request.content) == {"path": f"/exchange/{tok}/in/second.stl"}
     assert (exchange / tok / "in" / "second.stl").exists()
     rec = json.loads(rds.get(ss.session_key(tok)))

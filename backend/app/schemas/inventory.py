@@ -49,6 +49,9 @@ class SpoolCreate(BaseModel):
     location_id: int | None = None
     low_stock_g: float = 100
     tray_uuid: str | None = None
+    tray_info_idx: str | None = None
+    nozzle_temp_min: int | None = None
+    nozzle_temp_max: int | None = None
 
     _hex = field_validator("color_hex")(_validate_hex)
     _nn = field_validator(
@@ -69,6 +72,9 @@ class SpoolUpdate(BaseModel):
     location_id: int | None = None
     low_stock_g: float | None = None
     tray_uuid: str | None = None
+    tray_info_idx: str | None = None
+    nozzle_temp_min: int | None = None
+    nozzle_temp_max: int | None = None
     archived: bool | None = None
     last_dried_at: datetime | None = None
     last_dried_temp_c: int | None = None
@@ -95,6 +101,9 @@ class SpoolOut(BaseModel):
     location: str | None = None
     low_stock_g: float
     tray_uuid: str | None
+    tray_info_idx: str | None = None
+    nozzle_temp_min: int | None = None
+    nozzle_temp_max: int | None = None
     spoolman_id: int | None = None
     archived_at: datetime | None
     last_used_at: datetime | None
@@ -124,6 +133,9 @@ class SpoolOut(BaseModel):
             location=s.location,
             low_stock_g=s.low_stock_g,
             tray_uuid=s.tray_uuid,
+            tray_info_idx=s.tray_info_idx,
+            nozzle_temp_min=s.nozzle_temp_min,
+            nozzle_temp_max=s.nozzle_temp_max,
             spoolman_id=s.spoolman_id,
             archived_at=s.archived_at,
             last_used_at=s.last_used_at,
