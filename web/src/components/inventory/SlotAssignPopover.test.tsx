@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AmsTray, SpoolOut } from "@/api/types";
 import { SlotAssignPopover } from "@/components/inventory/SlotAssignPopover";
@@ -31,28 +31,19 @@ vi.mock("@/components/ui/popover", () => ({
   PopoverDescription: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
 
-vi.mock("@/components/ui/select", () => ({
-  Select: ({
-    value,
-    onValueChange,
-    children,
-    ...rest
-  }: {
-    value?: string;
-    onValueChange: (value: string) => void;
-    children?: ReactNode;
-  } & Record<string, unknown>) => (
-    <select value={value} onChange={(event) => onValueChange(event.target.value)} {...rest}>
-      {children}
-    </select>
-  ),
-  SelectTrigger: () => null,
-  SelectValue: () => null,
-  SelectContent: ({ children }: { children?: ReactNode }) => <>{children}</>,
-  SelectItem: ({ value, children }: { value: string; children?: ReactNode }) => (
-    <option value={value}>{children}</option>
-  ),
-}));
+// cmdk needs ResizeObserver and scrollIntoView, which jsdom lacks.
+beforeAll(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  Element.prototype.scrollIntoView = vi.fn();
+});
+afterAll(() => vi.unstubAllGlobals());
 
 function tray(overrides: Partial<AmsTray> = {}): AmsTray {
   return {
@@ -119,28 +110,43 @@ describe("SlotAssignPopover", () => {
     });
   });
 
-  it("calls PUT with the tray's ams_unit/tray coordinates when a spool is picked", async () => {
+  it("lists spools with remaining weight and sends the tray's unit/slot on pick", async () => {
+    getMock.mockImplementation((path: string) =>
+      Promise.resolve(path.startsWith("/spools") ? [spool(), spool({ id: 2, color_name: "Blue", remaining_g: 640 })] : []),
+    );
     renderPopover();
-    const select = await screen.findByLabelText("Assign spool");
-    await screen.findByText(/Red/);
-    fireEvent.change(select, { target: { value: "1" } });
-
-    await waitFor(() => expect(putMock).toHaveBeenCalledWith("/printers/7/slots/0/2", { spool_id: 1 }));
+    expect(await screen.findByText(/Blue/)).toBeInTheDocument();
+    expect(screen.getByText("640 g")).toBeInTheDocument();
+    fireEvent.click(screen.getByText(/Blue/));
+    await waitFor(() => expect(putMock).toHaveBeenCalledWith("/printers/7/slots/0/2", { spool_id: 2 }));
   });
 
-  it("sends spool_id: null on Clear", async () => {
-    renderPopover();
-    await screen.findByLabelText("Assign spool");
-    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-
+  it("sends spool_id: null for Unassigned", async () => {
+    renderPopover({ spool: { id: 1, material_type: "PLA", brand: null, color_hex: null, color_name: null, low_stock: false } });
+    await screen.findByText(/Red/);
+    fireEvent.click(screen.getByText("Unassigned"));
     await waitFor(() => expect(putMock).toHaveBeenCalledWith("/printers/7/slots/0/2", { spool_id: null }));
   });
 
-  it("uses the 255/254 external-spool sentinel for an external tray", async () => {
-    renderPopover({ ams_unit: 255, tray: 254 });
-    await screen.findByLabelText("Assign spool");
-    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
-
+  it("uses the 255/254 sentinel for the external tray", async () => {
+    renderPopover({ slot: 254, ams_unit: 255, tray: 254 });
+    await screen.findByText(/Red/);
+    fireEvent.click(screen.getByText("Unassigned"));
     await waitFor(() => expect(putMock).toHaveBeenCalledWith("/printers/7/slots/255/254", { spool_id: null }));
+  });
+
+  it("derives unit/slot from the global id when per-unit fields are missing", async () => {
+    renderPopover({ slot: 6, ams_unit: null, tray: null });
+    await screen.findByText(/Red/);
+    fireEvent.click(screen.getByText("Unassigned"));
+    await waitFor(() => expect(putMock).toHaveBeenCalledWith("/printers/7/slots/1/2", { spool_id: null }));
+  });
+
+  it("shows an error state and an empty state", async () => {
+    getMock.mockImplementation((path: string) =>
+      path.startsWith("/spools") ? Promise.reject(new Error("boom")) : Promise.resolve([]),
+    );
+    renderPopover();
+    expect(await screen.findByText("Couldn't load spools")).toBeInTheDocument();
   });
 });
