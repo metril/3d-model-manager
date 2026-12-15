@@ -27,10 +27,19 @@ log = logging.getLogger("virtual_printer.mqtt")
 
 PrintCallback = Callable[[str, dict[str, Any]], Awaitable[None] | None]
 FilamentCommand = Callable[[dict[str, Any]], Awaitable[dict[str, Any] | None]]
-FILAMENT_COMMANDS = frozenset({"ams_filament_setting", "extrusion_cali_sel", "ams_change_filament"})
+DeviceCommand = Callable[[str, dict[str, Any]], Awaitable[dict[str, Any] | None]]
+FILAMENT_COMMANDS = frozenset({"ams_filament_setting"})
+DEVICE_SECTIONS = ("print", "system", "xcam", "camera")  # control sections of the Device tab
 _PERIODIC_PUSH_S = 5.0
 MAX_PACKET = 1 << 20
 MAX_CLIENTS = 16  # simultaneous sessions per broker; further connections are refused
+
+
+def fail_ack(section: str, body: dict, reason: str) -> dict[str, Any]:
+    """A printer-style failure ack, so the slicer's request never hangs."""
+    keep = {k: body[k] for k in ("command", "sequence_id", "param") if k in body}
+    keep["sequence_id"] = str(keep.get("sequence_id", "0"))
+    return {section: {**keep, "result": "fail", "reason": reason}}
 
 
 def _varint(n: int) -> bytes:
@@ -65,6 +74,7 @@ class MqttBroker:
         on_clients: Callable[[int], None] | None = None,
         always_idle: bool = False,
         on_filament_command: FilamentCommand | None = None,
+        on_device_command: DeviceCommand | None = None,
         camera: bool = False,
     ):
         self.serial, self.model, self.access_code = serial, model, access_code
@@ -75,6 +85,10 @@ class MqttBroker:
         self.always_idle = always_idle
         # OrcaSlicer -> app AMS slot edits; returns the ack to publish, if any
         self.on_filament_command: FilamentCommand | None = on_filament_command
+        # OrcaSlicer Device-tab controls (motion, temps, fans, light, pause/stop...): the hook gets
+        # ``(section, body)`` and returns the ack; None / no hook = a failure ack
+        self.on_device_command: DeviceCommand | None = on_device_command
+        self._device_lock = asyncio.Lock()  # keeps a burst of jog clicks in order
         self.camera = camera  # the proxy serves liveview on :6000
         self.on_clients = on_clients  # called with the authed session count on every change
         self.cert_path, self.key_path = cert_path, key_path
@@ -140,7 +154,9 @@ class MqttBroker:
         rep = self._stub_report(name)
         if live:  # the real printer's state; the static stub is only the offline fallback
             live = dict(live)
-            if self.always_idle:  # Orca disables Send while RUNNING/PAUSE/PREPARE
+            # Orca disables Send AND enables Pause/Stop on the same ``gcode_state``, so the real
+            # state is shown only while the running job came from OrcaSlicer (see docs).
+            if self.always_idle and not (self.mirror is not None and self.mirror.orca_job):
                 live.pop("gcode_state")
             rep.update(live)
             rep["stg_cur"] = live["stg_cur"]
@@ -400,12 +416,39 @@ class MqttBroker:
             ack = await hook(pr) if hook else None
             if ack:
                 await self._publish(w, serial, ack)
-        else:
+        elif not self._device(w, serial, data):
             self._log_ignored(data)
+
+    def _device(self, w: asyncio.StreamWriter, serial: str, data: dict) -> bool:
+        """Route a Device-tab control command to the hook (ack published from a task)."""
+        for section in DEVICE_SECTIONS:
+            body = data.get(section)
+            if isinstance(body, dict) and body.get("command"):
+                task = asyncio.create_task(self._run_device(w, serial, section, body))
+                self._print_tasks.add(task)
+                task.add_done_callback(self._print_tasks.discard)
+                return True
+        return False
+
+    async def _run_device(
+        self, w: asyncio.StreamWriter | None, serial: str, section: str, body: dict
+    ) -> None:
+        try:
+            async with self._device_lock:
+                hook = self.on_device_command
+                ack = await hook(section, body) if hook else None
+            if ack is None:
+                log.info("unsupported %s command from slicer: %s", section, body["command"])
+                ack = fail_ack(section, body, "unsupported command")
+            await self._publish(w, serial, ack)
+        except (OSError, TimeoutError, ConnectionError):
+            pass
+        except Exception:
+            log.exception("device command failed")
 
     @staticmethod
     def _log_ignored(data: dict) -> None:
-        """Control commands never reach the real printer: the proxy only mirrors it."""
+        """Commands nothing handles (e.g. firmware upgrades) are logged and dropped."""
         for section in ("print", "system", "camera", "xcam", "upgrade"):
             body = data.get(section)
             if isinstance(body, dict) and body.get("command"):
