@@ -114,6 +114,11 @@ export function OrcaSlicerSplitButton({
                   {t("orcaslicer.preloadSkipped")}
                 </DropdownMenuLabel>
               ) : null}
+              {session.proxy_pending_restart ? (
+                <DropdownMenuLabel className="max-w-64 text-xs font-normal text-amber-600 whitespace-normal">
+                  {t("orcaslicer.restartForPrinter")}
+                </DropdownMenuLabel>
+              ) : null}
               <DropdownMenuItem
                 disabled={end.isPending}
                 onSelect={() =>

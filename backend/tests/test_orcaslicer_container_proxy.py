@@ -492,6 +492,7 @@ def test_prepare_degrades_without_plugin_or_provision(pdir, tmp_path, monkeypatc
         "plugin_version": None,
         "printers": 0,
         "connected": False,
+        "pending_restart": False,
     }
 
 
@@ -787,3 +788,81 @@ def test_tab_clusters_ignore_selection_and_hover_fills() -> None:
         clusters, got = oc.tab_clusters(w, data, bpl, rows)
         assert got == sel and len(clusters) == 5
         assert clusters[3] == (381, 453)  # Device is Device whatever else is filled
+
+
+# --- provision written after boot (launcher watcher) ---------------------------------------
+
+
+@pytest.fixture
+def lau(pdir, tmp_path, monkeypatch):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("lau_mod", APP / "launcher.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    px = _proxy(pdir, tmp_path, monkeypatch)
+    m.PROXY = px
+    m.CONF = str(tmp_path / "OrcaSlicer.conf")
+    calls: list[str] = []
+    m.restart_idle = lambda: calls.append("restart") or 1
+    m.running = lambda: True
+    m.child_session = None
+    return m, px, pdir, calls
+
+
+def _settle(m):
+    m.provision_tick()  # first sighting
+    return m.provision_tick()
+
+
+def test_provision_appearing_after_boot_restarts_idle_orca(lau) -> None:
+    m, px, pdir, calls = lau
+    prov = pdir / "provision.json"
+    body = prov.read_text()
+    prov.unlink()
+    px.prepare(None, None, forwarders=False)  # boot: nothing provisioned yet
+    assert not px.active() and m.provision_tick() == ""
+    prov.write_text(body)
+    assert m.provision_tick() == ""  # debounced: a half-written file is never acted on
+    assert m.provision_tick() == "restarted" and calls == ["restart"]
+    px.prepare({}, None, forwarders=False)  # what restart_idle does
+    assert px.active() and m.provision_tick() == "" and not px.pending_restart
+
+
+def test_provision_appearing_with_open_session_sets_pending(lau) -> None:
+    m, px, pdir, calls = lau
+    prov = pdir / "provision.json"
+    body = prov.read_text()
+    prov.unlink()
+    px.prepare(None, None, forwarders=False)
+    prov.write_text(body)
+    m.child_session = "/exchange/s1"
+    assert _settle(m) == "pending" and calls == []
+    assert px.health()["pending_restart"] is True and m.health()["proxy"]["pending_restart"]
+    assert m.provision_tick() == ""  # not retried every tick
+    px.prepare({}, None, forwarders=False)  # the next launch clears it
+    assert px.pending_restart is False
+
+
+def test_provision_appearing_with_orca_stopped_just_prepares(lau) -> None:
+    m, px, pdir, calls = lau
+    prov = pdir / "provision.json"
+    body = prov.read_text()
+    prov.unlink()
+    px.prepare(None, None, forwarders=False)
+    prov.write_text(body)
+    m.running = lambda: False
+    px.forwarders = lambda: type("F", (), {"reconcile": lambda self, r: None})()
+    assert _settle(m) == "prepared" and calls == [] and px.active()
+
+
+def test_pin_only_change_reconciles_live(lau) -> None:
+    m, px, pdir, calls = lau
+    px.forwarders = lambda: type("F", (), {"reconcile": lambda self, r: None})()
+    px.prepare({}, None, forwarders=False)
+    (pdir / "provision.json").write_text(json.dumps(prov_json()) + "\n")
+    assert _settle(m) == ""  # identical content: nothing to do
+    p2 = prov_json()
+    p2["proxy_host"] = "other-host"
+    (pdir / "provision.json").write_text(json.dumps(p2))
+    assert _settle(m) == "live" and calls == []

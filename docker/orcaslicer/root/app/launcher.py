@@ -3,7 +3,7 @@
 
 GET /filaments -> {"filaments": [user filament presets]} (token)
 GET /health -> {"ok", "orcaslicer_running", "mode": "relaunch", "last_exit", "crashed",
-    "proxy": {"enabled", "plugin_version", "printers", "connected"}}
+    "proxy": {"enabled", "plugin_version", "printers", "connected", "pending_restart"}}
 POST /open {"paths":[...], "filaments": {...}?, "printer_id": int|null?} (legacy {"path"})
     -> 202 {"pid"} | 400 | 401 | 409 (relaunch in progress); optional "filaments" preloads a printer
     + its filaments (orca_preload); "printer_id" picks the proxy printer Orca opens connected to
@@ -208,6 +208,81 @@ def relaunch(paths: list[str], filaments: dict | None = None, printer_id=None) -
     start_autoconnect(p.pid, gen)
     print(f"launched orcaslicer pid={p.pid} paths={paths}", flush=True)
     return p.pid
+
+
+def restart_idle() -> int:
+    """Relaunch an Orca nobody is using (the container autostart) so it picks up a provision
+    that appeared after boot: stop it, seed the conf + plugin, start it with no file."""
+    global child_pid, child_session, last, launch_gen
+    kill()
+    try:
+        try:
+            with open(CONF) as f:
+                c = json.load(f)
+        except FileNotFoundError:
+            c = {}
+        if not isinstance(c, dict):
+            raise ValueError("conf is not an object")
+        PROXY.prepare(c, None)
+        os.makedirs(os.path.dirname(CONF), exist_ok=True)
+        orca_proxy.write_conf_atomic(CONF, c)
+        subprocess.run(["chown", "abc:abc", CONF])
+    except (OSError, ValueError) as e:
+        print(f"proxy restart: conf not seeded ({e})", flush=True)
+        PROXY.prepare(None, None)
+    p = subprocess.Popen(
+        ["s6-setuidgid", "abc", "nohup", APPRUN],
+        env=ENV,
+        cwd="/config",
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    with state_lock:
+        child_pid = p.pid
+        child_session = None
+        last = None
+        launch_gen += 1
+        gen = launch_gen
+    threading.Thread(target=watch, args=(p,), daemon=True).start()
+    start_autoconnect(p.pid, gen)
+    print(f"restarted idle orcaslicer pid={p.pid}", flush=True)
+    return p.pid
+
+
+def provision_tick() -> str:
+    """One check of provision.json (see Proxy.changed). Returns what was done:
+    "", "live", "restarted", "prepared" (Orca not running) or "pending" (session in use)."""
+    what = PROXY.changed()
+    if not what:
+        return ""
+    if what == "live":
+        PROXY.prepare(None, PROXY.printer_id)
+        return "live"
+    if not lock.acquire(blocking=False):
+        return ""  # a relaunch is running; its prepare_session applies the change
+    try:
+        if not running():
+            PROXY.prepare(None, None)  # install files now; the next launch seeds the conf
+            return "prepared"
+        if child_session is None:  # the container autostart: no session files are open
+            restart_idle()
+            return "restarted"
+        PROXY.pending_restart = True  # a session is open: never kill unsaved work
+        PROXY.seen_sig = PROXY.disk_sig()
+        return "pending"
+    finally:
+        lock.release()
+
+
+def watch_provision(interval: float = 3.0) -> None:
+    while True:
+        time.sleep(interval)
+        try:
+            provision_tick()
+        except Exception as e:  # noqa: BLE001
+            print(f"provision watch failed: {e}", flush=True)
 
 
 def start_autoconnect(pid: int, gen: int) -> None:
@@ -437,5 +512,6 @@ def boot_autoconnect() -> None:
 
 if __name__ == "__main__":
     threading.Thread(target=boot_autoconnect, daemon=True).start()
+    threading.Thread(target=watch_provision, daemon=True).start()
     print("launcher listening on :3010", flush=True)
     ThreadingHTTPServer(("0.0.0.0", 3010), H).serve_forever()

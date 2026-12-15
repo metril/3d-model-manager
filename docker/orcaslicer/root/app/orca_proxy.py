@@ -26,6 +26,9 @@ class Proxy:
         self.prov: dict | None = None  # the provision applied by the last prepare()
         self.plugin_ok = False
         self.printer_id = None
+        self.seen_sig: tuple | None = None  # stat of provision.json at the last prepare/check
+        self.pending_sig: tuple | None = None  # a change seen once, acted on when stable
+        self.pending_restart = False  # provision changed while Orca could not be restarted
         self.lock = threading.Lock()
         self.prov_dir = prov.PROV_DIR
         self.cer = prov.CER
@@ -42,6 +45,46 @@ class Proxy:
     def _log(self, msg: str) -> None:
         print(f"proxy: {msg}", flush=True)
 
+    def disk_sig(self) -> tuple | None:
+        try:
+            st = os.stat(os.path.join(self.prov_dir, "provision.json"))
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size)
+
+    def changed(self) -> str:
+        """Compare provision.json with what prepare() applied. Returns "" (nothing to do),
+        "live" (pins/forwarders only: safe while Orca runs) or "restart" (the plugin, its conf or
+        the printer set changed: needs Orca stopped). A change must be stable for one more
+        check, so a half-written provision is never acted on."""
+        sig = self.disk_sig()
+        if sig == self.seen_sig:
+            self.pending_sig = None
+            return ""
+        if sig != self.pending_sig:
+            self.pending_sig = sig
+            return ""
+        self.pending_sig = None
+        try:
+            new = prov.load(self.prov_dir)
+        except Exception:  # noqa: BLE001
+            return ""
+        if not (new and new.get("enabled")):
+            new = None
+        old = self.prov
+        if new == old and (self.plugin_ok or not new or not new["plugin"]):
+            self.seen_sig = sig
+            return ""
+        if (
+            new
+            and old
+            and self.plugin_ok
+            and new["plugin"] == old["plugin"]
+            and new["printers"] == old["printers"]
+        ):
+            return "live"
+        return "restart"
+
     def active(self) -> bool:
         return bool(self.prov and self.prov.get("enabled") and self.plugin_ok)
 
@@ -50,6 +93,7 @@ class Proxy:
         to seed in place (the caller writes it back); None = files + forwarders only."""
         with self.lock:
             p = None
+            self.seen_sig = self.disk_sig()
             try:
                 p = prov.load(self.prov_dir)
             except Exception as e:  # noqa: BLE001
@@ -81,6 +125,7 @@ class Proxy:
             self.prov = p
             self.printer_id = printer_id
             if conf is not None:
+                self.pending_restart = False
                 try:
                     prov.disable_update_dialog(conf)
                     prov.seed(conf, p if self.plugin_ok else None, printer_id, self.state_file)
@@ -107,6 +152,7 @@ class Proxy:
             "plugin_version": (p.get("plugin") or {}).get("version") if self.active() else None,
             "printers": len(p.get("printers", [])) if self.active() else 0,
             "connected": bool(self.fwd and self.active() and self.fwd.connected()),
+            "pending_restart": self.pending_restart,
         }
 
 

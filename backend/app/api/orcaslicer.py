@@ -331,6 +331,8 @@ async def get_session(
         # latest filament preload: {status: applied|skipped|failed|none, at, mode}; "skipped"
         # = the printer/filament presets could not be resolved, OrcaSlicer opened as configured
         "preload": health.get("preload"),
+        # the provision changed while this session kept OrcaSlicer from restarting
+        "proxy_pending_restart": bool((health.get("proxy") or {}).get("pending_restart")),
     }
 
 
