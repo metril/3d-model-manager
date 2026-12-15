@@ -4520,6 +4520,7 @@
     "preset": "Slicer filament preset",
     "presetAuto": "Auto (from material)",
     "presetSearch": "Search presets or type an id",
+    "presetMine": "My OrcaSlicer presets",
     "presetNone": "No match",
     "presetUse": "Use id \"{{id}}\"",
     "nozzleTemp": "Nozzle temp min - max (C)",

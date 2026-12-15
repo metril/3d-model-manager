@@ -118,6 +118,10 @@ async def _launcher(
         ) from exc
 
 
+async def launcher_get(cfg: ServerConfig, path: str) -> httpx.Response:
+    return await _launcher(cfg, "GET", path, timeout=3.0)
+
+
 async def _locked(r: aioredis.Redis):
     lock_token = secrets.token_hex(8)
     if not await r.set(CREATE_LOCK_KEY, lock_token, nx=True, ex=CREATE_LOCK_TTL_S):

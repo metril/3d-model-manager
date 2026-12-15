@@ -288,6 +288,23 @@ async def reinstall_plugin(
     return {"state": "installing"}
 
 
+@router.get("/orcaslicer/filaments", dependencies=[Depends(require_session)])
+async def list_user_filaments(db: AsyncSession = Depends(get_db)) -> dict:
+    """The user's own OrcaSlicer filament presets (for the spool form's preset picker).
+    ``online`` is false (and the list empty) when OrcaSlicer is off or its launcher unreachable."""
+    cfg = await get_server_config(db)
+    if not cfg.orcaslicer_enabled:
+        return {"online": False, "filaments": []}
+    try:
+        resp = await orcaslicer_sessions.launcher_get(cfg, "/filaments")
+        rows = resp.json().get("filaments") if resp.status_code == 200 else None
+    except (HTTPException, ValueError, AttributeError):
+        rows = None
+    if not isinstance(rows, list):
+        return {"online": False, "filaments": []}
+    return {"online": True, "filaments": [r for r in rows if isinstance(r, dict)]}
+
+
 @router.get(
     "/orcaslicer/session",
     response_model=None,

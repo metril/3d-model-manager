@@ -32,7 +32,7 @@ from app.services.printer_events import SPOOLS_CHANGED
 from app.services.redis_pool import get_async_redis, get_sync_redis
 from app.services.spool_overlay import load_overlay, overlay_state
 from app.tasks import base
-from app.virtual_printer import proxy_layout
+from app.virtual_printer import filament_commands, proxy_layout
 from app.virtual_printer.filament import FilamentMirror
 from app.virtual_printer.intake import SessionTarget, VpConfig, VpNetwork
 from app.virtual_printer.service import VirtualPrinterService, preflight
@@ -138,6 +138,7 @@ class InternalService:
         layout_fn: Callable[[int, str], proxy_layout.Layout] = proxy_layout.layout,
     ):
         self.spec = spec
+        self._settings = settings
         self.mirror = FilamentMirror()
         self._counts: dict[str, int] = {}
         self._live_task: asyncio.Task | None = None
@@ -158,17 +159,24 @@ class InternalService:
                 pasv_address=lay.ip,
                 port_camera=lay.camera,
             )
-            self.services.append(
-                make_service(
-                    settings,
-                    _cfg_for(spec.cfg, serial),
-                    net,
-                    internal=True,
-                    mirror=self.mirror,
-                    on_clients=lambda n, r=role: self._clients(r, n),
-                    resolve_session=lambda: read_session(settings),
-                )
+            svc = make_service(
+                settings,
+                _cfg_for(spec.cfg, serial),
+                net,
+                internal=True,
+                mirror=self.mirror,
+                on_clients=lambda n, r=role: self._clients(r, n),
+                resolve_session=lambda: read_session(settings),
             )
+            if (mqtt := getattr(svc, "mqtt", None)) is not None:
+                mqtt.on_filament_command = self._filament_command
+            self.services.append(svc)
+
+    async def _filament_command(self, pr: dict) -> dict | None:
+        pid = self.spec.cfg.target_printer_id
+        if pid is None:
+            return None
+        return await filament_commands.handle(self._settings, pid, pr)
 
     def problems(self) -> list[str]:
         return [p for svc in self.services for p in preflight(svc.net)]

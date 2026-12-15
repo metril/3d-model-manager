@@ -8,7 +8,7 @@ import re
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 if TYPE_CHECKING:
     from app.models import Spool
@@ -50,6 +50,7 @@ class SpoolCreate(BaseModel):
     low_stock_g: float = 100
     tray_uuid: str | None = None
     tray_info_idx: str | None = None
+    orca_preset: str | None = Field(default=None, max_length=128)
     nozzle_temp_min: int | None = None
     nozzle_temp_max: int | None = None
 
@@ -73,6 +74,7 @@ class SpoolUpdate(BaseModel):
     low_stock_g: float | None = None
     tray_uuid: str | None = None
     tray_info_idx: str | None = None
+    orca_preset: str | None = Field(default=None, max_length=128)
     nozzle_temp_min: int | None = None
     nozzle_temp_max: int | None = None
     archived: bool | None = None
@@ -102,6 +104,7 @@ class SpoolOut(BaseModel):
     low_stock_g: float
     tray_uuid: str | None
     tray_info_idx: str | None = None
+    orca_preset: str | None = Field(default=None, max_length=128)
     nozzle_temp_min: int | None = None
     nozzle_temp_max: int | None = None
     spoolman_id: int | None = None
@@ -134,6 +137,7 @@ class SpoolOut(BaseModel):
             low_stock_g=s.low_stock_g,
             tray_uuid=s.tray_uuid,
             tray_info_idx=s.tray_info_idx,
+            orca_preset=s.orca_preset,
             nozzle_temp_min=s.nozzle_temp_min,
             nozzle_temp_max=s.nozzle_temp_max,
             spoolman_id=s.spoolman_id,

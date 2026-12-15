@@ -154,3 +154,25 @@ export function useEndOrcaSlicerSession() {
     onSuccess: () => qc.invalidateQueries({ queryKey: orcaslicerSessionQueryOptions.queryKey }),
   });
 }
+
+/** One of the user's own OrcaSlicer filament presets (`filament_id` = a spool's tray_info_idx). */
+export interface OrcaUserFilament {
+  name: string;
+  filament_id: string;
+  filament_type: string | null;
+  colour: string | null;
+  nozzle_min: number | null;
+  nozzle_max: number | null;
+}
+
+/** The user's OrcaSlicer filament presets; empty when the slicer is off or unreachable. */
+export function useOrcaUserFilaments() {
+  const configured = !!useFeatures().data?.orcaslicer_configured;
+  return useQuery({
+    queryKey: ["orcaslicer", "filaments"] as const,
+    queryFn: async () =>
+      (await api.get<{ online: boolean; filaments: OrcaUserFilament[] }>("/orcaslicer/filaments"))?.filaments ?? [],
+    enabled: configured,
+    staleTime: 60_000,
+  });
+}

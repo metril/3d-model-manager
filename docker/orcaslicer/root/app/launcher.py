@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """OrcaSlicer launcher: relaunch OrcaSlicer on a file under /exchange (stdlib only).
 
+GET /filaments -> {"filaments": [user filament presets]} (token)
 GET /health -> {"ok", "orcaslicer_running", "mode": "relaunch", "last_exit", "crashed",
     "proxy": {"enabled", "plugin_version", "printers", "connected"}}
 POST /open {"paths":[...], "filaments": {...}?, "printer_id": int|null?} (legacy {"path"})
@@ -333,6 +334,17 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "/health":
             self._send(200, health())
+        elif self.path == "/filaments":
+            token = current_token()
+            if not token or not hmac.compare_digest(
+                self.headers.get("X-Launcher-Token") or "", token
+            ):
+                return self._send(401, {"error": "bad token"})
+            try:
+                self._send(200, {"filaments": orca_preload.user_filaments()})
+            except Exception as e:  # noqa: BLE001
+                print(f"user filament scan failed: {e}", flush=True)
+                self._send(200, {"filaments": []})
         else:
             self._send(404, {"error": "not found"})
 

@@ -40,6 +40,8 @@ def loaded_slots(state: dict | None) -> list[dict[str, Any]]:
             "material": material or "",
             "color": color or None,
         }
+        if t.get("orca_preset"):
+            entry["orca_preset"] = str(t["orca_preset"])
         if t.get("sub_brand"):
             entry["sub_brand"] = str(t["sub_brand"])
         (external if t.get("ams_unit") == EXTERNAL_UNIT else ams).append(entry)

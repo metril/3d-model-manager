@@ -902,6 +902,7 @@ export interface SpoolOut {
   low_stock_g: number;
   tray_uuid: string | null;
   tray_info_idx?: string | null;
+  orca_preset?: string | null;
   nozzle_temp_min?: number | null;
   nozzle_temp_max?: number | null;
   spoolman_id?: number | null;
@@ -931,6 +932,7 @@ export interface SpoolCreate {
   low_stock_g?: number;
   tray_uuid?: string | null;
   tray_info_idx?: string | null;
+  orca_preset?: string | null;
   nozzle_temp_min?: number | null;
   nozzle_temp_max?: number | null;
 }
@@ -949,6 +951,7 @@ export interface SpoolUpdate {
   low_stock_g?: number;
   tray_uuid?: string | null;
   tray_info_idx?: string | null;
+  orca_preset?: string | null;
   nozzle_temp_min?: number | null;
   nozzle_temp_max?: number | null;
   archived?: boolean;
