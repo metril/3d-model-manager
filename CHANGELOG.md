@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.42.0](https://github.com/metril/3d-model-manager/compare/v0.41.0...v0.42.0) (2026-12-15)
+
+
+### Features
+
+* **orcaslicer:** Device tab controls through the proxy printer ([#448](https://github.com/metril/3d-model-manager/issues/448)) ([8f4cdd8](https://github.com/metril/3d-model-manager/commit/8f4cdd8bc7c6ec84fe6c35aac788f4b44cbfdf9f))
+
+
+### Bug Fixes
+
+* **orcaslicer:** re-provision the proxy when provision.json appears after boot ([#447](https://github.com/metril/3d-model-manager/issues/447)) ([a6ef533](https://github.com/metril/3d-model-manager/commit/a6ef533ebbc9a53771f7a0bbb3472fa92842e03a))
+* **tests:** stop status publisher leaking idle-in-transaction connections ([#449](https://github.com/metril/3d-model-manager/issues/449)) ([cf91b5b](https://github.com/metril/3d-model-manager/commit/cf91b5bd71403c20a205ae10412332f7986aae30))
+
 ## [0.41.0](https://github.com/metril/3d-model-manager/compare/v0.40.0...v0.41.0) (2026-12-15)
 
 
