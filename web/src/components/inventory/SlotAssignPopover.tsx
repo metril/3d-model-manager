@@ -15,7 +15,10 @@ import { useTranslation } from "react-i18next";
 import { useAssignSlot, useSpools } from "@/api/spools";
 import type { AmsTray, SpoolOut } from "@/api/types";
 import { SpoolForm, type SpoolFormPrefill } from "@/components/inventory/SpoolForm";
+import { CheckIcon } from "lucide-react";
+
 import { Button } from "@/components/ui/button";
+import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { normalizeHex } from "@/components/ui/filament-chip";
 import {
   Popover,
@@ -25,11 +28,20 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
 import { deltaE } from "@/lib/color";
 
 const EXTERNAL_UNIT = 255;
 const EXTERNAL_TRAY = 254;
+
+/** The printer's per-unit slot identity. Falls back to the global `slot` id
+ * (unit*4+tray, 254 = external) when the per-unit fields are absent -- never
+ * silently to the external sentinel for a real AMS tray. */
+function trayCoords(tray: AmsTray): { unit: number; slot: number } {
+  if (tray.ams_unit != null && tray.tray != null) return { unit: tray.ams_unit, slot: tray.tray };
+  if (tray.slot === EXTERNAL_TRAY) return { unit: EXTERNAL_UNIT, slot: EXTERNAL_TRAY };
+  return { unit: Math.floor(tray.slot / 4), slot: tray.slot % 4 };
+}
 
 function sortedCandidates(spools: SpoolOut[], tray: AmsTray): SpoolOut[] {
   const trayType = tray.tray_type ?? tray.material ?? undefined;
@@ -59,8 +71,7 @@ export function SlotAssignPopover({
   const spoolsQuery = useSpools({ archived: false });
   const assignSlot = useAssignSlot(printerId);
 
-  const unit = tray.ams_unit ?? EXTERNAL_UNIT;
-  const trayIdx = tray.tray ?? EXTERNAL_TRAY;
+  const { unit, slot: trayIdx } = trayCoords(tray);
 
   const candidates = useMemo(
     () => sortedCandidates(spoolsQuery.data ?? [], tray),
@@ -93,32 +104,55 @@ export function SlotAssignPopover({
             </PopoverDescription>
           </PopoverHeader>
 
-          <div className="flex flex-col gap-1.5">
-            <Select
-              aria-label={t("slotAssign.assign")}
-              value={tray.spool ? String(tray.spool.id) : "none"}
-              onValueChange={(v) => assign(v === "none" ? null : Number(v))}
-            >
-              <SelectTrigger aria-label={t("slotAssign.assign")} className="w-full">
-                <SelectValue placeholder={t("slotAssign.placeholder")} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">{t("slotAssign.unassigned")}</SelectItem>
-                {candidates.map((spool) => (
-                  <SelectItem key={spool.id} value={String(spool.id)}>
-                    {spool.material_type}
-                    {spool.color_name ? ` · ${spool.color_name}` : ""}
-                    {spool.brand ? ` (${spool.brand})` : ""}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          <Command className="rounded-md border" aria-label={t("slotAssign.assign")}>
+            <CommandInput placeholder={t("slotAssign.search")} />
+            <CommandList className="max-h-56">
+              {spoolsQuery.isPending ? (
+                <div className="p-3 text-center text-xs text-muted-foreground">{t("slotAssign.loading")}</div>
+              ) : spoolsQuery.isError ? (
+                <div className="flex flex-col items-center gap-1.5 p-3 text-xs text-destructive">
+                  {t("slotAssign.loadError")}
+                  <Button type="button" size="sm" variant="outline" onClick={() => void spoolsQuery.refetch()}>
+                    {t("slotAssign.retry")}
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  <CommandEmpty>{t("slotAssign.none")}</CommandEmpty>
+                  <CommandGroup>
+                    <CommandItem value="unassigned" onSelect={() => assign(null)}>
+                      <CheckIcon className={cn("size-4", tray.spool ? "opacity-0" : "opacity-100")} />
+                      {t("slotAssign.unassigned")}
+                    </CommandItem>
+                    {candidates.map((spool) => (
+                      <CommandItem
+                        key={spool.id}
+                        value={`${spool.id} ${spool.material_type} ${spool.color_name ?? ""} ${spool.brand ?? ""}`}
+                        onSelect={() => assign(spool.id)}
+                      >
+                        <CheckIcon className={cn("size-4 shrink-0", tray.spool?.id === spool.id ? "opacity-100" : "opacity-0")} />
+                        <span
+                          aria-hidden
+                          className="size-3.5 shrink-0 rounded-full ring-1 ring-foreground/20"
+                          style={{ backgroundColor: spool.color_hex ?? "transparent" }}
+                        />
+                        <span className="min-w-0 flex-1 truncate">
+                          {spool.material_type}
+                          {spool.color_name ? ` · ${spool.color_name}` : ""}
+                          {spool.brand ? ` (${spool.brand})` : ""}
+                        </span>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {t("slotAssign.remainingG", { g: Math.round(spool.remaining_g) })}
+                        </span>
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                </>
+              )}
+            </CommandList>
+          </Command>
 
           <div className="flex items-center gap-2">
-            <Button type="button" size="sm" variant="outline" disabled={assignSlot.isPending} onClick={() => assign(null)}>
-              {t("slotAssign.clear")}
-            </Button>
             <Button type="button" size="sm" variant="ghost" onClick={() => setNewSpoolOpen(true)}>
               {t("slotAssign.newFromTray")}
             </Button>

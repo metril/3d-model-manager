@@ -3654,8 +3654,13 @@
     "rfid": "RFID {{uuid}}",
     "assign": "Assign spool",
     "placeholder": "Assign a spool",
-    "unassigned": "— Unassigned —",
-    "clear": "Clear",
+    "unassigned": "Unassigned",
+    "search": "Search spools",
+    "loading": "Loading spools...",
+    "loadError": "Couldn't load spools",
+    "retry": "Retry",
+    "none": "No spools found",
+    "remainingG": "{{g}} g",
     "newFromTray": "New spool from this tray"
   },
   "histStats": {

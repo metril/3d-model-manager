@@ -76,6 +76,8 @@
 }
 
 :root {
+  /* Overlay content (popover, select, menus, tooltip) must clear dockview floating groups (999) and drop targets (up to 9999). */
+  --z-overlay: 10000;
     /* Slate + teal (palette A). Neutrals sit at hue ~245-250 with low chroma;
        accent hue comes from `data-accent`, with the same L/C for every accent
        so they swap without changing contrast. */
