@@ -315,6 +315,8 @@ def test_open_passes_printer_id_and_health_has_proxy(launcher, exroot, monkeypat
         "plugin_version": None,
         "printers": 0,
         "connected": False,
+        "pending_restart": False,
+        "provision_sig": None,
     }
     a = exroot / "tok/in/a.stl"
     a.write_text("x")

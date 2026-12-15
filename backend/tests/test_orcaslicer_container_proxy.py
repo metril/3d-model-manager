@@ -487,11 +487,14 @@ def test_prepare_degrades_without_plugin_or_provision(pdir, tmp_path, monkeypatc
     assert not px.active() and "local_machines" not in conf and px.target_ip() is None
     (pdir / "provision.json").write_text("{bad")
     px.prepare(conf, 1, forwarders=False)
-    assert px.health() == {
+    h = px.health()
+    assert h.pop("provision_sig")  # the corrupt file was seen
+    assert h == {
         "enabled": False,
         "plugin_version": None,
         "printers": 0,
         "connected": False,
+        "pending_restart": False,
     }
 
 
@@ -787,3 +790,165 @@ def test_tab_clusters_ignore_selection_and_hover_fills() -> None:
         clusters, got = oc.tab_clusters(w, data, bpl, rows)
         assert got == sel and len(clusters) == 5
         assert clusters[3] == (381, 453)  # Device is Device whatever else is filled
+
+
+# --- provision written after boot (launcher watcher) ---------------------------------------
+
+
+@pytest.fixture
+def lau(pdir, tmp_path, monkeypatch):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("lau_mod", APP / "launcher.py")
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    px = _proxy(pdir, tmp_path, monkeypatch)
+    m.PROXY = px
+    m.CONF = str(tmp_path / "OrcaSlicer.conf")
+    calls: list[str] = []
+    m.restart_idle = lambda: calls.append("restart") or 1
+    m.running = lambda: True
+    m.child_session = None
+    m.BOOT_AT = __import__("time").time()
+    return m, px, pdir, calls
+
+
+def _settle(m):
+    return m.provision_tick()
+
+
+def test_provision_appearing_after_boot_restarts_idle_orca(lau) -> None:
+    m, px, pdir, calls = lau
+    prov = pdir / "provision.json"
+    body = prov.read_text()
+    prov.unlink()
+    px.prepare(None, None, forwarders=False)  # boot: nothing provisioned yet
+    assert not px.active() and m.provision_tick() == ""
+    prov.write_text(body)
+    assert m.provision_tick() == "restarted" and calls == ["restart"]
+    px.prepare({}, None, forwarders=False)  # what restart_idle does
+    assert px.active() and m.provision_tick() == "" and not px.pending_restart
+
+
+def test_provision_appearing_with_open_session_sets_pending(lau) -> None:
+    m, px, pdir, calls = lau
+    prov = pdir / "provision.json"
+    body = prov.read_text()
+    prov.unlink()
+    px.prepare(None, None, forwarders=False)
+    prov.write_text(body)
+    m.launch_gen = 1  # a session was launched: never kill it
+    assert _settle(m) == "pending" and calls == []
+    assert px.health()["pending_restart"] is True and m.health()["proxy"]["pending_restart"]
+    assert m.provision_tick() == ""  # not retried every tick
+    px.prepare({}, None, forwarders=False)  # the next launch clears it
+    assert px.pending_restart is False
+
+
+def test_provision_appearing_with_orca_stopped_just_prepares(lau) -> None:
+    m, px, pdir, calls = lau
+    prov = pdir / "provision.json"
+    body = prov.read_text()
+    prov.unlink()
+    px.prepare(None, None, forwarders=False)
+    prov.write_text(body)
+    m.running = lambda: False
+    px.forwarders = lambda: type("F", (), {"reconcile": lambda self, r: None})()
+    assert _settle(m) == "prepared" and calls == [] and px.active()
+
+
+def test_pin_only_change_reconciles_live(lau) -> None:
+    m, px, pdir, calls = lau
+    px.forwarders = lambda: type("F", (), {"reconcile": lambda self, r: None})()
+    px.prepare({}, None, forwarders=False)
+    (pdir / "provision.json").write_text(json.dumps(prov_json()) + "\n")
+    assert _settle(m) == ""  # identical content: nothing to do
+    p2 = prov_json()
+    p2["proxy_host"] = "other-host"
+    (pdir / "provision.json").write_text(json.dumps(p2))
+    assert _settle(m) == "live" and calls == []
+
+
+def test_restart_only_inside_the_boot_window(lau) -> None:
+    m, px, pdir, calls = lau
+    prov = pdir / "provision.json"
+    body = prov.read_text()
+    prov.unlink()
+    px.prepare(None, None, forwarders=False)
+    prov.write_text(body)
+    m.BOOT_AT -= m.BOOT_WINDOW + 1  # long after boot: someone may be using Orca
+    assert m.provision_tick() == "pending" and calls == [] and px.pending_restart
+
+
+def test_restart_idle_kill_failure_sets_pending_once(lau, monkeypatch) -> None:
+    m, px, pdir, calls = lau
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("lau_mod2", APP / "launcher.py")
+    m2 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m2)
+    m2.PROXY = px
+
+    def boom(*a, **k):
+        raise RuntimeError("orcaslicer did not exit")
+
+    m2.kill = boom
+    assert m2.restart_idle() == 0
+    assert px.pending_restart and px.seen_sig == px.disk_sig()
+    assert px.changed() == ""  # no retry loop
+
+
+def test_restart_idle_seeds_single_instance(lau, tmp_path, monkeypatch) -> None:
+    m, px, pdir, calls = lau
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("lau_mod3", APP / "launcher.py")
+    m3 = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m3)
+    m3.PROXY, m3.CONF, m3.kill = px, str(tmp_path / "c" / "OrcaSlicer.conf"), lambda: None
+    seen = []
+    monkeypatch.setattr(
+        m3.subprocess,
+        "Popen",
+        lambda *a, **k: seen.append(a) or type("P", (), {"pid": 9, "wait": lambda s: 0})(),
+    )
+    monkeypatch.setattr(m3.subprocess, "run", lambda *a, **k: None)
+    m3.start_autoconnect = lambda *a: None
+    px.forwarders = lambda: type("F", (), {"reconcile": lambda self, r: None})()
+    assert m3.restart_idle() == 9
+    conf = json.loads((tmp_path / "c" / "OrcaSlicer.conf").read_text())
+    assert conf["app"]["single_instance"] is True and "local_machines" in conf
+
+
+def test_boot_recheck_is_bounded(lau, monkeypatch) -> None:
+    m, px, pdir, calls = lau
+    (pdir / "provision.json").unlink()
+    px.prepare(None, None, forwarders=False)
+    sleeps = []
+    monkeypatch.setattr(m.time, "sleep", lambda d: sleeps.append(d))
+    n = iter(range(100))
+    monkeypatch.setattr(m.time, "time", lambda: m.BOOT_AT + next(n) * 40)
+    m.boot_provision_recheck()
+    assert 1 <= len(sleeps) <= 6 and max(sleeps) <= 15
+
+
+def test_notify_provision_retries_then_gives_up(monkeypatch) -> None:
+    import asyncio
+
+    from app.services import orcaslicer_sessions as sess
+
+    tries = []
+
+    async def fake(cfg, method, path, **kw):
+        tries.append((method, path))
+        return type("R", (), {"status_code": 200 if len(tries) == 3 else 502})()
+
+    async def nosleep(d):
+        pass
+
+    monkeypatch.setattr(sess, "_launcher", fake)
+    monkeypatch.setattr(sess.asyncio, "sleep", nosleep)
+    assert asyncio.run(sess.notify_provision(None)) is True
+    assert tries == [("POST", "/provision")] * 3
+    tries.clear()
+    assert asyncio.run(sess.notify_provision(None, attempts=2)) is False and len(tries) == 2

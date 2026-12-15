@@ -178,6 +178,18 @@ def _write(settings: Settings, doc: dict, pins: dict[str, str]) -> None:
     _atomic(prov / FILE_NAME, json.dumps(doc, indent=2).encode())
 
 
+_notify_tasks: set[asyncio.Task] = set()
+
+
+def _spawn_notify(cfg: ServerConfig) -> None:
+    """Push the change to the launcher without delaying the caller."""
+    from app.services import orcaslicer_sessions
+
+    t = asyncio.get_running_loop().create_task(orcaslicer_sessions.notify_provision(cfg))
+    _notify_tasks.add(t)
+    t.add_done_callback(_notify_tasks.discard)
+
+
 async def refresh(db: AsyncSession, settings: Settings, *, install_plugin: bool = True) -> bool:
     """Rewrite the provision file (and kick off the plugin download when sharing is on).
     Returns False on any failure, which is logged and otherwise ignored."""
@@ -188,6 +200,7 @@ async def refresh(db: AsyncSession, settings: Settings, *, install_plugin: bool 
         await asyncio.to_thread(_write, settings, doc, pins)
         if install_plugin and doc.get("enabled"):
             await orcaslicer_plugin.ensure(settings)
+        _spawn_notify(cfg)
         return True
     except Exception:
         log.warning("could not write the OrcaSlicer provision file", exc_info=True)

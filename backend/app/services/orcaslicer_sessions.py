@@ -10,6 +10,7 @@ same PUID/PGID (compose) so each can read/write the other's files.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
@@ -116,6 +117,22 @@ async def _launcher(
         raise HTTPException(
             status.HTTP_502_BAD_GATEWAY, detail={"code": "launcher_unreachable"}
         ) from exc
+
+
+async def notify_provision(cfg: ServerConfig, *, attempts: int = 4) -> bool:
+    """Tell the launcher to re-read provision.json (push, not poll). Best-effort with backoff;
+    the launcher also re-checks for a few minutes after its own boot."""
+    delay = 1.0
+    for i in range(attempts):
+        try:
+            if (await _launcher(cfg, "POST", "/provision", timeout=5.0)).status_code == 200:
+                return True
+        except HTTPException:
+            pass
+        if i < attempts - 1:
+            await asyncio.sleep(delay)
+            delay *= 3
+    return False
 
 
 async def launcher_get(cfg: ServerConfig, path: str) -> httpx.Response:

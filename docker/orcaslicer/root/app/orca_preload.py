@@ -247,20 +247,12 @@ def user_filaments(user_dir: str = USER_DIR, bbl_dir: str = BBL_DIR) -> list[dic
             {
                 "name": name,
                 "filament_id": fid,
-                "setting_id": d.get("setting_id")
-                if isinstance(d.get("setting_id"), str)
-                else None,
-                "inherits": d.get("inherits")
-                if isinstance(d.get("inherits"), str)
-                else None,
+                "setting_id": d.get("setting_id") if isinstance(d.get("setting_id"), str) else None,
+                "inherits": d.get("inherits") if isinstance(d.get("inherits"), str) else None,
                 "filament_type": _first(_inherited(name, profiles, "filament_type")),
                 "colour": _first(_inherited(name, profiles, "default_filament_colour")),
-                "nozzle_min": _temp(
-                    _inherited(name, profiles, "nozzle_temperature_range_low")
-                ),
-                "nozzle_max": _temp(
-                    _inherited(name, profiles, "nozzle_temperature_range_high")
-                ),
+                "nozzle_min": _temp(_inherited(name, profiles, "nozzle_temperature_range_low")),
+                "nozzle_max": _temp(_inherited(name, profiles, "nozzle_temperature_range_high")),
             }
         )
     return out

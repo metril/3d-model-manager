@@ -24,6 +24,8 @@ export interface OrcaSlicerSession {
   orcaslicer_running: boolean;
   /** Latest filament preload; "skipped" = the printer/filament presets could not be resolved. */
   preload?: { status: "applied" | "skipped" | "failed" | "none"; at: number | null; mode: string | null } | null;
+  /** The printer connection changed; OrcaSlicer must be restarted to pick it up. */
+  proxy_pending_restart?: boolean;
 }
 
 export interface OpenInOrcaSlicerOut {
