@@ -9,6 +9,7 @@ itself.
 
 import asyncio
 import os
+import warnings
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -228,7 +229,14 @@ async def _record_blockers(pid: int, out: list[str]) -> None:
             ),
             {"pid": pid},
         )
-        out.extend(str(dict(r._mapping)) for r in rows)
+        found = [dict(r._mapping) for r in rows]
+        out.extend(str(r) for r in found)
+        # Safety net: a leaked idle-in-transaction connection from a previous test
+        # would otherwise fail every later test on this worker. Kill it, loudly.
+        for r in found:
+            if r["state"] == "idle in transaction":
+                warnings.warn(f"terminating leaked idle-in-transaction backend: {r}", stacklevel=1)
+                await conn.execute(text("SELECT pg_terminate_backend(:p)"), {"p": r["pid"]})
 
 
 @pytest.fixture(autouse=True)
