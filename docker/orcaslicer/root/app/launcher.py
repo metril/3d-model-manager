@@ -3,7 +3,9 @@
 
 GET /filaments -> {"filaments": [user filament presets]} (token)
 GET /health -> {"ok", "orcaslicer_running", "mode": "relaunch", "last_exit", "crashed",
-    "proxy": {"enabled", "plugin_version", "printers", "connected", "pending_restart"}}
+    "proxy": {"enabled", "plugin_version", "printers", "connected", "pending_restart",
+    "provision_sig"}}
+POST /provision -> re-read provision.json now (the api pushes this after every write)
 POST /open {"paths":[...], "filaments": {...}?, "printer_id": int|null?} (legacy {"path"})
     -> 202 {"pid"} | 400 | 401 | 409 (relaunch in progress); optional "filaments" preloads a printer
     + its filaments (orca_preload); "printer_id" picks the proxy printer Orca opens connected to
@@ -214,7 +216,13 @@ def restart_idle() -> int:
     """Relaunch an Orca nobody is using (the container autostart) so it picks up a provision
     that appeared after boot: stop it, seed the conf + plugin, start it with no file."""
     global child_pid, child_session, last, launch_gen
-    kill()
+    try:
+        kill()
+    except RuntimeError as e:  # still running: leave it alone, ask the user to restart
+        print(f"proxy restart: {e}", flush=True)
+        PROXY.pending_restart = True
+        PROXY.seen_sig = PROXY.disk_sig()
+        return 0
     try:
         try:
             with open(CONF) as f:
@@ -223,6 +231,7 @@ def restart_idle() -> int:
             c = {}
         if not isinstance(c, dict):
             raise ValueError("conf is not an object")
+        c.setdefault("app", {})["single_instance"] = True  # as prepare_session: /add handoff
         PROXY.prepare(c, None)
         os.makedirs(os.path.dirname(CONF), exist_ok=True)
         orca_proxy.write_conf_atomic(CONF, c)
@@ -251,9 +260,13 @@ def restart_idle() -> int:
     return p.pid
 
 
+BOOT_WINDOW = 180.0  # only just after boot is an unused autostart Orca safe to restart
+BOOT_AT = time.time()
+
+
 def provision_tick() -> str:
     """One check of provision.json (see Proxy.changed). Returns what was done:
-    "", "live", "restarted", "prepared" (Orca not running) or "pending" (session in use)."""
+    "", "live", "restarted", "prepared" (Orca not running) or "pending" (never kill work)."""
     what = PROXY.changed()
     if not what:
         return ""
@@ -266,8 +279,8 @@ def provision_tick() -> str:
         if not running():
             PROXY.prepare(None, None)  # install files now; the next launch seeds the conf
             return "prepared"
-        if child_session is None:  # the container autostart: no session files are open
-            restart_idle()
+        if launch_gen == 0 and time.time() - BOOT_AT < BOOT_WINDOW:
+            restart_idle()  # the container autostart, nobody has had time to use it
             return "restarted"
         PROXY.pending_restart = True  # a session is open: never kill unsaved work
         PROXY.seen_sig = PROXY.disk_sig()
@@ -276,13 +289,18 @@ def provision_tick() -> str:
         lock.release()
 
 
-def watch_provision(interval: float = 3.0) -> None:
-    while True:
-        time.sleep(interval)
+def boot_provision_recheck(window: float = BOOT_WINDOW) -> None:
+    """The init hook can run before the api wrote provision.json and the api's push can be lost
+    while this container starts: retry with backoff for a few minutes after boot, then stop."""
+    end, delay = BOOT_AT + window, 1.0
+    while time.time() < end:
+        time.sleep(delay)
+        delay = min(delay * 2, 15.0)
         try:
-            provision_tick()
+            if provision_tick() or PROXY.active():
+                return
         except Exception as e:  # noqa: BLE001
-            print(f"provision watch failed: {e}", flush=True)
+            print(f"provision recheck failed: {e}", flush=True)
 
 
 def start_autoconnect(pid: int, gen: int) -> None:
@@ -442,6 +460,12 @@ class H(BaseHTTPRequestHandler):
             finally:
                 lock.release()
             return self._send(200, {"ok": True})
+        if self.path == "/provision":
+            try:
+                return self._send(200, {"action": provision_tick()})
+            except Exception as e:  # noqa: BLE001
+                print(f"provision reload failed: {e}", flush=True)
+                return self._send(500, {"error": "provision reload failed"})
         if self.path not in ("/open", "/chown", "/add"):
             return self._send(404, {"error": "not found"})
         try:
@@ -512,6 +536,6 @@ def boot_autoconnect() -> None:
 
 if __name__ == "__main__":
     threading.Thread(target=boot_autoconnect, daemon=True).start()
-    threading.Thread(target=watch_provision, daemon=True).start()
+    threading.Thread(target=boot_provision_recheck, daemon=True).start()
     print("launcher listening on :3010", flush=True)
     ThreadingHTTPServer(("0.0.0.0", 3010), H).serve_forever()
