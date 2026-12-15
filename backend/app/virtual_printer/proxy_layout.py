@@ -3,7 +3,7 @@
 Each internal row owns a ``proxy_slot``; everything derives from it, so the proxy service,
 the provision file and the launcher's forwarders agree without talking to each other:
 
-* a block of 200 ports at ``BASE_PORT + 200 * slot``: primary MQTT +1, FTPS +2, passive
+* a block of 200 ports at ``BASE_PORT + 200 * slot``: primary MQTT +1, FTPS +2, camera +3, passive
   +10..+19; secondary the same +100;
 * two loopback addresses the plugin dials inside the OrcaSlicer container,
   ``127.0.1.(2*slot+1)`` (primary) and ``127.0.1.(2*slot+2)`` (secondary).
@@ -27,6 +27,7 @@ class Layout:
     ftps: int
     pasv_min: int
     pasv_max: int
+    camera: int = 0
 
     def as_dict(self, serial: str) -> dict:
         return {
@@ -34,6 +35,7 @@ class Layout:
             "ip": self.ip,
             "mqtt": self.mqtt,
             "ftps": self.ftps,
+            "camera": self.camera,
             "pasv": [self.pasv_min, self.pasv_max],
         }
 
@@ -50,4 +52,5 @@ def layout(slot: int, role: str) -> Layout:
         ftps=base + 2,
         pasv_min=base + 10,
         pasv_max=base + 19,
+        camera=base + 3,
     )

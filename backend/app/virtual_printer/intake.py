@@ -54,6 +54,7 @@ class VpNetwork:
     pasv_min: int
     pasv_max: int
     pasv_address: str = ""  # "" = the control socket's local IP
+    port_camera: int = 0  # 0 = no liveview listener (proxy printers only)
 
     @classmethod
     def from_config(cls, cfg: ServerConfig) -> VpNetwork:

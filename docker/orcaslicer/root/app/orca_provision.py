@@ -92,11 +92,13 @@ def _identity(raw, prov_dir: str) -> dict | None:
         return None
     if not 0 <= pasv[1] - pasv[0] < MAX_PASV:
         return None
+    camera = raw.get("camera")
     return {
         "serial": serial,
         "ip": ip,
         "mqtt": mqtt,
         "ftps": ftps,
+        "camera": camera if _isport(camera) else None,
         "pasv": (pasv[0], pasv[1]),
         "pin": pin,
     }
@@ -236,6 +238,8 @@ def forward_rules(prov: dict, printer_id) -> dict[tuple[str, int], tuple[str, in
         ip, host = ident["ip"], prov["host"]
         rules[(ip, 8883)] = (host, ident["mqtt"], "mqtt")
         rules[(ip, 990)] = (host, ident["ftps"], "ftps")
+        if ident.get("camera"):
+            rules[(ip, 6000)] = (host, ident["camera"], "camera")
         for port in range(ident["pasv"][0], ident["pasv"][1] + 1):
             rules.setdefault((ip, port), (host, port, "pasv"))
     return rules

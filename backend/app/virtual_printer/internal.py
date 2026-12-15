@@ -156,6 +156,7 @@ class InternalService:
                 pasv_min=lay.pasv_min,
                 pasv_max=lay.pasv_max,
                 pasv_address=lay.ip,
+                port_camera=lay.camera,
             )
             self.services.append(
                 make_service(

@@ -18,7 +18,9 @@ from pathlib import Path
 from typing import Any
 
 from app.config import Settings
+from app.services.redis_pool import get_async_redis
 from app.virtual_printer import certs
+from app.virtual_printer.camera import CameraServer
 from app.virtual_printer.filament import FilamentMirror
 from app.virtual_printer.ftps import FtpsServer
 from app.virtual_printer.intake import (
@@ -104,6 +106,7 @@ class VirtualPrinterService:
             mirror=mirror,
             on_clients=on_clients,
             always_idle=internal,
+            camera=bool(internal and net.port_camera and cfg.target_printer_id),
         )
         self.ftps = FtpsServer(
             upload_dir=self.upload_dir,
@@ -117,6 +120,17 @@ class VirtualPrinterService:
             pasv_address=net.pasv_address,
             on_upload=self._on_upload,
         )
+        self.camera: CameraServer | None = None
+        if internal and net.port_camera and cfg.target_printer_id:
+            self.camera = CameraServer(
+                printer_id=cfg.target_printer_id,
+                access_code=cfg.access_code,
+                cert_path=str(cert),
+                key_path=str(key),
+                bind=net.bind,
+                port=net.port_camera,
+                redis_factory=lambda: get_async_redis(settings.redis_url),
+            )
         self.ssdp = (
             None
             if internal
@@ -132,6 +146,8 @@ class VirtualPrinterService:
     async def start(self) -> None:
         await self.ftps.start()
         await self.mqtt.start()
+        if self.camera is not None:
+            await self.camera.start()
         if self.ssdp is not None:
             await self.ssdp.start()
         log.info(
@@ -149,6 +165,8 @@ class VirtualPrinterService:
             t.cancel()
         if self.ssdp is not None:
             await self.ssdp.stop()
+        if self.camera is not None:
+            await self.camera.stop()
         await self.mqtt.stop()
         await self.ftps.stop()
 
