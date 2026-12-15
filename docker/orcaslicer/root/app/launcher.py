@@ -69,6 +69,8 @@ state_lock = threading.Lock()
 last: dict | None = None
 # Outcome of the latest filament preload: {"status": applied|skipped|failed|none, "at", "mode"}
 preload_state: dict = {"status": "none", "at": None, "mode": None}
+# Latest /add re-check against the running instance (never overwrites the launch outcome)
+handoff_state: dict = {"status": "none", "at": None, "mode": "handoff"}
 child_pid: int | None = None
 child_session: str | None = None  # session dir of the running child's launch path
 ADD_TIMEOUT = 20.0
@@ -142,7 +144,9 @@ def prepare_session(paths: list[str], filaments: dict | None = None, printer_id=
 
 def _set_preload(status: str, mode: str) -> None:
     with state_lock:
-        preload_state.update(status=status, at=time.time(), mode=mode)
+        (handoff_state if mode == "handoff" else preload_state).update(
+            status=status, at=time.time(), mode=mode
+        )
 
 
 def preload(conf: dict, filaments: dict, mode: str = "launch") -> str:
@@ -251,6 +255,7 @@ def health() -> dict:
         "crashed": crashed,
         "proxy": PROXY.health(),
         "preload": dict(preload_state),
+        "handoff_preload": dict(handoff_state),
     }
 
 

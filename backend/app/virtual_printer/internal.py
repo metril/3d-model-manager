@@ -328,9 +328,7 @@ class _Runner:
                     except (TypeError, ValueError):
                         continue
                     kind = ev.get("type") if isinstance(ev, dict) else None
-                    if kind in _STATE_EVENTS and isinstance(
-                        ev.get("printer_id"), int
-                    ):
+                    if kind in _STATE_EVENTS and isinstance(ev.get("printer_id"), int):
                         await self.refresh_state(ev["printer_id"])
                     elif kind == PRINTERS_CHANGED and ev.get("source") != "proxy":
                         self.wake.set()

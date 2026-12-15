@@ -66,6 +66,14 @@ def overlay_state(state: dict | None, overlay: Overlay) -> dict | None:
             )
             if not same:
                 merged["tray_info_idx"] = ""
+        same = (
+            str(t.get("material") or t.get("tray_type") or "").lower()
+            == str(fields["material"]).lower()
+        )
+        if not same:  # the rest of the printer's data describes another filament
+            for k in ("nozzle_min", "nozzle_max", "sub_brand", "tray_uuid"):
+                if k not in fields:
+                    merged.pop(k, None)
         trays.append(merged)
     out = {**state, "trays": trays}
     ext = state.get("ext_tray")

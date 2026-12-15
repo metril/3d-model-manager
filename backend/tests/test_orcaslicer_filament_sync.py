@@ -180,4 +180,29 @@ def test_launcher_preload_status_and_handoff_check(monkeypatch, tmp_path):
     monkeypatch.setattr(launcher, "CONF", str(conf))
     monkeypatch.setattr(launcher.orca_preload, "apply", lambda conf, spec: True)
     assert launcher.check_preload({"slots": []}) == "applied"
-    assert launcher.preload_state["mode"] == "handoff"
+    h = launcher.health()
+    assert h["handoff_preload"]["status"] == "applied" and h["handoff_preload"]["mode"] == "handoff"
+    assert h["preload"]["status"] == "skipped"  # the launch outcome is not overwritten
+
+
+def test_material_change_drops_the_printers_other_filament_data():
+    st = _state(nozzle_min=190, nozzle_max=230, sub_brand="Bambu PLA Basic", tray_uuid="AB" * 16)
+    fields = spool_fields(_spool(nozzle_temp_min=None, nozzle_temp_max=None, brand=None))
+    t = overlay_state(st, {(0, 1): fields})["trays"][0]
+    for k in ("nozzle_min", "nozzle_max", "sub_brand", "tray_uuid"):
+        assert k not in t
+    assert report_fields(overlay_state(st, {(0, 1): fields}))["ams"]["tray_is_bbl_bits"] == "0"
+    same = overlay_state(
+        st,
+        {
+            (0, 1): spool_fields(
+                _spool(
+                    material_type="PLA",
+                    tray_info_idx=None,
+                    nozzle_temp_min=None,
+                    nozzle_temp_max=None,
+                )
+            )
+        },
+    )
+    assert same["trays"][0]["nozzle_min"] == 190 and same["trays"][0]["tray_uuid"]
