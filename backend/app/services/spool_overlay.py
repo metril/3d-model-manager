@@ -26,6 +26,8 @@ def spool_fields(s: Spool) -> dict[str, Any]:
         out["color"] = s.color_hex
     if s.tray_info_idx:
         out["tray_info_idx"] = s.tray_info_idx
+    if s.orca_preset:
+        out["orca_preset"] = s.orca_preset
     if s.brand:
         out["sub_brand"] = f"{s.brand} {s.material_type}"
     if s.nozzle_temp_min:

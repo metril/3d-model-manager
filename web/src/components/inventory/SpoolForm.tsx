@@ -65,6 +65,7 @@ function fieldsFor(spool: SpoolOut | undefined, prefill: SpoolFormPrefill | unde
     lowStockG: String(spool?.low_stock_g ?? 100),
     trayUuid: spool?.tray_uuid ?? prefill?.tray_uuid ?? "",
     trayInfoIdx: spool?.tray_info_idx ?? "",
+    orcaPreset: spool?.orca_preset ?? "",
     nozzleMin: spool?.nozzle_temp_min != null ? String(spool.nozzle_temp_min) : "",
     nozzleMax: spool?.nozzle_temp_max != null ? String(spool.nozzle_temp_max) : "",
     lastDried: toLocalInput(spool?.last_dried_at),
@@ -158,6 +159,7 @@ export function SpoolForm({
       low_stock_g: Number(fields.lowStockG) || 0,
       tray_uuid: fields.trayUuid.trim() || null,
       tray_info_idx: fields.trayInfoIdx.trim() || null,
+      orca_preset: fields.trayInfoIdx.trim() ? fields.orcaPreset.trim() || null : null,
       nozzle_temp_min: fields.nozzleMin.trim() === "" ? null : Number(fields.nozzleMin),
       nozzle_temp_max: fields.nozzleMax.trim() === "" ? null : Number(fields.nozzleMax),
     };
@@ -404,7 +406,7 @@ export function SpoolForm({
           </SettingsRow>
           <SettingsRow label={t("spoolForm.preset")} width="full" controlId="spool-preset" {...track("trayInfoIdx")}>
             {(id) => (
-              <FilamentPresetField id={id} value={fields.trayInfoIdx} onChange={(v) => setFields((f) => ({ ...f, trayInfoIdx: v }))} disabled={!canWrite} />
+              <FilamentPresetField id={id} value={fields.trayInfoIdx} preset={fields.orcaPreset} onChange={(v, preset) => setFields((f) => ({ ...f, trayInfoIdx: v, orcaPreset: preset ?? "" }))} disabled={!canWrite} />
             )}
           </SettingsRow>
           <SettingsRow label={t("spoolForm.nozzleTemp")} width="full" controlId="spool-nozzle-min" {...track("nozzleMin")}>

@@ -57,6 +57,8 @@ class Spool(Base):
     # Slicer filament preset id (Bambu/Orca ``filament_id``, e.g. GFA00): what a tray this spool
     # sits in reports as ``tray_info_idx``; NULL = the generic id for its material.
     tray_info_idx: Mapped[str | None] = mapped_column(String)
+    # Exact OrcaSlicer filament preset name picked for this spool (NULL = match by id/material).
+    orca_preset: Mapped[str | None] = mapped_column(String)
     nozzle_temp_min: Mapped[int | None] = mapped_column(Integer)
     nozzle_temp_max: Mapped[int | None] = mapped_column(Integer)
     # Linked Spoolman spool id (Q9); NULL = not linked.

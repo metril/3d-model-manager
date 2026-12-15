@@ -26,7 +26,7 @@ from app.virtual_printer.filament import FilamentMirror
 log = logging.getLogger("virtual_printer.mqtt")
 
 PrintCallback = Callable[[str, dict[str, Any]], Awaitable[None] | None]
-FilamentCommand = Callable[[dict[str, Any]], Awaitable[None]]
+FilamentCommand = Callable[[dict[str, Any]], Awaitable[dict[str, Any] | None]]
 FILAMENT_COMMANDS = frozenset({"ams_filament_setting", "extrusion_cali_sel", "ams_change_filament"})
 _PERIODIC_PUSH_S = 5.0
 MAX_PACKET = 1 << 20
@@ -73,7 +73,8 @@ class MqttBroker:
         # Proxy: report IDLE whatever happens, so sending to review is never blocked and the
         # plugin never sits on "Downloading 0%" (the print ack still says PREPARE).
         self.always_idle = always_idle
-        self._on_filament_command = on_filament_command
+        # OrcaSlicer -> app AMS slot edits; returns the ack to publish, if any
+        self.on_filament_command: FilamentCommand | None = on_filament_command
         self.camera = camera  # the proxy serves liveview on :6000
         self.on_clients = on_clients  # called with the authed session count on every change
         self.cert_path, self.key_path = cert_path, key_path
@@ -395,14 +396,12 @@ class MqttBroker:
         if isinstance(pr, dict) and pr.get("command") in ("project_file", "gcode_file"):
             await self._on_project_file(w, serial, pr)
         elif isinstance(pr, dict) and pr.get("command") in FILAMENT_COMMANDS:
-            await self.on_filament_command(pr)
+            hook = self.on_filament_command
+            ack = await hook(pr) if hook else None
+            if ack:
+                await self._publish(w, serial, ack)
         else:
             self._log_ignored(data)
-
-    async def on_filament_command(self, payload: dict[str, Any]) -> None:
-        """AMS filament commands from the slicer; a no-op unless a handler is injected."""
-        if self._on_filament_command is not None:
-            await self._on_filament_command(payload)
 
     @staticmethod
     def _log_ignored(data: dict) -> None:

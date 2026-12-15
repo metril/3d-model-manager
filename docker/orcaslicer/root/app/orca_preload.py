@@ -20,6 +20,7 @@ DEFAULT_COLOR = "#26A69A"  # Orca's own placeholder
 _IDX = re.compile(r"^[A-Za-z0-9_.-]{1,16}$")
 _MATERIAL = re.compile(r"^[A-Za-z0-9+_. -]{1,24}$")
 _BRAND = re.compile(r"^[A-Za-z0-9+_.()/ -]{1,64}$")
+_PRESET = re.compile(r"^[^\x00-\x1f\x7f]{1,128}$")
 _COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 _MODEL = re.compile(r"^[A-Za-z0-9 +_.-]{1,48}$")
 _FILAMENT_KEY = re.compile(r"^filament_\d\d$")
@@ -43,6 +44,8 @@ def validate_spec(raw) -> dict | None:
         slot = s.get("slot")
         if isinstance(slot, bool) or not isinstance(slot, int):
             return None
+        preset = s.get("orca_preset")
+        preset = preset.strip() if isinstance(preset, str) and _PRESET.match(preset.strip()) else ""
         idx, mat, color = s.get("tray_info_idx"), s.get("material"), s.get("color")
         idx = idx if isinstance(idx, str) and _IDX.match(idx) else ""
         mat = mat if isinstance(mat, str) and _MATERIAL.match(mat) else ""
@@ -53,6 +56,8 @@ def validate_spec(raw) -> dict | None:
             entry = {"slot": slot, "tray_info_idx": idx, "material": mat, "color": color}
             if brand:
                 entry["sub_brand"] = brand
+            if preset:
+                entry["orca_preset"] = preset
             clean.append(entry)
     clean.sort(key=lambda s: s["slot"])
     if not clean or len(clean) > MAX_SLOTS:
@@ -127,6 +132,9 @@ def pick_filament(slot: dict, machine: str, profiles: dict[str, dict]) -> str | 
         for n, d in profiles.items()
         if d.get("instantiation") != "false" and _compatible(n, profiles, machine)
     ]
+    exact = slot.get("orca_preset")
+    if exact and exact in usable:
+        return exact
     idx = slot["tray_info_idx"]
     cands = [n for n in usable if idx and _inherited(n, profiles, "filament_id") == idx]
     brand = _norm(slot.get("sub_brand") or "")
@@ -206,3 +214,53 @@ def apply(conf: dict, spec: dict, bbl_dir: str = BBL_DIR, user_dir: str = USER_D
         if n not in installed:
             installed.append(n)
     return True
+
+
+def _first(v):
+    """Orca stores most filament values as one-element lists of strings."""
+    if isinstance(v, list):
+        v = v[0] if v else None
+    return v if isinstance(v, str) and v else None
+
+
+def _temp(v) -> int | None:
+    try:
+        return int(float(_first(v)))
+    except (TypeError, ValueError):
+        return None
+
+
+def user_filaments(user_dir: str = USER_DIR, bbl_dir: str = BBL_DIR) -> list[dict]:
+    """The user's own filament presets (not system ones), for the app's spool form:
+    ``{name, filament_id, setting_id, inherits, filament_type, colour, nozzle_min, nozzle_max}``.
+    ``filament_id`` is the one a spool stores as ``tray_info_idx`` (inherited from the parent
+    preset when the user preset has none). Presets without an id are skipped."""
+    profiles = _scan(os.path.join(bbl_dir, "filament"), False)  # system parents resolve inherits
+    profiles.update(_scan(os.path.join(user_dir, "filament"), True))
+    out = []
+    for name in sorted(n for n, d in profiles.items() if d["_user"]):
+        d = profiles[name]
+        fid = _inherited(name, profiles, "filament_id")
+        if not isinstance(fid, str) or not fid:
+            continue
+        out.append(
+            {
+                "name": name,
+                "filament_id": fid,
+                "setting_id": d.get("setting_id")
+                if isinstance(d.get("setting_id"), str)
+                else None,
+                "inherits": d.get("inherits")
+                if isinstance(d.get("inherits"), str)
+                else None,
+                "filament_type": _first(_inherited(name, profiles, "filament_type")),
+                "colour": _first(_inherited(name, profiles, "default_filament_colour")),
+                "nozzle_min": _temp(
+                    _inherited(name, profiles, "nozzle_temperature_range_low")
+                ),
+                "nozzle_max": _temp(
+                    _inherited(name, profiles, "nozzle_temperature_range_high")
+                ),
+            }
+        )
+    return out
