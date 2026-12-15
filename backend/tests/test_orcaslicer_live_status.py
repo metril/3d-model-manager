@@ -63,11 +63,8 @@ def test_report_uses_live_state_and_falls_back_offline():
     assert b.status_report()["print"]["nozzle_temper"] == 25.0  # nothing reported yet: stub
     m.update(STATE)
     p = b.status_report()["print"]
-    assert p["gcode_state"] == "IDLE" and p["mc_percent"] == 42 and p["nozzle_temper"] == 215.5
-    assert p["mc_print_stage"] == ""
-    b.always_idle = False
-    assert b.status_report()["print"]["gcode_state"] == "RUNNING"
-    b.always_idle = True
+    assert p["gcode_state"] == "RUNNING" and p["mc_percent"] == 42  # the real state, like a printer
+    assert p["nozzle_temper"] == 215.5 and p["mc_print_stage"] == ""
     assert "ams" in p  # filament fields still merged
     m.update(None)  # printer offline: stub again, trays kept
     p = b.status_report()["print"]
@@ -84,7 +81,7 @@ def test_ack_stays_prepare_while_report_is_live():
     m.update(STATE)
     b = broker(m)
     b.set_state("PREPARE", "x.3mf")  # ignored for proxies: ack carries PREPARE itself
-    assert b.status_report()["print"]["gcode_state"] == "IDLE"  # never blocks Send
+    assert b.status_report()["print"]["gcode_state"] == "RUNNING"  # real state, not the ack's
 
 
 @pytest.mark.asyncio

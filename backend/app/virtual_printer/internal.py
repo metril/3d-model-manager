@@ -15,7 +15,6 @@ import contextlib
 import json
 import logging
 import signal
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -25,11 +24,11 @@ from sqlalchemy import select
 
 from app.config import Settings
 from app.crypto import decrypt_secret
-from app.models import PrintJob, PrintQueueEntry, VirtualPrinter
-from app.models.enums import PrintJobState, VirtualPrinterMode
+from app.models import VirtualPrinter
+from app.models.enums import VirtualPrinterMode
 from app.printers.base import state_key
-from app.printers.commands import PRINTING_STATES
 from app.services.events import CHANNEL, publish_event
+from app.services.permissions import can_control_sync
 from app.services.printer_events import SPOOLS_CHANGED
 from app.services.redis_pool import get_async_redis, get_sync_redis
 from app.services.spool_overlay import load_overlay, overlay_state
@@ -128,32 +127,8 @@ def read_session(settings: Settings) -> SessionTarget | None:
         client.close()
 
 
-ORCA_JOB_POLL_S = 5.0
-_ACTIVE_JOB_STATES = (PrintJobState.STARTING, PrintJobState.PRINTING, PrintJobState.PAUSED)
-
-
-def orca_job_running(printer_id: int) -> bool:
-    """An app job on this printer that came from an OrcaSlicer review entry is in progress."""
-    with base.sync_session() as s:
-        return (
-            s.scalar(
-                select(PrintQueueEntry.id)
-                .join(PrintJob, PrintJob.id == PrintQueueEntry.print_job_id)
-                .where(
-                    PrintQueueEntry.source == "orcaslicer",
-                    PrintJob.printer_id == printer_id,
-                    PrintJob.state.in_(_ACTIVE_JOB_STATES),
-                )
-                .limit(1)
-            )
-            is not None
-        )
-
-
 class InternalService:
     """Both identities of one proxy printer, sharing one filament mirror."""
-
-    _orca_job_at = 0.0
 
     def __init__(
         self,
@@ -203,13 +178,31 @@ class InternalService:
         pid = self.spec.cfg.target_printer_id
         if pid is None:
             return None
+        if not await asyncio.to_thread(self._may_control, pid):
+            return filament_commands.denied(pr)
         return await filament_commands.handle(self._settings, pid, pr)
 
     async def _device_command(self, section: str, body: dict) -> dict | None:
         pid = self.spec.cfg.target_printer_id
         if pid is None:
             return None
+        if not await asyncio.to_thread(self._may_control, pid):
+            return device_commands.ack(section, body, False, "printer access denied")
         return await device_commands.handle(self._settings, pid, section, body)
+
+    def _may_control(self, printer_id: int) -> bool:
+        """The user whose OrcaSlicer session is open may control this printer (same rule as the
+        app's slot/control endpoints: admin, or ``printers:control`` + the printer's control
+        ACL). No session, or an unreadable one, means no."""
+        try:
+            sess = read_session(self._settings)
+            if sess is None:
+                return False
+            with base.sync_session() as s:
+                return can_control_sync(s, sess.user_id, printer_id)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("device command access check failed: %s", type(exc).__name__)
+            return False
 
     def problems(self) -> list[str]:
         return [p for svc in self.services for p in preflight(svc.net)]
@@ -243,10 +236,7 @@ class InternalService:
 
     async def refresh(self, state: dict | None) -> bool:
         """Adopt the real printer's state; push to connected sessions only when it changed."""
-        flipped = await self._track_orca_job(state)
         filaments = self.mirror.update(state)
-        if flipped and not filaments:
-            self.mirror.live_changed = True
         if filaments:
             self._cancel_live_push()
             for svc in self.services:
@@ -254,33 +244,6 @@ class InternalService:
         elif self.mirror.live_changed and self.connected and self._live_task is None:
             self._live_task = asyncio.create_task(self._live_push())
         return filaments
-
-    async def _track_orca_job(self, state: dict | None) -> bool:
-        """Is the real printer's running job one sent from OrcaSlicer? True when that changed.
-
-        Only then does the proxy report the real ``gcode_state`` (Pause/Stop enabled in Orca's
-        Device tab); otherwise it stays idle so Send is never blocked. Looked up at most every
-        ``ORCA_JOB_POLL_S`` and only while the printer is printing.
-        """
-        spec = getattr(self, "spec", None)
-        pid = spec.cfg.target_printer_id if spec is not None else None
-        printing = isinstance(state, dict) and state.get("gcode_state") in PRINTING_STATES
-        now = time.monotonic()
-        if pid is None or not printing:
-            found = False
-            self._orca_job_at = 0.0
-        elif now - self._orca_job_at < ORCA_JOB_POLL_S:
-            return False
-        else:
-            self._orca_job_at = now
-            try:
-                found = await asyncio.to_thread(orca_job_running, pid)
-            except Exception as exc:  # noqa: BLE001
-                log.warning("orca job lookup failed: %s", type(exc).__name__)
-                found = False
-        flipped = found != self.mirror.orca_job
-        self.mirror.orca_job = found
-        return flipped
 
     def _cancel_live_push(self) -> None:
         if self._live_task is not None:

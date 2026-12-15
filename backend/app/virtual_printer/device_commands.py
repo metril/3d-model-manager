@@ -9,14 +9,15 @@ check, ``stop`` marks the app job as user-stopped, and so on. Nothing is passed 
 a ``gcode_line`` is only accepted when every line is one of the few gcodes Orca's controls send
 (home, jog, extrude, temperatures, fans), anything else is refused.
 
-Numbers are clamped to the app's limits before validation (Orca's UI can exceed them). The result
-printerd writes is awaited and reported in the ack (``result`` success/fail + ``reason``), like a
+Numbers are clamped to the app's limits before validation (Orca's UI can exceed them). The reply
+printerd publishes is awaited and reported in the ack (``result`` success/fail + ``reason``), like a
 real printer; unsupported commands get a failure ack so OrcaSlicer never hangs on them.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -25,13 +26,12 @@ from typing import Any
 
 from app.config import Settings
 from app.printers import commands as cmds
-from app.printers.base import cmd_result_key, command_channel
+from app.printers.base import cmd_reply_channel, command_channel
 from app.services.redis_pool import get_async_redis
 
 log = logging.getLogger("virtual_printer.device_commands")
 
 REPLY_TIMEOUT_S = 8.0
-_POLL_S = 0.1
 Step = tuple[str, dict[str, Any]]
 
 
@@ -86,7 +86,7 @@ def extrude(mm: float) -> Step:
 
 
 # -- gcode_line --------------------------------------------------------------
-_PREAMBLE = frozenset({"G90", "G91", "M83", "M82", "M211", "M1002"})  # modes Orca wraps jogs in
+_IGNORED = frozenset({"M211", "M1002"})  # reference-mode wrappers Orca puts around jogs
 _WORD = re.compile(r"([A-Za-z])\s*(-?\d+(?:\.\d+)?)?")
 
 
@@ -100,34 +100,56 @@ def _words(tokens: list[str]) -> dict[str, float | None]:
     return out
 
 
+def _need_s(w: dict[str, float | None]) -> float:
+    if w.get("S") is None:
+        raise Unsupported("S value missing")
+    return w["S"]  # type: ignore[return-value]
+
+
 def gcode_steps(param: str) -> list[Step]:
-    """The app commands equivalent to Orca's ``gcode_line``; ``[]`` for a pure mode change."""
+    """The app commands equivalent to Orca's ``gcode_line``; ``[]`` for a pure mode change.
+
+    G90/G91 (XYZ) and M82/M83 (E) are tracked within the param (a printer would keep them across
+    lines, but Orca always sets the mode it needs): moves are only accepted in relative mode,
+    and an E move needs relative extrusion (M83).
+    """
     steps: list[Step] = []
+    relative, rel_e = False, False
     for raw in param.replace("\r", "").split("\n"):
         line = raw.split(";", 1)[0].strip()
         if not line:
             continue
         tokens = line.split()
         op = tokens[0].upper()
-        if op in _PREAMBLE:
+        if op in _IGNORED:
             continue
         w = _words(tokens[1:])
-        if op == "G28":
+        if op in ("G90", "G91"):
+            relative = op == "G91"
+        elif op in ("M82", "M83"):
+            rel_e = op == "M83"
+        elif op == "G28":
+            if any(a in w for a in "XYZ"):
+                raise Unsupported("homing single axes is not supported")
             steps.append(("home", {}))
         elif op == "G29":
             steps.append(
                 ("calibrate", {"bed_leveling": True, "vibration": False, "motor_noise": False})
             )
-        elif op in ("M140", "M104"):
-            steps.append(temperature("bed" if op == "M140" else "nozzle", w.get("S") or 0))
+        elif op == "M140":
+            steps.append(temperature("bed", _need_s(w)))
+        elif op == "M104":
+            t = w.get("T")
+            steps.append(temperature("nozzle", _need_s(w), None if t is None else int(t)))
         elif op == "M106":
-            pct = (w.get("S") or 0) * 100 / 255  # gcode fan speed is 0-255
-            steps.append(fan(w.get("P") or 1, pct))
+            steps.append(fan(w.get("P") or 1, _need_s(w) * 100 / 255))  # gcode speed is 0-255
         elif op in ("G0", "G1"):
             axes = {a: v for a, v in w.items() if a in "XYZE" and v is not None}
             if len(axes) != 1:
                 raise Unsupported("only single-axis moves are supported")
             ((axis, mm),) = axes.items()
+            if not (rel_e if axis == "E" else relative):
+                raise Unsupported("absolute moves are not supported")
             if mm == 0:
                 continue
             steps.append(extrude(mm) if axis == "E" else jog(axis, mm))
@@ -146,7 +168,8 @@ def _calibration(body: dict) -> list[Step]:
 
 
 def _ams_change(body: dict) -> list[Step]:
-    if int(_num(body.get("slot_id")) or 0) == 255:  # Orca's "unload" marker
+    # Orca's unload marker: slot_id 255 (new protocol) or target 255 (old)
+    if _num(body.get("slot_id")) == 255 or _num(body.get("target")) == 255:
         return [("unload_filament", {})]
     return [("load_filament", {"tray": int(_req(body, "target"))})]
 
@@ -186,6 +209,8 @@ def _print(body: dict) -> list[Step]:
     if cmd == "calibration":
         return _calibration(body)
     if cmd == "print_option":
+        if "auto_recovery" not in body:
+            raise Unsupported("only auto_recovery is supported")
         return [
             (
                 "set_print_option",
@@ -245,30 +270,39 @@ def ack(section: str, body: dict, ok: bool, reason: str = "") -> dict:
 
 
 async def _run_step(settings: Settings, printer_id: int, command: str, args: dict) -> str:
-    """Send one validated command and wait for printerd's result. ``""`` = ok, else the reason."""
+    """Send one validated command and wait for printerd's reply. ``""`` = ok, else the reason."""
     try:
         clean = cmds.validate(command, args)
     except cmds.CommandError as exc:
         return str(exc) or "invalid"
     rid = uuid.uuid4().hex
     client = get_async_redis(settings.redis_url)
+    ps = client.pubsub()
     try:
-        await client.publish(
+        await ps.subscribe(cmd_reply_channel(printer_id, rid))  # before publishing: no lost reply
+        n = await client.publish(
             command_channel(printer_id),
             json.dumps({"command": command, "args": clean, "request_id": rid}),
         )
+        if not n:
+            return "printerd is not running"
         loop = asyncio.get_running_loop()
         end = loop.time() + REPLY_TIMEOUT_S
-        while loop.time() < end:
-            raw = await client.get(cmd_result_key(printer_id, rid))
-            if raw:
-                res = json.loads(raw)
-                if res.get("ok"):
-                    return ""
-                return str(res.get("message") or res.get("code") or "failed")
-            await asyncio.sleep(_POLL_S)
+        while (left := end - loop.time()) > 0:
+            msg = await ps.get_message(ignore_subscribe_messages=True, timeout=min(left, 1.0))
+            if msg is None:
+                continue
+            try:
+                res = json.loads(msg["data"])
+            except (TypeError, ValueError):
+                continue
+            if res.get("ok"):
+                return ""
+            return str(res.get("message") or res.get("code") or "failed")
         return "the printer did not answer"
     finally:
+        with contextlib.suppress(Exception):
+            await ps.aclose()
         await client.aclose()
 
 

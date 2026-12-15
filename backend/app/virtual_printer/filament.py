@@ -305,8 +305,6 @@ class FilamentMirror:
         self._sig: str | None = None
         self.live: dict | None = None  # live_fields of the latest state; None = offline
         self.live_changed = False  # the last update() changed only the live fields
-        # the real printer's running job was sent from OrcaSlicer (set by InternalService)
-        self.orca_job = False
 
     def update(self, state: dict | None) -> bool:
         """Adopt ``state`` (None = printer offline/unknown: keep the last known trays).
