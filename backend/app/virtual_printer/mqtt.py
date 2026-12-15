@@ -65,6 +65,7 @@ class MqttBroker:
         on_clients: Callable[[int], None] | None = None,
         always_idle: bool = False,
         on_filament_command: FilamentCommand | None = None,
+        camera: bool = False,
     ):
         self.serial, self.model, self.access_code = serial, model, access_code
         # OrcaSlicer proxy: the real printer's filaments/nozzle; None = a plain LAN printer.
@@ -73,6 +74,7 @@ class MqttBroker:
         # plugin never sits on "Downloading 0%" (the print ack still says PREPARE).
         self.always_idle = always_idle
         self._on_filament_command = on_filament_command
+        self.camera = camera  # the proxy serves liveview on :6000
         self.on_clients = on_clients  # called with the authed session count on every change
         self.cert_path, self.key_path = cert_path, key_path
         self.bind, self.port = bind, port
@@ -142,6 +144,8 @@ class MqttBroker:
             rep.update(live)
             rep["stg_cur"] = live["stg_cur"]
             rep.setdefault("subtask_name", name.removesuffix(".3mf").removesuffix(".gcode"))
+        if self.camera:
+            rep["ipcam"] = {**rep["ipcam"], "liveview": {"local": "local", "remote": "disabled"}}
         rep.update(extra)
         return {"print": rep}
 
