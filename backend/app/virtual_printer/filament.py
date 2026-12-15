@@ -226,16 +226,92 @@ def version_modules(state: dict | None) -> list[tuple[str, str, str, str]]:
     ]
 
 
+def _num(v: Any) -> float | None:
+    return float(v) if isinstance(v, int | float) and not isinstance(v, bool) else None
+
+
+def _fan(pct: Any) -> str:
+    n = _num(pct)
+    return str(max(0, min(15, round(n * 15 / 100)))) if n is not None else "0"
+
+
+def _stg_cur(stage: Any) -> int:
+    from app.printers.stages import STAGE_NAMES
+
+    for n, name in STAGE_NAMES.items():
+        if name == stage:
+            return n
+    return 255  # idle / unknown
+
+
+def live_fields(state: dict | None) -> dict | None:
+    """Live ``print`` fields (temps, progress, state, fans...) from printerd's normalized state.
+
+    ``None`` when the printer is offline or has not reported yet: the caller falls back to
+    its static stub. Only fields the printer actually reported are included.
+    """
+    if not isinstance(state, dict) or not state.get("connected", True):
+        return None
+    gs = state.get("gcode_state")
+    if not isinstance(gs, str) or not gs:
+        return None
+    out: dict[str, Any] = {"gcode_state": gs}
+    for src, dst in (
+        ("nozzle_temper", "nozzle_temper"),
+        ("nozzle_target", "nozzle_target_temper"),
+        ("bed_temper", "bed_temper"),
+        ("bed_target", "bed_target_temper"),
+        ("chamber_temper", "chamber_temper"),
+        ("chamber_target", "chamber_target_temper"),
+    ):
+        v = _num(state.get(src))
+        if v is not None:
+            out[dst] = v
+    for src, dst in (
+        ("mc_percent", "mc_percent"),
+        ("mc_remaining_time", "mc_remaining_time"),
+        ("layer_num", "layer_num"),
+        ("total_layer_num", "total_layer_num"),
+        ("print_error", "print_error"),
+        ("speed_level", "spd_lvl"),
+    ):
+        v = _int(state.get(src))
+        if v is not None:
+            out[dst] = v
+    for src, dst in (
+        ("fan_part_pct", "cooling_fan_speed"),
+        ("fan_aux_pct", "big_fan1_speed"),
+        ("fan_chamber_pct", "big_fan2_speed"),
+    ):
+        if state.get(src) is not None:
+            out[dst] = _fan(state.get(src))
+    if state.get("light_on") is not None:
+        out["lights_report"] = [
+            {"node": "chamber_light", "mode": "on" if state["light_on"] else "off"}
+        ]
+    if isinstance(state.get("subtask_name"), str):
+        out["subtask_name"] = state["subtask_name"]
+    if isinstance(state.get("wifi_signal"), str) and state["wifi_signal"]:
+        out["wifi_signal"] = state["wifi_signal"]
+    out["stg_cur"] = _stg_cur(state.get("stage"))
+    return out
+
+
 class FilamentMirror:
     """Holds the last known printer state and reports whether a new one changes the report."""
 
     def __init__(self) -> None:
         self.state: dict | None = None
         self._sig: str | None = None
+        self.live: dict | None = None  # live_fields of the latest state; None = offline
+        self.live_changed = False  # the last update() changed only the live fields
 
     def update(self, state: dict | None) -> bool:
         """Adopt ``state`` (None = printer offline/unknown: keep the last known trays).
         Returns True when the report changed."""
+        live = live_fields(state)
+        self.live_changed = live != self.live
+        self.live = live
         sig = signature(state)
         if sig is None or sig == self._sig:
             return False
