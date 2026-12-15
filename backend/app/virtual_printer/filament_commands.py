@@ -122,3 +122,15 @@ async def handle(settings: Settings, printer_id: int, pr: dict) -> dict:
             "reason": "" if ok else "invalid filament setting",
         }
     }
+
+
+def denied(pr: dict) -> dict:
+    """Failure ack for a user without control access to the printer."""
+    return {
+        "print": {
+            "command": pr.get("command", COMMAND),
+            "sequence_id": str(pr.get("sequence_id", "0")),
+            "result": "fail",
+            "reason": "printer access denied",
+        }
+    }

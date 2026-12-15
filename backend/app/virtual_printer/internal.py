@@ -28,11 +28,12 @@ from app.models import VirtualPrinter
 from app.models.enums import VirtualPrinterMode
 from app.printers.base import state_key
 from app.services.events import CHANNEL, publish_event
+from app.services.permissions import can_control_sync
 from app.services.printer_events import SPOOLS_CHANGED
 from app.services.redis_pool import get_async_redis, get_sync_redis
 from app.services.spool_overlay import load_overlay, overlay_state
 from app.tasks import base
-from app.virtual_printer import filament_commands, proxy_layout
+from app.virtual_printer import device_commands, filament_commands, proxy_layout
 from app.virtual_printer.filament import FilamentMirror
 from app.virtual_printer.intake import SessionTarget, VpConfig, VpNetwork
 from app.virtual_printer.service import VirtualPrinterService, preflight
@@ -170,13 +171,38 @@ class InternalService:
             )
             if (mqtt := getattr(svc, "mqtt", None)) is not None:
                 mqtt.on_filament_command = self._filament_command
+                mqtt.on_device_command = self._device_command
             self.services.append(svc)
 
     async def _filament_command(self, pr: dict) -> dict | None:
         pid = self.spec.cfg.target_printer_id
         if pid is None:
             return None
+        if not await asyncio.to_thread(self._may_control, pid):
+            return filament_commands.denied(pr)
         return await filament_commands.handle(self._settings, pid, pr)
+
+    async def _device_command(self, section: str, body: dict) -> dict | None:
+        pid = self.spec.cfg.target_printer_id
+        if pid is None:
+            return None
+        if not await asyncio.to_thread(self._may_control, pid):
+            return device_commands.ack(section, body, False, "printer access denied")
+        return await device_commands.handle(self._settings, pid, section, body)
+
+    def _may_control(self, printer_id: int) -> bool:
+        """The user whose OrcaSlicer session is open may control this printer (same rule as the
+        app's slot/control endpoints: admin, or ``printers:control`` + the printer's control
+        ACL). No session, or an unreadable one, means no."""
+        try:
+            sess = read_session(self._settings)
+            if sess is None:
+                return False
+            with base.sync_session() as s:
+                return can_control_sync(s, sess.user_id, printer_id)
+        except Exception as exc:  # noqa: BLE001
+            log.warning("device command access check failed: %s", type(exc).__name__)
+            return False
 
     def problems(self) -> list[str]:
         return [p for svc in self.services for p in preflight(svc.net)]
