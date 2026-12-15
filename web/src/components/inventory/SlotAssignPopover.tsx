@@ -120,7 +120,7 @@ export function SlotAssignPopover({
                 <>
                   <CommandEmpty>{t("slotAssign.none")}</CommandEmpty>
                   <CommandGroup>
-                    <CommandItem value="unassigned" onSelect={() => assign(null)}>
+                    <CommandItem value="unassigned" disabled={assignSlot.isPending} onSelect={() => assign(null)}>
                       <CheckIcon className={cn("size-4", tray.spool ? "opacity-0" : "opacity-100")} />
                       {t("slotAssign.unassigned")}
                     </CommandItem>
@@ -128,6 +128,7 @@ export function SlotAssignPopover({
                       <CommandItem
                         key={spool.id}
                         value={`${spool.id} ${spool.material_type} ${spool.color_name ?? ""} ${spool.brand ?? ""}`}
+                        disabled={assignSlot.isPending}
                         onSelect={() => assign(spool.id)}
                       >
                         <CheckIcon className={cn("size-4 shrink-0", tray.spool?.id === spool.id ? "opacity-100" : "opacity-0")} />
