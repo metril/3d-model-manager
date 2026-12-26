@@ -23,7 +23,7 @@ import unicodedata
 import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Literal
 
@@ -1626,6 +1626,15 @@ class OpError(HTTPException):
         self.code = code
 
 
+def _store_failed(what: str) -> OpError:
+    return OpError(
+        status.HTTP_409_CONFLICT,
+        "store_failed",
+        f"{what} was never stored: leave it out of the new version "
+        "(replace_paths) or replace it in the web app",
+    )
+
+
 async def create_revision(
     db: AsyncSession,
     backend: StorageBackend,
@@ -1710,6 +1719,17 @@ async def create_revision(
             backend_by_id.setdefault(bid, default_backend)
         old_file_backend_id[old_file.id] = bid
 
+    # An unverified source with no live job: copy it only if its bytes are
+    # really there, or the copy would be marked verified.
+    for old_file in old_files:
+        if old_file.verified_at is None and not await anyio.to_thread.run_sync(
+            layout.object_matches,
+            backend_by_id[old_file_backend_id[old_file.id]],
+            old_file.storage_path,
+            old_file.blob_hash,
+        ):
+            raise _store_failed(old_file.rel_path)
+
     new_revision = Revision(
         model_id=model.id,
         number=next_number,
@@ -1735,8 +1755,12 @@ async def create_revision(
             new_key = layout.file_key(model.slug, dir_name, old_file.rel_path)
             be.copy(old_file.storage_path, new_key)
 
-    await anyio.to_thread.run_sync(_snapshot_copy)
+    try:
+        await anyio.to_thread.run_sync(_snapshot_copy)
+    except StorageKeyNotFound:
+        raise _store_failed("a file of the current version") from None
 
+    now = datetime.now(UTC)
     new_files: list[File] = []
     for old_file in old_files:
         new_file = File(
@@ -1744,10 +1768,9 @@ async def create_revision(
             blob_hash=old_file.blob_hash,
             rel_path=old_file.rel_path,
             storage_path=layout.file_key(model.slug, dir_name, old_file.rel_path),
-            # Unverified until a scan (SPEC "Rescan/reconcile") touches
-            # it -- the copy itself is trusted, but nothing has stat'd
-            # the resulting file yet.
-            verified_at=None,
+            # The copy succeeded and no store job will ever settle this
+            # row: unverified, the reaper would take it for an orphan.
+            verified_at=now,
             backend_id=old_file_backend_id[old_file.id],
             created_by_user_id=created_by_user_id,
         )
@@ -1758,7 +1781,7 @@ async def create_revision(
         await db.flush()  # assigns new_file.id, needed for file_locations below
         for new_file in new_files:
             db.add(
-                FileLocation(file_id=new_file.id, backend_id=new_file.backend_id, verified_at=None)
+                FileLocation(file_id=new_file.id, backend_id=new_file.backend_id, verified_at=now)
             )
         # Prints keep pointing at their parts, now the copies.
         old_to_new = {o.id: n.id for o, n in zip(old_files, new_files, strict=True)}

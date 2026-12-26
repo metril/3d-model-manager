@@ -3,7 +3,8 @@
 * ``verified_at IS NULL`` whose latest ``store_to_backend`` job failed/died
   more than an hour ago will never be settled by anything;
 * ``verified_at IS NULL`` with no ``store_to_backend`` job at all, older than
-  an hour;
+  an hour: verified if its object exists and matches, else the row (never an
+  object) is dropped;
 * ``*.replaced-<hex>`` tombstones left by an upload-replace that crashed
   between enqueue and deleting the old row, once the replacing file's job has
   finished and is an hour old (or restored to its original name when the
@@ -28,7 +29,7 @@ from app.models import Job
 from app.models.library import File, Model, Revision
 from app.models.storage import FileLocation
 from app.services import jobs as jobs_service
-from app.services import pending_deletes, spool
+from app.services import layout, pending_deletes, spool
 from app.services.storage_backends import backend_for_id_sync, resolve_backend_for_file_sync
 
 log = logging.getLogger(__name__)
@@ -48,7 +49,31 @@ def _latest_jobs_subq(cutoff: datetime):
     )
 
 
-def _delete(session: SyncSession, settings: Settings, file: File, job_id: object | None) -> None:
+def _verify_if_stored(session: SyncSession, settings: Settings, file: File) -> bool:
+    """Mark ``file`` verified when its bytes are on storage and match."""
+    backend = resolve_backend_for_file_sync(session, settings, file)
+    if not layout.object_matches(backend, file.storage_path, file.blob_hash):
+        return False
+    now = datetime.now(UTC)
+    file.verified_at = now
+    for loc in session.execute(
+        select(FileLocation).where(
+            FileLocation.file_id == file.id, FileLocation.verified_at.is_(None)
+        )
+    ).scalars():
+        loc.verified_at = now
+    session.commit()
+    return True
+
+
+def _delete(
+    session: SyncSession,
+    settings: Settings,
+    file: File,
+    job_id: object | None,
+    *,
+    keep_object: bool = False,
+) -> None:
     path, fid, revision_id, blob_hash = (
         file.storage_path,
         file.id,
@@ -59,7 +84,7 @@ def _delete(session: SyncSession, settings: Settings, file: File, job_id: object
         select(func.count()).select_from(File).where(File.storage_path == path, File.id != fid)
     )
     targets = []
-    if not shared:
+    if not shared and not keep_object:
         targets = [(resolve_backend_for_file_sync(session, settings, file), file.backend_id, path)]
         for loc in session.execute(
             select(FileLocation).where(FileLocation.file_id == fid)
@@ -111,16 +136,30 @@ def reap_unverified_files_sync(
     has_job = select(Job.id).where(
         Job.subject_type == "file", Job.type == "store_to_backend", Job.subject_id == File.id
     )
-    targets += [
-        (f, None)
-        for f in session.execute(
+    # Such a row may still have its bytes (version copies were once left
+    # unverified): verify it then, and never delete an object for this case.
+    jobless: set[int] = set()
+    for f in (
+        session.execute(
             select(File).where(
                 File.verified_at.is_(None),
                 File.created_at < cutoff,
                 ~has_job.exists(),
             )
-        ).scalars()
-    ]
+        )
+        .scalars()
+        .all()
+    ):
+        fid = f.id
+        try:
+            if _verify_if_stored(session, settings, f):
+                continue
+        except Exception:
+            session.rollback()
+            log.exception("could not check unverified file %s", fid)
+            continue
+        jobless.add(fid)
+        targets.append((f, None))
 
     # 2. Tombstones whose replacing file's job finished long ago.
     for t in session.execute(select(File).where(File.rel_path.contains(_TOMBSTONE))).scalars():
@@ -151,7 +190,7 @@ def reap_unverified_files_sync(
     for file, jid in targets:
         fid = file.id
         try:
-            _delete(session, settings, file, jid)
+            _delete(session, settings, file, jid, keep_object=fid in jobless)
             reaped += 1
         except Exception:
             session.rollback()

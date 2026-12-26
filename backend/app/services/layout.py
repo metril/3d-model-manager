@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from blake3 import blake3
 from slugify import slugify
 
 from app.models.enums import BlobFormat, BlobKind
@@ -70,6 +71,17 @@ def sidecar_key(slug: str) -> str:
 def sidecar_content(model_id: int, slug: str, name: str) -> dict[str, object]:
     """The sidecar's JSON body (SPEC: ``{model_id, slug, name}``)."""
     return {"model_id": model_id, "slug": slug, "name": name}
+
+
+def object_matches(backend: StorageBackend, key: str, blob_hash: str) -> bool:
+    """Whether ``key`` holds exactly the bytes named by ``blob_hash``. Reads
+    the whole object; synchronous."""
+    if not backend.exists(key):
+        return False
+    hasher = blake3()
+    for chunk in backend.read(key):
+        hasher.update(chunk)
+    return hasher.hexdigest() == blob_hash
 
 
 def write_sidecar(backend: StorageBackend, model_id: int, slug: str, name: str) -> None:

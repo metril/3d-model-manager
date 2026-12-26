@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import unicodedata
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 import redis as redis_lib
-from sqlalchemy import select
+from sqlalchemy import select, text
 
+from app.config import get_settings
 from app.main import create_app
 from app.models import AuditLog, File, Model, Tag
+from app.services import file_reaper
+from app.tasks import base as tasks_base
 from app.tasks.ingest import store_to_backend
 
 pytestmark = pytest.mark.usefixtures("library_root", "data_dir")
@@ -441,3 +444,58 @@ async def test_rate_limit(client, make_user, login_as):
     r = await client.get(f"{BASE}/tags", headers=h)
     assert r.status_code == 429 and r.json()["code"] == "rate_limited"
     assert r.headers["Retry-After"]
+
+
+# -- version copies survive the reaper --------------------------------------------
+
+
+def _reap() -> int:
+    with tasks_base.sync_session() as s:
+        return file_reaper.reap_unverified_files_sync(s, get_settings())
+
+
+async def _age(db) -> None:
+    then = datetime.now(UTC) - timedelta(hours=2)
+    await db.execute(text("update files set created_at = :t"), {"t": then})
+    await db.execute(text("update jobs set created_at = :t"), {"t": then})
+    await db.commit()
+
+
+@pytest.mark.parametrize("route", ["session", "library"])
+async def test_version_copies_are_not_reaped(
+    client, authenticated_client, db_session, backend, admin_user, route
+):
+    h = _h(await _mint(authenticated_client))
+    model = await _model(client, h)
+    mid, v1 = model["id"], model["current_version_id"]
+    assert (await _put(client, h, v1, "keep.txt", b"k")).status_code == 201
+    if route == "session":
+        r = await authenticated_client.post(f"/api/models/{mid}/revisions", json={})
+    else:
+        r = await _new_version(client, h, mid, v1)
+    assert r.status_code == 201, r.text
+    v2 = r.json()["id"]
+    await _age(db_session)
+    assert _reap() == 0
+    assert await _paths(client, h, v1) == await _paths(client, h, v2) == ["keep.txt"]
+    assert len([e for e in backend.walk(model["slug"]) if e.key.endswith("keep.txt")]) == 2
+
+
+async def test_reaper_repairs_copies_left_unverified(client, make_key, db_session):
+    _, h = await make_key()
+    model = await _model(client, h)
+    v1 = model["current_version_id"]
+    await _put(client, h, v1, "keep.txt", b"k")
+    await _new_version(client, h, model["id"], v1)
+    # the state existing installs are in
+    await db_session.execute(
+        text(
+            "update files set verified_at = null where id not in "
+            "(select subject_id from jobs where subject_type = 'file')"
+        )
+    )
+    await db_session.commit()
+    await _age(db_session)
+    assert _reap() == 0
+    db_session.expire_all()
+    assert all(f.verified_at for f in (await db_session.scalars(select(File))).all())
