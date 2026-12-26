@@ -14,7 +14,7 @@ import httpx
 import numpy as np
 import pytest
 import trimesh
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from alembic import command
@@ -24,7 +24,7 @@ from app.models.enums import BlobFormat, BlobKind, PartsStatus
 from app.pipeline import parts, render
 from app.services import blob_parts, blob_sweep, derivatives, jobs
 from app.tasks import pipeline
-from app.tasks.base import sync_session
+from app.tasks.base import get_sync_engine, sync_session
 from tests.migration_helpers import _run_alembic
 from tests.step_builder import assembly_step
 from tests.threemf_builder import _cube, make_coloured_project_3mf
@@ -397,6 +397,47 @@ async def test_backfill_skips_unreadable_blob_until_next_start(
     assert chained[-1]["kwargs"] == {"skip": [f.blob_hash]}
     assert pipeline.backfill_parts(**chained[-1]["kwargs"]) == 0
     assert len(chained) == 1
+
+
+def _lock_free() -> bool:
+    with get_sync_engine().connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        key = pipeline.PARTS_BACKFILL_LOCK
+        got = conn.scalar(select(func.pg_try_advisory_lock(key)))
+        if got:
+            conn.execute(select(func.pg_advisory_unlock(key)))
+        return got
+
+
+async def test_second_backfill_run_ends_while_one_holds_the_lock(
+    db_session: AsyncSession, seed_file, chained: list[dict]
+) -> None:
+    f = await _seed(db_session, seed_file, TWO_PARTS)
+    with pipeline._sole_parts_backfill() as held:
+        assert held
+        assert pipeline.backfill_parts() == 0
+    assert not chained
+    assert await _row(db_session, f.blob_hash) is None
+    assert _lock_free()
+
+
+@pytest.mark.parametrize("broken", [None, "extract_parts", "_next_parts_blob"])
+async def test_backfill_releases_the_lock_and_stays_alive(
+    db_session: AsyncSession,
+    seed_file,
+    chained: list[dict],
+    monkeypatch: pytest.MonkeyPatch,
+    broken: str | None,
+) -> None:
+    def boom(*a, **k):
+        assert not _lock_free()
+        raise ValueError("boom")
+
+    await _seed(db_session, seed_file, TWO_PARTS)
+    if broken:
+        monkeypatch.setattr(parts if broken == "extract_parts" else pipeline, broken, boom)
+    pipeline.backfill_parts()
+    assert _lock_free()
+    assert chained[-1]["countdown"] == (300 if broken == "_next_parts_blob" else 30)
 
 
 # -- routes and migration -------------------------------------------------------

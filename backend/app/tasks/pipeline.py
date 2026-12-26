@@ -44,7 +44,7 @@ import tempfile
 import time
 import uuid
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -1882,29 +1882,42 @@ def _next_parts_blob(session: SyncSession, skip: list[str]) -> str | None:
     ).scalar_one_or_none()
 
 
-@celery_app.task(
-    name="app.tasks.pipeline.backfill_parts",
-    soft_time_limit=PIPELINE_SOFT_TIME_LIMIT_S,
-    time_limit=PIPELINE_TIME_LIMIT_S,
-    reject_on_worker_lost=True,
-)
-def backfill_parts(skip: list[str] | None = None) -> int:
-    """Self-draining task (run at worker start): one blob per run. ``skip``
-    holds blobs this drain could not read; the next start tries them again."""
+# Advisory lock id: one ``backfill_parts`` run at a time across all workers.
+PARTS_BACKFILL_LOCK = 0x50415254  # "PART"
+
+
+@contextlib.contextmanager
+def _sole_parts_backfill() -> Iterator[bool]:
+    """Yields whether this run holds the lock. Session-level, on its own
+    autocommit connection (never idle in transaction); a killed worker's
+    connection drops, which frees it."""
+    with base.get_sync_engine().connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        held = conn.scalar(select(func.pg_try_advisory_lock(PARTS_BACKFILL_LOCK)))
+        try:
+            yield held
+        finally:
+            if held:
+                try:
+                    conn.execute(select(func.pg_advisory_unlock(PARTS_BACKFILL_LOCK)))
+                except Exception:  # noqa: BLE001 - dropping the connection frees it too
+                    conn.invalidate()
+
+
+def _backfill_one_parts_blob(skip: list[str]) -> int | None:
+    """Parts for the next blob (1 if built). ``None``: nothing left."""
     settings = get_settings()
-    skip = list(skip or [])
     done = 0
     with base.sync_session() as session:
         blob_hash = _next_parts_blob(session, skip)
         if blob_hash is None:
-            return 0
+            return None
         blob = session.execute(
             select(Blob).where(Blob.hash == blob_hash).with_for_update(skip_locked=True)
         ).scalar_one_or_none()
-        if blob is None:  # another worker is claiming it
+        if blob is None:  # someone else has the row
             skip.append(blob_hash)
             session.rollback()
-        elif blob_parts.claim(session, blob_hash):  # commits, releasing the lock
+        elif blob_parts.claim(session, blob_hash):  # commits, releasing the row lock
             try:
                 _build_parts(session, settings, session.get(Blob, blob_hash))
                 done = 1
@@ -1914,7 +1927,32 @@ def backfill_parts(skip: list[str] | None = None) -> int:
                     session.rollback()
                     blob_parts.forget(session, blob_hash)
                     skip.append(blob_hash)
-    backfill_parts.apply_async(kwargs={"skip": skip}, countdown=30)
+    return done
+
+
+@celery_app.task(
+    name="app.tasks.pipeline.backfill_parts",
+    soft_time_limit=PIPELINE_SOFT_TIME_LIMIT_S,
+    time_limit=PIPELINE_TIME_LIMIT_S,
+    reject_on_worker_lost=True,
+)
+def backfill_parts(skip: list[str] | None = None) -> int:
+    """Self-draining task (run at worker start): one blob per run. ``skip``
+    holds blobs this drain could not read; the next start tries them again.
+    A second chain ends at once: the one holding the lock drains the rest."""
+    skip = list(skip or [])
+    countdown = 30
+    try:
+        with _sole_parts_backfill() as held:
+            if not held:
+                return 0
+            done = _backfill_one_parts_blob(skip)
+        if done is None:
+            return 0
+    except Exception:  # other chains have ended, so this one must not die
+        logger.warning("parts backfill run failed", exc_info=True)
+        done, countdown = 0, 300
+    backfill_parts.apply_async(kwargs={"skip": skip}, countdown=countdown)
     return done
 
 
