@@ -27,8 +27,10 @@ const { modelViewerMock, platePanelMock } = vi.hoisted(() => ({
   )),
 }));
 
-const savedAssembly = vi.hoisted(() => ({ current: null as unknown }));
-vi.mock("@/api/assemblies", () => ({ useAssembly: () => ({ data: savedAssembly.current }) }));
+const savedAssembly = vi.hoisted(() => ({ current: null as unknown, loading: false }));
+vi.mock("@/api/assemblies", () => ({
+  useAssembly: () => ({ data: savedAssembly.current, isLoading: savedAssembly.loading }),
+}));
 
 vi.mock("@/components/viewer/ModelViewer", () => ({ default: modelViewerMock }));
 vi.mock("@/components/model-detail/PlatePanel", () => ({ PlatePanel: platePanelMock }));
@@ -301,6 +303,21 @@ describe("saved assembly", () => {
 
   afterEach(() => {
     savedAssembly.current = null;
+    savedAssembly.loading = false;
+  });
+
+  it("mounts no file view while the request is pending", () => {
+    savedAssembly.current = undefined;
+    savedAssembly.loading = true;
+    show();
+    expect(screen.queryByRole("button", { name: "Parts" })).toBeNull();
+    expect(screen.queryByTestId("model-viewer")).toBeNull();
+  });
+
+  it("shows the file view when the request fails", async () => {
+    savedAssembly.current = undefined;
+    show();
+    expect((await screen.findByTestId("model-viewer")).dataset.parts).toBe("1:1");
   });
 
   it("adds no segment or control without one", async () => {

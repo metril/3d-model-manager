@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useAssembly } from "@/api/assemblies";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useAssemblyView } from "@/components/viewer/assembly/useAssemblyView";
 import { useCanPrintModel } from "@/components/model-detail/useCanPrintModel";
 import { useViewerScene } from "@/components/viewer/useViewerScene";
@@ -59,6 +60,13 @@ function StudioWorkspaceGeneration({
         description={t("mdStudio.noFilesDesc")}
       />
     );
+  }
+
+  // Whether the saved assembly or the file view comes up isn't known yet: don't
+  // mount (and download) the file view only to replace it. A failed request
+  // ends the wait and shows the file view.
+  if (saved.isLoading) {
+    return <Skeleton className={fill ? "h-full w-full rounded-lg" : "h-[450px] w-full rounded-lg"} />;
   }
 
   return (
