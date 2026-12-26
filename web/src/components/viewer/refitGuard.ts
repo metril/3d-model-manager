@@ -1,4 +1,5 @@
 /** Pure guards + scheduling for camera refits and interaction LOD (see `ModelViewer`). */
+import type * as THREE from "three";
 export interface BoxLike {
   min: { x: number; y: number; z: number };
   max: { x: number; y: number; z: number };
@@ -211,6 +212,41 @@ export function createViewState() {
     },
     get interacted() {
       return touched;
+    },
+  };
+}
+
+/** Camera pose, kept so a rebuilt canvas returns to the same view. */
+export interface SavedView {
+  position: THREE.Vector3;
+  target: THREE.Vector3;
+  zoom: number;
+  ortho: boolean;
+  loadedCount: number;
+  fitSignal: number;
+  viewKey: string;
+  interacted: boolean;
+}
+
+export function createViewMemory() {
+  let last: SavedView | null = null;
+  let held: SavedView | null = null;
+  return {
+    /** Call per frame; ignored while a restore is pending. */
+    save(view: SavedView) {
+      if (!held) last = view;
+    },
+    /** The canvas is being rebuilt. */
+    hold() {
+      held ??= last;
+    },
+    /** The view still to restore. A "Fit view" since it was saved drops it. */
+    pending(fitSignal: number) {
+      if (held && held.fitSignal !== fitSignal) held = null;
+      return held;
+    },
+    done() {
+      held = null;
     },
   };
 }

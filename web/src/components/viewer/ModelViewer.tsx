@@ -65,11 +65,12 @@ import {
 import * as THREE from "three";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useOnRelocate } from "@/lib/windowRelocate";
+import { useContextRecovery } from "@/components/viewer/contextRecovery";
 import { createInvalidateInstaller, createRafScheduler } from "@/components/viewer/rafDriver";
 import { AssemblyScene } from "@/components/viewer/assembly/AssemblyScene";
 import type { AssemblySceneModel } from "@/components/viewer/assembly/useAssemblyView";
 import { GltfPart, PartErrorBoundary } from "@/components/viewer/GltfPart";
-import { FIT_MARGIN, pickFitDirection, createViewState, boxesKey, canFit, fitDistance, createInteractionLod, createPoseGuard, createRefitScheduler } from "@/components/viewer/refitGuard";
+import { FIT_MARGIN, pickFitDirection, createViewState, boxesKey, canFit, fitDistance, createInteractionLod, createPoseGuard, createRefitScheduler, createViewMemory } from "@/components/viewer/refitGuard";
 import {
   Bounds,
   Center,
@@ -240,7 +241,12 @@ function BoundsRefitter({
   viewKey,
   cameraPreset,
   layoutWorld,
+  userFitSignal,
+  memory,
 }: {
+  /** "Fit view" alone: pressing it drops a pending restore. */
+  userFitSignal: number;
+  memory: ReturnType<typeof createViewMemory>;
   /** Active camera preset: its direction is the user's choice, never rescued. */
   cameraPreset: CameraPreset;
   /** Changes when the plate / layout selection changes: the next fit resets to iso. */
@@ -272,12 +278,32 @@ function BoundsRefitter({
   const presetRef = useRef(cameraPreset);
   const run = (kind: "now" | "debounced") => {
     const { size: sz, camera, controls: ctl, invalidate } = get();
-    if (kind === "debounced" && viewState.current.interacted) {
+    const pending = memory.pending(userFitSignal);
+    if (!pending && kind === "debounced" && viewState.current.interacted) {
       invalidate();
       return;
     }
     const box = getVisibleBox();
     if (!canFit(sz, box)) return;
+    if (pending) {
+      const orbit = ctl as unknown as (OrbitLike & { object: THREE.Camera }) | null;
+      const ortho = !!(camera as THREE.OrthographicCamera).isOrthographicCamera;
+      if (loadedCount < pending.loadedCount || orbit?.object !== camera || ortho !== pending.ortho) return;
+      api.refresh(box ?? undefined);
+      api.clip();
+      camera.position.copy(pending.position);
+      orbit.target.copy(pending.target);
+      (camera as THREE.OrthographicCamera).zoom = pending.zoom;
+      camera.updateProjectionMatrix();
+      camera.lookAt(pending.target);
+      orbit.update();
+      camera.updateMatrixWorld();
+      viewState.current.commit(pending.viewKey);
+      if (pending.interacted) viewState.current.markInteracted();
+      memory.done();
+      invalidate();
+      return;
+    }
     if (box) api.refresh(box);
     else if (loadedCount > 0) api.refresh();
     else return;
@@ -408,7 +434,22 @@ function BoundsRefitter({
       },
     ),
   );
-  useFrame(() => void poseGuard.check(), -0.5);
+  useFrame(() => {
+    if (poseGuard.check() || loadedCount === 0) return;
+    const { camera, controls: ctl } = get();
+    const target = (ctl as unknown as OrbitLike | null)?.target;
+    if (!target) return;
+    memory.save({
+      position: camera.position.clone(),
+      target: target.clone(),
+      zoom: (camera as THREE.OrthographicCamera).zoom,
+      ortho: !!(camera as THREE.OrthographicCamera).isOrthographicCamera,
+      loadedCount,
+      fitSignal: userFitSignal,
+      viewKey,
+      interacted: viewState.current.interacted,
+    });
+  }, -0.5);
   return null;
 }
 
@@ -434,22 +475,21 @@ function InteractiveEffects({ ao, bus }: { ao: boolean; bus: GestureBus }) {
   return <ViewerEffects ao={ao && !interacting} />;
 }
 
-/** Recovers from WebGL context loss (GPU reset, tab discard, driver hiccup)
- * instead of leaving a permanently frozen/blank canvas. */
-function ContextLossGuard() {
+/** Reports this canvas's context to the recovery in `ModelViewer`, and
+ * redraws after a normal restore. */
+function ContextLossGuard({ watch }: { watch: ReturnType<typeof useContextRecovery>["watch"] }) {
   const gl = useThree((state) => state.gl);
   const invalidate = useThree((state) => state.invalidate);
   useEffect(() => {
     const el = gl.domElement;
-    const lost = (e: Event) => e.preventDefault(); // allow restoration
+    const unwatch = watch(el, () => gl.getContext().isContextLost());
     const restored = () => invalidate();
-    el.addEventListener("webglcontextlost", lost);
     el.addEventListener("webglcontextrestored", restored);
     return () => {
-      el.removeEventListener("webglcontextlost", lost);
+      unwatch();
       el.removeEventListener("webglcontextrestored", restored);
     };
-  }, [gl, invalidate]);
+  }, [gl, invalidate, watch]);
   return null;
 }
 
@@ -765,6 +805,15 @@ export default function ModelViewer({
     }
   }
 
+  // A lost-for-good context remounts `<Canvas>`. Loads are measured again as on
+  // first mount; `seenIds` stays, so explode is not reset.
+  const [memory] = useState(createViewMemory);
+  const { generation, failed, watch } = useContextRecovery(() => {
+    memory.hold();
+    if (gestureBus.active) gestureBus.end();
+    setLoadedParts(new Map());
+  });
+
   const loadedCount = loadedParts.size;
   const geometryKey = useMemo(() => boxesKey(Array.from(loadedParts, ([id, p]) => [id, p.box] as const)), [loadedParts]);
 
@@ -950,6 +999,9 @@ export default function ModelViewer({
     </PartErrorBoundary>
   ));
 
+  // Caught by `ViewerStage`'s error boundary ("preview failed").
+  if (failed) throw new Error("WebGL context lost");
+
   return (
     // `antialias: false` -- the scene now renders offscreen into the
     // postprocessing composer's target (see `ViewerEffects` below), where
@@ -960,6 +1012,7 @@ export default function ModelViewer({
     // `GltfPart`'s owned-materials effect; without this the renderer would
     // silently ignore it.
     <Canvas
+      key={generation}
       // Driven by `RafDriver` (demand semantics, but on the rAF of whichever
       // window hosts the canvas) so the viewer keeps rendering in a dock pop-out.
       frameloop="never"
@@ -973,7 +1026,7 @@ export default function ModelViewer({
           re-connect the controls, killing an in-flight gesture). */}
       <RafDriver />
       <DevHook />
-      <ContextLossGuard />
+      <ContextLossGuard watch={watch} />
       <GestureSafety bus={gestureBus} />
       <color attach="background" args={[background]} />
       <Exposure exposure={lighting.exposure} />
@@ -1071,6 +1124,8 @@ export default function ModelViewer({
           layoutWorld={layoutWorld}
           getVisibleBox={getVisibleBox}
           bus={gestureBus}
+          userFitSignal={fitSignal}
+          memory={memory}
         />
       </Bounds>
 

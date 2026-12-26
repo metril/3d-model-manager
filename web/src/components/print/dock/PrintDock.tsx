@@ -8,6 +8,7 @@ import { LockableTab } from "@/components/dock/lockGating";
 import { tabMenuItems, useDockLock } from "@/components/dock/lockGatingHooks";
 import { LayoutEditBanner } from "@/components/dock/LayoutEditBanner";
 import { RelocateContext, createRelocateEmitter } from "@/lib/windowRelocate";
+import { returnOnPagehide } from "@/lib/popoutReturn";
 import { addPanelAtDefault, buildDefaultLayout } from "./defaultLayout";
 import { flushLayout, loadLayout, resetLayout, saveLayout } from "./layoutStore";
 import { DOCK_COMPONENTS } from "./panels";
@@ -94,6 +95,7 @@ export function PrintDock({ onApi }: { onApi?: (api: DockviewApi | null) => void
 
       api.onDidLayoutChange(() => saveLayout(api.toJSON()));
       api.onDidAddPopoutGroup((popout) => {
+        returnOnPagehide(popout.window);
         themeSyncs.current.get(popout.id)?.();
         themeSyncs.current.set(popout.id, syncThemeInto(popout.window.document.documentElement));
         emitter.emit();

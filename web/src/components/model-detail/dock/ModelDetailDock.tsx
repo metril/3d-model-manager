@@ -8,6 +8,7 @@ import { LockableTab } from "@/components/dock/lockGating";
 import { tabMenuItems, useDockLock } from "@/components/dock/lockGatingHooks";
 import { LayoutEditBanner } from "@/components/dock/LayoutEditBanner";
 import { RelocateContext, createRelocateEmitter } from "@/lib/windowRelocate";
+import { returnOnPagehide } from "@/lib/popoutReturn";
 import { useModelDetail } from "./ModelDetailContext";
 import { buildDefaultLayout, addPanelAtDefault, hasProfileContent } from "./defaultLayout";
 import { flushLayout, loadLayout, resetLayout, saveLayout } from "./layoutStore";
@@ -113,6 +114,7 @@ export function ModelDetailDock({ onApi }: { onApi?: (api: DockviewApi | null) =
       // Disposed with the dockview api when the component unmounts.
       api.onDidLayoutChange(() => saveLayout(api.toJSON()));
       api.onDidAddPopoutGroup((popout) => {
+        returnOnPagehide(popout.window);
         themeSyncs.current.get(popout.id)?.();
         themeSyncs.current.set(popout.id, syncThemeInto(popout.window.document.documentElement));
         emitter.emit();
