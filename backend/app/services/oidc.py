@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import secrets
+import sys
 import time
 import warnings
 from collections.abc import Mapping
@@ -23,14 +24,23 @@ from app.models import Group, GroupMember, OidcProvider, User
 from app.models.enums import MembershipSource, UserRole
 from app.services.permissions import load_grants
 
-with warnings.catch_warnings():
-    # authlib falls back to plain httpx and warns at import (httpx2 isn't
-    # packaged); its own deprecate module also forces "always", so a pytest
-    # filterwarnings entry can't catch it. Scoped to this one import.
-    import authlib.deprecate  # noqa: F401  (installs its "always" filter first)
+# authlib takes httpx2 whenever it is installed (the MCP SDK brings it), which
+# would move the token and userinfo calls off httpx, unlike the rest of this
+# module: hide it for this one import.
+_httpx2 = sys.modules.pop("httpx2", None)
+sys.modules["httpx2"] = None  # type: ignore[assignment]  # "import httpx2" now fails
+try:
+    with warnings.catch_warnings():
+        # authlib's fallback to httpx warns at import; its own deprecate module
+        # also forces "always", so a pytest filterwarnings entry can't catch it.
+        import authlib.deprecate  # noqa: F401  (installs its "always" filter first)
 
-    warnings.simplefilter("ignore", DeprecationWarning)
-    from authlib.integrations.httpx_client import AsyncOAuth2Client
+        warnings.simplefilter("ignore", DeprecationWarning)
+        from authlib.integrations.httpx_client import AsyncOAuth2Client
+finally:
+    del sys.modules["httpx2"]
+    if _httpx2 is not None:
+        sys.modules["httpx2"] = _httpx2
 
 STATE_TTL_S = 600
 STATE_KEY = "oidc:state:{state}"

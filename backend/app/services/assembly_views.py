@@ -33,7 +33,7 @@ from app.services.redis_pool import get_async_redis
 
 logger = logging.getLogger(__name__)
 
-RENDER_VERSION = 1
+RENDER_VERSION = 2
 MAX_TRIANGLES = 5_000_000
 QUEUED_TTL_S = 15 * 60
 FAILED_TTL_S = 15 * 60

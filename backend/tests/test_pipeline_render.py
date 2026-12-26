@@ -64,6 +64,25 @@ def test_render_glb_png_produces_real_nonuniform_png_at_requested_size(tmp_path:
     assert _distinct_byte_values(out_png) > 1
 
 
+def test_camera_render_leaves_the_next_default_render_alone(tmp_path: Path) -> None:
+    glb = tmp_path / "shape.glb"
+    trimesh.Scene([trimesh.creation.box((60, 10, 20))]).export(glb)
+
+    def draw(name: str, **kwargs) -> bytes:
+        render.render_glb_png(glb, tmp_path / name, size=128, **kwargs)
+        return (tmp_path / name).read_bytes()
+
+    # f3d's second render in an engine is not bit-equal to its first: compare
+    # like with like.
+    render._engine.cache_clear()
+    draw("first.png")
+    plain = draw("plain.png")
+    render._engine.cache_clear()
+    turned = draw("turned.png", camera=(0.55, 0.55, 0.63))
+    assert turned != plain
+    assert draw("again.png") == plain
+
+
 def test_render_glb_png_engine_is_reused_across_calls(tmp_path: Path) -> None:
     """Two renders in a row must both succeed -- proving the cached engine
     (``scene.clear()`` between renders) tolerates reuse rather than only

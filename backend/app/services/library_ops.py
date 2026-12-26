@@ -510,6 +510,15 @@ async def get_version(
 # -- files --------------------------------------------------------------
 
 
+async def check_upload(
+    db: AsyncSession, actor: Actor, version_id: int, path: str
+) -> tuple[Model, Revision]:
+    """Whether ``path`` may be added to this version now; takes no lock."""
+    model, revision = await _checked_version(db, actor, version_id, lock=False)
+    await library.check_new_path(db, revision.id, path)
+    return model, revision
+
+
 async def upload_file(
     db: AsyncSession,
     settings: Settings,
@@ -524,8 +533,7 @@ async def upload_file(
     from app.api.uploads import receive_upload
 
     # Fail before reading the body; no lock is held while it streams.
-    model, revision = await _checked_version(db, actor, version_id, lock=False)
-    await library.check_new_path(db, revision.id, path)
+    model, revision = await check_upload(db, actor, version_id, path)
 
     async def recheck() -> None:
         if actor.revalidate is not None:

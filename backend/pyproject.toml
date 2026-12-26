@@ -55,6 +55,8 @@ dependencies = [
     "pyotp>=2.10.0",
     "apprise>=2.1.0",
     "curl-cffi>=0.17.0",
+    # MCP server for the library API (app.mcp_server, served at /mcp).
+    "mcp>=2.4,<3",
 ]
 
 [dependency-groups]

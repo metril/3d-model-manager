@@ -48,7 +48,7 @@ def queued(monkeypatch) -> list[list]:
 def fake_f3d(monkeypatch) -> list[trimesh.Scene]:
     drawn: list[trimesh.Scene] = []
 
-    def draw(glb: Path, out: Path, size: int = 1024) -> None:
+    def draw(glb: Path, out: Path, size: int = 1024, camera=None) -> None:
         drawn.append(trimesh.load_scene(glb))
         out.write_bytes(b"\x89PNG")
 
