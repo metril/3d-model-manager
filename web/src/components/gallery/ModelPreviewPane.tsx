@@ -152,8 +152,7 @@ export function ModelPreviewPane({ model, onClose }: { model: ModelSummary; onCl
         ) : slicerFile ? (
           <OpenInSlicerButton file={slicerFile} size="default" />
         ) : null}
-        <span className="flex-1" />
-        <Button asChild>
+        <Button asChild className="ml-auto">
           <Link to="/models/$slug" params={{ slug: model.slug }}>
             {t("library.preview.openPage")}
           </Link>
