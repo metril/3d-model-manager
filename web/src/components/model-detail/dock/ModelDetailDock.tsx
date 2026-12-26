@@ -8,7 +8,7 @@ import { LockableTab } from "@/components/dock/lockGating";
 import { tabMenuItems, useDockLock } from "@/components/dock/lockGatingHooks";
 import { LayoutEditBanner } from "@/components/dock/LayoutEditBanner";
 import { RelocateContext, createRelocateEmitter } from "@/lib/windowRelocate";
-import { returnOnPagehide } from "@/lib/popoutReturn";
+import { recoverLostPopouts } from "@/lib/popoutRecovery";
 import { useModelDetail } from "./ModelDetailContext";
 import { buildDefaultLayout, addPanelAtDefault, hasProfileContent } from "./defaultLayout";
 import { flushLayout, loadLayout, resetLayout, saveLayout } from "./layoutStore";
@@ -88,6 +88,7 @@ export function ModelDetailDock({ onApi }: { onApi?: (api: DockviewApi | null) =
       ro?.disconnect();
     };
   }, []);
+  const unmounted = useRef(false);
   const themeSyncs = useRef(new Map<string, () => void>());
 
   const langOff = useRef<(() => void) | null>(null);
@@ -113,8 +114,8 @@ export function ModelDetailDock({ onApi }: { onApi?: (api: DockviewApi | null) =
 
       // Disposed with the dockview api when the component unmounts.
       api.onDidLayoutChange(() => saveLayout(api.toJSON()));
+      recoverLostPopouts(api, () => !unmounted.current);
       api.onDidAddPopoutGroup((popout) => {
-        returnOnPagehide(popout.window);
         themeSyncs.current.get(popout.id)?.();
         themeSyncs.current.set(popout.id, syncThemeInto(popout.window.document.documentElement));
         emitter.emit();
@@ -131,7 +132,6 @@ export function ModelDetailDock({ onApi }: { onApi?: (api: DockviewApi | null) =
     [emitter, onApi, hasSliced, t],
   );
 
-  const unmounted = useRef(false);
   useEffect(() => {
     const syncs = themeSyncs.current;
     unmounted.current = false;

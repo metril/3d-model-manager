@@ -8,7 +8,7 @@ import { LockableTab } from "@/components/dock/lockGating";
 import { tabMenuItems, useDockLock } from "@/components/dock/lockGatingHooks";
 import { LayoutEditBanner } from "@/components/dock/LayoutEditBanner";
 import { RelocateContext, createRelocateEmitter } from "@/lib/windowRelocate";
-import { returnOnPagehide } from "@/lib/popoutReturn";
+import { recoverLostPopouts } from "@/lib/popoutRecovery";
 import { addPanelAtDefault, buildDefaultLayout } from "./defaultLayout";
 import { flushLayout, loadLayout, resetLayout, saveLayout } from "./layoutStore";
 import { DOCK_COMPONENTS } from "./panels";
@@ -70,6 +70,7 @@ export function PrintDock({ onApi }: { onApi?: (api: DockviewApi | null) => void
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
   }, []);
+  const unmounted = useRef(false);
   const themeSyncs = useRef(new Map<string, () => void>());
 
   const langOff = useRef<(() => void) | null>(null);
@@ -94,8 +95,8 @@ export function PrintDock({ onApi }: { onApi?: (api: DockviewApi | null) => void
       if (!restored) buildDefaultLayout(api);
 
       api.onDidLayoutChange(() => saveLayout(api.toJSON()));
+      recoverLostPopouts(api, () => !unmounted.current);
       api.onDidAddPopoutGroup((popout) => {
-        returnOnPagehide(popout.window);
         themeSyncs.current.get(popout.id)?.();
         themeSyncs.current.set(popout.id, syncThemeInto(popout.window.document.documentElement));
         emitter.emit();
@@ -112,7 +113,6 @@ export function PrintDock({ onApi }: { onApi?: (api: DockviewApi | null) => void
     [emitter, onApi, t],
   );
 
-  const unmounted = useRef(false);
   useEffect(() => {
     const syncs = themeSyncs.current;
     unmounted.current = false;
