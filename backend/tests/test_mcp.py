@@ -3,22 +3,42 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
+import io
 import json
 import logging
+import random
 
 import httpx
 import httpx2
 import pytest
+import redis as redis_lib
 from mcp.client.client import Client
 from mcp.client.streamable_http import streamable_http_client
+from PIL import Image as PILImage
 from sqlalchemy import select
 
+from app import mcp_server
 from app.config import get_settings
 from app.main import create_app
 from app.models import ApiToken, AuditLog
+from app.models.enums import DerivativeStatus
 from app.services.server_config import get_server_config, set_server_config
-from tests.assembly_helpers import BASE, NEW, component, file_id, make_model, match, mint, upload
+from app.tasks import assembly_views as task
+from tests.assembly_helpers import (
+    BASE,
+    NEW,
+    component,
+    file_id,
+    make_model,
+    match,
+    mint,
+    part,
+    set_parts,
+    upload,
+)
+from tests.test_assembly_views import _set_glb, _write_glbs
 
 pytestmark = pytest.mark.usefixtures("library_root", "data_dir")
 
@@ -35,6 +55,7 @@ READ_TOOLS = {
     "get_parts",
     "get_assembly",
     "get_design_source",
+    "get_assembly_image",
     "get_upload_instructions",
     "get_download_url",
 }
@@ -263,6 +284,64 @@ async def test_parity_with_rest(app, rest, make_key):
             assert (error["status"], error["code"]) == (r.status_code, r.json()["code"]), tool
 
 
+async def test_assembly_image(app, rest, make_key, db_session, monkeypatch):
+    def draw(_glb, out, size=1024, camera=None):
+        out.write_bytes(b"\x89PNG picture")
+
+    monkeypatch.setattr(task, "render_glb_png", draw)
+    _, h = await make_key()
+    _, vid = await make_model(rest, h)
+    url = f"{BASE}/versions/{vid}/assembly/image"
+
+    async def same_error(args, params):
+        r = await rest.get(url, params=params, headers=h)
+        _, error = await call(client, "get_assembly_image", version_id=vid, **args)
+        assert (error["status"], error["code"]) == (r.status_code, r.json()["code"])
+        return error["code"]
+
+    async with connect(app, h) as client:
+        assert await same_error({}, {}) == "no_assembly"
+        blob = (await upload(rest, h, vid, "out.3mf"))["blob_hash"]
+        await set_parts(db_session, blob, part("frame"), part("lid"))
+        await _set_glb(db_session, blob, DerivativeStatus.OK)
+        _write_glbs(get_settings(), blob)
+        doc = {
+            "components": [
+                component("frame", "out.3mf", "frame"),
+                component("lid", "out.3mf", "lid"),
+            ]
+        }
+        r = await rest.put(f"{BASE}/versions/{vid}/assembly", json=doc, headers={**h, **NEW})
+        assert r.status_code == 200, r.text
+        assert await same_error({"view": "nope"}, {"view": "nope"}) == "not_found"
+        await set_parts(db_session, blob, part("frame"))  # the lid is now gone
+
+        with monkeypatch.context() as patch:  # no worker takes the job
+            patch.setattr(task.render, "apply_async", lambda **_: None)
+            patch.setattr(mcp_server, "_IMAGE_WAIT_S", 0)
+            result = await client.call_tool("get_assembly_image", {"version_id": vid})
+        assert not result.is_error
+        assert "ask again in 3 s" in result.content[0].text
+        redis = redis_lib.Redis.from_url(get_settings().redis_url)
+        redis.flushdb()
+        redis.close()
+
+        result = await client.call_tool("get_assembly_image", {"version_id": vid})
+        picture, note = result.content
+        r = await rest.get(url, headers=h)
+        assert r.status_code == 200 and r.headers["X-Assembly-Missing"] == "lid"
+        assert picture.mime_type == "image/png"
+        assert base64.b64decode(picture.data) == r.content
+        assert "Left out (missing): lid." in note.text
+
+
+def test_large_picture_is_scaled_down():
+    noise = PILImage.frombytes("RGB", (1024, 1024), random.randbytes(1024 * 1024 * 3))
+    out = io.BytesIO()
+    noise.save(out, format="PNG")
+    assert len(mcp_server._fit(out.getvalue())) <= mcp_server._MAX_IMAGE
+
+
 async def test_each_write_is_refused_to_others(app, rest, make_key, db_session):
     _, h = await make_key()
     mid, vid = await make_model(rest, h)
@@ -365,6 +444,8 @@ async def test_downgrade_and_revocation_stop_at_once(app, rest, make_user, login
         await db_session.commit()
         with pytest.raises(Exception):  # noqa: B017, PT011 -- the client's own HTTP error
             await client.call_tool("get_model", {"model_id": mid})
+        with pytest.raises(Exception):  # noqa: B017, PT011
+            await client.call_tool("get_assembly_image", {"version_id": 1})
 
 
 async def test_rate_limit_and_no_key_in_output_or_log(app, rest, make_key, db_session, caplog):

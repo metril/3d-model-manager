@@ -10,17 +10,21 @@ pass through MCP.
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import logging
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Annotated, Any
 from urllib.parse import quote, urlsplit
 
+import anyio
 from fastapi import FastAPI, HTTPException, status
-from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver import Context, Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp_types import ToolAnnotations
+from PIL import Image as PILImage
 from pydantic import BaseModel, WithJsonSchema
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import Headers
@@ -50,7 +54,7 @@ from app.schemas.ext_library import (
     VersionDetail,
     VersionOut,
 )
-from app.services import assemblies, design_sources, key_auth, library_ops
+from app.services import assemblies, assembly_views, design_sources, key_auth, library_ops
 from app.services.library_ops import Actor, OpError
 from app.services.server_config import ServerConfig, get_server_config, public_origin
 
@@ -58,6 +62,10 @@ logger = logging.getLogger(__name__)
 
 PATH = "/mcp"
 MAX_BODY = 2 * 1024 * 1024
+# How long get_assembly_image waits for a picture that is being drawn.
+_IMAGE_WAIT_S = 20.0
+# A larger PNG is scaled down, so that base64 keeps the answer under MAX_BODY.
+_MAX_IMAGE = 1_400_000
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 _PORTS = {"http": 80, "https": 443}
 _API = "/api/ext/v2/library"
@@ -67,7 +75,7 @@ _INSTRUCTIONS = """\
 A library of 3D-print models. Nothing here prints, deletes or overwrites.
 Order: create_model, then upload each file (get_upload_instructions, then send the HTTP \
 request yourself), then poll get_version until conversion.state is ready and conversion.parts \
-is not pending, then set_assembly.
+is not pending, then set_assembly, then check it with get_assembly_image.
 Frame and units: millimetres, Z up, as the files have them. Placements and moves are in that \
 frame; rotation is a quaternion [x,y,z,w]; identity means "where the file has it".
 To change a file: create_version with replace_paths and base_version_id BEFORE uploading, then \
@@ -191,6 +199,16 @@ async def _write[T](app: FastAPI, ctx: Context, tool: str, op: Op[T], *, audit: 
         return out
 
 
+def _fit(png: bytes) -> bytes:
+    while len(png) > _MAX_IMAGE:
+        picture = PILImage.open(io.BytesIO(png))
+        picture.thumbnail((picture.width * 3 // 4, picture.height * 3 // 4))
+        out = io.BytesIO()
+        picture.save(out, format="PNG")
+        png = out.getvalue()
+    return png
+
+
 # -- tools ----------------------------------------------------------------
 
 
@@ -203,9 +221,16 @@ def build_server(app: FastAPI) -> MCPServer:
         subscriptions=False,  # no long-lived streams
     )
 
-    def tool(description: str, *, read_only: bool = False, idempotent: bool | None = None):
+    def tool(
+        description: str,
+        *,
+        read_only: bool = False,
+        idempotent: bool | None = None,
+        structured: bool | None = None,
+    ):
         return mcp.tool(
             description=description,
+            structured_output=structured,
             annotations=ToolAnnotations(
                 read_only_hint=read_only,
                 destructive_hint=False,
@@ -282,6 +307,38 @@ def build_server(app: FastAPI) -> MCPServer:
     )
     async def get_assembly(ctx: Context, version_id: int) -> AssemblyOut:
         return await _read(app, ctx, lambda db, s, a: assemblies.get_assembly(db, s, a, version_id))
+
+    @tool(
+        "A picture of a version's assembly, seen from the front right and above: assembled, "
+        "or with view (a view id from get_assembly) fully exploded. Use it to check an "
+        "assembly. Components it had to leave out are named. If it is still being drawn, "
+        "call again after the time given.",
+        read_only=True,
+        structured=False,
+    )
+    async def get_assembly_image(ctx: Context, version_id: int, view: str | None = None) -> list:
+        deadline = time.monotonic() + _IMAGE_WAIT_S
+        while True:
+            # A session per look: none is held while waiting.
+            image = await _read(
+                app,
+                ctx,
+                lambda db, s, a: assembly_views.lookup(db, s, a, version_id, view),
+            )
+            left_out = ""
+            if image.missing:
+                left_out = f" Left out (missing): {', '.join(image.missing)}."
+            retry = assembly_views.Pending.retry_after
+            if not isinstance(image.result, assembly_views.Pending):
+                # Pruned just now? Then look again, which redraws it.
+                with contextlib.suppress(FileNotFoundError):
+                    data = await anyio.Path(image.result).read_bytes()
+                    data = await anyio.to_thread.run_sync(_fit, data)
+                    state = f"view {view}, exploded" if view else "assembled"
+                    return [Image(data=data, format="png"), f"Assembly {state}.{left_out}"]
+            if time.monotonic() + retry > deadline:
+                return [f"The picture is being drawn: ask again in {retry} s.{left_out}"]
+            await anyio.sleep(retry)
 
     @tool(
         "The CAD design details of a file, with the version number for set_design_source.",

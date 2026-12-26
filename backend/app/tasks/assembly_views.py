@@ -29,6 +29,9 @@ TIME_LIMIT_S = 360
 MAX_ATTEMPTS = 2  # runs that may die (killed worker) before the key is failed
 _ATTEMPTS_TTL_S = 3600
 IMAGE_SIZE = 1024
+# Three-quarter view, from the front right and above. Y-up, front towards +Z
+# (file -Y): a straight-on view hides most parts behind each other.
+CAMERA = (0.55, 0.55, 0.63)
 
 
 def _source(settings: Settings, instance: dict) -> Path:
@@ -124,7 +127,7 @@ def _draw(settings: Settings, instances: list[dict], dest: Path) -> None:
         os.close(fd)
         tmp_png = Path(tmp_name)
         try:
-            render_glb_png(merged, tmp_png, size=IMAGE_SIZE)
+            render_glb_png(merged, tmp_png, size=IMAGE_SIZE, camera=CAMERA)
             derivatives.publish_file(tmp_png, dest)
         finally:
             tmp_png.unlink(missing_ok=True)
