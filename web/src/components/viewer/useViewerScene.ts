@@ -91,6 +91,7 @@ export function useViewerScene({
   persist = true,
   coverUrl,
   defaultAllChecked = false,
+  profilesHidden = false,
 }: {
   slug: string;
   files: FileOut[];
@@ -114,6 +115,8 @@ export function useViewerScene({
    * only one of N parts visible. `/viewer/$slug` (no option passed) keeps the
    * original single-part default. */
   defaultAllChecked?: boolean;
+  /** A saved assembly is on the stage: no print profile is being shown. */
+  profilesHidden?: boolean;
 }): { stageProps: StagePropsBundle } {
   const [checkedIds, setCheckedIds] = useState<ReadonlySet<number>>(
     () =>
@@ -231,8 +234,8 @@ export function useViewerScene({
   const target = allFiles ? ALL_FILES : plateBlob;
   // Publish which blob this viewer drives (profile cards act only on it).
   useEffect(() => {
-    setActiveViewerBlob(plateFiles.length === 0 ? null : target);
-  }, [target, plateFiles.length]);
+    setActiveViewerBlob(plateFiles.length === 0 || profilesHidden ? null : target);
+  }, [target, plateFiles.length, profilesHidden]);
   // Adopt a profile picked elsewhere (cards); an unknown one is overwritten
   // with the resolved selection so the cards never highlight a ghost.
   const storeValid = (blob: string) => (blob === ALL_FILES ? hasAllFiles : plateFiles.some((p) => p.blobHash === blob));
@@ -401,7 +404,7 @@ export function useViewerScene({
   // stale shared storage instead of the exact toggle this tab is showing
   // right now, which is the one thing "mirror the opener" can't leave to
   // chance.
-  function openInWindow(ids: number[]) {
+  function openInWindow(ids: number[], assembly?: Record<string, string>) {
     const params = new URLSearchParams({ ids: ids.join(","), bg: preset, light: lightingPreset });
     if (allFiles) params.set("blob", ALL_FILES);
     else if (plateBlob) {
@@ -423,6 +426,12 @@ export function useViewerScene({
       params.set("sec", `${tools.section.axis}:${tools.section.t.toFixed(2)}`);
     }
     if (tools.explode !== 0) params.set("ex", tools.explode.toFixed(2));
+
+    if (assembly) {
+      // A saved assembly has no file selection, plate or colours, and its own slider.
+      for (const key of ["ids", "blob", "plate", "colors", "ex"]) params.delete(key);
+      for (const [key, value] of Object.entries(assembly)) params.set(key, value);
+    }
 
     window.open(`/viewer/${slug}?${params.toString()}`, "_blank", "popup=1,width=1024,height=768,noopener");
   }

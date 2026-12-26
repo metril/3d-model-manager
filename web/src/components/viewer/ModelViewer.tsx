@@ -53,9 +53,7 @@
  * a plain checkbox click -- the new visible set is simply what the next fit
  * measures.
  */
-import { applyColorOverride } from "@/components/viewer/materialColor";
 import {
-  Component,
   Suspense,
   useCallback,
   useEffect,
@@ -63,13 +61,14 @@ import {
   useMemo,
   useRef,
   useState,
-  type ReactNode,
 } from "react";
 import * as THREE from "three";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useOnRelocate } from "@/lib/windowRelocate";
 import { createInvalidateInstaller, createRafScheduler } from "@/components/viewer/rafDriver";
-import { acquireGlb, releaseGlb } from "@/components/viewer/glbRefs";
+import { AssemblyScene } from "@/components/viewer/assembly/AssemblyScene";
+import type { AssemblySceneModel } from "@/components/viewer/assembly/useAssemblyView";
+import { GltfPart, PartErrorBoundary } from "@/components/viewer/GltfPart";
 import { FIT_MARGIN, pickFitDirection, createViewState, boxesKey, canFit, fitDistance, createInteractionLod, createPoseGuard, createRefitScheduler } from "@/components/viewer/refitGuard";
 import {
   Bounds,
@@ -84,7 +83,6 @@ import {
   Resize,
   useBounds,
   useGizmoContext,
-  useGLTF,
 } from "@react-three/drei";
 import { explodeLayout } from "@/components/viewer/explode";
 import type { ExplodeMode, PartExtent } from "@/components/viewer/explode";
@@ -95,11 +93,10 @@ import {
   sectionPlaneParams,
   type CameraPreset,
   type SceneStats,
-  type Shading,
   type ViewerApi,
   type ViewerToolsState,
 } from "@/components/viewer/tools";
-import type { ViewerPart } from "@/components/viewer/viewable";
+import { ZERO_OFFSET, type ViewerPart } from "@/components/viewer/viewable";
 import { ViewerEffects } from "@/components/viewer/scene/Effects";
 import { CameraLayers, PlateBeds, PlateGrid } from "@/components/viewer/scene/PlateGrid";
 import {
@@ -114,200 +111,6 @@ import {
 // dimension to compute its scale, and an empty/zero-size box would divide by
 // zero or `-Infinity`. Never mutated; shared across renders.
 const UNIT_BOX = new THREE.Box3(new THREE.Vector3(-0.5, -0.5, -0.5), new THREE.Vector3(0.5, 0.5, 0.5));
-
-// The no-explode/no-offset default for `GltfPart`'s `position` -- a stable
-// module-level constant (rather than a fresh `[0, 0, 0]` literal per render)
-// so an unexploded part's `<group>` prop is referentially stable across
-// re-renders, same rationale as `UNIT_BOX` above.
-const ZERO_OFFSET: [number, number, number] = [0, 0, 0];
-
-function ownedMaterialsOf(mesh: THREE.Mesh): THREE.Material[] {
-  return Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-}
-
-function forEachMesh(object: THREE.Object3D, fn: (mesh: THREE.Mesh) => void) {
-  object.traverse((child) => {
-    const mesh = child as THREE.Mesh;
-    if (mesh.isMesh && mesh.material) fn(mesh);
-  });
-}
-
-// A tiny local class -- same rationale as `ViewerErrorBoundary` in
-// `ViewerStage.tsx` (no hook form for error boundaries, no
-// `react-error-boundary` dependency). Scoped to ONE part's subtree: a
-// corrupt/unparseable GLB now only takes out its own `<group>`, not the
-// combined scene every other checked part renders into, and not the whole
-// `ModelViewer` (which `ViewerErrorBoundary` still guards for a crash that
-// isn't part-scoped, e.g. a lighting/Canvas-level throw). Renders `null` on
-// error rather than a placeholder card -- there's no per-part slot in the
-// canvas layout to put one, and the part simply not appearing is enough of a
-// signal alongside the still-working parts around it.
-class PartErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
-  state = { hasError: false };
-
-  static getDerivedStateFromError() {
-    return { hasError: true };
-  }
-
-  render() {
-    if (this.state.hasError) return null;
-    return this.props.children;
-  }
-}
-
-/**
- * One combinable GLB part. Unifies the old `GltfModel`/`RecoloredModel`
- * split -- every mount now OWNS its materials (clones each mesh's material
- * once, geometry and textures stay shared with drei's `useGLTF` cache) so a
- * `color` can always be applied/cleared imperatively without ever touching
- * the shared cache materials (which would bleed the color into every other
- * mount of the same content-addressed blob). The original material is
- * stashed on the clone's `userData.__source` so clearing a color can restore
- * it exactly instead of needing a second network round-trip or a re-clone.
- *
- * Also measures the part's own native-mm `Box3` and triangle count once, in
- * the same `useMemo` pass, while the clone is still unparented -- reported
- * upward via `onLoaded` so `ModelViewer` can union every loaded part's box
- * into the combined `Resize`/`Bounds` target without each part fighting over
- * its own separate `Center`/`Resize` (which would destroy their relative
- * positions -- see the header comment on the scene graph below).
- */
-function GltfPart({
-  id,
-  url,
-  color,
-  visible,
-  shading,
-  plane,
-  offset,
-  onLoaded,
-  registerGroup,
-}: {
-  id: number;
-  url: string;
-  color: string | undefined;
-  visible: boolean;
-  /** Task 5 "inspection tools" + R10 X-ray -- see the owned-materials effect
-   * below for what each mode actually sets. */
-  shading: Shading;
-  /** Task 5 cross-section: a world-space (normalized-scene) clipping plane,
-   * or `null` when sectioning is off. Constructed by `ModelViewer` from
-   * `tools.section` via `tools.ts`'s `sectionPlaneParams` -- this component
-   * only assigns it onto its owned materials, it never computes plane math
-   * itself. */
-  plane: THREE.Plane | null;
-  /** Task 5 explode view: this part's position offset (native mm, see
-   * `ModelViewer`'s `offsets` memo for why native mm rather than normalized
-   * scene units), applied to the part's own `<group>` so it moves along
-   * with the rest of `Resize`'s scaling. `undefined` (not yet in
-   * `loadedParts`, e.g. still loading) falls back to `ZERO_OFFSET`. */
-  offset?: [number, number, number];
-  onLoaded: (id: number, box: THREE.Box3, triangles: number) => void;
-  /** Registers this part's outer `<group>` into `ModelViewer`'s per-part
-   * group map (null on unmount) so `getVisibleBox` can measure the visible
-   * parts' world-space union at fit time. Both `registerGroup` and `id` are
-   * stable, so the memoized callback ref below keeps a stable identity --
-   * React then only invokes it on actual mount/unmount, not on every
-   * render. */
-  registerGroup: (id: number, group: THREE.Group | null) => void;
-}) {
-  const { scene } = useGLTF(url);
-  // Refcounted: the last part using this url evicts + disposes the cached glTF.
-  useEffect(() => {
-    acquireGlb(url);
-    return () => releaseGlb(url, scene);
-  }, [url, scene]);
-
-  const handleGroupRef = useCallback(
-    (group: THREE.Group | null) => registerGroup(id, group),
-    [registerGroup, id],
-  );
-
-  const { object, box, triangles } = useMemo(() => {
-    const cloned = scene.clone(true);
-    let triCount = 0;
-    forEachMesh(cloned, (mesh) => {
-      const clone = (material: THREE.Material) => {
-        const owned = material.clone(); // never mutate the shared cache material
-        owned.userData.__source = material;
-        return owned;
-      };
-      mesh.material = Array.isArray(mesh.material) ? mesh.material.map(clone) : clone(mesh.material);
-
-      const geometry = mesh.geometry;
-      const index = geometry.index;
-      triCount += index ? index.count / 3 : (geometry.attributes.position?.count ?? 0) / 3;
-    });
-    // Measured while `cloned` is still unparented, so this is the part's
-    // native mm bounding box -- no Resize/Center/group scaling applied yet.
-    const nativeBox = new THREE.Box3().setFromObject(cloned);
-    return { object: cloned, box: nativeBox, triangles: triCount };
-  }, [scene]);
-
-  useLayoutEffect(() => {
-    onLoaded(id, box, triangles);
-  }, [id, box, triangles, onLoaded]);
-
-  // Dispose the materials WE cloned above when this part is unmounted -- R3F
-  // does not auto-dispose externally-created `<primitive>` objects, so
-  // without this every mount would leak owned materials. Geometries and
-  // textures are NOT disposed here: they're still owned by drei's `useGLTF`
-  // cache and may be shared with other mounts of the same url.
-  useEffect(() => {
-    return () => {
-      forEachMesh(object, (mesh) => {
-        ownedMaterialsOf(mesh).forEach((material) => material.dispose());
-      });
-    };
-  }, [object]);
-
-  const invalidate = useThree((state) => state.invalidate);
-
-  // A single imperative traversal over the owned materials for every Task 5
-  // inspection toggle (recolor/shading/section), so none of them ever
-  // re-clones the scene. Clearing `color` restores each material's `.color`
-  // from the `__source` stashed above. `shading`/`clippingPlanes` apply
-  // unconditionally to every owned material (not gated on `std.color` the
-  // way recolor is) -- both are meaningful even on a material with no
-  // `.color` property.
-  //
-  // R10 X-ray reuses the same `__source` clone `color` restore already
-  // relies on: entering xray sets `transparent`/`opacity`/`depthWrite`/
-  // `side` for a see-through double-sided look, and leaving it (back to
-  // "solid" OR "wireframe" -- wireframe wants the material's normal opaque
-  // properties too, just with edges drawn) restores all four straight from
-  // the untouched source material rather than hand-tracking what they used
-  // to be.
-  useEffect(() => {
-    forEachMesh(object, (mesh) => {
-      ownedMaterialsOf(mesh).forEach((material) => {
-        const std = material as THREE.MeshStandardMaterial;
-        const source = material.userData.__source as THREE.MeshStandardMaterial | undefined;
-        applyColorOverride(std, source, color);
-        std.wireframe = shading === "wireframe";
-        if (shading === "xray") {
-          material.transparent = true;
-          material.opacity = 0.35;
-          material.depthWrite = false;
-          material.side = THREE.DoubleSide;
-        } else if (source) {
-          material.transparent = source.transparent;
-          material.opacity = source.opacity;
-          material.depthWrite = source.depthWrite;
-          material.side = source.side;
-        }
-        material.clippingPlanes = plane ? [plane] : null;
-      });
-    });
-    invalidate();
-  }, [object, color, shading, plane, invalidate]);
-
-  return (
-    <group ref={handleGroupRef} visible={visible} position={offset ?? ZERO_OFFSET}>
-      <primitive object={object} />
-    </group>
-  );
-}
 
 // Tone mapping itself now lives in the postprocessing composer (see
 // `scene/Effects.tsx`'s `<ToneMapping mode={ToneMappingMode.ACES_FILMIC}>`)
@@ -793,6 +596,7 @@ export default function ModelViewer({
   tools,
   plateSize,
   layout = null,
+  assembly = null,
   onStats,
   fitSignal,
   apiRef,
@@ -809,6 +613,8 @@ export default function ModelViewer({
    * `offset`), beds are drawn per plate, framing/scale follow the beds and
    * explode is inert. `null` keeps the single centred square grid. */
   layout?: PlateLayout | null;
+  /** A saved assembly: `parts` are its copies, placed by `AssemblyScene`. */
+  assembly?: AssemblySceneModel | null;
   onStats?: (stats: SceneStats | null) => void;
   /** Bumped by `ViewerStage`'s "Fit view" button/`F` key (and the ortho
    * toggle's post-swap recovery) to force a re-fit outside the normal
@@ -962,12 +768,23 @@ export default function ModelViewer({
   const loadedCount = loadedParts.size;
   const geometryKey = useMemo(() => boxesKey(Array.from(loadedParts, ([id, p]) => [id, p.box] as const)), [loadedParts]);
 
+  // An assembly is measured from its assembled state, not from what has loaded,
+  // so neither the slider nor a late part rescales it.
+  const rawAssemblyBox = assembly?.box;
+  const assemblyBox = useMemo(
+    () =>
+      rawAssemblyBox
+        ? new THREE.Box3(new THREE.Vector3(...rawAssemblyBox.min), new THREE.Vector3(...rawAssemblyBox.max))
+        : null,
+    [rawAssemblyBox],
+  );
   const allBox = useMemo(() => {
+    if (assemblyBox) return assemblyBox;
     if (loadedParts.size === 0) return null;
     const union = new THREE.Box3();
     for (const { box } of loadedParts.values()) union.union(box);
     return union;
-  }, [loadedParts]);
+  }, [assemblyBox, loadedParts]);
 
   // The SAME normalization factor `<Resize box3=…>` below computes
   // internally (`1 / max(box dimensions)`) -- kept here too so `PlateGrid`
@@ -1048,7 +865,8 @@ export default function ModelViewer({
     return map;
   }, [layout, parts]);
   const offsets = layout ? layoutOffsets : explodeOffsets;
-  const reportedMode: ExplodeMode = layout ? "none" : explodeMode;
+  // A saved assembly has its own slider.
+  const reportedMode: ExplodeMode = layout || assembly ? "none" : explodeMode;
 
   const lastModeRef = useRef<ExplodeMode | null>(null);
   useEffect(() => {
@@ -1114,7 +932,7 @@ export default function ModelViewer({
     }
   }, [parts, loadedParts, onStats]);
 
-  const partNodes = parts.map((part) => (
+  const partNodes = assembly ? null : parts.map((part) => (
     <PartErrorBoundary key={part.id}>
       <Suspense fallback={null}>
         <GltfPart
@@ -1226,8 +1044,17 @@ export default function ModelViewer({
             subtree in WORLD space, so a stale `Resize` scale from the previous
             geometry (e.g. 1/236 after "All plates", then a 20 mm plate GLB)
             would skew its centring. A fresh mount measures at scale 1. */}
-        <Resize key={layout ? `L:${layoutKey}` : `G:${geometryKey}`} box3={scaleBox ?? UNIT_BOX}>
-          {layout ? (
+        <Resize key={assembly ? "A" : layout ? `L:${layoutKey}` : `G:${geometryKey}`} box3={scaleBox ?? UNIT_BOX}>
+          {assembly ? (
+            <AssemblyScene
+              model={assembly}
+              parts={parts}
+              shading={tools.shading}
+              plane={plane}
+              onLoaded={onLoaded}
+              registerGroup={registerPartGroup}
+            />
+          ) : layout ? (
             partNodes
           ) : (
             <Center top cacheKey={geometryKey} disable={loadedCount === 0}>

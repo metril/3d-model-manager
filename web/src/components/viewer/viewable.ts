@@ -26,6 +26,10 @@ export interface ViewerPart {
   offset?: [number, number, number];
 }
 
+/** A part that doesn't move. One constant, so the `<group position>` prop stays
+ * referentially stable across re-renders. */
+export const ZERO_OFFSET: [number, number, number] = [0, 0, 0];
+
 // Mirrors `PREVIEW_TRIANGLE_THRESHOLD` in `backend/app/tasks/pipeline.py` —
 // keep in sync by hand (Global Constraints "types.ts" convention).
 const PREVIEW_TRIANGLE_THRESHOLD = 1_500_000;
