@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { useThree } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 
-import type { Instance } from "@/components/viewer/assembly/assemblyMath";
+import type { FileBox, Instance } from "@/components/viewer/assembly/assemblyMath";
 import { acquireGlb, releaseGlb } from "@/components/viewer/glbRefs";
 import { applyColorOverride } from "@/components/viewer/materialColor";
 import type { Shading } from "@/components/viewer/tools";
@@ -17,18 +17,20 @@ const HIGHLIGHT = "#2563eb";
 
 /** One assembly copy: the part's node (its transform is part-to-file, Z-up mm),
  * or the whole-file GLB turned back from Y-up; then the placement. */
-function placedObject(scene: THREE.Object3D, instance: Instance): THREE.Object3D {
+function placedObject(scene: THREE.Object3D, nodeName: string | null, placement: Instance["placement"]): THREE.Object3D {
   const placed = new THREE.Group();
-  placed.position.set(...instance.placement.position);
-  placed.quaternion.set(...instance.placement.rotation);
-  if (instance.node) {
-    const node = scene.getObjectByName(instance.node);
-    if (!node) throw new Error(`no node ${instance.node}`);
+  placed.position.set(...placement.position);
+  placed.quaternion.set(...placement.rotation);
+  if (nodeName) {
+    const node = scene.getObjectByName(nodeName);
+    if (!node) throw new Error(`no node ${nodeName}`);
     placed.add(node.clone(true));
   } else {
     const upright = new THREE.Group();
     upright.rotation.x = Math.PI / 2;
     upright.add(scene.clone(true));
+    // The file's own box, before the placement: the document carries none.
+    placed.userData.fileBox = new THREE.Box3().setFromObject(upright);
     placed.add(upright);
   }
   return placed;
@@ -100,6 +102,7 @@ export function GltfPart({
   onLoaded,
   registerGroup,
   instance,
+  onMeasured,
   highlight = false,
 }: {
   id: number;
@@ -132,6 +135,7 @@ export function GltfPart({
   /** A saved assembly's copy of a part (stable identity); reports its
    * assembled box instead of the measured one. */
   instance?: Instance;
+  onMeasured?: (url: string, box: FileBox) => void;
   highlight?: boolean;
 }) {
   const { scene } = useGLTF(url);
@@ -146,8 +150,11 @@ export function GltfPart({
     [registerGroup, id],
   );
 
-  const { object, box, triangles } = useMemo(() => {
-    const cloned = instance ? placedObject(scene, instance) : scene.clone(true);
+  // Not `instance` itself: a new assembly frame must not re-clone the part.
+  const node = instance?.node;
+  const placement = instance?.placement;
+  const { object, triangles } = useMemo(() => {
+    const cloned = placement ? placedObject(scene, node ?? null, placement) : scene.clone(true);
     let triCount = 0;
     forEachMesh(cloned, (mesh) => {
       const clone = (material: THREE.Material) => {
@@ -161,16 +168,28 @@ export function GltfPart({
       const index = geometry.index;
       triCount += index ? index.count / 3 : (geometry.attributes.position?.count ?? 0) / 3;
     });
-    // Measured while `cloned` is still unparented, so this is the part's
-    // native mm bounding box -- no Resize/Center/group scaling applied yet.
-    const nativeBox = instance?.box
-      ? new THREE.Box3(new THREE.Vector3(...instance.box.min), new THREE.Vector3(...instance.box.max))
-      : new THREE.Box3().setFromObject(cloned);
-    return { object: cloned, box: nativeBox, triangles: triCount };
-  }, [scene, instance]);
+    return { object: cloned, triangles: triCount };
+  }, [scene, node, placement]);
+
+  // A file view measures the clone while it is still unparented (native mm, no
+  // Resize/Center/group scaling). A saved assembly reports its assembled Y-up
+  // box instead, which a whole file has only once `onMeasured` has answered.
+  const isInstance = instance !== undefined;
+  const assembled = instance?.box;
+  const box = useMemo(() => {
+    if (!isInstance) return new THREE.Box3().setFromObject(object);
+    return assembled
+      ? new THREE.Box3(new THREE.Vector3(...assembled.min), new THREE.Vector3(...assembled.max))
+      : null;
+  }, [object, isInstance, assembled]);
 
   useLayoutEffect(() => {
-    onLoaded(id, box, triangles);
+    const file = object.userData.fileBox as THREE.Box3 | undefined;
+    if (file && !file.isEmpty()) onMeasured?.(url, [file.min.toArray(), file.max.toArray()]);
+  }, [object, url, onMeasured]);
+
+  useLayoutEffect(() => {
+    if (box) onLoaded(id, box, triangles);
   }, [id, box, triangles, onLoaded]);
 
   // Dispose the materials WE cloned above when this part is unmounted -- R3F

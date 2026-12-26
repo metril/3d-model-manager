@@ -194,7 +194,7 @@ async def test_whole_flow(app, rest, make_key, db_session):
             design_source={"tool": "OpenSCAD"},
             expected_version=0,
         )
-        assert error is None and source["version"] == 1
+        assert error is None and source["version"] > 0
         doc = {"components": [component("a", "a b.scad")]}
         saved, error = await call(
             client, "set_assembly", version_id=vid, assembly=doc, expected_version=0

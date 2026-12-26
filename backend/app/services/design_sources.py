@@ -23,6 +23,7 @@ from app.services.assemblies import (
     parse_body,
     version_targets,
 )
+from app.services.assembly_files import NEXT_SOURCE_VERSION
 from app.services.library import OpError
 from app.services.library_ops import Actor, writable_version
 
@@ -158,10 +159,9 @@ async def put_design_source(
         values[name] = values[name] or None
     values["notes"] = values["notes"] or ""
     if row is None:
-        row = DesignSource(revision_id=revision.id, rel_path=file.rel_path, version=1)
+        row = DesignSource(revision_id=revision.id, rel_path=file.rel_path)
         db.add(row)
-    else:
-        row.version += 1
+    row.version = NEXT_SOURCE_VERSION
     for name, value in values.items():
         setattr(row, name, value)
     row.updated_at = func.now()

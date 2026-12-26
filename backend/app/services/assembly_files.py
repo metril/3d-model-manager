@@ -27,6 +27,10 @@ _SOURCE_COPY = (
     "updated_by_user_id",
 )
 
+# A design source's version is drawn from the id sequence on every change, so
+# unmarking and marking again never brings an old ETag back to life.
+NEXT_SOURCE_VERSION = func.nextval(func.pg_get_serial_sequence("design_sources", "id"))
+
 
 def copy_statements(old_revision_id: int, new_revision_id: int) -> list[Executable]:
     """Copy both tables to a new version; ``version`` starts again at 1."""
@@ -89,5 +93,5 @@ def rename_file(s: Session, revision_id: int, old: str, new: str) -> None:
         row.links = links
         if row.rel_path == old:
             row.rel_path = new
-        row.version += 1
+        row.version = NEXT_SOURCE_VERSION
         row.updated_at = func.now()

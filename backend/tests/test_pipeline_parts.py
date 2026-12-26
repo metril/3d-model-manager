@@ -355,6 +355,7 @@ async def test_reaper_fails_stale_pending_rows(db_session: AsyncSession, seed_fi
     f = await _seed(db_session, seed_file, TWO_PARTS)
     with sync_session() as session:
         blob_parts.claim(session, f.blob_hash)
+        blob_parts.claim(session, f.blob_hash)  # its last attempt
     pipeline.reap_stuck_jobs()
     assert (await _row(db_session, f.blob_hash)).status == PartsStatus.PENDING
     row = await _row(db_session, f.blob_hash)

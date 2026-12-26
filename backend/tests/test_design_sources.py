@@ -96,8 +96,9 @@ async def test_mark_update_unmark(env):
 
     r = await env.put(FULL)
     assert r.status_code == 200, r.text
-    assert r.headers["ETag"] == '"v1"'
     out = r.json()
+    first = out["version"]
+    assert r.headers["ETag"] == f'"v{first}"'
     assert {k: out[k] for k in FULL} == FULL
     assert (out["marked"], out["label"], out["path"]) == (True, "Onshape source", "cad/panel.sc")
     assert out == (await env.get()).json() == (await env.session.get(url)).json()
@@ -106,13 +107,14 @@ async def test_mark_update_unmark(env):
     assert listed["knob.stl"]["design_source"] is None
 
     # the whole record is replaced
-    r = await env.put({"tool": "  "}, match(1))
+    r = await env.put({"tool": "  "}, match(first))
     assert r.json()["label"] == "SolidCraft source" and r.json()["units"] is None
-    assert r.json()["parameters"] == {} and r.json()["version"] == 2
+    second = r.json()["version"]
+    assert r.json()["parameters"] == {} and second > first
 
-    assert (await env.put({"marked": False}, match(1))).status_code == 412
-    assert (await env.put({"marked": False, "notes": "x"}, match(2))).status_code == 422
-    r = await env.put({"marked": False}, match(2))
+    assert (await env.put({"marked": False}, match(first))).status_code == 412
+    assert (await env.put({"marked": False, "notes": "x"}, match(second))).status_code == 422
+    r = await env.put({"marked": False}, match(second))
     assert r.status_code == 200 and r.json()["marked"] is False and "ETag" not in r.headers
     assert (await env.get()).status_code == 404
     r = await env.put({"marked": False}, NEW)
@@ -125,9 +127,10 @@ async def test_mark_update_unmark(env):
 async def test_preconditions(env):
     assert (await env.put({}, {})).status_code == 428
     assert (await env.put({}, match(1))).status_code == 412
-    assert (await env.put({})).status_code == 200
+    made = await env.put({})
+    assert made.status_code == 200
     r = await env.put({})
-    assert r.status_code == 412 and r.headers["ETag"] == '"v1"'
+    assert r.status_code == 412 and r.headers["ETag"] == made.headers["ETag"]
 
 
 BAD = [
@@ -179,27 +182,29 @@ async def test_links_are_checked_like_references(env):
     r = await env.put(FULL)
     assert r.status_code == 409 and r.json()["code"] == "parts_pending"
     await set_parts(env.db, env.blob, "frame")
-    assert (await env.put(FULL)).status_code == 200
+    made = await env.put(FULL)
+    assert made.status_code == 200
     # stored links may be sent back while missing
     await set_parts(env.db, env.blob, "other")
-    assert (await env.put(FULL, match(1))).status_code == 200
+    assert (await env.put(FULL, match(made.json()["version"]))).status_code == 200
 
 
 async def test_who_may_edit(env, make_user, login_as):
-    await env.put(FULL)
+    first = (await env.put(FULL)).json()["version"]
     url = f"/api/files/{env.fid}/design-source"
     admin = await login_as(await make_user("admin"))
     other = await login_as(await make_user("member"))
     viewer = await login_as(await make_user("viewer"))
-    r = await env.put({}, match(1), h=await mint(admin))
+    r = await env.put({}, match(first), h=await mint(admin))
     assert r.status_code == 403 and r.json()["code"] == "not_owner"
     for who in (other, viewer):
         assert (await who.get(url)).status_code == 200
-        assert (await who.put(url, json={}, headers=match(1))).status_code == 403
+        assert (await who.put(url, json={}, headers=match(first))).status_code == 403
     # a session admin has the app's normal edit permission
-    r = await admin.put(url, json={"tool": "FreeCAD"}, headers=match(1))
-    assert r.status_code == 200 and r.headers["ETag"] == '"v2"', r.text
-    assert (await env.session.put(url, json={}, headers=match(2))).status_code == 200
+    r = await admin.put(url, json={"tool": "FreeCAD"}, headers=match(first))
+    assert r.status_code == 200 and r.json()["version"] > first, r.text
+    saved = await env.session.put(url, json={}, headers=match(r.json()["version"]))
+    assert saved.status_code == 200
     assert (await env.session.put(url, json={})).status_code == 428
 
     for fid in (999999, 2**70):
@@ -209,15 +214,17 @@ async def test_who_may_edit(env, make_user, login_as):
         f"{BASE}/models/{env.mid}/versions", json={"base_version_id": env.vid}, headers=env.h
     )
     assert r.status_code == 201
-    r = await env.put({}, match(3))
+    r = await env.put({}, match(saved.json()["version"]))
     assert r.status_code == 409 and r.json()["code"] == "not_current"
-    assert (await env.session.put(url, json={}, headers=match(3))).status_code == 409
+    assert (
+        await env.session.put(url, json={}, headers=match(saved.json()["version"]))
+    ).status_code == 409
 
 
 @pytest.mark.parametrize("omit", [[], ["cad/panel.sc"]], ids=["all", "replace_paths"])
 async def test_copy_to_a_new_version(env, omit):
-    await env.put({})
-    await env.put(FULL, match(1))
+    first = (await env.put({})).json()["version"]
+    last = (await env.put(FULL, match(first))).json()["version"]
     r = await env.client.post(
         f"{BASE}/models/{env.mid}/versions",
         json={"base_version_id": env.vid, "replace_paths": omit},
@@ -229,7 +236,7 @@ async def test_copy_to_a_new_version(env, omit):
         await upload(env.client, env.h, vid, "cad/panel.sc", b"new design")
     source = (await env.files(vid))["cad/panel.sc"]["design_source"]
     assert source["version"] == 1 and source["notes"] == FULL["notes"]
-    assert (await env.get()).json()["version"] == 2
+    assert (await env.get()).json()["version"] == last
 
 
 async def _move(env, fid: int, to: str) -> None:
@@ -238,13 +245,14 @@ async def _move(env, fid: int, to: str) -> None:
 
 
 async def test_rename_and_delete(env):
-    await env.put(FULL)
+    first = (await env.put(FULL)).json()["version"]
     await _move(env, env.fid, "panel2.sc")
     out = (await env.get()).json()
-    assert (out["path"], out["version"]) == ("panel2.sc", 2)
+    assert out["path"] == "panel2.sc" and out["version"] > first
+    moved = out["version"]
     await _move(env, await file_id(env.db, env.vid, "out.3mf"), "body.3mf")
     out = (await env.get()).json()
-    assert [x["path"] for x in out["links"]] == ["body.3mf", "knob.stl"] and out["version"] == 3
+    assert [x["path"] for x in out["links"]] == ["body.3mf", "knob.stl"] and out["version"] > moved
     r = await env.session.delete(f"/api/files/{env.fid}")
     assert r.status_code == 204, r.text
     fid = (await upload(env.client, env.h, env.vid, "panel2.sc"))["file_id"]

@@ -5,7 +5,7 @@ import { useAssemblyView } from "@/components/viewer/assembly/useAssemblyView";
 import { useCanPrintModel } from "@/components/model-detail/useCanPrintModel";
 import { useViewerScene } from "@/components/viewer/useViewerScene";
 import { PlaceholderCard } from "@/components/viewer/ViewerStage";
-import type { StudioSelection } from "@/components/model-detail/studioSelection";
+import { defaultSelection, type StudioSelection } from "@/components/model-detail/studioSelection";
 import { StudioSurface } from "@/components/model-detail/StudioSurface";
 import type { FileOut, ModelDetail } from "@/api/types";
 
@@ -41,6 +41,9 @@ function StudioWorkspaceGeneration({
   const assembly = useAssemblyView(saved.data, model.current_revision?.files ?? []);
   // The saved assembly is the default until the user picks something else.
   const showSaved = assembly !== null && (!chosen || selection?.type === "saved");
+  // "saved" picked, but this version has none: show what a fresh page would.
+  const shown =
+    selection?.type === "saved" && !assembly && !saved.isLoading ? defaultSelection(glbable, others) : selection;
   const coverUrl = model.cover_blob_hash ? `/api/blobs/${model.cover_blob_hash}/thumb?size=1024` : null;
   const { stageProps } = useViewerScene({
     slug: model.slug,
@@ -73,7 +76,7 @@ function StudioWorkspaceGeneration({
     <div className={fill ? "flex h-full min-h-0 min-w-0 flex-col gap-4" : "flex min-w-0 flex-col gap-4"}>
       <StudioSurface
         fill={fill}
-        selection={selection}
+        selection={shown}
         hasGlb={glbable.length > 0}
         otherFiles={others}
         stageProps={{ ...stageProps, canPrint }}

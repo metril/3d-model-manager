@@ -1836,6 +1836,8 @@ def _extract_parts_step(
 ) -> StepOutcome:
     if not blob_parts.claim(session, blob.hash):
         derivatives.cad_raw_path(settings, blob.hash).unlink(missing_ok=True)
+        if error := blob_parts.failure(session, blob.hash):
+            raise RuntimeError(error)  # the job must not read as a success
         return "skipped"
     _build_parts(session, settings, blob)
     return "done"
@@ -2062,7 +2064,9 @@ def reap_stuck_jobs() -> int:
         ).all()
         for jid, *_ in stuck:
             jobs.mark_failed(session, str(jid), "step exceeded its time limit (worker killed)")
-        blob_parts.fail_stale(session, PIPELINE_STALE_AFTER_S)
+        interrupted = blob_parts.fail_stale(session, PIPELINE_STALE_AFTER_S)
+    if interrupted:  # their jobs are failed now, so the backfill may take them
+        backfill_parts.apply_async()
     for jid, step, blob_hash, fmt in stuck:
         if blob_hash is not None:
             _parts_after_failure(str(jid), blob_hash, step, fmt, "worker killed")

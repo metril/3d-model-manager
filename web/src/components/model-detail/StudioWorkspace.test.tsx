@@ -340,3 +340,44 @@ describe("saved assembly", () => {
     expect(screen.queryByTestId("assembly-controls")).toBeNull();
   });
 });
+
+describe("a pick across models", () => {
+  const a = fakeModel([fakeFile({ id: 1, rel_path: "a.3mf", format: "3mf", glb_status: "ok", blob_hash: "h" })]);
+  const b = fakeModel([fakeFile({ id: 9, rel_path: "b.stl", glb_status: "ok", blob_hash: "hb" })], { id: 2 });
+
+  function Page({ model }: { model: ModelDetail }) {
+    const studio = useStudioSelection(model);
+    return <StudioWorkspace model={model} {...studio} />;
+  }
+  const client = new QueryClient();
+  const page = (model: ModelDetail) => (
+    <QueryClientProvider client={client}>
+      <Page model={model} />
+    </QueryClientProvider>
+  );
+  /** Shows `a` with its assembly picked by hand. */
+  async function pickAssembly() {
+    savedAssembly.current = assembly();
+    const view = render(page(a));
+    fireEvent.click(await screen.findByRole("radio", { name: "Model" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Assembly" }));
+    savedAssembly.current = null;
+    return view;
+  }
+
+  afterEach(() => {
+    savedAssembly.current = null;
+  });
+
+  it("does not follow to a model without an assembly", async () => {
+    const { rerender } = await pickAssembly();
+    rerender(page(b));
+    expect((await screen.findByTestId("model-viewer")).dataset.parts).toBe("9:1");
+  });
+
+  it("falls back when the version shown has no assembly", async () => {
+    const { rerender } = await pickAssembly();
+    rerender(page(a));
+    expect((await screen.findByTestId("model-viewer")).dataset.parts).toBe("1:1");
+  });
+});

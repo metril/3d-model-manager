@@ -76,18 +76,24 @@ export function isDrawable(c: AssemblyComponent): boolean {
   return c.ref.part === null || Boolean(c.node);
 }
 
+/** A box in a file's own frame (mm, Z-up). */
+export type FileBox = [Vec3, Vec3];
+
 /** Everything drawable, plus the assembled frame: `shift` centres it on X/Z and
  * stands it on the ground. Measured from the assembled state only, so no
  * explode value rescales the scene. */
 export function buildInstances(
   components: AssemblyComponent[],
   wholeFileUrl: (component: AssemblyComponent) => string,
+  /** Whole files carry no box in the document: theirs, by url, once loaded. */
+  measured?: ReadonlyMap<string, FileBox>,
 ): { instances: Instance[]; box: Box | null; shift: Vec3 } {
   const instances: Instance[] = [];
   let id = 0;
   for (const c of components) {
     if (!isDrawable(c)) continue;
     const url = c.ref.part === null ? wholeFileUrl(c) : `/api/blobs/${c.blob_hash}/parts.glb?v=${PARTS_VERSION}`;
+    const bbox = c.bbox ?? measured?.get(url);
     for (const placement of c.placements?.length ? c.placements : [IDENTITY]) {
       instances.push({
         id: --id,
@@ -95,7 +101,7 @@ export function buildInstances(
         url,
         node: c.ref.part === null ? null : c.node,
         placement,
-        box: c.bbox ? placedBox(c.bbox, placement) : null,
+        box: bbox ? placedBox(bbox, placement) : null,
       });
     }
   }
