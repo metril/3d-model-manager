@@ -7,7 +7,9 @@ import json
 
 import pytest
 import redis as redis_lib
+from sqlalchemy import event
 
+from app.db import get_engine
 from app.schemas.assemblies import UNITS
 from app.services.design_sources import source_label
 from tests.assembly_helpers import (
@@ -247,3 +249,24 @@ async def test_rename_and_delete(env):
     assert r.status_code == 204, r.text
     fid = (await upload(env.client, env.h, env.vid, "panel2.sc"))["file_id"]
     assert (await env.get(fid)).status_code == 404
+
+
+async def test_model_detail_carries_labels_in_one_query(env):
+    """The web file list shows the label without a request per file."""
+    assert (await env.put({"tool": "SolidCraft"})).status_code == 200
+    slug = (await env.client.get(f"{BASE}/models/{env.mid}", headers=env.h)).json()["slug"]
+    seen: list[str] = []
+
+    def record(conn, cursor, statement, *args):
+        if "design_sources" in statement:
+            seen.append(statement)
+
+    event.listen(get_engine().sync_engine, "before_cursor_execute", record)
+    try:
+        r = await env.session.get(f"/api/models/{slug}")
+    finally:
+        event.remove(get_engine().sync_engine, "before_cursor_execute", record)
+    files = {f["rel_path"]: f for f in r.json()["current_revision"]["files"]}
+    assert files["cad/panel.sc"]["design_source_label"] == "SolidCraft source"
+    assert files["out.3mf"]["design_source_label"] is None
+    assert len(seen) == 1

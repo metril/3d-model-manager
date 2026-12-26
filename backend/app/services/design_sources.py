@@ -66,6 +66,16 @@ def _out(file: File, row: DesignSource) -> DesignSourceOut:
     )
 
 
+async def labels_for(db: AsyncSession, revision_id: int) -> dict[str, str]:
+    """``{rel_path: label}`` of a version's design sources, in one query."""
+    rows = await db.execute(
+        select(DesignSource.rel_path, DesignSource.tool).where(
+            DesignSource.revision_id == revision_id
+        )
+    )
+    return {path: source_label(path, tool) for path, tool in rows}
+
+
 async def for_files(
     db: AsyncSession, revision_id: int, files: Sequence[File]
 ) -> dict[int, DesignSourceOut]:

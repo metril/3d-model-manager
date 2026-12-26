@@ -3,6 +3,7 @@ import { ChevronRightIcon, DownloadIcon, FolderIcon, Trash2Icon } from "lucide-r
 import { useTranslation } from "react-i18next";
 
 import { RevealContext } from "@/components/model-detail/explorer/explorerContext";
+import { DesignSourceChip, RowSourceChip } from "@/components/model-detail/explorer/DesignSourceChip";
 import { FileDetails } from "@/components/model-detail/explorer/FileDetails";
 import { FileThumb } from "@/components/model-detail/explorer/FileThumb";
 import { fileStat } from "@/components/model-detail/explorer/fileMeta";
@@ -87,6 +88,8 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
       />
     ) : null;
   const stat = fileStat(file);
+  const sourceLabel = file.design_source_label;
+  const name = <MiddleTruncate text={label} title={file.rel_path} />;
   const split = (
     <SplitButton
       fill={layout !== "grid"}
@@ -115,6 +118,7 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
           <FileThumb file={file} className="size-16 shrink-0" />
           <div className="min-w-0 flex-1">
             <MiddleTruncate text={label} title={file.rel_path} className="font-mono text-xs" />
+            {sourceLabel ? <DesignSourceChip label={sourceLabel} className="mt-1" /> : null}
             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
               <FormatChip file={file} />
               <span className="truncate">{[stat, humanizeBytes(file.size)].filter(Boolean).join(" · ")}</span>
@@ -160,7 +164,16 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
       }
       leading={checkbox}
       thumb={<FileThumb file={file} className="size-8" />}
-      name={<MiddleTruncate text={label} title={file.rel_path} />}
+      name={
+        sourceLabel ? (
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="min-w-0">{name}</span>
+            <RowSourceChip label={sourceLabel} placement="beside" />
+          </span>
+        ) : (
+          name
+        )
+      }
       nameTitle={file.rel_path}
       meta={
         <>
@@ -200,7 +213,14 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
           {dialogs}
         </>
       }
-      below={open ? <FileDetails file={file} model={model} /> : undefined}
+      below={
+        sourceLabel || open ? (
+          <>
+            {sourceLabel ? <RowSourceChip label={sourceLabel} placement="under" /> : null}
+            {open ? <FileDetails file={file} model={model} /> : null}
+          </>
+        ) : undefined
+      }
     />
   );
 });
