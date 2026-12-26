@@ -659,7 +659,7 @@ jobs:
           # three are what makes a single workflow serve both paths: non-release
           # pushes get edge + sha only; a release run gets those plus latest and the full
           # ladder. The bare-major tag is `0` while pre-1.0 and carries no
-          # compatibility promise -- kept for ladder symmetry, but the README
+          # compatibility promise -- kept for ladder symmetry, but docs/install.md
           # points users at :X.Y.Z or :latest.
           tags: |
             type=raw,value=edge,enable={{is_default_branch}}

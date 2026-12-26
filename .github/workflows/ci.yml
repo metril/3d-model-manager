@@ -1,6 +1,6 @@
 name: CI
 
-# Pull-request gate. Runs exactly the suites README "Development" documents --
+# Pull-request gate. Runs exactly the suites docs/development.md documents --
 # backend ruff + pytest, web lint/typecheck-build/vitest, the extension's
 # node:test suite -- plus a non-publishing image build so a broken
 # docker/Dockerfile is caught before it can reach main.
@@ -88,6 +88,16 @@ jobs:
               - 'docker/**'
               - '.dockerignore'
               - '.github/workflows/ci.yml'
+
+  docs-links:
+    name: Docs links (offline)
+    # No path filter: it takes seconds, and a link can break from a change
+    # anywhere (a renamed or deleted file).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check relative links and anchors
+        run: python3 scripts/check_md_links.py
 
   backend-lint:
     name: Backend lint (ruff)

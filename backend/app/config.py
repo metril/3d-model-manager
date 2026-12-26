@@ -49,7 +49,7 @@ class Settings(BaseSettings):
     # Directory the built frontend (`web/dist`) lives in, e.g. `/app/static`
     # inside the Docker image (Task 9). `None` (the default) disables SPA
     # serving entirely -- local dev runs the Vite dev server instead, which
-    # proxies `/api` to this backend (see README "Development").
+    # proxies `/api` to this backend (see docs/development.md).
     static_dir: Path | None = None
     # Extra origins allowed to frame the app (space-separated), appended to
     # `frame-ancestors 'self'` -- e.g. a Home Assistant iframe/webpage card.

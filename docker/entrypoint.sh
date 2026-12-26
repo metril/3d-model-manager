@@ -49,7 +49,7 @@ if [[ -z "${PRIVDROP_DONE:-}" && "$(id -u)" == "0" ]]; then
 fi
 
 # Explicit command override (e.g. `celery ... beat` for the optional
-# scheduled-scan service, or the PUID/PGID smoke check in the README) --
+# scheduled-scan service, or a PUID/PGID smoke check) --
 # skips the ROLE routing below and runs the given command directly,
 # as whichever user the privilege drop above landed on (tdmm by default).
 if [[ $# -gt 0 ]]; then

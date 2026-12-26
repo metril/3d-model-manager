@@ -3,8 +3,8 @@ Docker/compose integration).
 
 Enabled only when ``STATIC_DIR`` is set (default ``None``, i.e.
 disabled for local development, where the Vite dev server serves the
-frontend and proxies ``/api`` to this backend instead -- see README
-"Development"). When enabled, ``app.main.create_app`` calls ``mount_spa``,
+frontend and proxies ``/api`` to this backend instead -- see
+docs/development.md). When enabled, ``app.main.create_app`` calls ``mount_spa``,
 which adds a single catch-all ``GET`` route, registered AFTER
 ``api_router`` so it never shadows an actual API route:
 
