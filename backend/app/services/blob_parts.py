@@ -1,7 +1,8 @@
 """State of a blob's parts (``blob_parts``): read by the API, driven by the
 ``extract_parts`` pipeline step and its backfill.
 
-A row is ``pending`` only while a job or backfill task is working on it.
+A row is ``pending`` while a job or backfill task works on it, and stays so if
+that run is cut off: another run claims it again, up to ``MAX_ATTEMPTS``.
 ``failed`` with ``attempts == 0`` means the work never really ran (an earlier
 step failed, or storage was unavailable), so a later pipeline run may try.
 """
@@ -12,7 +13,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from pydantic import BaseModel
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -23,6 +24,7 @@ from app.models.enums import BlobFormat, PartsStatus
 PARTS_VERSION = 1
 MAX_ATTEMPTS = 2
 _MAX_ERROR = 500
+_GAVE_UP = f"gave up after {MAX_ATTEMPTS} attempts that did not finish"
 _MULTI_PART = (BlobFormat.THREEMF, BlobFormat.STEP)
 _WHOLE_FILE = (BlobFormat.STL, BlobFormat.OBJ, BlobFormat.IGES, BlobFormat.GCODE_3MF)
 
@@ -97,7 +99,7 @@ def claim(session: Session, blob_hash: str) -> bool:
         return False
     if row.attempts >= MAX_ATTEMPTS:
         row.status = PartsStatus.FAILED
-        row.error = f"gave up after {MAX_ATTEMPTS} attempts that did not finish"
+        row.error = _GAVE_UP
         row.updated_at = func.now()
         session.commit()
         return False
@@ -150,17 +152,28 @@ def fail_unstarted(session: Session, blob_hash: str, error: str) -> None:
     session.commit()
 
 
-def fail_stale(session: Session, older_than_s: int) -> None:
-    """``pending`` rows whose worker is long gone."""
+def fail_stale(session: Session, older_than_s: int) -> bool:
+    """``pending`` rows whose worker is long gone: fail those out of attempts.
+    ``True``: others are left, to be run again."""
+    stale = (
+        BlobParts.status == PartsStatus.PENDING,
+        BlobParts.updated_at < func.now() - timedelta(seconds=older_than_s),
+    )
     session.execute(
         update(BlobParts)
-        .where(
-            BlobParts.status == PartsStatus.PENDING,
-            BlobParts.updated_at < func.now() - timedelta(seconds=older_than_s),
-        )
-        .values(status=PartsStatus.FAILED, error="worker stopped", updated_at=func.now())
+        .where(*stale, BlobParts.attempts >= MAX_ATTEMPTS)
+        .values(status=PartsStatus.FAILED, error=_GAVE_UP, updated_at=func.now())
     )
     session.commit()
+    return session.scalar(select(exists().where(*stale)))
+
+
+def failure(session: Session, blob_hash: str) -> str | None:
+    """Why the parts failed; ``None`` if they did not."""
+    row = session.get(BlobParts, blob_hash, populate_existing=True)
+    if row is None or row.status != PartsStatus.FAILED:
+        return None
+    return row.error or "parts failed"
 
 
 async def reset_for_retry(db: AsyncSession, blob_hash: str) -> None:

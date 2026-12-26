@@ -12,6 +12,7 @@ import {
   isDrawable,
   viewSteps,
   type Box,
+  type FileBox,
   type Instance,
 } from "@/components/viewer/assembly/assemblyMath";
 import { GLB_CACHE_V, glbUrl, type ViewerPart } from "@/components/viewer/viewable";
@@ -36,6 +37,8 @@ export interface AssemblySceneModel {
   /** Per instance id, mm in the document's Z-up frame. */
   offsets: ReadonlyMap<number, [number, number, number]>;
   onFail: (url: string) => void;
+  /** A whole file's box, read off its loaded GLB. */
+  onMeasured: (url: string, box: FileBox) => void;
 }
 
 export type ComponentBadge = "missing" | "changed" | "pending" | "failed";
@@ -54,17 +57,23 @@ export function useAssemblyView(saved: Assembly | null | undefined, files: FileO
   const [selectedRef, setSelected] = useState<NodeRef | null>(null);
   const [failedUrls, setFailedUrls] = useState<ReadonlySet<string>>(NONE);
 
+  const [measured, setMeasured] = useState<ReadonlyMap<string, FileBox>>(new Map());
+
   const view = findView(doc, viewId);
   const steps = useMemo(() => viewSteps(view), [view]);
   const step = rawStep !== null && steps.includes(rawStep) ? rawStep : null;
 
   const scene = useMemo(
     () =>
-      buildInstances(doc.components, (c: AssemblyComponent) => {
-        const file = files.find((f) => f.blob_hash === c.blob_hash);
-        return file ? glbUrl(file) : `/api/blobs/${c.blob_hash}/glb?v=${GLB_CACHE_V}`;
-      }),
-    [doc, files],
+      buildInstances(
+        doc.components,
+        (c: AssemblyComponent) => {
+          const file = files.find((f) => f.blob_hash === c.blob_hash);
+          return file ? glbUrl(file) : `/api/blobs/${c.blob_hash}/glb?v=${GLB_CACHE_V}`;
+        },
+        measured,
+      ),
+    [doc, files, measured],
   );
 
   const under = useCallback(
@@ -102,9 +111,14 @@ export function useAssemblyView(saved: Assembly | null | undefined, files: FileO
     setFailedUrls((prev) => (prev.has(url) ? prev : new Set(prev).add(url)));
   }, []);
 
+  // One url is one blob, so its box never changes.
+  const onMeasured = useCallback((url: string, box: FileBox) => {
+    setMeasured((prev) => (prev.has(url) ? prev : new Map(prev).set(url, box)));
+  }, []);
+
   const sceneModel: AssemblySceneModel = useMemo(
-    () => ({ ...scene, selected, offsets, onFail }),
-    [scene, selected, offsets, onFail],
+    () => ({ ...scene, selected, offsets, onFail, onMeasured }),
+    [scene, selected, offsets, onFail, onMeasured],
   );
 
   const badges = useMemo(() => {

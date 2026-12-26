@@ -84,3 +84,26 @@ describe("views", () => {
     expect(componentsUnder("outer", "group", groups, [component("a", { group: "inner" }), component("b")])).toEqual(["a"]);
   });
 });
+
+describe("whole files only", () => {
+  const whole = (id: string, x: number) =>
+    component(id, {
+      ref: { path: `${id}.stl`, part: null },
+      node: null,
+      bbox: null,
+      placements: [{ position: [x, 0, 0], rotation: [0, 0, 0, 1] }],
+    });
+  const parts = [whole("a", 0), whole("b", 200)];
+  const url = (c: { id: string }) => `/${c.id}`;
+
+  it("has no frame until the files are measured", () => {
+    expect(buildInstances(parts, url)).toMatchObject({ box: null, shift: [0, 0, 0] });
+  });
+
+  it("is centred and grounded, Y-up, once they are", () => {
+    const box: [[number, number, number], [number, number, number]] = [[0, 0, -5], [10, 20, 30]];
+    const built = buildInstances(parts, url, new Map([["/a", box], ["/b", box]]));
+    expect(built.shift).toEqual([-105, 5, 10]);
+    expect(built.box).toEqual({ min: [-105, 0, -10], max: [105, 35, 10] });
+  });
+});

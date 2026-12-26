@@ -15,7 +15,7 @@ export function isSameSelection(a: StudioSelection | undefined, b: StudioSelecti
   return b.type === "file" && a.id === b.id;
 }
 
-function defaultSelection(glbable: FileOut[], others: FileOut[]): StudioSelection | undefined {
+export function defaultSelection(glbable: FileOut[], others: FileOut[]): StudioSelection | undefined {
   if (glbable.length > 0) return { type: "assembly" };
   if (others[0]) return { type: "file", id: others[0].id };
   return undefined;
@@ -52,6 +52,14 @@ export function useStudioSelection(model: ModelDetail | undefined): {
   const [raw, setRaw] = useState<StudioSelection | undefined>(() => defaultSelection(glbable, others));
 
   const [chosen, setChosen] = useState(false);
+  // The route reuses this component across models: a pick belongs to one.
+  const [forModel, setForModel] = useState(model?.id);
+  if (forModel !== model?.id) {
+    setForModel(model?.id);
+    setRaw(undefined);
+    setChosen(false);
+  }
+
   const choose = useCallback((next: StudioSelection) => {
     setRaw(next);
     setChosen(true);

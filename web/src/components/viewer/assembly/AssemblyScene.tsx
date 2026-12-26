@@ -63,6 +63,7 @@ export function AssemblyScene({
                 onLoaded={onLoaded}
                 registerGroup={registerGroup}
                 instance={instance}
+                onMeasured={model.onMeasured}
                 highlight={model.selected.has(instance.componentId)}
               />
             </Suspense>

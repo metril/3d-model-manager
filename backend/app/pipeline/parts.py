@@ -2,7 +2,8 @@
 with one node per part. Pure file-in, data-out, like ``convert``.
 
 Everything is in the file's own frame (mm, Z-up). The scene turns it Y-up in
-its ``root`` node; the part nodes carry the part-to-file transforms.
+its ``root`` node; the part nodes carry the part-to-file transforms (identity,
+with the mesh already placed, where the transform has shear).
 """
 
 from __future__ import annotations
@@ -118,6 +119,17 @@ def _bbox(vertices: np.ndarray, faces: np.ndarray, transform: np.ndarray) -> lis
     return [[round(float(v), 4) for v in end] for end in (world.min(axis=0), world.max(axis=0))]
 
 
+def _splits(matrix: np.ndarray) -> bool:
+    """Whether a viewer can take it apart into translation, rotation and scale
+    (no shear); negative scale is fine."""
+    linear = matrix[:3, :3]
+    scale = np.linalg.norm(linear, axis=0)
+    if scale.min() <= 1e-12:
+        return False
+    axes = linear / scale
+    return bool(np.allclose(axes.T @ axes, np.eye(3), rtol=0, atol=1e-4))
+
+
 def _assemble(roots: list[_Node]) -> PartsResult:
     """Name, key and emit every node with geometry, in document order."""
     # A sole geometry-less root is only the design's name: leave it out of keys.
@@ -127,7 +139,7 @@ def _assemble(roots: list[_Node]) -> PartsResult:
     parts: list[dict] = []
     scene = trimesh.Scene()
     scene.graph.update(frame_from="world", frame_to="root", matrix=convert._Z_UP_TO_Y_UP)
-    geometry: dict[str, str] = {}
+    geometry: dict[object, str] = {}
     fingerprints: dict[tuple, str] = {}
 
     def walk(nodes: list[_Node], path: list[str], keys: list[str]) -> None:
@@ -144,21 +156,25 @@ def _assemble(roots: list[_Node]) -> PartsResult:
                 fp_key = (geom.key, t.tobytes())
                 if fp_key not in fingerprints:
                     fingerprints[fp_key] = fingerprint(geom.vertices, geom.faces, t)
-                if geom.key not in geometry:
-                    geometry[geom.key] = f"m{len(geometry):04d}"
+                # Three.js would distort a sheared node: bake it into a mesh.
+                baked = not _splits(t)
+                placed = np.eye(4) if baked else t
+                mesh_key = fp_key if baked else geom.key
+                if mesh_key not in geometry:
+                    geometry[mesh_key] = f"m{len(geometry):04d}"
                     scene.add_geometry(
-                        geom.mesh,
-                        geom_name=geometry[geom.key],
+                        geom.mesh.copy().apply_transform(t) if baked else geom.mesh,
+                        geom_name=geometry[mesh_key],
                         node_name=node_id,
                         parent_node_name="root",
-                        transform=t,
+                        transform=placed,
                     )
                 else:
                     scene.graph.update(
                         frame_from="root",
                         frame_to=node_id,
-                        matrix=t,
-                        geometry=geometry[geom.key],
+                        matrix=placed,
+                        geometry=geometry[mesh_key],
                     )
                 parts.append(
                     {
@@ -168,7 +184,7 @@ def _assemble(roots: list[_Node]) -> PartsResult:
                         "node": node_id,
                         "bbox": _bbox(geom.vertices, geom.faces, t),
                         "triangles": len(geom.faces),
-                        "transform": [round(float(v), 6) + 0.0 for v in t.reshape(-1)],
+                        "transform": [round(float(v), 6) + 0.0 for v in placed.reshape(-1)],
                         "color": geom.color,
                         "fingerprint": fingerprints[fp_key],
                     }
