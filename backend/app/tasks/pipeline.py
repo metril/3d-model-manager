@@ -44,7 +44,7 @@ import tempfile
 import time
 import uuid
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
@@ -57,8 +57,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session as SyncSession
 
 from app.config import Settings, get_settings
-from app.models import Blob, BlobMeta, Derivative, File, Job
-from app.models.enums import BlobFormat, BlobKind, DerivativeKind, DerivativeStatus
+from app.models import Blob, BlobMeta, BlobParts, Derivative, File, Job, Model, Revision
+from app.models.enums import (
+    BlobFormat,
+    BlobKind,
+    DerivativeKind,
+    DerivativeStatus,
+    PartsStatus,
+)
 from app.pipeline import (
     convert,
     gcode_meta,
@@ -69,7 +75,8 @@ from app.pipeline import (
     threemf_colour,
     thumbs,
 )
-from app.services import derivatives, jobs
+from app.pipeline import parts as parts_mod
+from app.services import blob_parts, derivatives, jobs
 from app.services.redis_pool import get_sync_redis
 from app.services.storage_config import resolve_backend_sync
 from app.storage.base import StorageBackend
@@ -88,10 +95,17 @@ PIPELINE_STEPS: dict[BlobFormat, tuple[str, ...]] = {
         "convert_to_glb",
         "optimize_glb",
         "render_thumb",
+        "extract_parts",
     ),
     BlobFormat.GCODE_3MF: ("extract_metadata", "extract_embedded_thumbs"),
     BlobFormat.GCODE: ("extract_metadata",),
-    BlobFormat.STEP: ("convert_to_glb", "extract_metadata", "optimize_glb", "render_thumb"),
+    BlobFormat.STEP: (
+        "convert_to_glb",
+        "extract_metadata",
+        "optimize_glb",
+        "render_thumb",
+        "extract_parts",
+    ),
     BlobFormat.IGES: ("convert_to_glb", "extract_metadata", "optimize_glb", "render_thumb"),
     BlobFormat.PNG: ("render_thumb",),
     BlobFormat.JPG: ("render_thumb",),
@@ -143,7 +157,7 @@ PIPELINE_STALE_AFTER_S = PIPELINE_TIME_LIMIT_S + 900
 PIPELINE_REAP_INTERVAL_S = 600
 
 
-def pipeline_step(name: str) -> Callable[[Callable[[str, str], None]], Task]:
+def pipeline_step(name: str, **options) -> Callable[[Callable[[str, str], None]], Task]:
     """Decorator registering a Celery task body under
     ``app.tasks.pipeline.<name>`` (Celery's dotted task name) and, keyed by
     the bare ``name``, in ``STEP_TASKS`` (what ``enqueue_step_sync``/
@@ -158,6 +172,7 @@ def pipeline_step(name: str) -> Callable[[Callable[[str, str], None]], Task]:
             name=f"app.tasks.pipeline.{name}",
             soft_time_limit=PIPELINE_SOFT_TIME_LIMIT_S,
             time_limit=PIPELINE_TIME_LIMIT_S,
+            **options,
         )(fn)
         STEP_TASKS[name] = task
         return task
@@ -513,14 +528,38 @@ def run_step(job_id: str, blob_hash: str, step: str, fn: StepFn) -> None:
             jobs.mark_done(session, job_id)
             job = session.get(Job, uuid.UUID(job_id))
             nxt = next_step(fmt, step)
+            # The parts step is extra: the revision is complete without it.
+            if step != "extract_parts" and nxt in (None, "extract_parts"):
+                maybe_enqueue_assembly_sync(session, blob_hash=blob_hash)
             if nxt is not None:
                 enqueue_step_sync(session, step=nxt, blob_hash=blob_hash, file_id=job.subject_id)
-            else:
-                maybe_enqueue_assembly_sync(session, blob_hash=blob_hash)
     except Exception as exc:
         with base.sync_session() as session:
             jobs.mark_failed(session, job_id, str(exc))
+        _parts_after_failure(job_id, blob_hash, step, fmt, str(exc))
         raise
+
+
+def _parts_after_failure(
+    job_id: str, blob_hash: str, step: str, fmt: BlobFormat, error: str
+) -> None:
+    """A failed step stops the chain: run the parts step anyway when the file
+    converted, otherwise record why there are no parts."""
+    if step == "extract_parts" or not blob_parts.is_multi_part_format(fmt):
+        return
+    try:
+        with base.sync_session() as session:
+            glb = _glb_derivative(session, blob_hash)
+            job = session.get(Job, uuid.UUID(job_id))
+            if glb is not None and glb.status == DerivativeStatus.OK:
+                enqueue_step_sync(
+                    session, step="extract_parts", blob_hash=blob_hash, file_id=job.subject_id
+                )
+            else:
+                blob_parts.fail_unstarted(session, blob_hash, f"{step} failed: {error}")
+                derivatives.cad_raw_path(get_settings(), blob_hash).unlink(missing_ok=True)
+    except Exception:  # never hide the step's own error
+        logger.warning("parts follow-up failed for %s", blob_hash, exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -919,7 +958,14 @@ def _convert_to_glb_step(
             project = None
             if blob.format is BlobFormat.THREEMF:
                 project = _load_project_best_effort(src, only_if_needed=True)
-            tool = convert.convert_to_glb_file(src, blob.format, tmp_path, project=project)
+            keep_raw = (
+                derivatives.cad_raw_path(settings, blob.hash)
+                if blob.format is BlobFormat.STEP
+                else None
+            )
+            tool = convert.convert_to_glb_file(
+                src, blob.format, tmp_path, project=project, keep_raw=keep_raw
+            )
             if blob.format is BlobFormat.THREEMF:
                 _generate_plate_assets(session, settings, blob, src, project=project)
     except Exception as exc:
@@ -1724,6 +1770,193 @@ def render_thumb(job_id: str, blob_hash: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# extract_parts: keep the parts of a multi-part 3MF / STEP file beside the
+# merged GLB (``services.blob_parts``). Runs last, in its own job, and touches
+# no other output.
+# ---------------------------------------------------------------------------
+
+
+def _publish_parts_glb(settings: Settings, blob_hash: str, scene: trimesh.Scene) -> None:
+    raw = derivatives.parts_glb_path(settings, blob_hash)
+    web = derivatives.parts_web_glb_path(settings, blob_hash)
+    data = scene.export(file_type="glb")
+    if len(data) > parts_mod.MAX_GLB_BYTES:
+        raise parts_mod.PartsTooLarge("parts GLB over 1 GiB")
+    web.unlink(missing_ok=True)
+    derivatives.publish_bytes(data, raw)
+    del data
+    fd, tmp_name = tempfile.mkstemp(dir=web.parent, prefix=".tdmm-partsweb-", suffix=".glb")
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        # -kn keeps the named part nodes; -vp 16 keeps a 0.005 mm step.
+        _run_gltfpack(settings, ["-i", str(raw), "-o", str(tmp_path), "-cc", "-kn", "-vp", "16"])
+    except (RuntimeError, subprocess.TimeoutExpired):
+        logger.warning("gltfpack failed on parts of %s; serving raw", blob_hash, exc_info=True)
+        tmp_path.unlink(missing_ok=True)
+        return
+    derivatives.publish_file(tmp_path, web)
+
+
+def _build_parts(session: SyncSession, settings: Settings, blob: Blob) -> None:
+    """Do the work for a claimed row and record the outcome. Transient errors
+    give the attempt back; anything else marks the row ``failed``. Re-raises."""
+    blob_hash, fmt = blob.hash, blob.format
+    cad_raw = derivatives.cad_raw_path(settings, blob_hash)
+    try:
+        with tempfile.TemporaryDirectory(prefix="tdmm-parts-") as tmp:
+            src = derivatives.fetch_blob_to_temp(
+                session, settings, blob_hash, Path(tmp), f".{fmt.value}"
+            )
+            session.commit()  # no open transaction during a long conversion
+            result = parts_mod.extract_parts(src, fmt, Path(tmp), cad_raw=cad_raw)
+        count = len(result.parts)
+        if count < 2:
+            blob_parts.finish(session, blob_hash, PartsStatus.SINGLE, part_count=count)
+        else:
+            _publish_parts_glb(settings, blob_hash, result.scene)
+            blob_parts.finish(
+                session, blob_hash, PartsStatus.OK, parts=result.parts, part_count=count
+            )
+    except parts_mod.PartsTooLarge as exc:
+        blob_parts.finish(session, blob_hash, PartsStatus.TOO_LARGE, error=str(exc))
+    except Exception as exc:
+        session.rollback()
+        if _is_transient(exc):
+            blob_parts.release(session, blob_hash, str(exc))
+        else:
+            blob_parts.finish(session, blob_hash, PartsStatus.FAILED, error=str(exc))
+            cad_raw.unlink(missing_ok=True)
+        raise
+    cad_raw.unlink(missing_ok=True)
+
+
+def _extract_parts_step(
+    session: SyncSession, settings: Settings, backend: StorageBackend, blob: Blob
+) -> StepOutcome:
+    if not blob_parts.claim(session, blob.hash):
+        derivatives.cad_raw_path(settings, blob.hash).unlink(missing_ok=True)
+        return "skipped"
+    _build_parts(session, settings, blob)
+    return "done"
+
+
+# reject_on_worker_lost: a killed child redelivers once more; ``claim``'s
+# attempt cap ends it.
+@pipeline_step("extract_parts", reject_on_worker_lost=True)
+def extract_parts(job_id: str, blob_hash: str) -> None:
+    run_step(job_id, blob_hash, "extract_parts", _extract_parts_step)
+
+
+def _next_parts_blob(session: SyncSession, skip: list[str]) -> str | None:
+    """One 3MF/STEP blob still needing parts, live files first. Blobs with a
+    pipeline job in flight are that job's business."""
+    in_flight = (
+        select(File.blob_hash)
+        .join(Job, and_(Job.subject_type == "file", Job.subject_id == File.id))
+        .where(
+            Job.type.in_(list(STEP_TASKS)),
+            Job.state.in_([jobs.STATE_QUEUED, jobs.STATE_RUNNING]),
+        )
+    )
+    return session.execute(
+        select(Blob.hash)
+        .join(File, File.blob_hash == Blob.hash)
+        .join(Revision, Revision.id == File.revision_id)
+        .join(Model, Model.id == Revision.model_id)
+        .outerjoin(BlobParts, BlobParts.blob_hash == Blob.hash)
+        .where(
+            Blob.format.in_([BlobFormat.THREEMF, BlobFormat.STEP]),
+            File.verified_at.is_not(None),
+            or_(
+                BlobParts.blob_hash.is_(None),
+                BlobParts.version < blob_parts.PARTS_VERSION,
+                BlobParts.status == PartsStatus.PENDING,
+            ),
+            Blob.hash.not_in(skip),
+            Blob.hash.not_in(in_flight),
+        )
+        .group_by(Blob.hash)
+        .order_by(func.bool_and(Model.deleted_at.is_not(None)), Blob.hash)
+        .limit(1)
+    ).scalar_one_or_none()
+
+
+# Advisory lock id: one ``backfill_parts`` run at a time across all workers.
+PARTS_BACKFILL_LOCK = 0x50415254  # "PART"
+
+
+@contextlib.contextmanager
+def _sole_parts_backfill() -> Iterator[bool]:
+    """Yields whether this run holds the lock. Session-level, on its own
+    autocommit connection (never idle in transaction); a killed worker's
+    connection drops, which frees it."""
+    with base.get_sync_engine().connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+        held = conn.scalar(select(func.pg_try_advisory_lock(PARTS_BACKFILL_LOCK)))
+        try:
+            yield held
+        finally:
+            if held:
+                try:
+                    conn.execute(select(func.pg_advisory_unlock(PARTS_BACKFILL_LOCK)))
+                except Exception:  # noqa: BLE001 - dropping the connection frees it too
+                    conn.invalidate()
+
+
+def _backfill_one_parts_blob(skip: list[str]) -> int | None:
+    """Parts for the next blob (1 if built). ``None``: nothing left."""
+    settings = get_settings()
+    done = 0
+    with base.sync_session() as session:
+        blob_hash = _next_parts_blob(session, skip)
+        if blob_hash is None:
+            return None
+        blob = session.execute(
+            select(Blob).where(Blob.hash == blob_hash).with_for_update(skip_locked=True)
+        ).scalar_one_or_none()
+        if blob is None:  # someone else has the row
+            skip.append(blob_hash)
+            session.rollback()
+        elif blob_parts.claim(session, blob_hash):  # commits, releasing the row lock
+            try:
+                _build_parts(session, settings, session.get(Blob, blob_hash))
+                done = 1
+            except Exception as exc:
+                logger.warning("parts backfill failed for %s", blob_hash, exc_info=True)
+                if _is_transient(exc):
+                    session.rollback()
+                    blob_parts.forget(session, blob_hash)
+                    skip.append(blob_hash)
+    return done
+
+
+@celery_app.task(
+    name="app.tasks.pipeline.backfill_parts",
+    soft_time_limit=PIPELINE_SOFT_TIME_LIMIT_S,
+    time_limit=PIPELINE_TIME_LIMIT_S,
+    reject_on_worker_lost=True,
+)
+def backfill_parts(skip: list[str] | None = None) -> int:
+    """Self-draining task (run at worker start): one blob per run. ``skip``
+    holds blobs this drain could not read; the next start tries them again.
+    A second chain ends at once: the one holding the lock drains the rest."""
+    skip = list(skip or [])
+    countdown = 30
+    try:
+        with _sole_parts_backfill() as held:
+            if not held:
+                return 0
+            done = _backfill_one_parts_blob(skip)
+        if done is None:
+            return 0
+    except Exception:  # other chains have ended, so this one must not die
+        logger.warning("parts backfill run failed", exc_info=True)
+        done, countdown = 0, 300
+    backfill_parts.apply_async(kwargs={"skip": skip}, countdown=countdown)
+    return done
+
+
+# ---------------------------------------------------------------------------
 # render_assembly_thumb (Task 6; SPEC pipeline row 6): NOT a `@pipeline_step`
 # -- its subject is a REVISION, not a file/blob, so it manages its own job
 # transitions the same way `app.tasks.ingest.store_to_backend` does, rather
@@ -1817,13 +2050,20 @@ def reap_stuck_jobs() -> int:
     without this the row (and the UI) shows it running forever."""
     cutoff = datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=PIPELINE_STALE_AFTER_S)
     with base.sync_session() as session:
-        ids = session.scalars(
-            select(Job.id).where(
+        stuck = session.execute(
+            select(Job.id, Job.type, File.blob_hash, Blob.format)
+            .outerjoin(File, and_(Job.subject_type == "file", File.id == Job.subject_id))
+            .outerjoin(Blob, Blob.hash == File.blob_hash)
+            .where(
                 Job.type.in_([*STEP_TASKS, "render_assembly_thumb"]),
                 Job.state == jobs.STATE_RUNNING,
                 Job.updated_at < cutoff,
             )
         ).all()
-        for jid in ids:
+        for jid, *_ in stuck:
             jobs.mark_failed(session, str(jid), "step exceeded its time limit (worker killed)")
-    return len(ids)
+        blob_parts.fail_stale(session, PIPELINE_STALE_AFTER_S)
+    for jid, step, blob_hash, fmt in stuck:
+        if blob_hash is not None:
+            _parts_after_failure(str(jid), blob_hash, step, fmt, "worker killed")
+    return len(stuck)

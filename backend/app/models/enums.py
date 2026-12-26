@@ -320,3 +320,11 @@ class VirtualPrinterMode(StrEnum):
     REVIEW = "review"
     ARCHIVE = "archive"
     PROXY = "proxy"
+
+
+class PartsStatus(StrEnum):
+    PENDING = "pending"
+    OK = "ok"
+    SINGLE = "single"
+    TOO_LARGE = "too_large"
+    FAILED = "failed"

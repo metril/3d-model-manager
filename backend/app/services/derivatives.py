@@ -96,6 +96,22 @@ def glb_web_path(settings: Settings, blob_hash: str) -> Path:
     return _derivative_dir(settings, blob_hash) / f"{blob_hash}.glb_web.glb"
 
 
+def parts_glb_path(settings: Settings, blob_hash: str) -> Path:
+    """Raw parts GLB, one node per part (rowless; see ``services.blob_parts``)."""
+    return _derivative_dir(settings, blob_hash) / f"{blob_hash}.parts.glb"
+
+
+def parts_web_glb_path(settings: Settings, blob_hash: str) -> Path:
+    """Meshopt copy of ``parts_glb_path`` for the browser."""
+    return _derivative_dir(settings, blob_hash) / f"{blob_hash}.parts_web.glb"
+
+
+def cad_raw_path(settings: Settings, blob_hash: str) -> Path:
+    """cascadio's untouched STEP output, kept from the convert step for the
+    parts step, which deletes it."""
+    return _derivative_dir(settings, blob_hash) / f"{blob_hash}.cad_raw.glb"
+
+
 def assembly_thumb_path(settings: Settings, revision_id: int) -> Path:
     """Path for a whole-revision assembly thumbnail (SPEC ``assembly_thumbs``,
     rendered per-revision rather than per-blob).

@@ -18,7 +18,7 @@ from app.config import Settings, get_settings
 from app.db import get_db
 from app.models import Blob, Derivative
 from app.models.enums import DerivativeKind, DerivativeStatus
-from app.services import derivatives
+from app.services import blob_parts, derivatives
 
 router = APIRouter(prefix="/blobs", tags=["blobs"])
 
@@ -209,4 +209,45 @@ async def get_blob_glb(
         f"{blob_hash}:glb",
         "model/gltf-binary",
         cache_control=_IMMUTABLE_CACHE_CONTROL,
+    )
+
+
+async def _ready_parts(db: AsyncSession, blob_hash: str) -> blob_parts.PartsInfo:
+    await _get_blob_or_404(db, blob_hash)
+    info = await blob_parts.get_parts(db, blob_hash)
+    if info.status != "ok":
+        raise HTTPException(status.HTTP_404_NOT_FOUND, info.status)
+    return info
+
+
+@router.get("/{blob_hash}/parts")
+async def get_blob_parts(
+    blob_hash: str,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    info = await _ready_parts(db, blob_hash)
+    response.headers["Cache-Control"] = _IMMUTABLE_CACHE_CONTROL
+    return {"status": info.status, "error": info.error, "parts": info.parts}
+
+
+@router.get("/{blob_hash}/parts.glb")
+async def get_blob_parts_glb(
+    blob_hash: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    """One node per part; the meshopt copy when gltfpack made one. ``?v=`` is
+    the parts version, only there to bust caches."""
+    await _ready_parts(db, blob_hash)
+    web = derivatives.parts_web_glb_path(settings, blob_hash)
+    web_exists = await anyio.to_thread.run_sync(web.exists)
+    return await _conditional_file_response(
+        request,
+        web if web_exists else derivatives.parts_glb_path(settings, blob_hash),
+        f"{blob_hash}:parts{blob_parts.PARTS_VERSION}",
+        "model/gltf-binary",
+        cache_control=_IMMUTABLE_CACHE_CONTROL,
+        missing_detail="parts glb not found",
     )
