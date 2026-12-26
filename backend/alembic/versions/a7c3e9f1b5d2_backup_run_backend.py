@@ -35,8 +35,9 @@ def upgrade() -> None:
         "files",
         [
             sa.text(
-                "lower(upper(normalize(regexp_replace(rtrim(storage_path, '/'), '^.*/', ''), NFC) "
-                'COLLATE "und-x-icu"))'
+                "lower(upper(lower("
+                "normalize(regexp_replace(rtrim(storage_path, '/'), '^.*/', ''), NFC) "
+                'COLLATE "und-x-icu")))'
             )
         ],
     )

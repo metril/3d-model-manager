@@ -29,6 +29,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+from billiard.exceptions import SoftTimeLimitExceeded
 from blake3 import blake3
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -138,6 +139,8 @@ def _discard_new_file(session: Session, settings, outcome: SliceOutcome | None) 
                 session.delete(blob)
         session.commit()
         pending_deletes.purge(settings, queued)
+    except SoftTimeLimitExceeded:
+        raise
     except Exception:  # noqa: BLE001 -- cleanup must never mask the real outcome
         logger.warning("could not discard orphan sliced file %s", outcome.file_id, exc_info=True)
         session.rollback()

@@ -49,6 +49,9 @@ _READ_CHUNK_SIZE = 1024 * 1024  # 1 MiB
 # write()/copy() live under this prefix so walk() can filter them out (an
 # in-flight write, or one abandoned by a crash before cleanup ran).
 _TMP_PREFIX = ".tdmm-tmp-"
+# For opening the connection only (the library's default is 60 s): a NAS on the
+# local network answers at once, and a dead one should not hold a request.
+CONNECT_TIMEOUT_S = 15
 
 
 def _safe_key(key: str) -> str:
@@ -125,7 +128,9 @@ class SmbStorageBackend:
         memoized: it's already cheap when a live connection is cached, and
         memoizing it introduces a staleness hazard.
         """
-        smbclient.register_session(self._c.host, **self._kwargs)
+        smbclient.register_session(
+            self._c.host, connection_timeout=CONNECT_TIMEOUT_S, **self._kwargs
+        )
 
     # -- path helpers ----------------------------------------------------
 

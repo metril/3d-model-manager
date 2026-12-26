@@ -178,6 +178,7 @@ async def resolve_duplicates(
     deleted = 0
     reclaimed_bytes = 0
     skipped: list[SkippedCopyOut] = []
+    down: set[int] = set()  # one request waits once for an unreachable backend
     for choice in keep:
         group = groups_by_hash[choice.blob_hash]
         keeper_row = (
@@ -203,7 +204,7 @@ async def resolve_duplicates(
         for entry in group.files:
             if entry.file_id == choice.file_id:
                 continue  # the keeper -- never a delete candidate
-            reason = await try_delete_duplicate_copy(db, settings, entry.file_id)
+            reason = await try_delete_duplicate_copy(db, settings, entry.file_id, down)
             if reason is None:
                 deleted += 1
                 reclaimed_bytes += group.size

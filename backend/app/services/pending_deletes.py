@@ -12,7 +12,8 @@ physical object. Anything that points a row at an object, or writes one before
 its row is committed, takes the same lock shared (``lock_sync``/``lock_async``/
 ``holding``). The lock is keyed on the lower-cased file name, the one part of a
 key that aliased, nested and case-folding backends all agree on. ``purge``
-never waits for it: a busy or doubtful object is kept and retried.
+never waits for it: a busy or doubtful object is kept and retried. A backend
+that cannot be reached is tried once per run; its other rows wait for the next.
 """
 
 from __future__ import annotations
@@ -20,6 +21,8 @@ from __future__ import annotations
 import contextlib
 import errno
 import logging
+import socket
+import time
 import unicodedata
 import uuid
 from collections.abc import Iterable, Iterator
@@ -27,7 +30,11 @@ from datetime import timedelta
 from pathlib import PurePosixPath
 
 import anyio
+from billiard.exceptions import SoftTimeLimitExceeded
+from botocore.exceptions import ConnectionError as BotoConnectionError
+from botocore.exceptions import HTTPClientError
 from fastapi import HTTPException, status
+from smbprotocol.exceptions import SMBException, SMBOSError
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -53,6 +60,24 @@ log = logging.getLogger(__name__)
 GIVE_UP_AFTER = timedelta(days=30)
 # How long a writer waits for a delete in progress before giving up.
 _WRITER_WAIT = "15s"
+# Pauses before a background writer asks for a busy lock again.
+_WRITER_BACKOFF_S = (2, 5, 10)
+# OS errors that condemn the whole backend, not one object.
+_UNREACHABLE_ERRNOS = frozenset(
+    {
+        errno.ECONNABORTED,
+        errno.ECONNREFUSED,
+        errno.ECONNRESET,
+        errno.EHOSTDOWN,
+        errno.EHOSTUNREACH,
+        errno.EIO,
+        errno.ENETDOWN,
+        errno.ENETUNREACH,
+        errno.ENOTCONN,
+        errno.ESTALE,
+        errno.ETIMEDOUT,
+    }
+)
 _SHARED = text("SELECT pg_advisory_xact_lock_shared(hashtextextended(:name, 0))")
 _EXCLUSIVE = text("SELECT pg_try_advisory_xact_lock(hashtextextended(:name, 0))")
 
@@ -93,10 +118,22 @@ def _busy_as_503() -> Iterator[None]:
 
 
 def lock_sync(session: Session, keys: Iterable[str]) -> None:
-    """Hold off deletes of ``keys`` until ``session``'s transaction ends."""
-    with _busy_as_503():
-        for stmt, params in _lock_steps(keys):
-            session.execute(stmt, params)
+    """Hold off deletes of ``keys`` until ``session``'s transaction ends.
+
+    For background writers, which have nobody to retry for them: a busy lock
+    is asked for again after a pause. A savepoint keeps what the transaction
+    already holds, so nothing is redone."""
+    steps = _lock_steps(keys)
+    for delay in (*_WRITER_BACKOFF_S, None):
+        try:
+            with _busy_as_503(), session.begin_nested():
+                for stmt, params in steps:
+                    session.execute(stmt, params)
+            return
+        except HTTPException:
+            if delay is None:
+                raise
+            time.sleep(delay)
 
 
 async def lock_async(db: AsyncSession, keys: Iterable[str]) -> None:
@@ -162,16 +199,63 @@ def pending_keys(session: Session, keys: Iterable[str]) -> set[str]:
 # -- deleting ----------------------------------------------------------------
 
 
+def unreachable(exc: BaseException) -> bool:
+    """Whether ``exc`` means the backend itself cannot be reached."""
+    if isinstance(exc, (ConnectionError, TimeoutError, socket.gaierror)):
+        return True
+    if isinstance(exc, (BotoConnectionError, HTTPClientError)):
+        return True
+    if isinstance(exc, OSError):
+        return exc.errno in _UNREACHABLE_ERRNOS
+    if isinstance(exc, SMBException):
+        return not isinstance(exc, SMBOSError)
+    # smbprotocol reports a failed connect as a bare ValueError.
+    return isinstance(exc, ValueError) and str(exc).startswith("Failed to connect to ")
+
+
+class _Skipped(Exception):
+    """A queued delete left for a later run: a backend it needs is down."""
+
+
+@contextlib.contextmanager
+def _blaming(backend: StorageBackend) -> Iterator[None]:
+    """Note on a connection failure which backend it came from."""
+    try:
+        yield
+    except Exception as exc:
+        if unreachable(exc):
+            exc.unreachable_backend = backend
+        raise
+
+
+def _remove_probe(backend: StorageBackend, key: str, failure: BaseException | None) -> None:
+    """Best-effort probe cleanup; never a second wait on a backend that just
+    failed to answer."""
+    if getattr(failure, "unreachable_backend", None) is backend:
+        return
+    try:
+        delete_temp(backend, key)
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:
+        log.debug("could not remove probe %s", key, exc_info=True)
+
+
 def delete_collecting(targets: Iterable[tuple[StorageBackend, int | None, str]]) -> list[Target]:
     """Delete each ``(backend, backend_id, key)``; return the failures. Only
-    ``purge`` may call this: it does no safety check of its own."""
+    ``purge`` may call this: it does no safety check of its own. An unreachable
+    backend raises instead."""
     failed: list[Target] = []
     for be, backend_id, key in targets:
         try:
             be.delete(key)
         except StorageKeyNotFound:
             pass
+        except SoftTimeLimitExceeded:
+            raise
         except Exception as exc:
+            if unreachable(exc):
+                raise
             if getattr(exc, "errno", None) == errno.ENAMETOOLONG:
                 continue  # never stored
             log.warning("storage delete failed for %s; queued for retry", key, exc_info=True)
@@ -194,15 +278,19 @@ def _folds(backend: StorageBackend, folder: str) -> bool:
     if isinstance(backend, S3StorageBackend):
         return False
     name = f".tdmm-probe-{uuid.uuid4().hex}-\u00e9"
+    failure = None
     try:
-        backend.write(folder + name, [b"tdmm-probe"])
-        return any(
-            backend.exists(folder + twin)
-            for twin in (name.upper(), unicodedata.normalize("NFD", name))
-        )
+        with _blaming(backend):
+            backend.write(folder + name, [b"tdmm-probe"])
+            return any(
+                backend.exists(folder + twin)
+                for twin in (name.upper(), unicodedata.normalize("NFD", name))
+            )
+    except Exception as exc:
+        failure = exc
+        raise
     finally:
-        with contextlib.suppress(Exception):
-            delete_temp(backend, folder + name)
+        _remove_probe(backend, folder + name, failure)
 
 
 def _folder(key: str) -> str:
@@ -214,12 +302,17 @@ def shares_folder(a: StorageBackend, key_a: str, b: StorageBackend, key_b: str) 
     ``key_b`` on ``b``: for aliases the configs can't reveal."""
     name = f".tdmm-probe-{uuid.uuid4().hex}"
     probe = _folder(key_a) + name
+    failure = None
     try:
-        a.write(probe, [b"tdmm-probe"])
-        return b.exists(_folder(key_b) + name)
+        with _blaming(a):
+            a.write(probe, [b"tdmm-probe"])
+        with _blaming(b):
+            return b.exists(_folder(key_b) + name)
+    except Exception as exc:
+        failure = exc
+        raise
     finally:
-        with contextlib.suppress(Exception):
-            delete_temp(a, probe)
+        _remove_probe(a, probe, failure)
 
 
 def _same_object(
@@ -230,6 +323,7 @@ def _same_object(
     key: str,
     other_id: int,
     other_key: str,
+    down: set[int],
 ) -> bool:
     a = PurePosixPath(key).parts
     b = PurePosixPath(other_key).parts
@@ -248,19 +342,38 @@ def _same_object(
             return mine.fold or theirs.fold or _folds(backend, _folder(key))
     if mine.same(theirs):
         return False
-    other = backend_for_id_sync(session, settings, other_id)
-    # Probe from the other side: the disk being emptied may have no room.
+    if other_id in down:
+        raise _Skipped
+    other = None
     try:
-        shared = shares_folder(other, other_key, backend, key)
-    except Exception:
-        shared = shares_folder(backend, key, other, other_key)
+        other = backend_for_id_sync(session, settings, other_id)
+        # Probe from the other side: the disk being emptied may have no room.
+        try:
+            shared = shares_folder(other, other_key, backend, key)
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:
+            if getattr(exc, "unreachable_backend", None) is other:
+                raise
+            shared = shares_folder(backend, key, other, other_key)
+    except Exception as exc:
+        if other is None or getattr(exc, "unreachable_backend", None) is not other:
+            raise
+        log.warning("backend %s is unreachable; deletes that need it wait", other_id, exc_info=True)
+        down.add(other_id)
+        raise _Skipped from None
     if not shared:
         return False
     return a[-1] == b[-1] or _folds(backend, _folder(key))
 
 
 def _in_use(
-    session: Session, settings: Settings, backend: StorageBackend, backend_id: int, key: str
+    session: Session,
+    settings: Settings,
+    backend: StorageBackend,
+    backend_id: int,
+    key: str,
+    down: set[int],
 ) -> bool:
     pure = PurePosixPath(key)
     if pure.name == layout.SIDECAR_NAME and len(pure.parts) == 2:
@@ -294,13 +407,14 @@ def _in_use(
             return True
         ids = {primary or (default.id if default else backend_id)} | replicas.get(file_id, set())
         if any(
-            _same_object(session, settings, backend, backend_id, key, i, other_key) for i in ids
+            _same_object(session, settings, backend, backend_id, key, i, other_key, down)
+            for i in ids
         ):
             return True
     return False
 
 
-def _purge_one(session: Session, settings: Settings, row_id: int) -> bool:
+def _purge_one(session: Session, settings: Settings, row_id: int, down: set[int]) -> bool:
     """Carry out one queued delete; True when the queue entry is gone."""
     row = session.scalar(
         select(PendingStorageDelete)
@@ -312,25 +426,36 @@ def _purge_one(session: Session, settings: Settings, row_id: int) -> bool:
     if not session.scalar(_EXCLUSIVE, {"name": _lock_name(row.key)}):
         return False  # being written or deleted: retried later
     key = row.key
+    backend_id = row.backend_id
+    skipped = False
     try:
         if row.backend_id is None:
             backend, backend_id = resolve_default_backend_sync(session, settings)
         else:
-            backend_id = row.backend_id
             backend = backend_for_id_sync(session, settings, backend_id)
+        if backend_id in down:
+            raise _Skipped
         try:
             gone = not backend.exists(key)
         except OSError as exc:
             if exc.errno != errno.ENAMETOOLONG:
                 raise
             gone = True
-        keep = gone or _in_use(session, settings, backend, backend_id, key)
+        keep = gone or _in_use(session, settings, backend, backend_id, key, down)
         failed = [] if keep else delete_collecting([(backend, row.backend_id, key)])
-    except Exception:
+    except SoftTimeLimitExceeded:
+        raise
+    except _Skipped:
+        skipped = True
+        failed = [(row.backend_id, key)]
+    except Exception as exc:
+        if unreachable(exc) and backend_id is not None:
+            down.add(backend_id)
         log.warning("could not delete %s; kept for retry", key, exc_info=True)
         failed = [(row.backend_id, key)]
     if failed:
-        row.attempts += 1  # for the record: an absent NAS must not use up a quota
+        if not skipped:
+            row.attempts += 1  # for the record: an absent NAS must not use up a quota
         expired = session.scalar(
             select(PendingStorageDelete.created_at < func.now() - GIVE_UP_AFTER).where(
                 PendingStorageDelete.id == row_id
@@ -343,29 +468,35 @@ def _purge_one(session: Session, settings: Settings, row_id: int) -> bool:
     return True
 
 
-def purge(settings: Settings, ids: Iterable[int]) -> int:
+def purge(settings: Settings, ids: Iterable[int], down: set[int] | None = None) -> int:
     """Carry out queued deletes, each in its own short transaction. Call only
-    after the queueing transaction committed. Returns how many were cleared."""
+    after the queueing transaction committed. Returns how many were cleared.
+
+    ``down`` collects unreachable backend ids; pass one set to share it across
+    the calls of one request or run."""
     from app.tasks import base
 
+    down = set() if down is None else down
     cleared = 0
     for row_id in ids:
         try:
             with base.sync_session() as s:
-                cleared += _purge_one(s, settings, row_id)
+                cleared += _purge_one(s, settings, row_id, down)
                 s.commit()
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             log.warning("queued delete %s failed; kept for retry", row_id, exc_info=True)
     return cleared
 
 
-async def purge_async(settings: Settings, ids: list[int]) -> None:
+async def purge_async(settings: Settings, ids: list[int], down: set[int] | None = None) -> None:
     if ids:
-        await anyio.to_thread.run_sync(purge, settings, ids)
+        await anyio.to_thread.run_sync(purge, settings, ids, down)
 
 
-def retry_sync(session: Session, settings: Settings) -> int:
+def retry_sync(session: Session, settings: Settings, down: set[int] | None = None) -> int:
     """Retry every queued delete (the reaper); returns how many were cleared."""
     ids = list(session.scalars(select(PendingStorageDelete.id).order_by(PendingStorageDelete.id)))
     session.commit()
-    return purge(settings, ids)
+    return purge(settings, ids, down)

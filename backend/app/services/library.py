@@ -691,7 +691,12 @@ async def patch_model(
 
 
 async def hard_delete_model(
-    db: AsyncSession, backend: StorageBackend, settings: Settings, model: Model
+    db: AsyncSession,
+    backend: StorageBackend,
+    settings: Settings,
+    model: Model,
+    *,
+    down: set[int] | None = None,
 ) -> None:
     """``DELETE /models/{slug}`` (feat/import-fidelity T3): a REAL delete,
     replacing the old soft-delete-only behavior (soft-delete is now `PATCH
@@ -757,7 +762,7 @@ async def hard_delete_model(
     queued = await pending_deletes.queue_async(db, targets)
     await db.execute(sa_delete(Model).where(Model.id == model.id))
     await db.commit()
-    await pending_deletes.purge_async(settings, queued)
+    await pending_deletes.purge_async(settings, queued, down)
 
 
 async def bulk_hard_delete_models(
@@ -817,8 +822,9 @@ async def bulk_hard_delete_models(
             f"model(s) have files still processing: {sorted(blocked)}",
         )
 
+    down: set[int] = set()  # one request waits once for an unreachable backend
     for model_id in unique_ids:
-        await hard_delete_model(db, backend, settings, models_by_id[model_id])
+        await hard_delete_model(db, backend, settings, models_by_id[model_id], down=down)
 
     return len(unique_ids)
 
@@ -2251,7 +2257,12 @@ async def finalize_upload(
 
 
 async def _hard_delete_file_row(
-    db: AsyncSession, settings: Settings, *, file: File, model: Model
+    db: AsyncSession,
+    settings: Settings,
+    *,
+    file: File,
+    model: Model,
+    down: set[int] | None = None,
 ) -> None:
     """Post-guard body shared by ``delete_file`` and
     ``try_delete_duplicate_copy`` (Round 11 Task 2): delete the ``File`` row,
@@ -2275,7 +2286,7 @@ async def _hard_delete_file_row(
     # file never otherwise issues an UPDATE against `models`.
     model.updated_at = func.now()
     await db.commit()
-    await pending_deletes.purge_async(settings, queued)
+    await pending_deletes.purge_async(settings, queued, down)
 
     # Local import: breaks the same import cycle as `create_revision`'s call
     # above (see that comment). The revision's composition just changed --
@@ -2516,7 +2527,7 @@ async def enqueue_file_moves(
 
 
 async def try_delete_duplicate_copy(
-    db: AsyncSession, settings: Settings, file_id: int
+    db: AsyncSession, settings: Settings, file_id: int, down: set[int] | None = None
 ) -> str | None:
     """``resolve_duplicates`` (Round 11 Task 2): same three guard checks as
     ``delete_file``, but return a skip reason instead of raising -- one
@@ -2539,7 +2550,7 @@ async def try_delete_duplicate_copy(
     if await _file_store_pending(db, file):
         return "store_pending"
 
-    await _hard_delete_file_row(db, settings, file=file, model=model)
+    await _hard_delete_file_row(db, settings, file=file, model=model, down=down)
     return None
 
 

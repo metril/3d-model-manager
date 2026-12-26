@@ -553,7 +553,7 @@ def storage_name_fold_sql(column: str) -> str:
     and Postgres disagree on letters such as ``İ`` and ``Σ``. Indexed on
     ``files.storage_path``."""
     name = f"regexp_replace(rtrim({column}, '/'), '^.*/', '')"
-    return f'lower(upper(normalize({name}, NFC) COLLATE "und-x-icu"))'
+    return f'lower(upper(lower(normalize({name}, NFC) COLLATE "und-x-icu")))'
 
 
 class File(Base):

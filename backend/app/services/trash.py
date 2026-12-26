@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 
+from billiard.exceptions import SoftTimeLimitExceeded
 from fastapi import HTTPException, status
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy import delete as sa_delete
@@ -214,7 +215,9 @@ async def list_trash(
 # -- worker side -------------------------------------------------------------
 
 
-def purge_model_sync(session: SyncSession, settings: Settings, model: Model) -> bool:
+def purge_model_sync(
+    session: SyncSession, settings: Settings, model: Model, down: set[int] | None = None
+) -> bool:
     """Physically delete one trashed model: every file's object on its
     primary backend and each replica, the sidecar, then the row. Returns
     False (nothing touched) while any file still has a ``store_to_backend``
@@ -237,7 +240,7 @@ def purge_model_sync(session: SyncSession, settings: Settings, model: Model) -> 
     session.execute(sa_delete(Model).where(Model.id == model.id))
     session.commit()
     assembly_views.remove_images(settings, revisions)
-    pending_deletes.purge(settings, queued)
+    pending_deletes.purge(settings, queued, down)
     return True
 
 
@@ -256,13 +259,16 @@ def auto_purge_sync(session: SyncSession, settings: Settings) -> int:
         ).scalars()
     )
     purged: list[int] = []
+    down: set[int] = set()  # unreachable backends, tried once per run
     for m in models:
         mid, slug = m.id, m.slug
         try:
-            if purge_model_sync(session, settings, m):
+            if purge_model_sync(session, settings, m, down):
                 purged.append(mid)
             else:
                 log.info("trash auto-purge deferred for model %s (%s): files processing", mid, slug)
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             session.rollback()
             log.exception("trash auto-purge failed for model %s (%s)", mid, slug)
