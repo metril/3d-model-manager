@@ -68,7 +68,7 @@ from app.models.notify import (
 from app.models.ops import BackupRun, MaintenanceLog, MaintenanceTask, SmartPlug
 from app.models.overlay_token import OverlayToken
 from app.models.printing import AmsLabel, PlateReference, PrintArchive, Printer, PrintJob
-from app.models.processing import AssemblyThumb, BlobMeta, Derivative
+from app.models.processing import AssemblyThumb, BlobMeta, BlobParts, Derivative
 from app.models.projects import Project, ProjectAttachment, ProjectEvent, ProjectItem
 from app.models.sensors import PrinterSensorSample
 from app.models.slicing import PrintRecipe, SliceJob, SlicerPipeline, SlicerProfile
@@ -94,6 +94,7 @@ __all__ = [
     "Base",
     "Blob",
     "BlobMeta",
+    "BlobParts",
     "Category",
     "CostCenter",
     "Derivative",

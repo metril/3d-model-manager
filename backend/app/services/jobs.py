@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session as SyncSession
 
 from app.config import Settings, get_settings
 from app.models import File, Job, Revision
-from app.services import events
+from app.services import blob_parts, events
 from app.services import spool as spool_service
 
 logger = logging.getLogger(__name__)
@@ -237,6 +237,8 @@ async def _retry_pipeline_step(db: AsyncSession, job: Job, task: Task) -> Job:
     if file is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "subject file no longer exists")
 
+    if job.type == "extract_parts":
+        await blob_parts.reset_for_retry(db, file.blob_hash)
     job.state = STATE_QUEUED
     job.error = None
     await db.commit()

@@ -23,6 +23,7 @@ BACKFILLS: tuple[tuple[str, str], ...] = (
     ("app.tasks.pipeline.backfill_glb_orientation", "cpu"),
     ("app.tasks.slicing.backfill_profile_sanitize", "cpu"),
     ("app.tasks.pipeline.backfill_sliced_sniff", "cpu"),
+    ("app.tasks.pipeline.backfill_parts", "cpu"),
 )
 
 

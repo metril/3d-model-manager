@@ -12,6 +12,7 @@ from sqlalchemy import (
     CHAR,
     BigInteger,
     Boolean,
+    DateTime,
     Float,
     ForeignKey,
     Identity,
@@ -27,7 +28,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, str_enum
-from app.models.enums import DerivativeKind, DerivativeStatus
+from app.models.enums import DerivativeKind, DerivativeStatus, PartsStatus
 
 
 class BlobMeta(Base):
@@ -120,3 +121,24 @@ class AssemblyThumb(Base):
         server_default=DerivativeStatus.PENDING.value,
     )
     error: Mapped[str | None] = mapped_column(Text)
+
+
+class BlobParts(Base):
+    """The parts of a multi-part 3MF or STEP blob (``services.blob_parts``)."""
+
+    __tablename__ = "blob_parts"
+
+    blob_hash: Mapped[str] = mapped_column(
+        CHAR(64), ForeignKey("blobs.hash", ondelete="CASCADE"), primary_key=True
+    )
+    version: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    status: Mapped[PartsStatus] = mapped_column(
+        str_enum(PartsStatus, "blob_parts_status"), nullable=False
+    )
+    attempts: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
+    part_count: Mapped[int | None] = mapped_column(Integer)
+    parts: Mapped[list | None] = mapped_column(JSONB(none_as_null=True))
+    error: Mapped[str | None] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
