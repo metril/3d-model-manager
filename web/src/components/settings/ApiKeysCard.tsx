@@ -14,6 +14,7 @@ import {
   useCreateApiKey,
   useRevokeApiKey,
   useRotateApiKey,
+  type ApiKeyMintOut,
   type ApiKeyOut,
   type ApiKeyScope,
 } from "@/api/apiKeys";
@@ -31,7 +32,16 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatDate } from "@/lib/format";
 import { nativeSelectClass } from "@/components/ui/native-select";
 
-const SCOPES: ApiKeyScope[] = ["read", "control", "queue", "upload"];
+const SCOPES: ApiKeyScope[] = ["read", "control", "queue", "upload", "library"];
+
+// `library` combines only with `read` (the API answers 422 otherwise).
+function excluded(scope: ApiKeyScope, chosen: ApiKeyScope[]): boolean {
+  if (scope === "read") return false;
+  if (scope === "library") return chosen.some((s) => s !== "read" && s !== "library");
+  return chosen.includes("library");
+}
+
+type Minted = Pick<ApiKeyMintOut, "label" | "key" | "scopes">;
 
 const EXPIRY_OPTIONS: { value: string; labelKey: string }[] = [
   { value: "", labelKey: "apiKeys.expiry.never" },
@@ -45,7 +55,7 @@ export function ApiKeysCard() {
   const keys = useApiKeys();
   const [creating, setCreating] = useState(false);
   // Secret from a rotate, shown in the same reveal dialog as a fresh key.
-  const [rotated, setRotated] = useState<{ label: string; key: string } | null>(null);
+  const [rotated, setRotated] = useState<Minted | null>(null);
   return (
     <Card>
       <CardHeader>
@@ -86,7 +96,7 @@ export function ApiKeysCard() {
               <DialogTitle>{t("apiKeys.rotated", { label: rotated.label })}</DialogTitle>
               <DialogDescription>{t("apiKeys.copyNow")}</DialogDescription>
             </DialogHeader>
-            <MintedKey secret={rotated.key} onDismiss={() => setRotated(null)} />
+            <MintedKey secret={rotated.key} scopes={rotated.scopes} onDismiss={() => setRotated(null)} />
           </>
         )}
       </FormDialog>
@@ -96,7 +106,7 @@ export function ApiKeysCard() {
 
 function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { t } = useTranslation();
-  const [minted, setMinted] = useState<{ label: string; key: string } | null>(null);
+  const [minted, setMinted] = useState<Minted | null>(null);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   // The form (and any minted secret) must not outlive the dialog.
@@ -122,13 +132,13 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
         <DialogDescription>{minted ? t("apiKeys.copyNow") : t("apiKeys.createDesc")}</DialogDescription>
       </DialogHeader>
       {minted ? (
-        <MintedKey secret={minted.key} onDismiss={() => change(false)} />
+        <MintedKey secret={minted.key} scopes={minted.scopes} onDismiss={() => change(false)} />
       ) : (
         <CreateForm
           onDirty={setDirty}
           onBusy={setBusy}
-          onMinted={(label, key) => {
-            setMinted({ label, key });
+          onMinted={(m) => {
+            setMinted(m);
             setDirty(false);
           }}
         />
@@ -144,7 +154,7 @@ function CreateForm({
 }: {
   onDirty: (dirty: boolean) => void;
   onBusy: (busy: boolean) => void;
-  onMinted: (label: string, key: string) => void;
+  onMinted: (minted: Minted) => void;
 }) {
   const { t } = useTranslation();
   const [label, setLabel] = useState("");
@@ -177,7 +187,7 @@ function CreateForm({
         rate_limit_per_min: rate ? Number(rate) : null,
       },
       {
-        onSuccess: (r) => onMinted(r.label, r.key),
+        onSuccess: (r) => onMinted(r),
       },
     );
   }
@@ -201,6 +211,7 @@ function CreateForm({
             <Checkbox
               id={`api-key-scope-${s}`}
               checked={scopes.includes(s)}
+              disabled={excluded(s, scopes)}
               onCheckedChange={() => setScopes((cur) => toggle(cur, s))}
             />
             <Label htmlFor={`api-key-scope-${s}`} className="flex flex-col items-start gap-0">
@@ -269,12 +280,22 @@ function CreateForm({
   );
 }
 
-function MintedKey({ secret, onDismiss }: { secret: string; onDismiss: () => void }) {
+function MintedKey({
+  secret,
+  scopes,
+  onDismiss,
+}: {
+  secret: string;
+  scopes: ApiKeyScope[];
+  onDismiss: () => void;
+}) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState<"key" | "curl" | null>(null);
   function copy(what: "key" | "curl") {
+    // An example the key is allowed to call.
+    const path = scopes.includes("read") ? "printers" : scopes.includes("library") ? "library/models" : "ping";
     const text =
-      what === "key" ? secret : `curl -H "X-API-Key: ${secret}" "${window.location.origin}/api/ext/v2/printers"`;
+      what === "key" ? secret : `curl -H "X-API-Key: ${secret}" "${window.location.origin}/api/ext/v2/${path}"`;
     void navigator.clipboard.writeText(text).then(() => {
       setCopied(what);
       window.setTimeout(() => setCopied(null), 1500);
@@ -318,7 +339,7 @@ function MintedKey({ secret, onDismiss }: { secret: string; onDismiss: () => voi
   );
 }
 
-function KeyList({ keys, onRotated }: { keys: ApiKeyOut[]; onRotated: (v: { label: string; key: string }) => void }) {
+function KeyList({ keys, onRotated }: { keys: ApiKeyOut[]; onRotated: (v: Minted) => void }) {
   const { t } = useTranslation();
   if (keys.length === 0) return <p className="text-sm text-muted-foreground">{t("apiKeys.none")}</p>;
   return (
@@ -330,7 +351,7 @@ function KeyList({ keys, onRotated }: { keys: ApiKeyOut[]; onRotated: (v: { labe
   );
 }
 
-function KeyRow({ apiKey, onRotated }: { apiKey: ApiKeyOut; onRotated: (v: { label: string; key: string }) => void }) {
+function KeyRow({ apiKey, onRotated }: { apiKey: ApiKeyOut; onRotated: (v: Minted) => void }) {
   const { t } = useTranslation();
   const [confirming, setConfirming] = useState(false);
   const [rotating, setRotating] = useState(false);
@@ -421,7 +442,7 @@ function KeyRow({ apiKey, onRotated }: { apiKey: ApiKeyOut; onRotated: (v: { lab
         cancelLabel={t("common.cancel")}
         destructive
         onConfirm={() =>
-          rotate.mutate(apiKey.id, { onSuccess: (r) => onRotated({ label: r.label, key: r.key }) })
+          rotate.mutate(apiKey.id, { onSuccess: (r) => onRotated(r) })
         }
       />
       <ConfirmDialog

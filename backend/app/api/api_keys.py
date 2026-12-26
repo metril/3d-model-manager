@@ -21,7 +21,7 @@ from app.services import api_tokens
 
 router = APIRouter(prefix="/settings", tags=["settings"])
 
-Scope = Literal["read", "control", "queue", "upload"]
+Scope = Literal["read", "control", "queue", "upload", "library"]
 
 
 class ApiKeyCreateIn(BaseModel):
@@ -72,6 +72,8 @@ async def create_api_key(
     db: AsyncSession = Depends(get_db),
     auth: AuthContext = Depends(require_session),
 ) -> ApiKeyMintOut:
+    if error := api_tokens.scope_mix_error(list(payload.scopes)):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, error)
     for scope in payload.scopes:
         missing = api_tokens.SCOPE_PERMS[scope] - auth.perms
         if missing:

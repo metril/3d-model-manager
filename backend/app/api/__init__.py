@@ -57,6 +57,7 @@ from app.api import (
     drying,
     events,
     ext,
+    ext_library,
     ext_v2,
     external_links,
     features,
@@ -122,6 +123,7 @@ api_router.include_router(two_factor.public_router)
 api_router.include_router(oidc.public_router)
 api_router.include_router(ext.router)
 api_router.include_router(ext_v2.router)
+api_router.include_router(ext_library.router)
 api_router.include_router(events.router)
 api_router.include_router(slicer.router)
 api_router.include_router(metrics.router)

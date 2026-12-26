@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import unicodedata
 import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -1615,6 +1616,16 @@ async def list_revisions(db: AsyncSession, model: Model) -> list[RevisionSummary
     ]
 
 
+class OpError(HTTPException):
+    """A refused library operation, with a stable machine-readable ``code``."""
+
+    def __init__(
+        self, status_code: int, code: str, detail: str, headers: dict[str, str] | None = None
+    ) -> None:
+        super().__init__(status_code, detail, headers)
+        self.code = code
+
+
 async def create_revision(
     db: AsyncSession,
     backend: StorageBackend,
@@ -1624,8 +1635,12 @@ async def create_revision(
     name: str | None,
     note: str | None,
     created_by_user_id: int | None = None,
+    omit_paths: Sequence[str] = (),
 ) -> Revision:
-    """Full-snapshot-copy the current revision's files into a new revision
+    """``omit_paths``: files of the current revision NOT copied into the new
+    one (each must exist, else 422).
+
+    Full-snapshot-copy the current revision's files into a new revision
     (SPEC "Storage layer" -> "New revision"): mkdirs -> ``backend.copy()``
     each file, reusing blob hashes (no re-hash) -> insert ``files`` rows ->
     bump ``current_revision_id``.
@@ -1652,6 +1667,16 @@ async def create_revision(
                 await db.execute(select(File).where(File.revision_id == model.current_revision_id))
             ).scalars()
         )
+
+    if omit_paths:
+        omit = set(omit_paths)
+        if missing := omit - {f.rel_path for f in old_files}:
+            raise OpError(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "unknown_path",
+                f"not in the current version: {', '.join(sorted(missing))}",
+            )
+        old_files = [f for f in old_files if f.rel_path not in omit]
 
     # Pre-check BEFORE creating the new revision row or touching disk:
     # `backend.copy()` on a file whose store job hasn't settled raises
@@ -1929,6 +1954,7 @@ async def finalize_upload(
     created_by_user_id: int | None = None,
     job_id: uuid.UUID | None = None,
     replaced_ids: list[int] | None = None,
+    new_path_only: bool = False,
 ) -> File:
     """Upsert the ``Blob`` by hash (dedupe) and create/replace the ``File``
     row once the upload's bytes are fully spooled and hashed (Task 6
@@ -1942,6 +1968,10 @@ async def finalize_upload(
     ``replaced_ids``: when given, the replaced ``File`` is parked under a
     tombstone ``rel_path`` instead of deleted and its id appended here, so the
     caller can delete it once the store job is enqueued (or restore it).
+
+    ``new_path_only`` (library API): refuse, under the model lock, any path
+    that is not in normal form or that collides with an existing file or
+    folder of the revision. Never combined with ``replace``.
 
     ``after_blob_flush`` (R13a's ``POST /models/{slug}/cover``) runs once
     the ``Blob`` row is guaranteed to exist in this transaction -- a caller
@@ -1957,6 +1987,9 @@ async def finalize_upload(
             status.HTTP_409_CONFLICT,
             "uploads are only allowed on the model's current revision",
         )
+    if new_path_only:
+        assert not replace
+        await check_new_path(db, revision.id, rel_path)
     # KEY SHARE: the leftover-blob sweep skips this row until we commit.
     blob = (
         await db.execute(
@@ -2059,6 +2092,10 @@ async def finalize_upload(
         # raised had it lost the race instead of winning it, rather than an
         # unhandled IntegrityError surfacing as a 500.
         await db.rollback()
+        if new_path_only:
+            raise OpError(
+                status.HTTP_409_CONFLICT, "path_exists", f"{rel_path!r} already exists"
+            ) from None
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             f"rel_path {rel_path!r} already exists on this revision; pass replace=true",
@@ -2185,6 +2222,36 @@ def move_target_clash(target: str, others: Iterable[str]) -> str | None:
         if o == t or o.startswith(t + "/") or t.startswith(o + "/"):
             return other
     return None
+
+
+def new_path_error(rel: str) -> str | None:
+    """Stricter than ``validate_move_target``: also refuses names that some
+    storage backends fold onto other names or cannot hold."""
+    if error := validate_move_target(rel):
+        return error
+    if len(rel) > 1024 or any(ord(c) < 32 or ord(c) == 127 for c in rel):
+        return f"unsafe rel_path: {rel!r}"
+    for part in PurePosixPath(rel).parts:
+        if len(part.encode()) > 255 or part.endswith((" ", ".")):
+            return f"unsafe rel_path: {rel!r}"
+    return None
+
+
+async def check_new_path(db: AsyncSession, revision_id: int, rel_path: str) -> None:
+    """422 for an unacceptable path, 409 ``path_exists`` when it collides with
+    an existing file or folder (ignoring case and Unicode normalisation)."""
+    if error := new_path_error(rel_path):
+        raise OpError(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_path", error)
+    others = (
+        await db.execute(select(File.rel_path).where(File.revision_id == revision_id))
+    ).scalars()
+    clash = move_target_clash(
+        unicodedata.normalize("NFC", rel_path), (unicodedata.normalize("NFC", o) for o in others)
+    )
+    if clash is not None:
+        raise OpError(
+            status.HTTP_409_CONFLICT, "path_exists", f"{rel_path!r} collides with {clash!r}"
+        )
 
 
 async def plan_file_moves(

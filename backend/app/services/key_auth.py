@@ -1,0 +1,131 @@
+"""Scoped API-key authentication, rate limit and audit, shared by ``/ext/v2``
+and (later) the MCP endpoint.
+
+``app.api.deps`` is imported inside functions: ``app.api``'s package init
+imports the routers, which import this module.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from fastapi import Depends, Header, HTTPException, Request, Response, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import Settings, get_settings
+from app.db import get_db
+from app.models import ApiToken, AuditLog, Printer, User
+from app.services import api_key_limit, api_tokens
+from app.services.permissions import FULL_ACL, load_grants
+
+if TYPE_CHECKING:
+    from app.api.deps import AuthContext
+
+
+@dataclass(slots=True)
+class KeyAuth:
+    key: ApiToken
+    ctx: AuthContext
+    owner_admin: bool
+
+    def allowed_printer(self, printer_id: int) -> bool:
+        return not self.key.printer_ids or printer_id in self.key.printer_ids
+
+
+async def authenticate(
+    db: AsyncSession, settings: Settings, token: str, response: Response | None = None
+) -> KeyAuth:
+    """Verify ``token`` and count one rate-limit hit. 401 unknown key or
+    inactive owner, 403 legacy token, 429 over the limit."""
+    from app.api.deps import AuthContext, _unauthenticated_bearer
+
+    key = await api_tokens.verify(db, token)
+    if key is None:
+        raise _unauthenticated_bearer()
+    if key.scopes is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "legacy extension tokens are not API keys")
+    owner = await db.get(User, key.user_id)
+    if owner is None or not owner.is_active:
+        raise _unauthenticated_bearer()
+
+    limit = key.rate_limit_per_min or api_tokens.DEFAULT_RATE_LIMIT
+    allowed, remaining, retry = await api_key_limit.hit(settings.redis_url, key.id, limit)
+    if response is not None:
+        response.headers["X-RateLimit-Limit"] = str(limit)
+        response.headers["X-RateLimit-Remaining"] = str(remaining)
+    if not allowed:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "rate limit exceeded",
+            headers={"Retry-After": str(retry), "X-RateLimit-Limit": str(limit)},
+        )
+
+    groups, owner_perms, acl = await load_grants(db, owner)
+    owner_admin = "admin" in owner_perms
+    if owner_admin:  # admins have no PrinterAccess rows; materialise full access
+        ids = (await db.execute(select(Printer.id))).scalars().all()
+        acl = dict.fromkeys(ids, FULL_ACL)
+    if key.printer_ids:
+        acl = {pid: a for pid, a in acl.items() if pid in key.printer_ids}
+    perms = (owner_perms & api_tokens.scope_perms(key.scopes)) - {"admin"}
+    ctx = AuthContext(user=owner, session=None, perms=perms, printer_acl=acl, groups=groups)
+
+    return KeyAuth(key=key, ctx=ctx, owner_admin=owner_admin)
+
+
+async def require_key(
+    request: Request,
+    response: Response,
+    authorization: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> KeyAuth:
+    from app.api.deps import extract_credential
+
+    token = extract_credential(authorization, x_api_key)
+    return await authenticate(db, settings, token, response)
+
+
+async def record_audit(
+    db: AsyncSession,
+    *,
+    user_id: int,
+    key_id: int,
+    key_label: str,
+    action: str,
+    path: str,
+    printer_id: int | None = None,
+    **extra,
+) -> None:
+    db.add(
+        AuditLog(
+            user_id=user_id,
+            created_by_user_id=user_id,
+            printer_id=printer_id,
+            action=action,
+            payload={"key_id": key_id, "key_label": key_label, "path": path, **extra},
+        )
+    )
+    await db.commit()
+
+
+async def audit(db: AsyncSession, request: Request, auth: KeyAuth, action: str, **extra) -> None:
+    """Audit a non-read call. Written AFTER the scope/permission check so a
+    rejected call is never recorded as an accepted one."""
+    if request.method in ("GET", "HEAD", "OPTIONS"):
+        return
+    raw = request.path_params.get("printer_id")
+    pid = int(raw) if raw is not None and str(raw).isdigit() else None
+    await record_audit(
+        db,
+        user_id=auth.ctx.user.id,
+        key_id=auth.key.id,
+        key_label=auth.key.label,
+        action=action,
+        path=request.url.path,
+        printer_id=pid if pid in auth.ctx.printer_acl else None,
+        **extra,
+    )

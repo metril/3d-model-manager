@@ -55,6 +55,7 @@ SCOPE_PERMS: dict[str, frozenset[str]] = {
     "control": frozenset({"printers:control"}),
     "queue": frozenset({"printers:print"}),
     "upload": frozenset({"library:write"}),
+    "library": frozenset({"library:write"}),
 }
 SCOPES = tuple(SCOPE_PERMS)
 DEFAULT_RATE_LIMIT = 120  # requests / minute / key
@@ -66,6 +67,14 @@ def scope_perms(scopes: list[str] | None) -> frozenset[str]:
     for sc in scopes or []:
         out |= SCOPE_PERMS.get(sc, frozenset())
     return frozenset(out)
+
+
+def scope_mix_error(scopes: list[str]) -> str | None:
+    """``library`` may only be combined with ``read``, so a library key can
+    never print, queue or control."""
+    if "library" in scopes and set(scopes) - {"library", "read"}:
+        return "the 'library' scope can only be combined with 'read'"
+    return None
 
 
 def _new_key() -> str:
@@ -84,6 +93,8 @@ async def mint_key(
 ) -> tuple[str, ApiToken]:
     """Mint a scoped API key. Plaintext is returned once; only the hash and a
     short display prefix are stored."""
+    if error := scope_mix_error(scopes):
+        raise ValueError(error)
     key = _new_key()
     row = ApiToken(
         token_hash=_hash(key),
