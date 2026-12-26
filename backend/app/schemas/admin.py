@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 
 from pydantic import BaseModel, Field, field_validator
@@ -24,6 +25,16 @@ class UserAdminOut(BaseModel):
     groups: list[GroupRef]
 
 
+def _clean_email(value: str | None) -> str | None:
+    """Blank clears the address; anything else must look like one."""
+    value = (value or "").strip()
+    if not value:
+        return None
+    if len(value) > 254 or not re.fullmatch(r"[^@\s<>,;]+@[^@\s<>,;]+", value):
+        raise ValueError("enter a valid email address")
+    return value
+
+
 class UserCreateIn(BaseModel):
     username: str = Field(min_length=1)
     password: str | None = Field(default=None, min_length=8)
@@ -31,12 +42,16 @@ class UserCreateIn(BaseModel):
     email: str | None = None
     role: UserRole = UserRole.MEMBER
 
+    _email = field_validator("email")(_clean_email)
+
 
 class UserPatchIn(BaseModel):
     display_name: str | None = None
     email: str | None = None
     role: UserRole | None = None
     is_active: bool | None = None
+
+    _email = field_validator("email")(_clean_email)
 
 
 class PasswordResetIn(BaseModel):

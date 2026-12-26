@@ -103,11 +103,36 @@ async def test_get_import_status_returns_narrow_shape(
 
     r = await client.get(f"/api/ext/imports/{import_id}", headers=_bearer(ext_token))
     assert r.status_code == 200, r.text
-    # Exactly {id, state, error, model_id} -- no url/site/external_id/meta:
+    # Exactly these fields -- no url/site/external_id/meta:
     # the ext plane must not become a data-exfiltration read surface.
-    assert set(r.json()) == {"id", "state", "error", "model_id"}
+    assert set(r.json()) == {"id", "state", "error", "model_id", "model_slug"}
     assert r.json()["id"] == import_id
     assert r.json()["state"] in {"pending", "fetching", "downloading", "done", "failed"}
+
+
+async def test_get_import_status_slug_only_for_its_own_user(
+    client: httpx.AsyncClient, db_session, ext_token: str, fake_import
+):
+    from app.models import Model
+    from app.models.system import Import
+
+    fake_import.files = {"cube.stl": corpus.box_stl()}
+    created = await client.post(
+        "/api/ext/imports", json={"url": "https://fake.test/thing/42"}, headers=_bearer(ext_token)
+    )
+    import_id = created.json()["id"]
+    imp = await db_session.get(Import, import_id, populate_existing=True)
+    model = await db_session.get(Model, imp.model_id)
+    url = f"/api/ext/imports/{import_id}"
+
+    r = await client.get(url, headers=_bearer(ext_token))
+    assert r.json()["model_slug"] == model.slug
+
+    imp.created_by_user_id = None
+    await db_session.commit()
+    r = await client.get(url, headers=_bearer(ext_token))
+    assert r.json()["model_id"] == model.id
+    assert r.json()["model_slug"] is None
 
 
 async def test_get_import_status_unknown_id_is_404(client: httpx.AsyncClient, ext_token: str):

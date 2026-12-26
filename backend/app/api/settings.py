@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import contextlib
 import uuid
+from collections.abc import Callable
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import anyio
 import pydantic
@@ -59,7 +61,13 @@ from app.services import jobs as jobs_service
 from app.services import settings_store as store
 from app.services import storage_backends as storage_backends_service
 from app.services.storage_probe import probe_backend
-from app.storage.config import SECRET_FIELD_BY_BACKEND, StorageConfig, parse_storage_config
+from app.storage.base import StorageBackend
+from app.storage.config import (
+    SECRET_FIELD_BY_BACKEND,
+    S3Config,
+    StorageConfig,
+    parse_storage_config,
+)
 from app.storage.registry import get_backend
 from app.tasks.migrate import migrate_storage
 from app.tasks.relocate import relocate_all_models
@@ -180,6 +188,32 @@ async def _merge_stored_secrets(
     return config
 
 
+def _check_saveable(settings: Settings, config: StorageConfig) -> None:
+    """422 for an S3 endpoint the client library can't even be built with."""
+    if not isinstance(config, S3Config) or not config.endpoint_url:
+        return
+    url = urlsplit(config.endpoint_url)
+    try:
+        if url.scheme not in ("http", "https") or not url.hostname:
+            raise ValueError
+        _ = url.port
+        get_backend(settings, config)
+    except ValueError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "endpoint URL must be a full address such as https://s3.example.com",
+        ) from None
+
+
+async def _probe(settings: Settings, build: Callable[[], StorageBackend]) -> ConnectionTestOut:
+    try:
+        backend = build()
+    except Exception as exc:  # noqa: BLE001 -- a bad config is a failed test, not a 500
+        return ConnectionTestOut(ok=False, detail=str(exc), latency_ms=0)
+    ok, detail, latency_ms = await anyio.to_thread.run_sync(probe_backend, backend)
+    return ConnectionTestOut(ok=ok, detail=detail, latency_ms=latency_ms)
+
+
 @router.get("/storage", response_model=StorageConfigOut)
 async def get_storage_settings(
     db: AsyncSession = Depends(get_db), settings: Settings = Depends(get_settings)
@@ -196,6 +230,11 @@ async def put_storage_settings(
 ) -> StorageConfigOut:
     merged = await _merge_stored_secrets(db, settings, payload.backend, payload.config)
     config = _parse(payload.backend, merged)
+    _check_saveable(settings, config)
+    default = await storage_backends_service.get_default_backend_row(db)
+    await storage_backends_service.reject_overlapping_location(
+        db, settings, config, exclude_id=default.id if default else None
+    )
     await storage_config.set_active_config(db, settings, config)
     return StorageConfigOut.from_config(config)
 
@@ -208,9 +247,7 @@ async def test_storage_settings(
 ) -> ConnectionTestOut:
     merged = await _merge_stored_secrets(db, settings, payload.backend, payload.config)
     config = _parse(payload.backend, merged)
-    backend = get_backend(settings, config)
-    ok, detail, latency_ms = await anyio.to_thread.run_sync(probe_backend, backend)
-    return ConnectionTestOut(ok=ok, detail=detail, latency_ms=latency_ms)
+    return await _probe(settings, lambda: get_backend(settings, config))
 
 
 @router.post("/storage/migrate", response_model=JobOut, dependencies=_ADMIN)
@@ -221,6 +258,11 @@ async def migrate_storage_settings(
 ) -> JobOut:
     merged = await _merge_stored_secrets(db, settings, payload.backend, payload.config)
     config = _parse(payload.backend, merged)
+    _check_saveable(settings, config)
+    default = await storage_backends_service.get_default_backend_row(db)
+    await storage_backends_service.reject_overlapping_location(
+        db, settings, config, exclude_id=default.id if default else None
+    )
     job = await jobs_service.create_job(
         db, id=uuid.uuid4(), type="migrate_storage", subject_type=None, subject_id=None
     )
@@ -343,6 +385,8 @@ async def create_storage_backend(
 ) -> StorageBackendOut:
     _reject_sentinel_secret(payload.config)
     config = _parse_backend_config(payload.config)
+    _check_saveable(settings, config)
+    await storage_backends_service.reject_overlapping_location(db, settings, config)
     row = await storage_backends_service.create_backend(db, settings, payload.name, config)
     return StorageBackendOut.from_row(row, settings)
 
@@ -359,6 +403,10 @@ async def update_storage_backend(
     if payload.config is not None:
         merged = _merge_backend_secrets(settings, row, payload.config)
         config = _parse_backend_config(merged)
+        _check_saveable(settings, config)
+        await storage_backends_service.reject_overlapping_location(
+            db, settings, config, exclude_id=backend_id
+        )
     row = await storage_backends_service.update_backend(
         db, settings, backend_id, name=payload.name, config=config
     )
@@ -383,9 +431,9 @@ async def test_storage_backend(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> ConnectionTestOut:
-    backend = await storage_backends_service.backend_for_id(db, settings, backend_id)
-    ok, detail, latency_ms = await anyio.to_thread.run_sync(probe_backend, backend)
-    return ConnectionTestOut(ok=ok, detail=detail, latency_ms=latency_ms)
+    row = await storage_backends_service.get_backend_row(db, backend_id)
+    data, _ = storage_config.decrypt_config_row(settings, dict(row.config))
+    return await _probe(settings, lambda: get_backend(settings, parse_storage_config(data)))
 
 
 @router.post(

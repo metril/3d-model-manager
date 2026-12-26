@@ -7,9 +7,13 @@ Constraints) -- every assertion here that touches the code goes through
 
 from __future__ import annotations
 
+import pytest
+
 from app.config import get_settings
 from app.crypto import decrypt_secret
-from app.models import Printer
+from app.models import Printer, PrintJob
+from app.models.enums import PrintJobState, QueueState
+from app.models.library import Model, PrintBatch, PrintQueueEntry
 from app.printers.base import ProbeResult
 
 CREATE = {"name": "A1 mini", "host": "192.168.1.50", "serial": "0309ABC", "access_code": "12345678"}
@@ -100,6 +104,67 @@ async def test_delete_printer(authenticated_client, printer_enabled):
     pid = (await authenticated_client.post("/api/printers", json=CREATE)).json()["id"]
     assert (await authenticated_client.delete(f"/api/printers/{pid}")).status_code == 204
     assert (await authenticated_client.get(f"/api/printers/{pid}")).status_code == 404
+
+
+async def _queue_entry(db, printer_id, state, assigned=None):
+    model = Model(slug=f"m{state.value}{printer_id}", name="M")
+    db.add(model)
+    await db.flush()
+    entry = PrintQueueEntry(
+        model_id=model.id,
+        position=1,
+        printer_id=printer_id,
+        assigned_printer_id=assigned,
+        state=state,
+    )
+    db.add(entry)
+    await db.commit()
+    return entry
+
+
+@pytest.mark.parametrize("busy", ["job", "entry"])
+async def test_delete_printer_refused_while_printing(
+    authenticated_client, printer_enabled, db_session, busy
+):
+    pid = (await authenticated_client.post("/api/printers", json=CREATE)).json()["id"]
+    if busy == "job":
+        db_session.add(PrintJob(printer_id=pid, state=PrintJobState.PRINTING))
+        await db_session.commit()
+    else:
+        await _queue_entry(db_session, pid, QueueState.DISPATCHED, assigned=pid)
+    r = await authenticated_client.delete(f"/api/printers/{pid}")
+    assert r.status_code == 409 and "in progress" in r.json()["detail"]
+
+
+async def test_delete_printer_holds_pinned_work(authenticated_client, printer_enabled, db_session):
+    pid = (await authenticated_client.post("/api/printers", json=CREATE)).json()["id"]
+    waiting = await _queue_entry(db_session, pid, QueueState.READY)
+    batch = PrintBatch(name="b", printer_id=pid, quantity=2)
+    db_session.add(batch)
+    await db_session.commit()
+    assert (await authenticated_client.delete(f"/api/printers/{pid}")).status_code == 204
+    await db_session.refresh(waiting)
+    await db_session.refresh(batch)
+    assert (waiting.state, waiting.hold_reason) == (QueueState.HELD, "printer_deleted")
+    assert "was deleted" in waiting.last_error
+    assert batch.options["printer_deleted"] is True and "was deleted" in batch.notes
+
+
+async def test_duplicate_serial_is_409(authenticated_client, printer_enabled):
+    assert (await authenticated_client.post("/api/printers", json=CREATE)).status_code == 201
+    r = await authenticated_client.post("/api/printers", json={**CREATE, "serial": "0309abc"})
+    assert r.status_code == 409 and "serial" in r.json()["detail"]
+    other = await authenticated_client.post(
+        "/api/printers", json={**CREATE, "name": "o", "serial": "0309XYZ"}
+    )
+    r = await authenticated_client.patch(
+        f"/api/printers/{other.json()['id']}", json={"serial": "0309ABC"}
+    )
+    assert r.status_code == 409
+    r = await authenticated_client.patch(
+        f"/api/printers/{other.json()['id']}", json={"serial": "0309XYZ", "name": "n"}
+    )
+    assert r.status_code == 200
 
 
 # ---------------------------------------------------------------------------

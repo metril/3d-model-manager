@@ -34,6 +34,7 @@ from app.schemas.ops import (
 from app.services import backup as backup_svc
 from app.services import blob_sweep, schedules, service_status, updates
 from app.services.log_stream import redact_line
+from app.services.notify import events
 from app.services.ops_settings import get_ops_config, get_update_cache, set_ops_config
 from app.services.redis_pool import get_async_redis
 from app.services.service_status import AdminStatusOut
@@ -117,7 +118,7 @@ async def cleanup_leftover_blobs(
 @router.post("/backups/run", response_model=BackupRunOut, status_code=status.HTTP_202_ACCEPTED)
 async def run_backup(ctx: AuthContext = _admin, db: AsyncSession = Depends(get_db)) -> BackupRun:
     now = datetime.now(UTC)
-    await db.execute(
+    stale = await db.execute(
         update(BackupRun)
         .where(
             BackupRun.status == "running",
@@ -126,6 +127,8 @@ async def run_backup(ctx: AuthContext = _admin, db: AsyncSession = Depends(get_d
         .values(status="failed", error="timed out (worker killed)", finished_at=now)
     )
     await db.commit()
+    if stale.rowcount:
+        events.emit_bg("backup_failed", payload={"error": "timed out (worker killed)"})
     running = await db.scalar(select(BackupRun.id).where(BackupRun.status == "running").limit(1))
     if running is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "a backup is already running")
@@ -265,6 +268,18 @@ async def put_ops_settings(
     ):
         if patch.get(k) is None:
             patch.pop(k, None)
+    stored = await get_ops_config(db, settings)
+    moved = any(
+        k in patch and (patch[k] or "").rstrip("/") != (getattr(stored, k) or "").rstrip("/")
+        for k in ("git_provider", "git_base_url")
+    )
+    # Clearing the provider turns the push off: nothing is sent.
+    off = "git_provider" in patch and not patch["git_provider"]
+    if moved and not off and stored.git_token and patch.get("git_token") in (None, "***"):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "the git server changed: enter the access token again",
+        )
     await set_ops_config(db, settings, patch)
     return await _settings_out(db, settings)
 

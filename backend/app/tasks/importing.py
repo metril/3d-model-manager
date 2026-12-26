@@ -60,6 +60,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import re
 import threading
 import uuid
 from datetime import UTC, datetime
@@ -79,14 +80,13 @@ from app.importers.registry import IMPORTER_REGISTRY
 from app.models.collections import FollowedCollection
 from app.models.enums import ImportSite, ImportState
 from app.models.system import Import, Job
-from app.services import assembly_files, events, layout, library
+from app.services import assembly_files, events, file_parts, layout, library, pending_deletes
 from app.services import jobs as jobs_service
 from app.services.redis_pool import get_sync_redis
 from app.services.storage_backends import (
-    resolve_backend_for_file_sync,
+    backend_for_id_sync,
     resolve_default_backend_sync,
 )
-from app.storage.errors import StorageKeyNotFound
 from app.tasks import base
 from app.tasks.celery_app import LONG_SOFT_TIME_LIMIT_S, LONG_TIME_LIMIT_S, celery_app
 
@@ -677,6 +677,81 @@ def _store_redownload_as_new_revision(
     s.commit()
 
 
+# Gallery photos as ``_download_gallery_images`` names them.
+_GALLERY_NAME = re.compile(r"images/(01-cover|\d\d)\.[A-Za-z0-9]+")
+
+
+def _imported_paths(s, model_id: int) -> set[str]:
+    """The paths earlier imports of this model recorded, case-folded."""
+    metas = s.scalars(select(Import.meta).where(Import.model_id == model_id))
+    return {p.casefold() for meta in metas for p in (meta or {}).get("files", [])}
+
+
+def _old_copies(s, settings: Settings, file, written: tuple[int | None, str] | None) -> list:
+    """``(backend, backend_id, key)`` of every stored copy of ``file``, leaving
+    out the object just ``written``."""
+    from app.models.storage import FileLocation
+
+    _backend, default_id = resolve_default_backend_sync(s, settings)
+    ids = {file.backend_id or default_id}
+    ids |= set(s.scalars(select(FileLocation.backend_id).where(FileLocation.file_id == file.id)))
+    return [
+        (backend_for_id_sync(s, settings, i), i, file.storage_path)
+        for i in ids
+        if (i, file.storage_path) != written
+    ]
+
+
+def _replace_file(s, settings: Settings, model, revision, sf, prior, source_meta):
+    """Store ``sf``, taking ``prior``'s place when given. ``prior`` is only
+    given up once the new bytes are stored and verified: until then it is
+    parked under the reaper's tombstone name, and on failure it gets its name
+    back (the backends replace objects atomically, so its bytes are intact)."""
+    from app.models.library import File
+
+    before = set(s.scalars(select(File.id).where(File.revision_id == revision.id)))
+    original = None
+    if prior is not None:
+        original = prior.rel_path
+        prior.rel_path = f"{original}.replaced-{uuid.uuid4().hex}"
+        s.commit()
+    error: Exception | None = None
+    try:
+        library.store_imported_file_sync(
+            s,
+            model=model,
+            revision=revision,
+            staged=sf,
+            source_meta=source_meta,
+            inline=True,
+        )
+    except Exception as exc:  # noqa: BLE001 -- the new row decides what happened
+        error = exc
+        s.rollback()
+    s.expire_all()
+    new = s.scalars(
+        select(File).where(File.revision_id == revision.id, File.id.not_in(before))
+    ).first()
+    if new is None or new.verified_at is None:
+        if new is not None:
+            s.delete(new)
+            s.flush()
+        if prior is not None:
+            prior.rel_path = original
+        s.commit()
+        raise error or RuntimeError(f"could not store {sf.rel_path!r}")
+    if prior is None:
+        return new
+    targets = _old_copies(s, settings, prior, (new.backend_id, new.storage_path))
+    links = file_parts.link_ids_sync(s, prior.id)
+    if links:
+        s.execute(file_parts.repoint_stmt(links, new.id))
+    s.delete(prior)
+    s.commit()
+    pending_deletes.record_sync(s, pending_deletes.delete_collecting(targets))
+    return new
+
+
 def _store_redownload_in_place(
     s,
     settings: Settings,
@@ -686,13 +761,11 @@ def _store_redownload_in_place(
     cover_staged: download.StagedFile | None,
     files: list[ImportFile],
 ) -> None:
-    """``mode="replace"``: overwrites the CURRENT revision's files in place
-    -- same revision id/dir_name, fresh bytes. The caller has ALREADY
-    finished downloading everything to spool by the time this runs (spool-
-    first ordering, per the T3 brief), so the only remaining risk window is
-    between deleting the old files and storing the new ones -- kept as small
-    as possible by running the delete pass and the store pass back to back
-    in this SAME short session, with nothing else in between.
+    """``mode="replace"``: the CURRENT revision's files that came from the
+    source are replaced by the fresh download (same revision id/dir_name).
+    Files the user added are kept: a source file is one nobody uploaded whose
+    path an import recorded, is in the new download, or is a gallery photo.
+    One that left the source is removed only after everything new is stored.
 
     Fails the whole job (raises, caught by the caller's outer try/except) if
     ANY current-revision file still has a ``store_to_backend`` job in
@@ -711,30 +784,50 @@ def _store_redownload_in_place(
                 "a file in the current revision is still processing; retry once stored"
             )
 
-    # F2 review finding: captured BEFORE the delete pass below removes the
+    # F2 review finding: captured BEFORE the replacement below removes the
     # old `images/01-cover.*` row -- `_is_auto_import_cover` couldn't find it
     # (to confirm the CURRENT cover is still "auto") after that row is gone.
     refresh_cover = _should_refresh_cover(s, model, cover_staged)
 
-    for file in current_files:
-        file_backend = resolve_backend_for_file_sync(s, settings, file)
-        with contextlib.suppress(StorageKeyNotFound):
-            file_backend.delete(file.storage_path)
-        s.delete(file)
-    s.commit()
+    incoming = [*staged, *staged_images]
+    known = _imported_paths(s, model.id) | {sf.rel_path.casefold() for sf in incoming}
+    old = {
+        f.rel_path.casefold(): f
+        for f in current_files
+        if f.created_by_user_id is None
+        and (f.rel_path.casefold() in known or _GALLERY_NAME.fullmatch(f.rel_path))
+    }
 
-    for sf in staged:
-        library.store_imported_file_sync(
+    stored: list[str] = []
+    for sf in incoming:
+        new = _replace_file(
             s,
-            model=model,
-            revision=revision,
-            staged=sf,
-            source_meta=_source_meta_for(sf.rel_path, files),
+            settings,
+            model,
+            revision,
+            sf,
+            old.pop(sf.rel_path.casefold(), None),
+            _source_meta_for(sf.rel_path, files),
         )
-    # T2 refresh: replaces the old `images/` set the same way any other
-    # current-revision file was just replaced above.
-    for sf in staged_images:
-        library.store_imported_file_sync(s, model=model, revision=revision, staged=sf)
+        if sf in staged:
+            stored.append(new.rel_path)
+
+    for file in old.values():  # gone from the source
+        shared = s.scalar(
+            select(func.count())
+            .select_from(File)
+            .where(File.storage_path == file.storage_path, File.id != file.id)
+        )
+        targets = [] if shared else _old_copies(s, settings, file, None)
+        s.delete(file)
+        s.commit()
+        pending_deletes.record_sync(s, pending_deletes.delete_collecting(targets))
+
+    latest = s.scalars(
+        select(Import).where(Import.model_id == model.id).order_by(Import.id.desc()).limit(1)
+    ).first()
+    if latest is not None:  # what the next re-download may replace
+        latest.meta = {**(latest.meta or {}), "files": stored}
     # F2: only overwrite a cover this redownload is entitled to touch -- NULL
     # or still the auto-set import cover. A user-picked cover (any other
     # blob) is left exactly as the user set it.

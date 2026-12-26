@@ -30,6 +30,12 @@ interface Pending {
   methods: TwoFactorMethod[];
 }
 
+/** SSO start URL; the page the guard sent us from goes along as `return_to`. */
+function oidcStartUrl(slug: string, redirect?: string): string {
+  const back = safeRedirect(redirect);
+  return `/api/auth/oidc/${slug}/start${back ? `?return_to=${encodeURIComponent(back)}` : ""}`;
+}
+
 export function LoginPage() {
   const { t } = useTranslation();
   const search = useSearch({ strict: false }) as { error?: string; step?: string; token?: string; methods?: string; redirect?: string };
@@ -133,7 +139,7 @@ export function LoginPage() {
           ) : null}
           {providers.map((provider) => (
             <Button key={provider.slug} asChild variant="outline">
-              <a href={`/api/auth/oidc/${provider.slug}/start`}>{t("loginPage.signInWith", { name: provider.name })}</a>
+              <a href={oidcStartUrl(provider.slug, search.redirect)}>{t("loginPage.signInWith", { name: provider.name })}</a>
             </Button>
           ))}
           {providers.length > 0 ? (

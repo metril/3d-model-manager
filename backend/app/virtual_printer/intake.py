@@ -20,7 +20,7 @@ from app.config import Settings
 from app.importers.download import stage_local_file
 from app.models.enums import BlobFormat, QueueState, ReviewState, VirtualPrinterMode
 from app.models.library import Blob, File, Model, PrintQueueEntry, Revision
-from app.services import billing, events, file_parts, slicer_intake
+from app.services import billing, events, file_parts, slicer_intake, spool_inventory
 from app.services.app_config import get_app_config_sync
 from app.services.library import get_live_file_sync
 from app.services.print_plan import estimate_item_sync
@@ -327,7 +327,7 @@ def _global_tray(ams_id: Any, slot_id: Any) -> int | None:
     if ams_id in (254, 255):
         return _EXTERNAL  # the external spool (main/deputy nozzle)
     if 0 <= ams_id <= 131 and 0 <= slot_id <= 3:
-        return ams_id * 4 + slot_id
+        return spool_inventory.global_tray(ams_id, slot_id)
     return None
 
 

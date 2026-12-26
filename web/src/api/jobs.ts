@@ -38,16 +38,15 @@ export function useJob(id: string | undefined, options?: { enabled?: boolean }) 
   });
 }
 
-/** Jobs page (Task 9): lists jobs, optionally filtered to a single backend
- * `state` (`app/api/jobs.py`'s `?state=` query param takes one value, not a
- * set -- any "show me failed + dead" client-side narrowing happens in the
- * page, not here). Not polled -- `useEvents.tsx`'s `job.updated` branch
- * invalidates `["jobs"]` on every transition, which is how this list stays
- * live. */
-export function useJobs(params: { state?: string } = {}) {
+/** Jobs page (Task 9): lists jobs, optionally filtered by the server to any of
+ * several states (`?state=failed&state=dead`). Not polled -- `useEvents.tsx`'s
+ * `job.updated` branch invalidates `["jobs"]` on every transition, which is how
+ * this list stays live. */
+export function useJobs(params: { states?: string[] } = {}) {
+  const query = (params.states ?? []).map((s) => `state=${s}`).join("&");
   return useQuery({
     queryKey: ["jobs", "list", params] as const,
-    queryFn: () => api.get<JobOut[]>(`/jobs${params.state ? `?state=${params.state}` : ""}`),
+    queryFn: () => api.get<JobOut[]>(`/jobs${query ? `?${query}` : ""}`),
   });
 }
 

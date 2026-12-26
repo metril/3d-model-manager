@@ -1,5 +1,7 @@
 import { useTranslation } from "react-i18next";
+import { useAuth } from "@/api/auth";
 import { useArchiveModel } from "@/api/library";
+import { canEditModel } from "@/components/model-detail/permissions";
 import { Button } from "@/components/ui/button";
 import type { ModelDetail } from "@/api/types";
 
@@ -12,15 +14,18 @@ import type { ModelDetail } from "@/api/types";
 export function ArchivedBanner({ model }: { model: ModelDetail }) {
   const archiveModel = useArchiveModel(model.slug);
   const { t } = useTranslation();
+  const canEdit = canEditModel(useAuth(), model);
 
   if (!model.is_archived) return null;
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/50 px-4 py-2.5 text-sm text-muted-foreground">
       <span>{t("mdArchived.banner")}</span>
-      <Button type="button" variant="outline" size="sm" onClick={() => archiveModel.mutate(false)}>
-        {t("mdArchived.unarchive")}
-      </Button>
+      {canEdit ? (
+        <Button type="button" variant="outline" size="sm" onClick={() => archiveModel.mutate(false)}>
+          {t("mdArchived.unarchive")}
+        </Button>
+      ) : null}
     </div>
   );
 }

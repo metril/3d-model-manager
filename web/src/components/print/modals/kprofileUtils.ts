@@ -1,5 +1,5 @@
-import i18n from "@/i18n";
 import type { AmsTray, PrinterOut } from "@/api/types";
+import { amsSlotLabel } from "@/lib/amsSlot";
 
 export const NOZZLES = ["0.2", "0.4", "0.6", "0.8"];
 
@@ -14,7 +14,7 @@ export function nozzleOrder(current: string): string[] {
 }
 
 export function trayLabel(tr: AmsTray): string {
-  return tr.ams_unit === 255 ? i18n.t("kprofile.ext") : `A${(tr.ams_unit ?? 0) + 1}-${(tr.tray ?? tr.slot) + 1}`;
+  return amsSlotLabel(tr.ams_unit, tr.tray ?? tr.slot);
 }
 
 /** Wire ids for select: external spools send tray 0/1 (254/255 -> 0/1; backend maps to 254 + n on dual-nozzle). */

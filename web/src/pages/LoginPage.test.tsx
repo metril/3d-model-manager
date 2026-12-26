@@ -25,6 +25,7 @@ function renderLoginPage(entry = "/login") {
     component: LoginPage,
     validateSearch: (s: Record<string, unknown>) => ({
       error: typeof s.error === "string" ? s.error : undefined,
+      redirect: typeof s.redirect === "string" ? s.redirect : undefined,
     }),
   });
   const router = createRouter({
@@ -74,5 +75,23 @@ describe("LoginPage", () => {
     expect(await screen.findByLabelText(/username/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/password/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /sign in/i })).toBeInTheDocument();
+  });
+});
+
+describe("LoginPage return path", () => {
+  beforeEach(() => {
+    getMock.mockReset().mockResolvedValue([{ slug: "authentik", name: "Authentik" }]);
+  });
+  const href = async () =>
+    (await screen.findByRole("link", { name: /sign in with authentik/i })).getAttribute("href");
+
+  it("passes a safe redirect on to SSO", async () => {
+    renderLoginPage("/login?redirect=%2Fmodels%2Fcube");
+    expect(await href()).toBe("/api/auth/oidc/authentik/start?return_to=%2Fmodels%2Fcube");
+  });
+
+  it("drops an off-site redirect", async () => {
+    renderLoginPage("/login?redirect=%2F%2Fevil.example");
+    expect(await href()).toBe("/api/auth/oidc/authentik/start");
   });
 });

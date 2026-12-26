@@ -27,6 +27,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, require_owner_or_admin, require_perm, require_session
+from app.api.spools import check_material
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.models import AuditLog
@@ -115,6 +116,7 @@ async def bulk_update(payload: BulkUpdateIn, db: AsyncSession = Depends(get_db))
         await db.get(StorageLocation, fields["location_id"]) is None
     ):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "location not found")
+    await check_material(db, fields.get("material_id"))
     for k in ("material_type", "label_weight_g", "weight_used_g", "low_stock_g"):
         if k in fields and fields[k] is None:
             fields.pop(k)

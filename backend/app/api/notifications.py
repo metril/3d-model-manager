@@ -33,6 +33,7 @@ from app.schemas.notifications import (
 from app.services.notify import PROVIDERS, Message, ProviderError, hms_dedup
 from app.services.notify import catalog as cat
 from app.services.notify.delivery import (
+    SecretReentryRequired,
     dump_config,
     load_config,
     mask_config,
@@ -154,7 +155,10 @@ async def update_channel(
     fields = body.model_fields_set
     config = None
     if body.config is not None:
-        config = merge_config(row.kind, load_config(settings, row), body.config)
+        try:
+            config = merge_config(row.kind, load_config(settings, row), body.config)
+        except SecretReentryRequired as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     _check(row.kind, body.events, body.digest_cron, config)
     if config is not None:
         row.config_enc = dump_config(settings, config)

@@ -441,3 +441,15 @@ def test_manual_link_survives_reprint_merge_and_redelivery(fake_adapter, sliced_
     archive_job(s, settings, j2, ArchiveResult.COMPLETED)
     assert _run(s, j2).model_id == mid and _run(s, j1).model_id == mid
     assert s.get(Model, mid).print_count == 2
+
+
+def test_archive_older_run_does_not_replace_newer(fake_adapter, sliced_3mf_bytes, seed):
+    old = seed.job(subtask="X_plate_1")
+    new = seed.job(subtask="X_plate_1")
+    fake_adapter.files["/cache/X_plate_1.3mf"] = sliced_3mf_bytes
+    archive_job(seed.s, get_settings(), new, ArchiveResult.COMPLETED)
+    arc = archive_job(seed.s, get_settings(), old, ArchiveResult.FAILED)
+    seed.s.expire_all()
+    assert (arc.print_job_id, arc.result, arc.run_count) == (new, ArchiveResult.COMPLETED, 2)
+    assert _run(seed.s, old).archive_id == arc.id and _run(seed.s, old).result == "fail"
+    assert len(seed.s.scalars(select(PrintArchive)).all()) == 1

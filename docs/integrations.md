@@ -120,7 +120,7 @@ Open the **Plugs** page and press **Add plug**. Choose a type:
 | MQTT | A command topic. Uses the Home Assistant broker settings, and only sends commands. |
 | REST | URLs to turn the plug on and off, and optionally to read its status |
 
-Link the plug to a printer, or leave it standalone. For a linked plug you can power on before a queued print, switch off after a delay or once the nozzle and bed have cooled, and set power alerts or a daily schedule.
+Link the plug to a printer, or leave it standalone. For a linked plug you can power on before a queued print, switch off after a delay or once the nozzle and bed have cooled, and set power alerts or a daily schedule. Automatic switch-off only happens after a print has ended since the plug was turned on.
 
 Turn on **Cuts the printer's own power** only if this plug really feeds the printer.
 

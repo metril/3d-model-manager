@@ -2,14 +2,26 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class QuietHours(BaseModel):
     start: str = Field(pattern=r"^\d{1,2}:\d{2}$")
     end: str = Field(pattern=r"^\d{1,2}:\d{2}$")
     tz: str = "UTC"
+
+    @field_validator("tz")
+    @classmethod
+    def _known_zone(cls, v: str) -> str:
+        v = v.strip()
+        if v:  # empty = the app time zone
+            try:
+                ZoneInfo(v)
+            except Exception as exc:
+                raise ValueError(f"unknown time zone {v!r}") from exc
+        return v
 
 
 class NotifySettingsOut(BaseModel):

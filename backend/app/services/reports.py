@@ -27,7 +27,7 @@ from app.schemas.reports import (
     KeepChoiceIn,
     SkippedCopyOut,
 )
-from app.services.library import try_delete_duplicate_copy
+from app.services.library import try_delete_duplicate_copy, user_file
 
 
 @dataclass(slots=True)
@@ -42,7 +42,7 @@ async def duplicate_files_report(db: AsyncSession) -> DuplicatesReport:
         select(File.blob_hash)
         .join(Revision, Revision.id == File.revision_id)
         .join(Model, Model.id == Revision.model_id)
-        .where(File.blob_hash.is_not(None), Model.deleted_at.is_(None))
+        .where(File.blob_hash.is_not(None), Model.deleted_at.is_(None), user_file())
         .group_by(File.blob_hash)
         .having(func.count(func.distinct(Model.id)) > 1)
     )
@@ -62,7 +62,7 @@ async def duplicate_files_report(db: AsyncSession) -> DuplicatesReport:
         .join(Blob, Blob.hash == File.blob_hash)
         .join(Revision, Revision.id == File.revision_id)
         .join(Model, Model.id == Revision.model_id)
-        .where(File.blob_hash.is_not(None), Model.deleted_at.is_(None))
+        .where(File.blob_hash.is_not(None), Model.deleted_at.is_(None), user_file())
         # Only hashes spread over 2+ live models can be duplicates; filtering
         # in SQL keeps the (usually huge) unique-file majority out of Python.
         .where(File.blob_hash.in_(dup_hashes))

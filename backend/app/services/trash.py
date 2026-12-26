@@ -12,8 +12,8 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from fastapi import HTTPException, status
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session as SyncSession
 
@@ -179,7 +179,7 @@ async def list_trash(
         )
         .select_from(Revision)
         .join(Model, Model.id == Revision.model_id)
-        .join(File, File.revision_id == Revision.id)
+        .join(File, and_(File.revision_id == Revision.id, library.user_file()))
         .outerjoin(Blob, Blob.hash == File.blob_hash)
         .where(Model.deleted_at.is_not(None))  # only size the trashed models
         .group_by(Revision.model_id)

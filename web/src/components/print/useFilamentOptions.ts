@@ -4,6 +4,7 @@ import { useMemo } from "react";
 
 import { usePrinterStatus } from "@/api/printers";
 import { useProfiles } from "@/api/slicing";
+import { amsSlotLabel } from "@/lib/amsSlot";
 import { isLoadedTray } from "@/lib/presetList";
 import { safeColour } from "@/components/viewer/plates";
 
@@ -11,7 +12,7 @@ export interface FilamentOption {
   profileId: number;
   label: string;
   colour: string | null;
-  /** "AMS 1·2" for a loaded spool. */
+  /** "AMS 1-2" for a loaded spool. */
   note?: string;
 }
 
@@ -36,7 +37,7 @@ export function useFilamentOptions(printerId: number | null): FilamentOption[] {
         profileId: hit.id,
         label: hit.name,
         colour: safeColour(tr.color) ?? safeColour(tr.spool?.color_hex) ?? null,
-        note: tr.ams_unit === 255 ? "External" : `AMS ${tr.ams_unit}·${tr.tray}`,
+        note: amsSlotLabel(tr.ams_unit, tr.tray ?? tr.slot),
       });
     }
     for (const p of list) if (!used.has(p.id)) out.push({ profileId: p.id, label: p.name, colour: null });

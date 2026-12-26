@@ -340,6 +340,11 @@ def _resolve(value: dict | None) -> ServerConfig:
         return ServerConfig.model_validate(data, context={"skip_cross": True})
 
 
+def config_from_row(value: dict | None) -> ServerConfig:
+    """The config a stored ``server`` row would resolve to."""
+    return _resolve(value)
+
+
 async def get_server_config(db: AsyncSession, settings: Settings | None = None) -> ServerConfig:
     row = await db.get(Setting, SETTINGS_KEY)
     return _resolve(row.value if row else None)

@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
 
+import { useAuth } from "@/api/auth";
 import { useCreateNote, useDeleteNote, usePatchNote } from "@/api/library";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,6 +14,7 @@ export function NotesTab({ model }: { model: ModelDetail }) {
   const createNote = useCreateNote(model.slug);
   const patchNote = usePatchNote(model.slug);
   const deleteNote = useDeleteNote(model.slug);
+  const canWrite = useAuth().can("library:write");
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -23,7 +25,7 @@ export function NotesTab({ model }: { model: ModelDetail }) {
 
   return (
     <div className="space-y-4">
-      <form onSubmit={handleSubmit} className="space-y-2">
+      {canWrite ? <form onSubmit={handleSubmit} className="space-y-2">
         <Textarea
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
@@ -34,7 +36,7 @@ export function NotesTab({ model }: { model: ModelDetail }) {
         <Button type="submit" size="sm" disabled={createNote.isPending || draft.trim().length === 0}>
           {t("mdNotes.addNote")}
         </Button>
-      </form>
+      </form> : null}
 
       {model.notes.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("mdNotes.empty")}</p>
@@ -44,6 +46,7 @@ export function NotesTab({ model }: { model: ModelDetail }) {
             <NoteItem
               key={note.id}
               note={note}
+              readOnly={!canWrite}
               isSaving={patchNote.isPending}
               onSave={(body, onSuccess) => patchNote.mutate({ id: note.id, body }, { onSuccess })}
               onDelete={() => deleteNote.mutateAsync(note.id)}

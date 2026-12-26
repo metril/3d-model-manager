@@ -102,7 +102,10 @@ function seedDraft(printer: PrinterOut): PrinterDraft {
 export function PrinterSetupCard() {
   const { t } = useTranslation();
   const features = useFeatures();
+  // Also shown on the dashboard, where not everyone may add a printer.
+  const canSettings = useAuth().can("settings:write");
 
+  if (!canSettings) return null;
   if (features.isLoading) return <Skeleton className="h-48 w-full rounded-xl" />;
 
   if (!features.data?.printer_enabled) {
@@ -199,7 +202,7 @@ function EnabledPrinterSetupCard() {
         <CardTitle>{t("settingsPrinterSetup.title")}</CardTitle>
         <CardDescription>{t("settingsPrinterSetup.description")}</CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="@container">
         {printers.isLoading ? (
           <Skeleton className="h-24 w-full rounded-lg" />
         ) : printers.isError ? (
@@ -207,8 +210,8 @@ function EnabledPrinterSetupCard() {
             {printers.error instanceof ApiError ? printers.error.detail : t("settingsPrinterSetup.loadError")}
           </p>
         ) : (
-          <div className="flex flex-col gap-4 md:flex-row">
-            <nav aria-label={t("settingsPrinterSetup.title")} className="flex shrink-0 flex-col gap-1 md:w-52">
+          <div className="flex flex-col gap-4 @min-[43rem]:flex-row">
+            <nav aria-label={t("settingsPrinterSetup.title")} className="flex shrink-0 flex-col gap-1 @min-[43rem]:w-52">
               {list.map((p) => (
                 <button
                   key={p.id}
@@ -261,6 +264,11 @@ function EnabledPrinterSetupCard() {
   );
 }
 
+/** A card too narrow for label beside control stacks them instead of
+ * squeezing the input. */
+const STACK_NARROW =
+  "@container [&>div]:@max-[25rem]:grid-cols-1 [&>div>*]:@max-[25rem]:col-span-1";
+
 function PrinterEditor({ printer, fill }: { printer?: PrinterOut; fill?: Fill | null }) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<PrinterDraft>(() => (printer ? seedDraft(printer) : emptyDraft()));
@@ -279,7 +287,7 @@ function PrinterEditor({ printer, fill }: { printer?: PrinterOut; fill?: Fill | 
 
   const createPrinter = useCreatePrinter();
   const updatePrinter = useUpdatePrinter(printer?.id ?? -1);
-  const deletePrinter = useDeletePrinter();
+  const deletePrinter = useDeletePrinter({ silentError: true });
   const testPrinter = useTestPrinter(printer?.id ?? -1);
   const detectSerial = useDetectSerial();
 
@@ -411,9 +419,9 @@ function PrinterEditor({ printer, fill }: { printer?: PrinterOut; fill?: Fill | 
     ) : null;
 
   return (
-    <div className="space-y-4">
-      <div className="grid items-stretch gap-4 lg:grid-cols-2">
-        <SettingsCard title={t("settingsPrinterSetup.cardPrinter")} className="h-full">
+    <div className="@container space-y-4">
+      <div className="grid items-stretch gap-4 @min-[60rem]:grid-cols-2">
+        <SettingsCard title={t("settingsPrinterSetup.cardPrinter")} className={cn("h-full", STACK_NARROW)}>
           <SettingsRow label={t("settingsPrinterSetup.name")} width="full" controlId={`${idPrefix}-name`} {...tr("name")}>
             {(id) => <Input id={id} value={draft.name} onChange={(e) => setField("name", e.target.value)} disabled={busy} aria-invalid={Boolean(errors.name)} />}
           </SettingsRow>
@@ -447,13 +455,13 @@ function PrinterEditor({ printer, fill }: { printer?: PrinterOut; fill?: Fill | 
 
         <SettingsCard
           title={t("settingsPrinterSetup.cardConnection")}
-          className="h-full"
+          className={cn("h-full", STACK_NARROW)}
           actions={
             <div className="flex items-center gap-2">
               <span
                 data-testid="connection-status"
                 className={cn(
-                  "rounded-full border px-2 py-px text-[11px] font-semibold",
+                  "rounded-full border px-2 py-px text-[11px] font-semibold whitespace-nowrap",
                   testPrinter.isPending
                     ? "border-border text-muted-foreground"
                     : testPrinter.data
@@ -522,7 +530,7 @@ function PrinterEditor({ printer, fill }: { printer?: PrinterOut; fill?: Fill | 
           {fieldError(errors.access_code)}
         </SettingsCard>
 
-        <SettingsCard title={t("settingsPrinterSetup.volume")} className={cn("h-full", !printer && "lg:col-span-2")}>
+        <SettingsCard title={t("settingsPrinterSetup.volume")} className={cn("h-full", STACK_NARROW, !printer && "@min-[60rem]:col-span-2")}>
           {(["X", "Y", "Z"] as const).map((axis) => {
             const key = `buildVolume${axis}` as const;
             return (
@@ -537,7 +545,7 @@ function PrinterEditor({ printer, fill }: { printer?: PrinterOut; fill?: Fill | 
         </SettingsCard>
 
         {printer ? (
-          <SettingsCard title={t("settingsPrinterSetup.cardCosts")} className="h-full">
+          <SettingsCard title={t("settingsPrinterSetup.cardCosts")} className={cn("h-full", STACK_NARROW)}>
             <SettingsRow label={t("settingsPrinterSetup.wear")} controlId={`${idPrefix}-wear`} {...tr("wearCost")}>
               {(id) => (
                 <Input id={id} type="number" min={0} step="any" value={draft.wearCost} onChange={(e) => setField("wearCost", e.target.value)} disabled={busy} aria-invalid={Boolean(errors.wearCost)} />

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { boxesKey, fitDistance, canFit, pickFitDirection, isFlatScene, shouldResetView, createInteractionLod, createPoseGuard, createRefitScheduler, createViewState } from "./refitGuard";
+import { followBox, boxesKey, fitDistance, canFit, pickFitDirection, isFlatScene, shouldResetView, createInteractionLod, createPoseGuard, createRefitScheduler, createViewState } from "./refitGuard";
 
 const box = (v: number) => ({ min: { x: 0, y: 0, z: 0 }, max: { x: v, y: v, z: v } });
 
@@ -177,5 +177,27 @@ describe("createRefitScheduler held flush", () => {
     expect(run).toHaveBeenCalledTimes(1);
     s.gestureEnd();
     expect(run).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("followBox", () => {
+  const box = (half: number) => ({ min: { x: -half, y: -half, z: -half }, max: { x: half, y: half, z: half } });
+  const pose = { position: { x: 3, y: 0, z: 4 }, target: { x: 1, y: 0, z: 0 }, zoom: 100 };
+
+  it("dollies out along the user's own direction as the parts spread, and back again", () => {
+    const out = followBox(pose, box(1), box(2), false)!;
+    expect(out.position).toEqual({ x: 5, y: 0, z: 8 });
+    expect(out.target).toEqual(pose.target);
+    expect(followBox(out, box(2), box(1), false)!.position).toEqual(pose.position);
+  });
+
+  it("zooms instead of moving an orthographic camera", () => {
+    const out = followBox(pose, box(1), box(2), true)!;
+    expect(out.position).toEqual(pose.position);
+    expect(out.zoom).toBe(50);
+  });
+
+  it("does nothing for an empty previous box", () => {
+    expect(followBox(pose, box(0), box(1), false)).toBeNull();
   });
 });

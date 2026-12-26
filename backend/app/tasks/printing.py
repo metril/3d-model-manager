@@ -225,10 +225,11 @@ def _send_to_printer(
             except gcode3mf.NotSendableError as e:
                 raise SendError(str(e)) from e
             spec_remote = f"tdmm-{print_job_id}.gcode.3mf"
-            if not job_subtask_set and len(plates) > 1:
-                subtask = safe_subtask_name(
-                    subtask, spec_remote, f" \u2013 plate {options['plate']}"
-                )
+            multi = not job_subtask_set and len(plates) > 1
+            # Always capped: a long model name must not be rejected by printerd.
+            subtask = safe_subtask_name(
+                subtask, spec_remote, f" \u2013 plate {options['plate']}" if multi else ""
+            )
             spec = PrintSpec(
                 source_path=path,
                 remote_name=f"tdmm-{print_job_id}.gcode.3mf",

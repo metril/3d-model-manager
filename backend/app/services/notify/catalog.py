@@ -151,7 +151,7 @@ _EVENTS: dict[str, tuple[str, str, str, str, dict[str, Any]]] = {
     ),
     "backup_failed": (
         "Backup failed",
-        "A scheduled backup did not complete.",
+        "A backup did not complete.",
         "Backup failed",
         "The backup failed{% if error %}: {{ error }}{% endif %}.",
         {"error": "disk full"},

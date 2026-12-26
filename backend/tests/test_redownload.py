@@ -55,6 +55,16 @@ async def _seed_source_model(
     )
     db_session.add(model)
     await db_session.flush()
+    db_session.add(
+        Import(
+            url=model.source_url,
+            site=ImportSite.THINGIVERSE,
+            external_id=external_id,
+            state=ImportState.DONE,
+            model_id=model.id,
+            meta={"files": [rel_path]},
+        )
+    )
     revision = Revision(model_id=model.id, number=1, name="imported", dir_name="rev-001_imported")
     db_session.add(revision)
     await db_session.flush()

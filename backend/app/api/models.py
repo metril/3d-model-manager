@@ -266,6 +266,7 @@ async def set_model_cover(
     winning the "first ok thumb by rel_path" gallery fallback.
     """
     model = await library.get_model_by_slug(db, slug)
+    require_owner_or_admin(ctx, model.created_by_user_id, "set the cover of")
     if model.current_revision_id is None:
         # Mirror `zip_export`'s "nothing to operate on yet" 409 -- a model
         # with no revision yet has nowhere to land the snapshot file, and
@@ -381,8 +382,8 @@ async def redownload_model(
     design, not source-scoped.
     """
     model = await library.get_model_by_slug(db, slug)
-    if payload.mode == "replace":  # overwrites the current revision's files in place
-        require_owner_or_admin(ctx, model.created_by_user_id, "replace files of")
+    action = "replace files of" if payload.mode == "replace" else "add a revision to"
+    require_owner_or_admin(ctx, model.created_by_user_id, action)
     library.check_redownload_source(model)
 
     job = await jobs_service.create_job(

@@ -26,6 +26,7 @@ from app.config import Settings, get_settings
 from app.db import get_db
 from app.schemas.slicer import IntakeOut
 from app.services import slicer_intake, spool
+from app.services.permissions import load_grants
 from app.services.server_config import get_server_config
 from app.storage.base import StorageBackend
 
@@ -74,6 +75,9 @@ async def intake(
         if size == 0:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "empty upload body")
 
+        # A token's permissions are capped, so read the owner's own grants: an
+        # admin's slicer may still update any model, a member's only theirs.
+        _groups, owner_perms, _acl = await load_grants(db, ctx.user)
         result = await slicer_intake.resolve_and_attach(
             db,
             backend,
@@ -84,6 +88,7 @@ async def intake(
             blob_hash=hasher.hexdigest(),
             size=size,
             created_by_user_id=ctx.user.id,
+            is_admin="admin" in owner_perms,
         )
     except slicer_intake.UnsupportedIntake as exc:
         await anyio.to_thread.run_sync(lambda: path.unlink(missing_ok=True))

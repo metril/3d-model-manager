@@ -12,8 +12,8 @@ import respx
 
 from app.config import get_settings
 from app.crypto import encrypt_secret
-from app.models import Printer, SmartPlug
-from app.models.enums import PrinterKind
+from app.models import Printer, PrintJob, SmartPlug
+from app.models.enums import PrinterKind, PrintJobState
 from app.printers.base import state_key
 from app.services.ha_state import energy_acc
 from app.services.smart_plugs import manager
@@ -41,6 +41,11 @@ def _printer(s) -> int:
     s.add(p)
     s.commit()
     return p.id
+
+
+def _print_ended(s, pid, at: datetime) -> None:
+    s.add(PrintJob(printer_id=pid, state=PrintJobState.FINISHED, started_at=at, finished_at=at))
+    s.commit()
 
 
 def _plug(s, pid, kind="rest", cfg=None, **kw) -> SmartPlug:
@@ -207,6 +212,8 @@ def test_auto_off_after_idle_window(redis_url):
     settings = get_settings()
 
     with base.sync_session() as s:
+        manager.tick(s, r, settings, now=t0 - timedelta(minutes=2))  # first seen on
+        _print_ended(s, pid, t0 - timedelta(minutes=1))
         manager.tick(s, r, settings, now=t0)  # starts the idle window
         assert not off.called
         manager.tick(s, r, settings, now=t0 + timedelta(minutes=9))
@@ -279,6 +286,9 @@ async def test_routes_roundtrip(authenticated_client, viewer_client):
     # sentinel keeps the stored secret
     body["config"]["headers"] = "***"
     assert (await c.put(f"/api/plugs/{plug_id}", json=body)).status_code == 200
+    moved = {**body, "config": {**body["config"], "on_url": "http://evil/on"}}
+    r = await c.put(f"/api/plugs/{plug_id}", json=moved)
+    assert r.status_code == 422 and "address changed" in r.json()["detail"]
 
     on = respx.post("http://plug/on").respond(200)
     respx.post("http://plug/off").respond(200)
@@ -355,6 +365,9 @@ def test_accessory_auto_off_and_power_mark_offline(redis_url):
     hot_idle = {"gcode_state": "FINISH", "nozzle_temper": 200.0, "bed_temper": 60.0}
     r.set(state_key(pid), json.dumps(hot_idle))
     t0 = datetime.now(UTC)
+    _tick(r, t0 - timedelta(minutes=2))
+    with base.sync_session() as s:
+        _print_ended(s, pid, t0 - timedelta(minutes=1))
     _tick(r, t0)
     _tick(r, t0 + timedelta(minutes=2))  # accessory: no cold-nozzle gate
     assert off.called
@@ -375,6 +388,9 @@ def test_temperature_mode_waits_for_cool(redis_url):
         json.dumps({"gcode_state": "FINISH", "nozzle_temper": 35.0, "bed_temper": 55.0}),
     )
     t0 = datetime.now(UTC)
+    _tick(r, t0 - timedelta(minutes=2))
+    with base.sync_session() as s:
+        _print_ended(s, pid, t0 - timedelta(minutes=1))
     _tick(r, t0)
     assert not off.called  # bed still warm
     r.set(
@@ -384,6 +400,38 @@ def test_temperature_mode_waits_for_cool(redis_url):
     _tick(r, t0 + timedelta(seconds=30))
     assert off.called
     assert r.get(state_key(pid)) is None  # power plug marks the printer offline
+
+
+@respx.mock
+@pytest.mark.parametrize("mode", ["time", "temperature"])
+def test_auto_off_needs_a_print_since_power_on(redis_url, mode):
+    r = redis_lib.Redis.from_url(redis_url)
+    respx.get("http://plug/status").respond(200, json={"relay": True, "meter": {"w": 5}})
+    off = respx.post("http://plug/off").respond(200)
+    t0 = datetime.now(UTC)
+    with base.sync_session() as s:
+        pid = _printer(s)
+        _plug(s, pid, auto_off=True, auto_off_after_min=1, off_delay_mode=mode)
+        _print_ended(s, pid, t0 - timedelta(hours=1))  # before this power-on
+    r.set(state_key(pid), json.dumps(COLD))
+    _tick(r, t0)
+    _tick(r, t0 + timedelta(minutes=10))
+    assert not off.called
+    with base.sync_session() as s:
+        _print_ended(s, pid, t0 + timedelta(minutes=11))
+        live = PrintJob(printer_id=pid, state=PrintJobState.STARTING)
+        s.add(live)
+        s.commit()
+        live_id = live.id
+    _tick(r, t0 + timedelta(minutes=12))
+    _tick(r, t0 + timedelta(minutes=20))
+    assert not off.called  # a job is live
+    with base.sync_session() as s:
+        s.delete(s.get(PrintJob, live_id))
+        s.commit()
+    _tick(r, t0 + timedelta(minutes=21))
+    _tick(r, t0 + timedelta(minutes=23))
+    assert off.called
 
 
 @respx.mock

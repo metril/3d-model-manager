@@ -19,6 +19,7 @@ from app.db import get_db
 from app.models import Blob, Derivative
 from app.models.enums import DerivativeKind, DerivativeStatus
 from app.services import blob_parts, derivatives
+from app.tasks.pipeline import requeue_missing_blob
 
 router = APIRouter(prefix="/blobs", tags=["blobs"])
 
@@ -60,6 +61,7 @@ async def _conditional_file_response(
     *,
     cache_control: str,
     missing_detail: str = DerivativeStatus.PENDING.value,
+    blob_hash: str | None = None,
 ) -> Response:
     quoted_etag = f'"{etag}"'
     headers = {"Cache-Control": cache_control, "ETag": quoted_etag}
@@ -71,6 +73,8 @@ async def _conditional_file_response(
         # -- an inconsistent state, but a clean 404 beats `FileResponse`
         # raising a raw 500 at send time (M2-Minor 4 fold; matches
         # app.api.revisions.get_assembly_thumb's existing handling).
+        if blob_hash is not None:
+            await anyio.to_thread.run_sync(requeue_missing_blob, blob_hash)
         raise HTTPException(status.HTTP_404_NOT_FOUND, missing_detail)
     return FileResponse(path, media_type=media_type, headers=headers)
 
@@ -118,6 +122,7 @@ async def get_blob_thumb(
         f"{blob_hash}:{kind.value}",
         "image/png",
         cache_control=_IMMUTABLE_CACHE_CONTROL,
+        blob_hash=blob_hash,
     )
 
 
@@ -139,6 +144,7 @@ async def get_blob_plate_thumb(
         "image/png",
         cache_control=_IMMUTABLE_CACHE_CONTROL,
         missing_detail="plate thumbnail not found",
+        blob_hash=blob_hash,
     )
 
 
@@ -189,6 +195,7 @@ async def get_blob_glb(
                 f"{blob_hash}:glb_preview",
                 "model/gltf-binary",
                 cache_control=_IMMUTABLE_CACHE_CONTROL,
+                blob_hash=blob_hash,
             )
 
     raw_deriv = await _get_derivative(db, blob_hash, DerivativeKind.GLB)
@@ -209,6 +216,7 @@ async def get_blob_glb(
         f"{blob_hash}:glb",
         "model/gltf-binary",
         cache_control=_IMMUTABLE_CACHE_CONTROL,
+        blob_hash=blob_hash,
     )
 
 

@@ -1,4 +1,4 @@
-"""Client for our slicer sidecar (`slicer/`, compose profile `slicer`): a
+"""Client for our slicer sidecar (`slicer/`, an always-on compose service): a
 FastAPI wrapper around the OrcaSlicer CLI. Endpoints: `GET /health`
 (`{status, version, busy, max_concurrency, running, job_timeout_s,
 mem_limit, slicer_name, slicer_version}`), `DELETE /jobs/{id}` (kill a running slice; the

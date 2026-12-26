@@ -53,6 +53,7 @@ vi.mock("sonner", () => ({ toast: toastMock }));
 
 vi.mock("@/api/printers", () => ({
   usePrinters: () => ({ data: printersDataBox.current }),
+  usePrintersOverview: () => ({ data: undefined }),
 }));
 
 vi.mock("@/api/auth", () => ({
@@ -313,6 +314,23 @@ describe("QueuePage retry/remove", () => {
     expect(screen.getByRole("menuitem", { name: "Remove" })).toBeInTheDocument();
   });
 
+
+  it("asks for a printer instead of Retry when the entry's printer was deleted", async () => {
+    queueDataBox.current = [entry({ state: "held", hold_reason: "printer_deleted" })];
+    renderQueuePage();
+    expect(await screen.findByText("Printer deleted")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry Articulated Dragon" })).not.toBeInTheDocument();
+    expect(patchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("radio", { name: PRINTER.name }));
+    expect(patchMock).toHaveBeenCalledWith({ entryId: 1, body: { printer_id: PRINTER.id } });
+  });
+
+  it("keeps the status column in a narrow list", async () => {
+    queueDataBox.current = [entry({ state: "failed" })];
+    renderQueuePage();
+    const cell = (await screen.findByText("Failed")).closest("[data-col=state]");
+    expect(cell).not.toHaveClass("hidden");
+  });
 
   it("shows Retry only for failed or held entries", async () => {
     queueDataBox.current = [

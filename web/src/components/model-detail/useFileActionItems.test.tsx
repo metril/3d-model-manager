@@ -5,6 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FileActionsMenu } from "@/components/model-detail/fileActionsHarness.test-util";
 import type { FileOut, ModelDetail } from "@/api/types";
 
+vi.mock("@/api/auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/auth")>()),
+  useAuth: () => ({ data: { id: 1, username: "tester" }, can: () => true, canPrinter: () => true }),
+}));
+
 const { deleteMock, patchMock } = vi.hoisted(() => ({
   deleteMock: vi.fn().mockResolvedValue(undefined),
   patchMock: vi.fn().mockResolvedValue({}),

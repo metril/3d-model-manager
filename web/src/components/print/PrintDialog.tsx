@@ -48,6 +48,7 @@ import { useCreateBatch, useDispatchBatch, useEnqueue, useEnqueuePlates } from "
 import { useFeatures } from "@/api/features";
 import { useModelSearchQuery, useRecentModelsQuery } from "@/api/library";
 import { canPrinter as canOnPrinter, needsReview } from "@/lib/permissions";
+import { amsSlotLabel } from "@/lib/amsSlot";
 import { asPrintHold, holdOfError } from "@/lib/printHold";
 import { useMountedWhileOpen } from "@/lib/useMountedWhileOpen";
 import { usePrintPlan, useReprint, useSendPrint } from "@/api/printFlow";
@@ -56,7 +57,7 @@ import { useFileBedFit, useFilePlates, useRecipes, useSlicerHealth } from "@/api
 import { PauseWarning } from "@/components/print/PauseWarning";
 import { PlatePicker } from "@/components/print/PlatePicker";
 import { plateForFile, selectablePlates } from "@/components/viewer/plates";
-import type { BlobFormat, PlanFilament, PlanOut, QueueEnqueueBody, QueueEnqueuePlatesBody, PlanFilamentStatus, RevisionDetail, RevisionSummary, SettingOverrides } from "@/api/types";
+import type { BlobFormat, FileOut, PlanFilament, PlanOut, QueueEnqueueBody, QueueEnqueuePlatesBody, PlanFilamentStatus, SettingOverrides } from "@/api/types";
 import { SchedulingSection } from "@/components/print/SchedulingSection";
 import { TrayPicker, type TrayChoice } from "@/components/print/TrayPicker";
 import { PrinterPicker } from "@/components/slice/PrinterPicker";
@@ -93,11 +94,6 @@ const PROFILE = 2;
 const FILAMENT = 3;
 const SEND = 4;
 
-// Mirrors `app.services.spool_inventory.EXTERNAL_UNIT` -- the "external
-// spool" sentinel AMS unit, used to label a tray chip "External" instead
-// of "AMS 255·254".
-const EXTERNAL_UNIT = 255;
-
 const STATUS_STYLE: Record<PlanFilamentStatus, string> = {
   ok: "border-border",
   color: "border-warning/50 bg-warning/10",
@@ -112,25 +108,19 @@ const AS_SLICED_FORMATS: BlobFormat[] = ["gcode_3mf"];
 const RECIPE_SOURCE_FORMATS: BlobFormat[] = ["3mf", "stl", "step", "obj", "iges"];
 
 /** The model's files matching `formats` on its current revision -- used by
- * the `model`/`pick` sources' file picker. Piggybacks on the same
- * `["revisions", ...]` query keys `library.ts` uses, so it shares cache. */
+ * the `model`/`pick` sources' file picker. Keyed under `["revisions", id]`, so
+ * a new revision or upload invalidates it. */
 function useModelSourceFiles(modelId: number | null, formats: BlobFormat[]) {
-  const revisions = useQuery({
-    queryKey: ["revisions", modelId ?? undefined] as const,
-    queryFn: () => api.get<RevisionSummary[]>(`/models/${modelId}/revisions`),
+  const current = useQuery({
+    queryKey: ["revisions", modelId ?? undefined, "current-files"] as const,
+    queryFn: () => api.get<FileOut[]>(`/models/${modelId}/files`),
     enabled: modelId != null,
   });
-  const revisionId = revisions.data?.[0]?.id ?? null;
-  const detail = useQuery({
-    queryKey: ["revisions", "detail", revisionId] as const,
-    queryFn: () => api.get<RevisionDetail>(`/revisions/${revisionId}`),
-    enabled: revisionId != null,
-  });
   const files = useMemo(
-    () => (detail.data?.files ?? []).filter((f) => formats.includes(f.format)),
-    [detail.data, formats],
+    () => (Array.isArray(current.data) ? current.data : []).filter((f) => formats.includes(f.format)),
+    [current.data, formats],
   );
-  return { files, isLoading: revisions.isLoading || detail.isLoading };
+  return { files, isLoading: current.isLoading };
 }
 
 function Rail({ step, onStep }: { step: number; onStep: (i: number) => void }) {
@@ -598,7 +588,7 @@ function PrintDialogBody({
   const printerStatus = usePrinterStatus(effectivePrinterId ?? -1, { enabled: effectivePrinterId != null });
   const trays = (printerStatus.data?.trays ?? []).map((tr) => ({
     slot: tr.slot,
-    label: tr.ams_unit === EXTERNAL_UNIT ? t("printDialog.external") : `AMS ${tr.ams_unit}·${tr.tray}`,
+    label: amsSlotLabel(tr.ams_unit, tr.tray ?? tr.slot),
     loaded: isLoadedTray(tr),
   }));
 
@@ -822,11 +812,16 @@ function PrintDialogBody({
     onSent?.();
   }
 
+  const recipeExtras = () => ({
+    options: { bed_levelling: bedLevelling, flow_cali: flowCali, timelapse },
+    cost_center_id: billingOn ? costCenterId : undefined,
+  });
+
   function handleSliceAndSend() {
     if (effectiveFileId == null || !sliceReady || fileBlock) return;
     if (allMode) {
       submitPlates(
-        { ...sliceBody, copies, ...(forced ? { force: true } : {}) },
+        { ...sliceBody, ...recipeExtras(), copies, ...(forced ? { force: true } : {}) },
         queuedPlatesDone,
       );
       return;
@@ -835,6 +830,7 @@ function PrintDialogBody({
       {
         file_id: effectiveFileId,
         ...sliceBody,
+        ...recipeExtras(),
         plate: effectivePlate ?? undefined,
         printer_id: effectivePrinterId ?? undefined,
         copies,
@@ -853,7 +849,7 @@ function PrintDialogBody({
     if (effectiveFileId == null || !sliceReady || fileBlock) return;
     if (allMode) {
       submitPlates(
-        { ...sliceBody, copies, ...(forced ? { force: true } : {}) },
+        { ...sliceBody, ...recipeExtras(), copies, ...(forced ? { force: true } : {}) },
         queuedPlatesDone,
       );
       return;
@@ -862,6 +858,7 @@ function PrintDialogBody({
       {
         file_id: effectiveFileId,
         ...sliceBody,
+        ...recipeExtras(),
         plate: effectivePlate ?? undefined,
         printer_id: effectivePrinterId ?? undefined,
         copies,

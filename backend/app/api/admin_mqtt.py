@@ -219,6 +219,18 @@ async def get_relay(
     return await _relay_out(db, settings)
 
 
+_TARGET_FIELDS = ("host", "port", "tls", "tls_verify", "username")
+
+
+def _require_password_on_target_change(stored: MqttRelayConfig, patch: dict) -> None:
+    """The stored password must never be sent to a broker it wasn't entered for."""
+    moved = any(
+        f in patch and (patch[f] or None) != (getattr(stored, f) or None) for f in _TARGET_FIELDS
+    )
+    if moved and stored.password and patch.get("password") in (None, KEEP_SENTINEL):
+        raise HTTPException(422, "the broker settings changed: enter the password again")
+
+
 @relay_router.put("", response_model=RelayOut)
 async def put_relay(
     payload: RelayIn,
@@ -251,6 +263,9 @@ async def put_relay(
     stored = await get_relay_config(db, settings)
     if patch.get("enabled", stored.enabled) and not patch.get("host", stored.host):
         raise HTTPException(422, "host is required to enable the relay")
+    # A blanked host sends nothing anywhere (and a later new one is checked).
+    if patch.get("host", stored.host):
+        _require_password_on_target_change(stored, patch)
     await set_relay_config(db, settings, patch)
     return await _relay_out(db, settings)
 
@@ -312,7 +327,11 @@ async def test_relay(
     stored = await get_relay_config(db, settings)
     vals = {f: getattr(stored, f) for f in MqttRelayConfig.__dataclass_fields__}
     if payload is not None:
-        for k, v in payload.model_dump(exclude_unset=True).items():
+        sent = payload.model_dump(exclude_unset=True)
+        _require_password_on_target_change(
+            stored, {k: v for k, v in sent.items() if k == "password" or v is not None}
+        )
+        for k, v in sent.items():
             if k == "password":
                 if v is not None and v != KEEP_SENTINEL:
                     vals["password"] = v or None

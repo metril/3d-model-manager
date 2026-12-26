@@ -110,6 +110,8 @@ export function useUpdateServerSettings() {
   const qc = useQueryClient();
   return useMutation({
     scope: { id: "server-settings" },
+    // Every card reports its own save error.
+    meta: { silentError: true },
     mutationFn: (patch: Partial<ServerConfig>) => {
       const current = qc.getQueryData(serverSettingsQueryOptions.queryKey);
       if (!current) throw new Error("Server settings not loaded");

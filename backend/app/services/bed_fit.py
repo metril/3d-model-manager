@@ -159,8 +159,30 @@ async def bed_for_printer(db: AsyncSession, printer_id: int) -> Bed | None:
             return None
         z = vol.get("z")
         if x > 0 and y > 0:
-            return (x, y), float(z) if isinstance(z, int | float) and z > 0 else None
+            height = await _profile_height(db, printer.model, printer.serial)
+            if height is None and isinstance(z, int | float) and z > 0:
+                height = float(z)
+            return (x, y), height
     return None
+
+
+async def _profile_height(db: AsyncSession, model: str | None, serial: str | None) -> float | None:
+    """The lowest printable height of the synced printer profiles for this
+    model -- what a slice is held to, which can be below the build volume."""
+    from app.models.enums import ProfileKind
+    from app.models.slicing import SlicerProfile
+    from app.printers.capabilities import model_key
+
+    key = model_key(model, serial)
+    if key is None:
+        return None
+    rows = await db.execute(
+        select(SlicerProfile.printer_model, SlicerProfile.data).where(
+            SlicerProfile.kind == ProfileKind.PRINTER
+        )
+    )
+    heights = [h for m, data in rows if model_key(m) == key and (h := parse_printable_height(data))]
+    return min(heights, default=None)
 
 
 _PLATE_JSON = re.compile(r"^Metadata/plate_\d+\.json$")

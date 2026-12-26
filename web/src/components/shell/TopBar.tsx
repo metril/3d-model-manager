@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeftIcon, MenuIcon, SearchIcon } from "lucide-react";
 
 import { usePrinters } from "@/api/printers";
+import { useProject } from "@/api/projects";
 import { Button } from "@/components/ui/button";
 import { useNavLabel } from "@/components/shell/useNavLabel";
 import { PlugSwitchbar } from "@/components/shell/PlugSwitchbar";
@@ -28,18 +29,24 @@ export function TopBar({
   const navLabel = useNavLabel();
   const router = useRouter();
   const { pathname } = useLocation();
-  // `strict: false` merges params from whichever matched route has them --
-  // only `/models/$slug` and `/printers/$id` do, so these are `undefined`
-  // everywhere else.
+  // `strict: false` merges params from whichever matched route has them.
+  // Several routes have an `id`, so its meaning comes from the path.
   const { slug, id } = useParams({ strict: false }) as { slug?: string; id?: string };
-  const printers = usePrinters({ enabled: !!id });
+  const printerId = pathname.startsWith("/printers/") ? id : undefined;
+  const projectId = pathname.startsWith("/projects/") ? id : undefined;
+  const printers = usePrinters({ enabled: !!printerId });
+  const project = useProject(Number(projectId), { enabled: !!projectId });
   const isHome = pathname === "/";
-  const printerName = id ? printers.data?.find((p) => String(p.id) === id)?.name ?? id : undefined;
+  const printerName = printerId
+    ? (printers.data?.find((p) => String(p.id) === printerId)?.name ?? printerId)
+    : undefined;
   const crumb = slug
     ? t("shell.crumbLibrary", { name: slug })
     : printerName
       ? t("shell.crumbPrint", { name: printerName })
-      : (NAV_LABELS[pathname] ? navLabel(NAV_LABELS[pathname]) : "");
+      : projectId
+        ? t("shell.crumbProject", { name: project.data?.name ?? projectId })
+        : (NAV_LABELS[pathname] ? navLabel(NAV_LABELS[pathname]) : "");
 
   return (
     <div className="flex items-center gap-3 border-b border-border bg-background px-6 py-2.5">

@@ -64,3 +64,27 @@ describe("BackupsCard", () => {
     expect("backup_enabled" in body).toBe(false);
   });
 });
+
+describe("BackupsCard git push", () => {
+  const run = {
+    id: 1, kind: "manual", status: "ok", size_bytes: 1, location: "backups/x", git_pushed: true,
+    git_dump_skipped: true, error: null, created_by_user_id: 1, created_at: "2026-01-01T00:00:00Z", finished_at: null,
+  };
+
+  it("flags a push that left out the database and saves the dump toggle", async () => {
+    getMock.mockReset().mockImplementation((path: string) =>
+      Promise.resolve(
+        path === "/settings/ops" ? { ...ops(12), git_provider: "github", git_push_dump: true } : [run],
+      ),
+    );
+    putMock.mockReset().mockResolvedValue(ops(12));
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={qc}><BackupsCard /></QueryClientProvider>);
+    expect(await screen.findByText("Settings only")).toBeInTheDocument();
+    expect(screen.queryByText("Pushed")).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("switch", { name: "Push the database dump" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await vi.waitFor(() => expect(putMock).toHaveBeenCalled());
+    expect(putMock.mock.calls[0][1]).toMatchObject({ git_push_dump: false });
+  });
+});

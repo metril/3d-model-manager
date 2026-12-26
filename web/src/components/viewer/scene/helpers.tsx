@@ -56,9 +56,17 @@ export function AutoRotate({ enabled }: { enabled: boolean }) {
  * `gl.domElement.toBlob` right after captures that fully-composited frame
  * rather than a stale/cleared one.
  */
-export function CaptureBridge({ apiRef }: { apiRef?: React.MutableRefObject<ViewerApi | null> }) {
+export function CaptureBridge({
+  apiRef,
+  overlayRef,
+}: {
+  apiRef?: React.MutableRefObject<ViewerApi | null>;
+  /** On-canvas controls to leave out of the captured image. */
+  overlayRef?: React.RefObject<THREE.Object3D | null>;
+}) {
   const gl = useThree((state) => state.gl);
   const advance = useThree((state) => state.advance);
+  const invalidate = useThree((state) => state.invalidate);
 
   useEffect(() => {
     if (!apiRef) return;
@@ -66,15 +74,23 @@ export function CaptureBridge({ apiRef }: { apiRef?: React.MutableRefObject<View
     apiRef.current = {
       screenshot: () =>
         new Promise((resolve) => {
-          advance(performance.now() / 1000);
-          gl.domElement.toBlob((blob) => resolve(blob), "image/png");
+          const overlay = overlayRef?.current;
+          if (overlay) overlay.visible = false;
+          try {
+            advance(performance.now() / 1000);
+            // Snapshots the canvas now; only the encoding is deferred.
+            gl.domElement.toBlob((blob) => resolve(blob), "image/png");
+          } finally {
+            if (overlay) overlay.visible = true;
+            invalidate();
+          }
         }),
     };
 
     return () => {
       apiRef.current = null;
     };
-  }, [apiRef, gl, advance]);
+  }, [apiRef, overlayRef, gl, advance, invalidate]);
 
   return null;
 }

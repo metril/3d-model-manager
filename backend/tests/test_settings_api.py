@@ -430,3 +430,31 @@ async def test_merge_stored_secrets_rejects_sentinel_when_stored_secret_is_empty
             {"backend": "smb", "host": "h", "share": "sh", "username": "u", "password": "***"},
         )
     assert exc.value.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("backend", "config", "moved"),
+    [
+        ("smb", {"host": "nas", "share": "s", "username": "u", "password": "pw"}, {"host": "evil"}),
+        ("smb", {"host": "nas", "share": "s", "username": "u", "password": "pw"}, {"share": "x"}),
+        (
+            "s3",
+            {"bucket": "b", "access_key": "a", "secret_key": "sk", "endpoint_url": "http://m:9000"},
+            {"endpoint_url": "http://evil:9000"},
+        ),
+        ("s3", {"bucket": "b", "access_key": "a", "secret_key": "sk"}, {"bucket": "other"}),
+    ],
+)
+async def test_stored_storage_secret_is_not_sent_to_a_new_target(
+    authenticated_client, backend, config, moved
+):
+    url = "/api/settings/storage"
+    r = await authenticated_client.put(url, json={"backend": backend, "config": config})
+    assert r.status_code == 200, r.text
+    secret = "password" if backend == "smb" else "secret_key"
+    body = {"backend": backend, "config": {**config, **moved, secret: "***"}}
+    for r in (
+        await authenticated_client.put(url, json=body),
+        await authenticated_client.post(f"{url}/test", json=body),
+    ):
+        assert r.status_code == 422 and "re-enter" in r.json()["detail"], r.text

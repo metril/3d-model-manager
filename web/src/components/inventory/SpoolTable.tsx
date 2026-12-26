@@ -6,7 +6,6 @@
  * (`SpoolsPage` owns that sheet; this component only reports the click).
  */
 import { useMemo, useState } from "react";
-import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -31,18 +30,19 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDateTime, useDebouncedValue } from "@/lib/format";
+import { amsSlotLabel, EXTERNAL_UNIT } from "@/lib/amsSlot";
 import { driedDetail } from "@/lib/spoolDried";
 
-const EXTERNAL_UNIT = 255;
 const ALL = "all";
 const BULK_CAP = 500;
 const LABEL_CAP = 300;
 const MATERIAL_KINDS: MaterialKind[] = ["PLA", "PETG", "ABS", "ASA", "TPU", "Resin", "Other"];
 
-function slotLabel(spool: SpoolOut, printerName: (id: number) => string, t: TFunction): string {
+function slotLabel(spool: SpoolOut, printerName: (id: number) => string): string {
   if (!spool.slot) return "—";
-  if (spool.slot.ams_unit === EXTERNAL_UNIT) return t("spoolTable.ext");
-  return `${printerName(spool.slot.printer_id)} · ${t("spoolTable.ams", { unit: spool.slot.ams_unit + 1, slot: spool.slot.slot + 1 })}`;
+  const label = amsSlotLabel(spool.slot.ams_unit, spool.slot.slot);
+  if (spool.slot.ams_unit === EXTERNAL_UNIT) return label;
+  return `${printerName(spool.slot.printer_id)} · ${label}`;
 }
 
 function RemainingBar({ spool }: { spool: SpoolOut }) {
@@ -85,6 +85,8 @@ export function SpoolTable({
   const [labelsOpen, setLabelsOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const filtered =
+    q.trim() !== "" || materialType !== ALL || locationFilter !== ALL || lowStockOnly || needsDrying || showArchived;
   const { t } = useTranslation();
   const { can } = useAuth();
   const canWrite = can("inventory:write");
@@ -269,7 +271,9 @@ export function SpoolTable({
           {spoolsQuery.error instanceof ApiError ? spoolsQuery.error.detail : t("spoolTable.loadFailed")}
         </p>
       ) : spools.length === 0 ? (
-        <p className="py-4 text-center text-sm text-muted-foreground">{t("spoolTable.none")}</p>
+        <p className="py-4 text-center text-sm text-muted-foreground">
+          {t(filtered ? "spoolTable.none" : "spoolTable.empty")}
+        </p>
       ) : (
         <Table className="data-table">
           <TableHeader>
@@ -337,7 +341,7 @@ export function SpoolTable({
                   </div>
                 </TableCell>
                 <TableCell className="text-muted-foreground">{spool.location ?? "—"}</TableCell>
-                <TableCell className="font-mono text-xs">{slotLabel(spool, printerName, t)}</TableCell>
+                <TableCell className="font-mono text-xs">{slotLabel(spool, printerName)}</TableCell>
                 <TableCell className="text-muted-foreground">{formatDateTime(spool.last_used_at)}</TableCell>
                 <TableCell className="text-muted-foreground" title={driedDetail(spool)}>
                   {formatDateTime(spool.last_dried_at)}

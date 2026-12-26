@@ -78,3 +78,10 @@ describe("ChangePasswordCard", () => {
     expect(await screen.findByText("Current password is incorrect")).toBeInTheDocument();
   });
 });
+
+describe("ChangePasswordCard API keys", () => {
+  it("warns before saving that API keys are deleted", () => {
+    renderCard();
+    expect(screen.getByText(/also deletes your API keys/)).toBeInTheDocument();
+  });
+});

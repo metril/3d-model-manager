@@ -21,15 +21,16 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ListOrderedIcon, ChevronRightIcon, RotateCcwIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, ChevronDownIcon, ListOrderedIcon, ChevronRightIcon, RotateCcwIcon, Trash2Icon, XIcon, PrinterIcon } from "lucide-react";
 
 import { useAuth } from "@/api/auth";
 import { ApiError } from "@/api/client";
 import { PLATE_NOT_EMPTY } from "@/api/plateCheck";
 import { usePrinters } from "@/api/printers";
-import { useCancelQueueSlice, useEnqueue, useMoveQueueEntry, useQueue, useRemoveQueueEntry, useRetryQueueEntry } from "@/api/queue";
+import { useCancelQueueSlice, useEnqueue, useMoveQueueEntry, usePatchQueueEntry, useQueue, useRemoveQueueEntry, useRetryQueueEntry } from "@/api/queue";
 import type { PrinterOut, QueueEnqueueBody, QueueEntry, QueueState } from "@/api/types";
 import { DenseHeader, DenseRow, TRAILING_SLOT_FLEX, type DenseColumn } from "@/components/ui/dense-row";
+import { PrinterPicker } from "@/components/slice/PrinterPicker";
 import { SplitButton } from "@/components/ui/split-button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { BatchesPanel } from "@/components/print/BatchesPanel";
@@ -50,6 +51,7 @@ import type { TFunction } from "i18next";
 import { FORMAT_LABELS } from "@/lib/formatMeta";
 
 const ANY_PRINTER = "any" as const;
+const PRINTER_DELETED = "printer_deleted";
 
 const STATE_KEYS: readonly QueueState[] = ["waiting", "slicing", "ready", "dispatched", "held", "failed", "done", "skipped"];
 
@@ -73,7 +75,9 @@ export function QueueStateChip({
   state,
   lastError,
   attempts,
+  holdReason,
 }: {
+  holdReason?: string | null;
   state: QueueState;
   lastError?: string | null;
   attempts?: number;
@@ -83,6 +87,14 @@ export function QueueStateChip({
   if (attempts != null) parts.push(t("queuePage.attempts", { n: attempts }));
   if (lastError) parts.push(lastError);
   const title = parts.length > 0 ? parts.join(" — ") : undefined;
+
+  if (holdReason === PRINTER_DELETED) {
+    return (
+      <Badge variant="outline" className={STATE_CLASSES.held} title={title}>
+        {t("queuePage.printerDeleted")}
+      </Badge>
+    );
+  }
 
   if (state === "waiting" && lastError === PLATE_NOT_EMPTY) {
     return (
@@ -281,14 +293,14 @@ function QueueLanes({ highlightId }: { highlightId: number | null }) {
 /** Shared by rows (`entry` set) and the lane header (`entry` null). */
 function queueColumns(t: TFunction, entry: QueueEntry | null, state?: QueueState): DenseColumn[] {
   return [
-    { key: "copies", label: t("queueSched.batches.cols.qty"), node: entry ? `×${entry.copies ?? 1}` : null, from: "always", className: "w-8" },
+    { key: "copies", label: t("queueSched.batches.cols.qty"), node: entry ? `×${entry.copies ?? 1}` : null, from: "always", className: "w-8 @max-md/files:order-2" },
     {
       key: "state",
       label: t("queueSched.batches.cols.status"),
-      node: entry ? <QueueStateChip state={state ?? "waiting"} lastError={entry.last_error} attempts={entry.attempts ?? 0} /> : null,
-      from: "sm",
+      node: entry ? <QueueStateChip state={state ?? "waiting"} lastError={entry.last_error} attempts={entry.attempts ?? 0} holdReason={entry.hold_reason} /> : null,
+      from: "always",
       align: "start",
-      className: "w-24",
+      className: "w-28 @max-md/files:order-2",
     },
   ];
 }
@@ -319,7 +331,7 @@ function QueueLane({
           <EmptyState icon={ListOrderedIcon} title={t("dash.empty.queue")} />
         ) : (
           <div className="@container/files">
-            <DenseHeader expander thumb nameLabel={t("queueSched.batches.cols.name")} columns={queueColumns(t, null)} trailingWidth={TRAILING_SLOT_FLEX} />
+            <DenseHeader className="@max-md/files:hidden" expander thumb nameLabel={t("queueSched.batches.cols.name")} columns={queueColumns(t, null)} trailingWidth={TRAILING_SLOT_FLEX} />
             <ul>
               {entries.map((entry, index) => (
                 <Fragment key={entry.id}>
@@ -376,9 +388,13 @@ function QueueRow({
   const { can } = useAuth();
   const model = entry.model;
   const state = entry.state ?? "waiting";
+  // A deleted printer's entry can't be retried until another one is chosen.
+  const needsPrinter = entry.hold_reason === PRINTER_DELETED;
+  const printers = usePrinters();
+  const patchEntry = usePatchQueueEntry();
   const canRetry = state === "failed" || state === "held";
   // Review problems stay visible without a click: the drawer opens by default for them.
-  const needsAttention = entry.review_state === "pending" || entry.review_state === "rejected" || entry.hold_reason === "over_budget";
+  const needsAttention = entry.review_state === "pending" || entry.review_state === "rejected" || entry.hold_reason === "over_budget" || needsPrinter;
   const [expanded, setExpanded] = useState(needsAttention);
 
   const name = entry.file_name ?? model?.name ?? "—";
@@ -389,7 +405,15 @@ function QueueRow({
     if (needsAttention) setExpanded(true);
   }
 
-  const primary = canRetry
+  const primary = needsPrinter
+    ? {
+        label: t("queuePage.choosePrinterShort"),
+        aria: t("queuePage.choosePrinterNamed", { name }),
+        icon: PrinterIcon,
+        run: () => setExpanded(true),
+        disabled: !can("printers:print"),
+      }
+    : canRetry
     ? {
         label: t("common.retry"),
         aria: t("queuePage.retryNamed", { name }),
@@ -425,6 +449,20 @@ function QueueRow({
         <ReviewChips entry={entry} />
         <ScheduleChips entry={entry} />
       </div>
+      {needsPrinter && can("printers:print") ? (
+        <div className="space-y-1.5 text-sm">
+          <p className="font-medium">{t("queuePage.choosePrinter")}</p>
+          <PrinterPicker
+            idPrefix={`queue-printer-${entry.id}`}
+            printers={printers.data ?? []}
+            value={null}
+            // Only a click assigns: the picker's own sole-printer default must not send a print somewhere.
+            onChange={(id, auto) => {
+              if (!auto) patchEntry.mutate({ entryId: entry.id, body: { printer_id: id } });
+            }}
+          />
+        </div>
+      ) : null}
       <QueueFilamentChips entry={entry} />
       {entry.review_state === "pending" ? (
         <div className="space-y-1.5">
@@ -477,6 +515,7 @@ function QueueRow({
       nameTitle={name}
       columns={queueColumns(t, entry, state)}
       trailingWidth={TRAILING_SLOT_FLEX}
+      stack
       trailing={
         <SplitButton
           fill

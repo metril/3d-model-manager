@@ -149,7 +149,7 @@ export function DuplicatesPage() {
 
   return (
     <PageContainer width="default">
-      <div className="flex items-start justify-between gap-4">
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">{t("duplicatesPage.title")}</h1>
           <p className="text-sm text-muted-foreground">
@@ -159,7 +159,7 @@ export function DuplicatesPage() {
           </p>
         </div>
         {groups.length > 0 && (
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <ExpandCollapseAll
               label={t("duplicatesPage.groups")}
               allOpen={allOpen}

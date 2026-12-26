@@ -52,7 +52,9 @@ export function importView(rec, { base }) {
     view.done = true;
     view.kind = "ok";
     view.text = rec.deduped ? "Already in your library ✓" : "Imported ✓";
-    view.openUrl = rec.modelId != null && root ? `${root}/models/${rec.modelId}` : null;
+    // Model pages are addressed by slug; without one, open the library.
+    if (root && rec.modelSlug) view.openUrl = `${root}/models/${encodeURIComponent(rec.modelSlug)}`;
+    else if (root && rec.modelId != null) view.openUrl = `${root}/library`;
     const q = rec.queueResult;
     if (q?.status === "multiple") {
       [view.queueText, view.queueKind] = [`${q.count} sliced files — pick one in the app.`, "warn"];

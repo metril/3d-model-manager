@@ -20,15 +20,23 @@ EXTERNAL_SLOT = 254
 UNMAPPED = -1
 
 
+# AMS HT units (ids 128+) hold one spool each; their global tray id is the unit id.
+AMS_HT_BASE = 128
+
+
 def global_tray(unit: int, slot: int) -> int:
     if unit == EXTERNAL_UNIT:
         return EXTERNAL_SLOT
+    if unit >= AMS_HT_BASE:
+        return unit
     return unit * 4 + slot
 
 
 def split_tray(g: int) -> tuple[int, int]:
     if g == EXTERNAL_SLOT:
         return (EXTERNAL_UNIT, EXTERNAL_SLOT)
+    if g >= AMS_HT_BASE:
+        return (g, 0)
     return divmod(g, 4)
 
 

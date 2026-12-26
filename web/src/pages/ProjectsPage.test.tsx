@@ -9,7 +9,7 @@ import type { ProjectSummary } from "@/api/projects";
 const mocks = vi.hoisted(() => ({
   projects: [] as ProjectSummary[],
   templates: [] as ProjectSummary[],
-  canWrite: true,
+  canWrite: true as boolean | ((perm: string) => boolean),
   addMutate: vi.fn(),
   createMutate: vi.fn(),
   lastFilters: undefined as unknown,
@@ -19,7 +19,10 @@ vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
   useNavigate: () => vi.fn(),
 }));
-vi.mock("@/api/auth", () => ({ useAuth: () => ({ can: () => mocks.canWrite }) }));
+vi.mock("@/api/auth", () => ({ useAuth: () => ({
+  data: { id: 7 },
+  can: (perm: string) => (typeof mocks.canWrite === "function" ? mocks.canWrite(perm) : mocks.canWrite),
+}) }));
 vi.mock("@/api/library", () => ({ useModel: () => ({ data: undefined }) }));
 vi.mock("@/components/tags/EntityTags", () => ({ EntityTags: () => null }));
 vi.mock("@/components/tags/TagFilter", async (orig) => ({
@@ -113,5 +116,15 @@ describe("AddToProjectDialog", () => {
     fireEvent.change(screen.getByLabelText("New project name"), { target: { value: "Fresh" } });
     fireEvent.click(screen.getByRole("button", { name: "Add" }));
     await waitFor(() => expect(mocks.addMutate).toHaveBeenCalledWith({ projectId: 9, modelIds: [5] }));
+  });
+});
+
+describe("AddToProjectDialog permissions", () => {
+  it("offers only projects the member can change", () => {
+    mocks.canWrite = (perm: string) => perm !== "admin";
+    mocks.projects = [project({ id: 1, name: "Mine", created_by_user_id: 7 }), project({ id: 3, name: "Theirs", created_by_user_id: 8 })];
+    render(<AddToProjectDialog open onOpenChange={vi.fn()} modelIds={[5]} />);
+    expect(screen.getByRole("option", { name: "Mine" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Theirs" })).not.toBeInTheDocument();
   });
 });

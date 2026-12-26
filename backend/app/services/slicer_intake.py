@@ -16,11 +16,12 @@ rather than duplicating them.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session as SyncSession
 
@@ -64,18 +65,20 @@ class IntakeResult:
     action: Action
 
 
-async def _find_model_by_name_ci(db: AsyncSession, name: str) -> Model | None:
-    """Case-insensitive EXACT match on ``Model.name``; the OLDEST matching
-    row (lowest id) wins when duplicates somehow exist -- a slicer re-export
-    should keep landing on the same, first-ever model rather than bouncing
-    between same-named ones.
+async def _find_model_by_name_ci(
+    db: AsyncSession, name: str, *, user_id: int | None, is_admin: bool
+) -> Model | None:
+    """Case-insensitive EXACT match on ``Model.name`` among the models the
+    caller may edit. Their own come first, then the OLDEST matching row
+    (lowest id), so a slicer re-export keeps landing on the same model.
     """
-    stmt = (
-        select(Model)
-        .where(func.lower(Model.name) == name.lower(), Model.deleted_at.is_(None))
-        .order_by(Model.id.asc())
-        .limit(1)
-    )
+    stmt = select(Model).where(func.lower(Model.name) == name.lower(), Model.deleted_at.is_(None))
+    if not is_admin:
+        stmt = stmt.where(
+            Model.created_by_user_id == user_id, Model.created_by_user_id.is_not(None)
+        )
+    own = case((Model.created_by_user_id == user_id, 0), else_=1)
+    stmt = stmt.order_by(own, Model.id.asc()).limit(1)
     return (await db.execute(stmt)).scalar_one_or_none()
 
 
@@ -89,6 +92,14 @@ def _find_model_by_name_ci_sync(session: SyncSession, name: str) -> Model | None
     return session.execute(stmt).scalar_one_or_none()
 
 
+def _same_path(rel_path: str, taken: Iterable[str]) -> str | None:
+    """The existing path ``rel_path`` names: itself, else a case-only twin."""
+    paths = sorted(taken)
+    if rel_path in paths:
+        return rel_path
+    return next((p for p in paths if p.casefold() == rel_path.casefold()), None)
+
+
 def _resolve_names(filename: str) -> tuple[str, BlobKind, BlobFormat]:
     """Shared prep for both twins: the sanitized ORIGINAL basename (kept as
     the file's ``rel_path`` -- this is what keeps ``_plate_1``/``_plate_2``
@@ -99,6 +110,8 @@ def _resolve_names(filename: str) -> tuple[str, BlobKind, BlobFormat]:
     classify at all.
     """
     rel_path = _safe_basename(filename)
+    if len(rel_path.encode()) > library.MAX_SEGMENT_BYTES or "\x00" in rel_path:
+        raise UnsupportedIntake("file name is too long or has a NUL character")
     kind, format_ = infer_blob_kind_format(rel_path)
     if (kind is BlobKind.OTHER and format_ is BlobFormat.OTHER) or kind is BlobKind.DOC:
         raise UnsupportedIntake(rel_path)
@@ -116,6 +129,7 @@ async def resolve_and_attach(
     blob_hash: str,
     size: int,
     created_by_user_id: int | None = None,
+    is_admin: bool = False,
 ) -> IntakeResult:
     """Resolve ``filename`` to a model (matched by stripped name, or newly
     created) and finalize the ALREADY-SPOOLED upload onto its current
@@ -127,7 +141,9 @@ async def resolve_and_attach(
     rel_path, kind, format_ = _resolve_names(filename)
     stripped_name = model_name_from_filename(filename) or FALLBACK_MODEL_NAME
 
-    model = await _find_model_by_name_ci(db, stripped_name)
+    model = await _find_model_by_name_ci(
+        db, stripped_name, user_id=created_by_user_id, is_admin=is_admin
+    )
     created = model is None
     if model is None:
         # `commit=False` (M2 fix-review): defers the Model+Revision insert
@@ -147,10 +163,12 @@ async def resolve_and_attach(
     revision = await db.get(Revision, model.current_revision_id)
     assert revision is not None  # every model created above/matched here has a current revision
 
-    existing_id = await db.scalar(
-        select(File.id).where(File.revision_id == revision.id, File.rel_path == rel_path)
+    existing_path = _same_path(
+        rel_path,
+        await db.scalars(select(File.rel_path).where(File.revision_id == revision.id)),
     )
-    replace_existing = existing_id is not None
+    replace_existing = existing_path is not None
+    rel_path = existing_path or rel_path
     action: Action = "created" if created else ("replaced" if replace_existing else "attached")
 
     file = await library.finalize_upload(
@@ -163,6 +181,7 @@ async def resolve_and_attach(
         kind=kind,
         format_=format_,
         replace=replace_existing,
+        created_by_user_id=created_by_user_id,
     )
 
     from app.services import jobs as jobs_service
@@ -209,6 +228,9 @@ def resolve_and_attach_sync(
     """SYNC twin of ``resolve_and_attach`` for the T5 watcher, given an
     already-staged file (mirrors ``app.tasks.importing``'s use of
     ``create_imported_model_sync``/``store_imported_file_sync``).
+
+    There is no user here, so the name match covers every model: the watch
+    folder and the virtual printer are both set up by an admin.
 
     ``target`` (a live model and one of its revisions) skips the name match;
     ``keep_existing`` also stores a second print beside the first and reuses a file
@@ -269,6 +291,14 @@ def resolve_and_attach_sync(
                 action="reused",
             )
 
+    rel_path = (
+        _same_path(
+            rel_path,
+            session.scalars(select(File.rel_path).where(File.revision_id == revision.id)),
+        )
+        or rel_path
+    )
+    staged = replace(staged, rel_path=rel_path)
     existing = session.execute(
         select(File).where(File.revision_id == revision.id, File.rel_path == rel_path)
     ).scalar_one_or_none()

@@ -316,6 +316,18 @@ async def test_material_usage_from_spool_usage(
             total_cost=2.5,
         )
     )
+    # A second spool on the same job: still one print.
+    second = Spool(material_type="PLA")
+    db_session.add(second)
+    await db_session.flush()
+    db_session.add(
+        SpoolUsage(
+            spool_id=second.id,
+            print_job_id=job.id,
+            grams=0.0,
+            source=SpoolUsageSource.THREE_MF,
+        )
+    )
     # Manual print, free-text filament matching the spool's material name.
     db_session.add(Print(model_id=model.id, filament="PLA", filament_g=10.0))
     await db_session.commit()
@@ -694,3 +706,20 @@ async def test_stopped_applies_only_to_the_run_the_archive_points_at(
     await db_session.commit()
     sr = (await authenticated_client.get("/api/stats/success-rate?days=30")).json()
     assert sr["total"] == 2 and sr["stopped"] == 1 and sr["canceled"] == 1
+
+
+async def test_file_stats_snapshot_prefix_is_not_a_wildcard(db_session: AsyncSession) -> None:
+    from app.services.stats import _files_stats
+
+    db_session.add(
+        StorageBackendRow(
+            name="local", scheme="local", config={"backend": "local", "root": ""}, is_default=True
+        )
+    )
+    await db_session.flush()
+    model = await _make_model(db_session, "Wild")
+    file = await _make_file(db_session, model, "c" * 64, 5, BlobFormat.STL)
+    file.rel_path = "xsnapshots/part.stl"  # "_" in the prefix must match only itself
+    await db_session.commit()
+
+    assert (await _files_stats(db_session)).total == 1

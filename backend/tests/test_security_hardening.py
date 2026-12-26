@@ -217,7 +217,7 @@ async def test_password_change_revokes_api_tokens(
             "new_password": "another long password",
         },
     )
-    assert r.status_code == 204
+    assert r.status_code == 200 and r.json() == {"api_keys_removed": 1}
     assert (await db_session.scalars(select(ApiToken))).all() == []
     assert (await db_session.scalars(select(AuthEphemeralToken))).all() == []
     assert (await authenticated_client.get("/api/auth/me")).status_code == 200  # session kept

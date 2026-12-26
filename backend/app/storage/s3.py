@@ -108,7 +108,7 @@ class S3StorageBackend:
         self._prefix = config.prefix.strip("/")  # "" = bucket root
         self._s3 = boto3.client(
             "s3",
-            endpoint_url=config.endpoint_url,
+            endpoint_url=config.endpoint_url or None,
             region_name=config.region or "us-east-1",
             aws_access_key_id=config.access_key,
             aws_secret_access_key=config.secret_key.get_secret_value(),

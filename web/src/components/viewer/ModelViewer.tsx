@@ -70,7 +70,7 @@ import { createInvalidateInstaller, createRafScheduler } from "@/components/view
 import { AssemblyScene } from "@/components/viewer/assembly/AssemblyScene";
 import type { AssemblySceneModel } from "@/components/viewer/assembly/useAssemblyView";
 import { GltfPart, PartErrorBoundary } from "@/components/viewer/GltfPart";
-import { FIT_MARGIN, pickFitDirection, createViewState, boxesKey, canFit, fitDistance, createInteractionLod, createPoseGuard, createRefitScheduler, createViewMemory } from "@/components/viewer/refitGuard";
+import { FIT_MARGIN, pickFitDirection, createViewState, boxesKey, followBox, canFit, fitDistance, createInteractionLod, createPoseGuard, createRefitScheduler, createViewMemory } from "@/components/viewer/refitGuard";
 import {
   Bounds,
   Center,
@@ -243,7 +243,10 @@ function BoundsRefitter({
   layoutWorld,
   userFitSignal,
   memory,
+  spreadKey,
 }: {
+  /** Changes when parts are moved apart or back (explode): the camera follows. */
+  spreadKey: unknown;
   /** "Fit view" alone: pressing it drops a pending restore. */
   userFitSignal: number;
   memory: ReturnType<typeof createViewMemory>;
@@ -391,6 +394,37 @@ function BoundsRefitter({
       scheduler.cancel();
     };
   }, [bus, scheduler]);
+
+  // Explode: follow the visible box from where the camera is now, so parts stay
+  // in view without overriding the user's own orbit, zoom or pan. `shownBox` is
+  // the box as of the previous commit.
+  const shownBox = useRef<THREE.Box3 | null>(null);
+  const shownSpread = useRef(spreadKey);
+  useLayoutEffect(() => {
+    const prev = shownBox.current;
+    const next = getVisibleBox();
+    shownBox.current = next;
+    if (shownSpread.current === spreadKey) return;
+    shownSpread.current = spreadKey;
+    const { camera, controls: ctl, invalidate } = get();
+    const orbit = ctl as unknown as OrbitLike | null;
+    if (!prev || !next || !orbit) return;
+    const ortho = !!(camera as THREE.OrthographicCamera).isOrthographicCamera;
+    const pose = followBox(
+      { position: camera.position, target: orbit.target, zoom: (camera as THREE.OrthographicCamera).zoom },
+      prev,
+      next,
+      ortho,
+    );
+    if (!pose) return;
+    camera.position.set(pose.position.x, pose.position.y, pose.position.z);
+    orbit.target.set(pose.target.x, pose.target.y, pose.target.z);
+    if (ortho) (camera as THREE.OrthographicCamera).zoom = pose.zoom;
+    else camera.far = Math.max(camera.far, camera.position.distanceTo(orbit.target) * 100);
+    camera.updateProjectionMatrix();
+    orbit.update();
+    invalidate();
+  });
 
   // Explicit triggers (load, Fit view, controls attach, panel becoming laid out).
   useLayoutEffect(() => {
@@ -686,6 +720,8 @@ export default function ModelViewer({
   onCameraPresetClear?: () => void;
 }) {
   const [gestureBus] = useState(createGestureBus);
+  // The view cube draws on the model's canvas; captures hide it.
+  const gizmoRef = useRef<THREE.Group>(null);
   // `ViewerStage` passes an inline arrow here (new identity every render);
   // route through a ref so the guard's listener (and the canvas tree) stay stable.
   const presetClearRef = useRef(onCameraPresetClear);
@@ -1050,7 +1086,7 @@ export default function ModelViewer({
           there. */}
       {tools.ortho && <OrthographicCamera makeDefault position={[1.2, 1.2, 1.2]} zoom={140} />}
       <AutoRotate enabled={tools.autoRotate} />
-      <CaptureBridge apiRef={apiRef} />
+      <CaptureBridge apiRef={apiRef} overlayRef={gizmoRef} />
       <DoubleClickTarget />
       {onCameraPresetClear && <OrbitPresetGuard onUserOrbit={stablePresetClear} />}
 
@@ -1126,6 +1162,7 @@ export default function ModelViewer({
           bus={gestureBus}
           userFitSignal={fitSignal}
           memory={memory}
+          spreadKey={assembly ? assembly.offsets : tools.explode}
         />
       </Bounds>
 
@@ -1204,7 +1241,9 @@ export default function ModelViewer({
           around the default controls' target and call `invalidate()` per
           step, so this works under `frameloop="demand"` unmodified. */}
       <GizmoHelper alignment="bottom-left" margin={[64, 112]} renderPriority={2}>
-        <GizmoViewcube />
+        <group ref={gizmoRef}>
+          <GizmoViewcube />
+        </group>
         <CameraPresetTween preset={tools.cameraPreset} onSettled={handlePresetSettled} />
       </GizmoHelper>
 

@@ -113,10 +113,16 @@ def test_job_state_mapping():
     assert a.job_state(PrinterPublicState(gcode_state="PAUSE")) == PrintJobState.PAUSED
     assert a.job_state(PrinterPublicState(gcode_state="FINISH")) == PrintJobState.FINISHED
     assert a.job_state(PrinterPublicState(gcode_state="IDLE")) is None
-    assert (
-        a.job_state(PrinterPublicState(gcode_state="RUNNING", print_error=83935248))
-        == PrintJobState.FAILED
-    )
+    for live, expected in (
+        ("SLICING", PrintJobState.STARTING),
+        ("PREPARE", PrintJobState.STARTING),
+        ("RUNNING", PrintJobState.PRINTING),
+        ("PAUSE", PrintJobState.PAUSED),
+    ):
+        assert a.job_state(PrinterPublicState(gcode_state=live, print_error=83935248)) == expected
+    for over in ("IDLE", "FINISH", "FAILED", None):
+        state = PrinterPublicState(gcode_state=over, print_error=83935248)
+        assert a.job_state(state) == PrintJobState.FAILED
 
 
 def test_snapshot_normalizes_lib_accessors(monkeypatch):

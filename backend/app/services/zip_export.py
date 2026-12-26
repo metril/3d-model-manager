@@ -129,10 +129,15 @@ async def _add_model_entries(
         yield chunk
 
     backends: dict[int | None, StorageBackend] = {}  # memoised per call
+    missing: list[str] = []
     for file, blob in files:
         backend = backends.get(file.backend_id)
         if backend is None:
             backend = backends[file.backend_id] = await resolve_backend_for_file(db, settings, file)
+        # Checked up front: a read failing mid-entry would break the download.
+        if not await anyio.to_thread.run_sync(_stored, backend, file.storage_path):
+            missing.append(file.rel_path)
+            continue
         arcname = _dedupe_name(used_names, PurePosixPath(file.rel_path).name)
         zs.add(
             backend.read(file.storage_path),
@@ -142,6 +147,19 @@ async def _add_model_entries(
         )
         async for chunk in _drain(zs.file()):
             yield chunk
+    if missing:
+        note = ["These files were missing from storage and are not in this zip:", *missing]
+        name = _dedupe_name(used_names, "MISSING-FILES.txt")
+        zs.add(("\n".join(note) + "\n").encode(), f"{prefix}/{name}")
+        for chunk in zs.file():
+            yield chunk
+
+
+def _stored(backend: StorageBackend, key: str) -> bool:
+    try:
+        return backend.exists(key)
+    except OSError:  # e.g. a name too long to have ever been stored
+        return False
 
 
 async def iter_model_zip(

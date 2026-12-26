@@ -597,6 +597,11 @@ async def import_profiles(
     except json.JSONDecodeError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"invalid JSON: {exc}") from None
 
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "the JSON body must be an object"
+        )
+
     if payload.get("from_sidecar"):
         cfg = await get_server_config(db, get_settings())
         if not cfg.slicer_enabled:

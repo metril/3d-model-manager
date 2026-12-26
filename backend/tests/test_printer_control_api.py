@@ -132,6 +132,13 @@ async def test_offline_409(authenticated_client, printer_enabled):
     assert r.status_code == 409 and r.json()["code"] == "offline"
 
 
+async def test_disconnected_state_is_offline(authenticated_client, printer_enabled, set_state):
+    pid = await _printer(authenticated_client)
+    set_state(pid, connected=False, gcode_state="IDLE")
+    r = await authenticated_client.post(f"/api/printers/{pid}/control/home")
+    assert r.status_code == 409 and r.json()["code"] == "offline"
+
+
 async def test_dev_mode_off_short_circuits_but_pause_still_sent(
     authenticated_client, printer_enabled, set_state, printerd_stub
 ):

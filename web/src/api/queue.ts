@@ -183,7 +183,7 @@ export function useReviewEntry() {
 export function usePatchQueueEntry() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ entryId, body }: { entryId: number; body: Omit<QueueSchedulingFields, "batch_id"> }) =>
+    mutationFn: ({ entryId, body }: { entryId: number; body: Omit<QueueSchedulingFields, "batch_id"> & { printer_id?: number } }) =>
       api.patch<QueueEntry[]>(`/queue/${entryId}`, body),
     onSuccess: () => invalidateQueue(queryClient),
   });

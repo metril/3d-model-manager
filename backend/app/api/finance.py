@@ -26,7 +26,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import AuthContext, require_perm, require_session
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.models import CostCenter, GroupMember, LedgerEntry, PrintQueueEntry, User
+from app.models import CostCenter, Group, GroupMember, LedgerEntry, PrintQueueEntry, User
 from app.schemas.finance import (
     CostCenterCreateIn,
     CostCenterOut,
@@ -182,6 +182,12 @@ async def create_cost_center(
     ctx: AuthContext = Depends(require_session),
 ) -> CostCenterOut:
     def _create(s: Session) -> CostCenterOut:
+        for model, ref, label in (
+            (User, payload.owner_user_id, "user"),
+            (Group, payload.group_id, "group"),
+        ):
+            if ref is not None and s.get(model, ref) is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, f"{label} {ref} not found")
         cc = CostCenter(
             name=payload.name,
             owner_user_id=payload.owner_user_id,

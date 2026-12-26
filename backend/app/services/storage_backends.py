@@ -36,6 +36,7 @@ from app.models import File, FileLocation, StorageBackendRow
 from app.services.storage_config import decrypt_config_row, encrypt_config_secret
 from app.storage.base import StorageBackend
 from app.storage.config import StorageConfig, parse_storage_config
+from app.storage.location import Location, location_of
 from app.storage.registry import get_backend
 
 # -- async: API-side ---------------------------------------------------
@@ -65,6 +66,39 @@ async def get_default_backend(db: AsyncSession) -> StorageBackendRow:
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "no default storage backend configured")
     return row
+
+
+async def reject_overlapping_location(
+    db: AsyncSession,
+    settings: Settings,
+    config: StorageConfig,
+    *,
+    exclude_id: int | None = None,
+) -> None:
+    """409 when ``config`` points at, inside or around another backend's
+    folder. Saving a row without moving it is always allowed, so an already
+    overlapping backend can still be edited."""
+    new = location_of(settings, config)
+    rows = await list_backends(db)
+    current = next((r for r in rows if r.id == exclude_id), None)
+    if current is not None and _row_location(settings, current).same(new):
+        return
+    for row in rows:
+        if row.id != exclude_id and new.overlaps(_row_location(settings, row)):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"this location overlaps storage backend {row.name!r}; "
+                "choose a separate folder, bucket or prefix",
+            )
+
+
+def _row_location(settings: Settings, row: StorageBackendRow) -> Location:
+    data, _ = decrypt_config_row(settings, dict(row.config))
+    return location_of(settings, parse_storage_config(data))
+
+
+def location_for_id_sync(session: Session, settings: Settings, backend_id: int) -> Location:
+    return _row_location(settings, get_backend_row_sync(session, backend_id))
 
 
 async def create_backend(

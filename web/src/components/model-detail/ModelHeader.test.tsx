@@ -15,8 +15,9 @@ import type { ModelDetail } from "@/api/types";
 
 vi.mock("@/api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/auth")>()),
-  useAuth: () => ({ data: { id: 1, username: "tester" }, can: () => true, canPrinter: () => true }),
+  useAuth: () => ({ data: { id: 1, username: "tester" }, can: (p: string) => !denied.has(p), canPrinter: () => true }),
 }));
+const { denied } = vi.hoisted(() => ({ denied: new Set<string>() }));
 
 
 const { getMock, patchMock, deleteMock, postMock } = vi.hoisted(() => ({
@@ -37,6 +38,7 @@ vi.mock("@/api/client", async (importOriginal) => {
 const MODEL: ModelDetail = {
   id: 1,
   slug: "articulated-dragon",
+  created_by_user_id: 1,
   name: "Articulated Dragon",
   description: "A flexible print-in-place dragon",
   source_url: null,
@@ -110,6 +112,7 @@ function renderHeader(
 }
 
 beforeEach(() => {
+  denied.clear();
   getMock.mockClear();
   patchMock.mockClear();
   deleteMock.mockClear();
@@ -520,5 +523,22 @@ describe("ModelHeader -- Print… (P5 Task 11)", () => {
     openPrint({ fileId: 1, plate: 2 });
     unmount();
     expect(getPrintRequest()).toBeNull();
+  });
+});
+
+describe("ModelHeader permissions", () => {
+  it("shows a viewer no edit or queue buttons", async () => {
+    for (const p of ["admin", "library:write", "printers:print"]) denied.add(p);
+    renderHeader(false);
+    expect(await screen.findByText("Articulated Dragon")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit details" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add to queue" })).not.toBeInTheDocument();
+  });
+
+  it("shows a member no edit button on someone else's model", async () => {
+    denied.add("admin");
+    renderHeader(false, vi.fn(), { ...MODEL, created_by_user_id: 2 });
+    expect(await screen.findByRole("button", { name: "Add to queue" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit details" })).not.toBeInTheDocument();
   });
 });

@@ -11,11 +11,11 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import select
+from sqlalchemy import and_, func, not_, select
 
 from app.config import Settings, get_settings
 from app.models import Print, PrintArchive, PrintJob
-from app.models.enums import ArchiveResult, BlobFormat, PrintJobState
+from app.models.enums import ArchiveResult, BlobFormat, PrintJobOrigin, PrintJobState
 from app.models.library import Blob
 from app.services import layer_timelapse
 from app.services.archive import ArchiveFetchError, archive_job, mark_archive_error
@@ -218,7 +218,8 @@ def fetch_timelapse(self, print_job_id: int) -> str:
 def archive_sweep() -> int:
     """Enqueue archiving for terminal jobs whose enqueue was lost (broker
     down, daemon crash) -- no ``print_archives`` row after a grace period.
-    Jobs failed by the start timeout never ran and are skipped."""
+    Jobs that never reached the printer (the send failed, or the start timed
+    out) never ran and are skipped."""
     cutoff = datetime.now(UTC) - timedelta(seconds=_SWEEP_GRACE_S)
     with base.sync_session() as session:
         rows = session.execute(
@@ -235,6 +236,15 @@ def archive_sweep() -> int:
                 # never started on the printer: nothing to archive
                 PrintJob.printer_error.is_distinct_from(START_TIMEOUT_ERROR),
                 PrintJob.printer_error.is_distinct_from(STATE_UNKNOWN_ERROR),
+                not_(
+                    and_(
+                        PrintJob.origin == PrintJobOrigin.APP,
+                        PrintJob.starting_at.is_(None),
+                        PrintJob.started_at.is_(None),
+                        # a numeric word is the printer's own error: it got there
+                        ~func.coalesce(PrintJob.printer_error, "").regexp_match("^[0-9]+$"),
+                    )
+                ),
             )
         ).all()
     if rows:

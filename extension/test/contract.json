@@ -2,7 +2,7 @@
   {"method": "GET", "path": "/ext/ping", "request_fields": [], "response_fields": ["ok"]},
   {"method": "GET", "path": "/ext/me", "request_fields": [], "response_fields": ["username", "perms", "app_version", "can_set_credentials"]},
   {"method": "POST", "path": "/ext/imports", "request_fields": ["url", "collection_id", "tags"], "response_fields": ["id", "state", "model_id", "error"]},
-  {"method": "GET", "path": "/ext/imports/{import_id}", "request_fields": [], "response_fields": ["id", "state", "error", "model_id"]},
+  {"method": "GET", "path": "/ext/imports/{import_id}", "request_fields": [], "response_fields": ["id", "state", "error", "model_id", "model_slug"]},
   {"method": "POST", "path": "/ext/credentials/makerworld", "request_fields": ["token"], "response_fields": ["ok"]},
   {"method": "POST", "path": "/ext/collections", "request_fields": ["site", "collections"], "response_fields": ["ok", "count"]},
   {"method": "PUT", "path": "/ext/collections/{list_id}", "request_fields": ["site", "title", "slug", "count", "is_default"], "response_fields": ["count"]},

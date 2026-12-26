@@ -28,6 +28,7 @@ from app.models.enums import DerivativeStatus
 from app.schemas.library import DiffResponse, RevisionCreate, RevisionDetail, RevisionSummary
 from app.services import derivatives, library
 from app.storage.base import StorageBackend
+from app.tasks.pipeline import requeue_missing_assembly
 
 router = APIRouter(tags=["revisions"])
 
@@ -110,7 +111,9 @@ async def get_assembly_thumb(
         mtime_ns = await anyio.to_thread.run_sync(lambda: path.stat().st_mtime_ns)
     except FileNotFoundError:
         # The DB row says `ok`, but the file is gone (e.g. removed out of
-        # band) -- an inconsistent state, but a clean 404 beats a raw 500.
+        # band) -- render it again, and answer 404 meanwhile.
+        await db.commit()
+        await anyio.to_thread.run_sync(requeue_missing_assembly, revision_id)
         raise HTTPException(status.HTTP_404_NOT_FOUND, DerivativeStatus.PENDING.value) from None
     etag = f'"{revision_id}:{mtime_ns}"'
     headers = {"Cache-Control": "no-cache", "ETag": etag}

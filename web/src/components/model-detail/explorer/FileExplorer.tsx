@@ -34,6 +34,7 @@ import { useDeleteFiles } from "@/api/fileOps";
 import { canAddToSession, isOrcaSlicerOpenable, useOrcaSlicerEnabled, useOrcaSlicerSession } from "@/api/orcaslicer";
 import { useOrcaSlicerLauncher } from "@/components/orcaslicer/useOrcaSlicerLauncher";
 import { useAuth } from "@/api/auth";
+import { canEditModel } from "@/components/model-detail/permissions";
 import { CombineDialog } from "@/components/model-detail/CombineDialog";
 import { DocPreview } from "@/components/model-detail/explorer/DocPreview";
 import { ExplorerContext, RevealContext, type ExplorerContextValue } from "@/components/model-detail/explorer/explorerContext";
@@ -128,9 +129,9 @@ interface FileExplorerProps {
 function FileExplorerInner({ model, onViewIn3D, fill }: FileExplorerProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
-  const { data: me, can } = useAuth();
+  const auth = useAuth();
   // The upload API is owner-or-admin only (NULL-creator models: admin only).
-  const canUpload = can("admin") || (!!me && model.created_by_user_id === me.id);
+  const canUpload = canEditModel(auth, model);
 
   // OrcaSlicer routes are admin-only (and need the sidecar configured): gate on the shared hook.
   const orcaEnabled = useOrcaSlicerEnabled();
@@ -335,7 +336,7 @@ function FileExplorerInner({ model, onViewIn3D, fill }: FileExplorerProps) {
 
   // ---- sidebar ----
   const simple = fullTree.folders.length === 0 && allFiles.length <= SIMPLE_MAX_FILES;
-  const sidebarPrefs = useSidebarPrefs(`tdmm.fileExplorer.sidebar.${me?.id ?? "anon"}`, simple);
+  const sidebarPrefs = useSidebarPrefs(`tdmm.fileExplorer.sidebar.${auth.data?.id ?? "anon"}`, simple);
   const tagCounts = useMemo(() => {
     const byId = new Map<number, { id: number; name: string; count: number }>();
     for (const file of allFiles) {

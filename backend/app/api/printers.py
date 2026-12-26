@@ -25,8 +25,8 @@ from datetime import UTC, datetime, timedelta
 import anyio
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import func, select
 from sqlalchemy import update as sa_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,7 +44,10 @@ from app.config import Settings, get_settings
 from app.crypto import encrypt_secret
 from app.db import get_db, get_sessionmaker
 from app.models import OverlayToken, Printer, PrintJob, Setting, SmartPlug, User
+from app.models.enums import PrintJobState, QueueState
 from app.models.inventory import Spool, SpoolSlot
+from app.models.library import PrintBatch, PrintQueueEntry
+from app.models.slicing import PrintRecipe
 from app.printers import discovery, probe
 from app.printers.base import command_channel
 from app.printers.camera_rtsp import BETA as RTSP_BETA
@@ -123,6 +126,19 @@ router = APIRouter(
 # masked PrinterOut, never a real access code.
 _REDACTED_SENTINEL = "***"
 
+# Queue ``hold_reason`` (and batch option) for work pinned to a deleted printer.
+HOLD_PRINTER_DELETED = "printer_deleted"
+
+
+async def _ensure_serial_free(db: AsyncSession, serial: str, own_id: int | None = None) -> None:
+    stmt = select(Printer.name).where(func.upper(Printer.serial) == serial.upper())
+    if own_id is not None:
+        stmt = stmt.where(Printer.id != own_id)
+    if (name := await db.scalar(stmt.limit(1))) is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f'printer "{name}" already uses this serial number'
+        )
+
 
 async def _get_or_404(db: AsyncSession, printer_id: int) -> Printer:
     printer = await db.get(Printer, printer_id)
@@ -162,6 +178,7 @@ async def create_printer(
         options = normalize_options(settings, payload.options, None)
     except ValueError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    await _ensure_serial_free(db, payload.serial)
     printer = Printer(
         name=payload.name,
         kind=payload.kind,
@@ -282,6 +299,9 @@ async def update_printer(
             data["options"] = normalize_options(settings, data["options"], printer.options)
         except ValueError as exc:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    # Only on a change, so an existing duplicate pair stays editable.
+    if "serial" in data and data["serial"].upper() != (printer.serial or "").upper():
+        await _ensure_serial_free(db, data["serial"], printer_id)
     for key, value in data.items():
         setattr(printer, key, value)
     # R13c: a `model` change that leaves `build_volume_mm` NULL (and the
@@ -300,6 +320,73 @@ async def update_printer(
     return PrinterOut.from_model(printer)
 
 
+async def _hold_pinned_work(db: AsyncSession, printer: Printer) -> None:
+    """Deleting a printer nulls the ``printer_id`` of what was pinned to it,
+    which would read as "any printer": refuse while it is printing, else hold
+    that work until a person chooses a printer again."""
+    active = await db.scalar(
+        select(PrintJob.id)
+        .where(
+            PrintJob.printer_id == printer.id,
+            PrintJob.state.notin_(
+                [PrintJobState.FINISHED, PrintJobState.FAILED, PrintJobState.CANCELED]
+            ),
+        )
+        .limit(1)
+    )
+    dispatched = await db.scalar(
+        select(PrintQueueEntry.id)
+        .where(
+            PrintQueueEntry.state == QueueState.DISPATCHED,
+            or_(
+                PrintQueueEntry.printer_id == printer.id,
+                PrintQueueEntry.assigned_printer_id == printer.id,
+            ),
+        )
+        .limit(1)
+    )
+    if active is not None or dispatched is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "this printer has a print in progress; wait for it to finish or cancel it first",
+        )
+    recipes = select(PrintRecipe.id).where(PrintRecipe.target_printer_id == printer.id)
+    reason = f'printer "{printer.name}" was deleted'
+    pinned = (
+        await db.scalars(
+            select(PrintQueueEntry).where(
+                PrintQueueEntry.state != QueueState.DONE,
+                or_(
+                    PrintQueueEntry.printer_id == printer.id,
+                    and_(
+                        PrintQueueEntry.printer_id.is_(None),
+                        PrintQueueEntry.recipe_id.in_(recipes),
+                    ),
+                ),
+            )
+        )
+    ).all()
+    for entry in pinned:
+        if entry.state != QueueState.FAILED:
+            entry.state = QueueState.HELD
+        entry.hold_reason = HOLD_PRINTER_DELETED
+        entry.last_error = f"{reason}; add this print again and choose a printer"
+    batches = (
+        await db.scalars(
+            select(PrintBatch).where(
+                PrintBatch.status == "draft",
+                or_(
+                    PrintBatch.printer_id == printer.id,
+                    and_(PrintBatch.printer_id.is_(None), PrintBatch.recipe_id.in_(recipes)),
+                ),
+            )
+        )
+    ).all()
+    for batch in batches:
+        batch.options = {**(batch.options or {}), HOLD_PRINTER_DELETED: True}
+        batch.notes = f"On hold: {reason}. Choose a printer.\n{batch.notes or ''}".strip()
+
+
 @router.delete(
     "/{printer_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -307,6 +394,7 @@ async def update_printer(
 )
 async def delete_printer(printer_id: int, db: AsyncSession = Depends(get_db)) -> None:
     printer = await _get_or_404(db, printer_id)
+    await _hold_pinned_work(db, printer)
     # print_jobs FK printers.id -- remove this printer's history first.
     await db.execute(sa_delete(PrintJob).where(PrintJob.printer_id == printer_id))
     # Plugs survive (FK SET NULL) but must not keep acting on their own once
@@ -605,6 +693,21 @@ async def _get_enabled_or_404(db: AsyncSession, printer_id: int) -> Printer:
     return printer
 
 
+async def _is_online(settings: Settings, printer_id: int) -> bool:
+    client = get_async_redis(settings.redis_url)
+    try:
+        state = await read_state_async(client, printer_id)
+    finally:
+        await client.aclose()
+    return state is not None and state.get("connected") is not False
+
+
+async def _require_online(settings: Settings, printer_id: int) -> None:
+    """A command published to an offline printer is silently lost: say so."""
+    if not await _is_online(settings, printer_id):
+        raise HTTPException(status.HTTP_409_CONFLICT, "printer is offline")
+
+
 # -- Q5: discovery, diagnostics, HMS, firmware ---------------------------------
 
 
@@ -763,6 +866,7 @@ async def pause_printer(
     settings: Settings = Depends(get_settings),
 ) -> dict:
     await _get_enabled_or_404(db, printer_id)
+    await _require_online(settings, printer_id)
     await _publish_command(settings, printer_id, "pause")
     return {"status": "sent"}
 
@@ -778,6 +882,7 @@ async def resume_printer(
     settings: Settings = Depends(get_settings),
 ) -> dict:
     await _get_enabled_or_404(db, printer_id)
+    await _require_online(settings, printer_id)
     await _publish_command(settings, printer_id, "resume")
     return {"status": "sent"}
 
@@ -793,6 +898,7 @@ async def stop_printer(
     settings: Settings = Depends(get_settings),
 ) -> dict:
     await _get_enabled_or_404(db, printer_id)
+    await _require_online(settings, printer_id)
     await _publish_command(settings, printer_id, "stop")
     return {"status": "sent"}
 

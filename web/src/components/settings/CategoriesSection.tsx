@@ -9,6 +9,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
+import { useAuth } from "@/api/auth";
 import { useCategories, useCreateCategory, useDeleteCategory, useUpdateCategory } from "@/api/categories";
 import { ApiError } from "@/api/client";
 import type { CategoryOut, TagColor } from "@/api/types";
@@ -151,7 +152,17 @@ function CategoryPane({
   );
 }
 
-function CategoryRow({ category, onEdit, onDelete }: { category: CategoryOut; onEdit: () => void; onDelete: () => void }) {
+function CategoryRow({
+  category,
+  canWrite,
+  onEdit,
+  onDelete,
+}: {
+  category: CategoryOut;
+  canWrite: boolean;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
   const { t } = useTranslation();
   return (
     <TableRow>
@@ -162,10 +173,10 @@ function CategoryRow({ category, onEdit, onDelete }: { category: CategoryOut; on
       <TableCell className="text-muted-foreground">{category.model_count}</TableCell>
       <TableCell className="whitespace-normal">
         <div className="flex flex-wrap items-center gap-1.5">
-          <Button type="button" size="sm" variant="outline" onClick={onEdit}>
+          <Button type="button" size="sm" variant="outline" disabled={!canWrite} onClick={onEdit}>
             {t("common.edit")}
           </Button>
-          <Button type="button" size="sm" variant="destructive" onClick={onDelete}>
+          <Button type="button" size="sm" variant="destructive" disabled={!canWrite} onClick={onDelete}>
             {t("common.delete")}
           </Button>
         </div>
@@ -177,6 +188,7 @@ function CategoryRow({ category, onEdit, onDelete }: { category: CategoryOut; on
 export function CategoriesSection() {
   const { t } = useTranslation();
   const categoriesQuery = useCategories();
+  const canWrite = useAuth().can("library:write");
   const deleteCategory = useDeleteCategory();
   const [target, setTarget] = useState<CategoryOut | "new" | null>(null);
   const undo = useUndoDelete<number>({
@@ -202,7 +214,7 @@ export function CategoriesSection() {
         <CardTitle>{t("settingsCategories.title")}</CardTitle>
         <CardDescription>{t("settingsCategories.desc")}</CardDescription>
         <CardAction>
-          <Button type="button" variant="outline" onClick={() => setTarget("new")}>
+          <Button type="button" variant="outline" disabled={!canWrite} onClick={() => setTarget("new")}>
             {t("settingsCategories.addTitle")}
           </Button>
         </CardAction>
@@ -236,7 +248,7 @@ export function CategoriesSection() {
             </TableHeader>
             <TableBody>
               {categories.map((category) => (
-                <CategoryRow key={category.id} category={category} onEdit={() => setTarget(category)} onDelete={() => remove(category)} />
+                <CategoryRow key={category.id} category={category} canWrite={canWrite} onEdit={() => setTarget(category)} onDelete={() => remove(category)} />
               ))}
             </TableBody>
           </Table>

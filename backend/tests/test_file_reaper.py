@@ -46,7 +46,8 @@ async def test_reaps_only_old_failed_unverified_files(
     await db_session.execute(
         text(
             "insert into files (revision_id, blob_hash, rel_path, storage_path, verified_at) "
-            "select revision_id, blob_hash, rel_path || '.replaced-abc', storage_path, verified_at "
+            "select revision_id, blob_hash, rel_path || '.replaced-' || repeat('0a', 16), "
+            "storage_path, verified_at "
             "from files where id = :i"
         ),
         {"i": replacer},

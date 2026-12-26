@@ -44,6 +44,7 @@ from app.schemas.slice_overrides import filament_overrides, layer_height_problem
 from app.services import billing, derivatives, events, library, spool
 from app.services import file_settings as file_settings_service
 from app.services.app_config import get_app_config_sync
+from app.services.bed_fit import parse_printable_area
 from app.services.dispatcher import (
     ALL_PLATES_KEY,
     FILE_SETTINGS_KEY,
@@ -374,7 +375,14 @@ def _guard_arrange_spill(src_path: Path, out_path: Path, meta, plate: int | None
                 "or use a larger bed."
             )
         return
-    wanted = (src_counts or {}).get(plate)
+    # A file without plate data is all on plate 1.
+    wanted = (
+        src_counts.get(plate)
+        if src_counts
+        else plates3mf.build_item_count(src_path)
+        if plate == 1
+        else None
+    )
     got = plates3mf.sliced_object_count(out_path)
     if wanted and got is not None and got < wanted:
         raise ValueError(
@@ -658,9 +666,14 @@ def slice_source(
         if problem is not None:
             raise ValueError(problem)
         expected = plates3mf.process_settings_summary(patch)
+        arrange = merged_options.get("arrange")
+        if arrange is None:  # unset: lay out only what nobody has placed
+            arrange = suffix.lower() != ".3mf" or not plates3mf.has_placement(
+                src_path, parse_printable_area(printer_profile.data)
+            )
         options = SliceOptions(
             auto_orient=bool(merged_options.get("auto_orient", False)),
-            arrange=bool(merged_options.get("arrange", False)),
+            arrange=bool(arrange),
             plate=plate,
         )
         out_bytes = _slice_with_sanitize(

@@ -28,6 +28,7 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover";
+import { HT_BASE } from "@/lib/amsSlot";
 import { cn } from "@/lib/utils";
 import { deltaE } from "@/lib/color";
 
@@ -35,11 +36,12 @@ const EXTERNAL_UNIT = 255;
 const EXTERNAL_TRAY = 254;
 
 /** The printer's per-unit slot identity. Falls back to the global `slot` id
- * (unit*4+tray, 254 = external) when the per-unit fields are absent -- never
+ * (unit*4+tray, the unit id itself for AMS HT, 254 = external) when the per-unit fields are absent -- never
  * silently to the external sentinel for a real AMS tray. */
 function trayCoords(tray: AmsTray): { unit: number; slot: number } {
   if (tray.ams_unit != null && tray.tray != null) return { unit: tray.ams_unit, slot: tray.tray };
   if (tray.slot === EXTERNAL_TRAY) return { unit: EXTERNAL_UNIT, slot: EXTERNAL_TRAY };
+  if (tray.slot >= HT_BASE) return { unit: tray.slot, slot: 0 };
   return { unit: Math.floor(tray.slot / 4), slot: tray.slot % 4 };
 }
 

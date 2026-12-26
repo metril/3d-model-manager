@@ -86,10 +86,10 @@ async def create_job(
     return job
 
 
-async def list_jobs(db: AsyncSession, *, state: str | None, limit: int) -> list[Job]:
+async def list_jobs(db: AsyncSession, *, state: list[str] | None, limit: int) -> list[Job]:
     stmt = select(Job).order_by(Job.created_at.desc()).limit(limit)
     if state:
-        stmt = stmt.where(Job.state == state)
+        stmt = stmt.where(Job.state.in_(state))
     return list((await db.execute(stmt)).scalars().all())
 
 

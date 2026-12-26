@@ -100,3 +100,13 @@ async def test_check_now_endpoint(authenticated_client, monkeypatch):
     r = await authenticated_client.post("/api/admin/updates/check")
     assert r.status_code == 200
     assert r.json()["latest"] == "v1.2.0" and r.json()["update_available"] is True
+
+
+async def test_git_token_is_not_sent_to_a_new_server(authenticated_client):
+    url = "/api/settings/ops"
+    body = {"git_provider": "gitea", "git_base_url": "https://git.test", "git_token": "t"}
+    assert (await authenticated_client.put(url, json=body)).status_code == 200
+    r = await authenticated_client.put(url, json={"git_base_url": "https://evil.test"})
+    assert r.status_code == 422 and "token" in r.json()["detail"]
+    same = {"git_base_url": "https://git.test/", "git_token": "***", "git_repo": "o/r"}
+    assert (await authenticated_client.put(url, json=same)).status_code == 200

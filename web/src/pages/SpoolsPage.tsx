@@ -108,7 +108,7 @@ export function SpoolsPage() {
         value={tab}
         onValueChange={(v) => void navigate({ to: "/inventory/spools", search: (prev) => ({ ...prev, tab: v === "spools" ? undefined : v }) })}
       >
-        <TabsList aria-label={t("spoolAdmin.tabs.label")} className="h-auto max-w-full flex-wrap justify-start">
+        <TabsList aria-label={t("spoolAdmin.tabs.label")} className="max-w-full justify-start overflow-x-auto [&>*]:flex-none">
           {TABS.map((x) => (
             <TabsTrigger key={x} value={x}>
               {t(`spoolAdmin.tabs.${x}`)}

@@ -13,6 +13,9 @@ from pydantic import BaseModel, Field, model_validator
 
 from app.models.enums import LedgerKind
 
+# Money columns are Numeric(12, 2); this leaves room for many such rows to sum.
+MAX_MONEY = 1_000_000_000
+
 
 class FinanceConfigOut(BaseModel):
     billing_enabled: bool
@@ -40,8 +43,8 @@ class CostCenterCreateIn(BaseModel):
     name: str = Field(min_length=1)
     owner_user_id: int | None = None
     group_id: int | None = None
-    budget_total: float | None = Field(default=None, ge=0)
-    budget_monthly: float | None = Field(default=None, ge=0)
+    budget_total: float | None = Field(default=None, ge=0, le=MAX_MONEY)
+    budget_monthly: float | None = Field(default=None, ge=0, le=MAX_MONEY)
 
     @model_validator(mode="after")
     def _exactly_one_owner(self) -> CostCenterCreateIn:
@@ -52,8 +55,8 @@ class CostCenterCreateIn(BaseModel):
 
 class CostCenterPatchIn(BaseModel):
     name: str | None = None
-    budget_total: float | None = Field(default=None, ge=0)
-    budget_monthly: float | None = Field(default=None, ge=0)
+    budget_total: float | None = Field(default=None, ge=0, le=MAX_MONEY)
+    budget_monthly: float | None = Field(default=None, ge=0, le=MAX_MONEY)
     active: bool | None = None
 
 
@@ -72,7 +75,7 @@ class LedgerEntryOut(BaseModel):
 
 class DepositIn(BaseModel):
     cost_center_id: int
-    amount: float
+    amount: float = Field(ge=-MAX_MONEY, le=MAX_MONEY)
     kind: LedgerKind = LedgerKind.DEPOSIT
     note: str | None = None
 

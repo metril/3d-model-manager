@@ -5,6 +5,7 @@ dashboard payload costs two queries total (rows + filament trends)."""
 
 from __future__ import annotations
 
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -35,14 +36,14 @@ from app.schemas.stats import (
 )
 
 _ACCURACY_EDGES = [
-    (-20, "<-20%"),
+    (-20, "Under -20%"),
     (-10, "-20..-10%"),
     (-5, "-10..-5%"),
     (5, "-5..5%"),
     (10, "5..10%"),
     (20, "10..20%"),
 ]
-_ACCURACY_LAST = ">20%"
+_ACCURACY_LAST = "Over 20%"
 _POINT_CAP = 200
 
 
@@ -184,6 +185,14 @@ def time_accuracy(rows: list[Row]) -> TimeAccuracyOut:
     )
 
 
+_ERROR_FILE_RE = re.compile(r"tdmm-\d+(?:\.gcode\.3mf)?|[^\s'\"/:]+\.(?:gcode\.3mf|3mf|gcode)\b")
+
+
+def _error_key(error: str) -> str:
+    """One bucket for errors that differ only by the file they name."""
+    return _ERROR_FILE_RE.sub("<file>", error)
+
+
 def _hms_keys(hms: object) -> list[str]:
     keys: list[str] = []
     for h in hms if isinstance(hms, list) else []:
@@ -226,7 +235,7 @@ def failure_analysis(rows: list[Row]) -> FailureAnalysisOut:
         for m in r.materials:
             mats[m][0] += 1
         if r.error:
-            codes[r.error] += 1
+            codes[_error_key(r.error)] += 1
         for k in _hms_keys(r.hms):
             hms[k] += 1
 

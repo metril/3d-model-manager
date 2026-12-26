@@ -228,7 +228,7 @@ def test_prune_refuses_a_keep_below_one():
             s.add(BackupRun(kind="scheduled", status="ok", location=f"l{i}"))
         s.commit()
         with pytest.raises(ValueError):
-            backup._prune(_backup_env(deleted), s, 0)
+            backup._prune(s, S, 0)
     assert deleted == []
 
 
@@ -238,7 +238,7 @@ def test_backup_with_invalid_keep_is_made_but_not_pruned(monkeypatch):
     put("ops", {"backup_enabled": True, "backup_retention": 0})
     deleted: list[str] = []
     be = _backup_env(deleted)
-    monkeypatch.setattr(backup, "resolve_backend_sync", lambda *_a: be)
+    monkeypatch.setattr(backup, "resolve_default_backend_sync", lambda *_a: (be, None))
     monkeypatch.setattr(backup, "dump_database", lambda _s, p: p.write_bytes(b"x"))
     monkeypatch.setattr(be.__class__, "write", lambda self, k, chunks: list(chunks), raising=False)
     with sync_session() as s:

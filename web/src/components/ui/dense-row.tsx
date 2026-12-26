@@ -78,6 +78,8 @@ export interface DenseSlots {
   trailingWidth?: string;
   /** Reserve the kebab slot. */
   kebab?: boolean;
+  /** In a list narrower than `@md`, give the name a line of its own, with meta and actions below. */
+  stack?: boolean;
 }
 
 /**
@@ -155,7 +157,10 @@ export function DenseRow({
   liProps,
   liRef,
   className,
+  stack,
 }: {
+  /** See `DenseSlots.stack`. */
+  stack?: boolean;
   /** Always-visible chevron slot (details drawer / group expander), before the checkbox. Pass
    * `null` to keep the column aligned on rows that have nothing to expand. */
   expander?: ReactNode;
@@ -200,7 +205,13 @@ export function DenseRow({
         className,
       )}
     >
-      <div className={cn("flex h-11 min-w-0 items-center gap-2 px-2", nested && "pl-5")}>
+      <div
+        className={cn(
+          "flex h-11 min-w-0 items-center gap-2 px-2",
+          stack && "@max-md/files:h-auto @max-md/files:min-h-11 @max-md/files:flex-wrap @max-md/files:gap-y-0.5 @max-md/files:py-1.5",
+          nested && "pl-5",
+        )}
+      >
         {expander !== undefined ? <div className="flex size-6 shrink-0 items-center justify-center">{expander}</div> : null}
         {leading !== undefined ? (
           <div
@@ -213,12 +224,22 @@ export function DenseRow({
           </div>
         ) : null}
         {thumb ? <div className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded">{thumb}</div> : null}
-        <div data-col="name" className="flex min-w-0 flex-1 items-center gap-2">
-          <span className="min-w-10 shrink truncate font-mono text-[13px]" title={nameTitle}>
+        <div data-col="name" className={cn("flex min-w-0 flex-1 items-center gap-2", stack && "@max-md/files:contents")}>
+          <span className={cn("min-w-10 shrink truncate font-mono text-[13px]", stack && "@max-md/files:flex-1")} title={nameTitle}>
             {name}
           </span>
-          {meta ? <span className="flex min-w-0 shrink-[3] items-center gap-1.5 truncate text-xs text-muted-foreground">{meta}</span> : null}
+          {meta ? (
+            <span
+              className={cn(
+                "flex min-w-0 shrink-[3] items-center gap-1.5 truncate text-xs text-muted-foreground",
+                stack && "@max-md/files:order-2 @max-md/files:flex-1",
+              )}
+            >
+              {meta}
+            </span>
+          ) : null}
         </div>
+        {stack ? <div aria-hidden="true" className="order-1 hidden h-0 basis-full @max-md/files:block" /> : null}
         {columns.map((col, i) => (
           <span key={col.key} data-col={col.key} className={cn(cellClass(col, columns.slice(0, i).some((c) => c.align !== "start")), "text-muted-foreground tabular-nums")} title={col.title}>
             {col.node}
@@ -237,9 +258,18 @@ export function DenseRow({
           </div>
         ) : null}
         {trailingWidth || trailing ? (
-          <div data-col="trailing" className={cn("flex shrink-0 items-center justify-end", trailingWidth ?? TRAILING_SLOT)}>{trailing}</div>
+          <div
+            data-col="trailing"
+            className={cn("flex shrink-0 items-center justify-end", trailingWidth ?? TRAILING_SLOT, stack && "@max-md/files:order-3 @max-md/files:ml-auto @max-md/files:w-[6.5rem]")}
+          >
+            {trailing}
+          </div>
         ) : null}
-        {kebab !== undefined ? <div data-col="kebab" className={cn("flex shrink-0 items-center justify-end", KEBAB_SLOT)}>{kebab}</div> : null}
+        {kebab !== undefined ? (
+          <div data-col="kebab" className={cn("flex shrink-0 items-center justify-end", KEBAB_SLOT, stack && "@max-md/files:order-3")}>
+            {kebab}
+          </div>
+        ) : null}
       </div>
       {below}
     </li>

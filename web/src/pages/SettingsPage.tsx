@@ -240,10 +240,10 @@ export function SettingsPage() {
           <AppearanceCard />
           {canSettings && <ExternalLinksCard />}
           {canSettings && <UpdatesCard />}
-          <AutomationCard />
+          {canSettings && <AutomationCard />}
           <EmailPrefsCard />
           <CategoriesSection />
-          <PrintCostCard />
+          {canSettings && <PrintCostCard />}
           {auth.can("inventory:write") && <SpoolmanCard />}
           {auth.data?.has_password && <ChangePasswordCard />}
           <TwoFactorCard />
@@ -322,13 +322,18 @@ export function SettingsPage() {
                 [BrowserExtension, SlicerIntegration]. Any future
                 single-column card added here would go back to an odd tail
                 unless paired with another single or the double is moved. */}
-            <SiteTokensCard />
-            <PrintablesAccountCard />
-            <BambuAccountCard className="xl:col-span-2" />
+            {/* Shared site accounts: saving them needs settings:write. */}
+            {canSettings && (
+              <>
+                <SiteTokensCard />
+                <PrintablesAccountCard />
+                <BambuAccountCard className="xl:col-span-2" />
+              </>
+            )}
             <BrowserExtensionCard />
             <SlicerIntegrationCard />
           </div>
-          <MakerWorldProfilesCard />
+          {canSettings && <MakerWorldProfilesCard />}
         </div>
       ),
     },

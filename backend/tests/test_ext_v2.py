@@ -436,6 +436,10 @@ async def test_control_refused_while_printing_and_offline(
     key = (await _mint(authenticated_client, scopes=["control"]))["key"]
     r = await client.post(f"/api/ext/v2/printers/{pid}/control/home", headers=_h(key))
     assert r.status_code == 409 and r.json()["code"] == "offline"
+    set_state(pid, connected=False, gcode_state="RUNNING")
+    for path in ("pause", "resume", "stop", "control/home"):
+        r = await client.post(f"/api/ext/v2/printers/{pid}/{path}", headers=_h(key))
+        assert r.status_code == 409 and r.json()["code"] == "offline", path
     set_state(pid, **RUNNING)
     r = await client.post(f"/api/ext/v2/printers/{pid}/control/home", headers=_h(key))
     assert r.status_code == 409 and r.json()["code"] == "printing"

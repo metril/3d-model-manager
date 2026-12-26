@@ -11,7 +11,7 @@ import time
 import anyio
 import httpx
 import redis.asyncio as aioredis
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -31,7 +31,7 @@ from app.schemas.settings import (
     SlicerTestOut,
     VpStatusOut,
 )
-from app.services import events, mailer, obico, orcaslicer_provision
+from app.services import events, mailer, obico, orcaslicer_provision, two_factor
 from app.services.redis_pool import get_async_redis
 from app.services.server_config import (
     ENV_SEED,
@@ -93,6 +93,13 @@ async def get_server_settings(
     return await _out(db, request)
 
 
+async def _guard_email_2fa(db: AsyncSession) -> None:
+    """Without SMTP, accounts whose only second factor is emailed codes can no
+    longer sign in."""
+    if n := await db.scalar(two_factor.email_only_count()):
+        raise HTTPException(status.HTTP_409_CONFLICT, two_factor.smtp_required_message(n))
+
+
 @router.put("", response_model=ServerSettingsOut)
 async def put_server_settings(
     payload: ServerSettingsIn,
@@ -105,10 +112,22 @@ async def put_server_settings(
     incoming = ServerConfig.model_validate(payload.model_dump())
     pw = incoming.smtp.password
     if pw is not None and pw.get_secret_value() == SECRET_MASK:
-        incoming.smtp.password = old.smtp.password  # "***" = keep the stored secret
+        # "***" = keep the stored secret, but never send it somewhere new.
+        moved = any(
+            getattr(incoming.smtp, f) != getattr(old.smtp, f)
+            for f in ("host", "port", "security", "username")
+        )
+        if moved and old.smtp.password is not None and incoming.smtp.host:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "the SMTP server settings changed: enter the SMTP password again",
+            )
+        incoming.smtp.password = old.smtp.password
     tok = incoming.orcaslicer_launcher_token
     if tok is not None and tok.get_secret_value() == SECRET_MASK:
         incoming.orcaslicer_launcher_token = old.orcaslicer_launcher_token
+    if old.smtp.configured and not incoming.smtp.configured:
+        await _guard_email_2fa(db)
     new = await set_server_config(db, incoming, commit=False)
     fo, fn = flat(old), flat(new)
     # Secrets never enter the audit diff -- only that they changed.

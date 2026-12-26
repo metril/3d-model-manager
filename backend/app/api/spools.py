@@ -20,6 +20,7 @@ from app.db import get_db
 from app.models import Model, Print
 from app.models.enums import SpoolUsageSource
 from app.models.inventory import Spool, SpoolSlot, SpoolUsage, StorageLocation
+from app.models.library import Material
 from app.models.printing import PrintArchive, PrintJob
 from app.schemas.inventory import (
     ManualUsageIn,
@@ -58,6 +59,11 @@ async def _slot_for(db: AsyncSession, spool_id: int) -> SpoolSlotOut | None:
 async def _check_location(db: AsyncSession, location_id: int | None) -> None:
     if location_id is not None and await db.get(StorageLocation, location_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "location not found")
+
+
+async def check_material(db: AsyncSession, material_id: int | None) -> None:
+    if material_id is not None and await db.get(Material, material_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "material not found")
 
 
 async def _out(db: AsyncSession, s: Spool) -> SpoolOut:
@@ -114,6 +120,7 @@ async def create_spool(
     ctx: AuthContext = Depends(require_session),
 ) -> SpoolOut:
     await _check_location(db, payload.location_id)
+    await check_material(db, payload.material_id)
     spool = Spool(**payload.model_dump(), created_by_user_id=ctx.user.id)
     db.add(spool)
     try:
@@ -209,6 +216,7 @@ async def update_spool(
     data = payload.model_dump(exclude_unset=True)
     archived = data.pop("archived", None)
     await _check_location(db, data.get("location_id"))
+    await check_material(db, data.get("material_id"))
     if "last_dried_at" in data:  # hand-edited stamp: old temp/hours no longer describe it
         data.setdefault("last_dried_temp_c", None)
         data.setdefault("last_dried_hours", None)

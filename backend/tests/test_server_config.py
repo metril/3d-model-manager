@@ -561,3 +561,29 @@ async def test_probe_slicer_falls_back_to_bambu_version():
         )
         ok, _, info = await _probe_slicer("http://old:1/health")
     assert ok and info["slicer_version"] == "v02.08.02.61"
+
+
+async def test_api_put_keeps_smtp_while_email_is_the_only_second_factor(
+    authenticated_client, admin_user, db_session
+) -> None:
+    cfg = (await authenticated_client.get("/api/settings/server")).json()["config"]
+    on = {**cfg, "smtp": {**cfg["smtp"], "host": "smtp.test", "from_addr": "a@test.local"}}
+    off = {**cfg, "smtp": {**cfg["smtp"], "host": ""}}
+    assert (await authenticated_client.put("/api/settings/server", json=on)).status_code == 200
+    admin_user.email_otp_enabled = True
+    await db_session.commit()
+    r = await authenticated_client.put("/api/settings/server", json=off)
+    assert r.status_code == 409 and "1 account(s)" in r.json()["detail"]
+    admin_user.email_otp_enabled = False
+    await db_session.commit()
+    assert (await authenticated_client.put("/api/settings/server", json=off)).status_code == 200
+
+
+async def test_api_put_smtp_password_is_not_sent_to_a_new_server(authenticated_client) -> None:
+    cfg = (await authenticated_client.get("/api/settings/server")).json()["config"]
+    smtp = {**cfg["smtp"], "host": "smtp.test", "from_addr": "a@test.local", "password": "pw"}
+    put = await authenticated_client.put("/api/settings/server", json={**cfg, "smtp": smtp})
+    assert put.status_code == 200, put.text
+    moved = {**smtp, "host": "evil.test", "password": "***"}
+    r = await authenticated_client.put("/api/settings/server", json={**cfg, "smtp": moved})
+    assert r.status_code == 422 and "password" in r.json()["detail"]

@@ -5,6 +5,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Features, PrinterOut } from "@/api/types";
 import { PrinterSetupCard } from "@/components/settings/PrinterSetupCard";
 
+// Permissions are mutable per test; default is allowed everything.
+const { auth } = vi.hoisted(() => ({ auth: { allowed: true } }));
+vi.mock("@/api/auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/auth")>()),
+  useAuth: () => ({ data: { id: 1 }, can: () => auth.allowed, canPrinter: () => auth.allowed }),
+}));
+
 // `vi.mock` factories are hoisted above the module's own top-level bindings
 // (same pattern as SettingsPage.test.tsx/ScanReport.test.tsx), so the fakes
 // have to be created through `vi.hoisted`.
@@ -353,5 +360,18 @@ describe("PrinterSetupCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add printer" }));
     fireEvent.click(await screen.findByRole("button", { name: "Save anyway" }));
     await waitFor(() => expect(postMock).toHaveBeenCalledWith("/printers", expect.objectContaining({ host: "10.0.0.9" })));
+  });
+});
+
+describe("PrinterSetupCard permissions", () => {
+  it("renders nothing without settings:write", () => {
+    auth.allowed = false;
+    const { container } = render(
+      <QueryClientProvider client={new QueryClient()}>
+        <PrinterSetupCard />
+      </QueryClientProvider>,
+    );
+    expect(container).toBeEmptyDOMElement();
+    auth.allowed = true;
   });
 });

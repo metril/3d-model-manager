@@ -15,13 +15,13 @@ from pathlib import Path
 
 import anyio
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, require_owner_or_admin, visible_printer_ids
 from app.config import Settings
 from app.models.audit_log import AuditLog
-from app.models.enums import ArchiveResult, QueueState
+from app.models.enums import ArchiveResult, PrintResult, QueueState
 from app.models.library import File, Model, Print, PrintQueueEntry, Revision
 from app.models.printing import PrintArchive, PrintJob
 from app.models.projects import Project, ProjectAttachment, ProjectEvent, ProjectItem
@@ -87,7 +87,9 @@ class _Arc:
     explicit: bool
     result: str
     created_at: datetime
-    print_job_id: int
+    print_job_id: int  # this run's job
+    latest: bool  # the run the archive row itself describes
+    file_ids: frozenset[int] = frozenset()  # the file sent and the one it was sliced from
 
 
 @dataclass
@@ -100,49 +102,216 @@ class _Rollup:
     arcs: dict[int, list[_Arc]] = field(default_factory=dict)  # item id -> archives
 
 
-def _matches(item: ProjectItem, a: _Arc) -> bool:
-    return item.model_id == a.model_id and (item.plate is None or item.plate == a.plate)
+def _matches(item: ProjectItem, model_id: int | None, plate: int | None, files) -> bool:
+    return (
+        item.model_id == model_id
+        and (item.plate is None or item.plate == plate)
+        and (item.file_id is None or item.file_id in files)
+    )
+
+
+async def _file_families(db: AsyncSession, ids: set[int]) -> dict[int, frozenset[int]]:
+    """Each file id with the id it was sliced from, if any."""
+    if not ids:
+        return {}
+    rows = await db.execute(select(File.id, File.source_meta).where(File.id.in_(ids)))
+    out = {}
+    for fid, meta in rows:
+        src = ((meta or {}).get("sliced_from") or {}).get("file_id")
+        out[fid] = frozenset({fid, src} - {None})
+    return out
 
 
 async def _completed_archives(
     db: AsyncSession, project: Project, model_ids: set[int], ctx: AuthContext | None = None
 ) -> list[_Arc]:
+    """One row per run (a reprint folded into an earlier archive is its own run),
+    newest first; an archive with no logged run counts once."""
     eff = func.coalesce(PrintArchive.result_override, PrintArchive.result)
+    run_job = func.coalesce(Print.print_job_id, PrintArchive.print_job_id)
+    # The later of when the run printed and, for the archive's own run, when it was archived.
+    ran_at = func.greatest(
+        Print.printed_at, case((run_job == PrintArchive.print_job_id, PrintArchive.created_at))
+    )
     cond = PrintArchive.project_id == project.id
     if model_ids:
         cond = cond | (
             PrintArchive.project_id.is_(None)
             & PrintArchive.model_id.in_(model_ids)
-            & (PrintArchive.created_at >= project.created_at)
+            & (ran_at >= project.created_at)
         )
     stmt = (
-        select(PrintArchive, Print.filament_g, Print.total_cost)
-        .outerjoin(Print, Print.print_job_id == PrintArchive.print_job_id)
+        select(
+            PrintArchive,
+            Print,
+            eff.label("eff"),
+            run_job.label("run_job"),
+            ran_at.label("ran_at"),
+            PrintJob.file_id,
+        )
+        .outerjoin(
+            Print,
+            (Print.archive_id == PrintArchive.id)
+            | (Print.archive_id.is_(None) & (Print.print_job_id == PrintArchive.print_job_id)),
+        )
+        .outerjoin(PrintJob, PrintJob.id == run_job)
         .where(cond)
-        .order_by(PrintArchive.created_at.desc(), PrintArchive.id.desc())
-        .add_columns(eff.label("eff"))
+        .order_by(ran_at.desc(), PrintArchive.id.desc(), Print.id.desc())
     )
     visible = visible_printer_ids(ctx) if ctx is not None else None
     if visible is not None:
-        stmt = stmt.join(PrintJob, PrintJob.id == PrintArchive.print_job_id).where(
-            PrintJob.printer_id.in_(visible)
+        stmt = stmt.where(PrintJob.printer_id.in_(visible))
+    rows = (await db.execute(stmt)).all()
+    job_ids = {r.run_job for r in rows}
+    queued_from: dict[int, set[int]] = {}
+    if job_ids:
+        for job_id, file_id, sliced_id in await db.execute(
+            select(
+                PrintQueueEntry.print_job_id,
+                PrintQueueEntry.file_id,
+                PrintQueueEntry.sliced_file_id,
+            ).where(PrintQueueEntry.print_job_id.in_(job_ids))
+        ):
+            queued_from.setdefault(job_id, set()).update({file_id, sliced_id} - {None})
+    families = await _file_families(db, {r.file_id for r in rows if r.file_id is not None})
+    out = []
+    for a, run, res, job_id, when, file_id in rows:
+        latest = job_id == a.print_job_id
+        if latest:
+            result = str(res.value if hasattr(res, "value") else res)
+        else:
+            ok = run is not None and run.result == PrintResult.SUCCESS
+            result = (ArchiveResult.COMPLETED if ok else ArchiveResult.FAILED).value
+        duration = a.duration_s
+        if not latest:
+            duration = run.duration_min * 60 if run and run.duration_min is not None else None
+        out.append(
+            _Arc(
+                a.id,
+                a.model_id,
+                a.plate,
+                duration,
+                run.filament_g if run else None,
+                run.total_cost if run else None,
+                a.project_id is not None,
+                result,
+                when,
+                job_id,
+                latest,
+                families.get(file_id, frozenset()) | queued_from.get(job_id, set()),
+            )
         )
-    rows = await db.execute(stmt)
-    return [
-        _Arc(
-            a.id,
-            a.model_id,
-            a.plate,
-            a.duration_s,
-            g,
-            c,
-            a.project_id is not None,
-            str(res.value if hasattr(res, "value") else res),
-            a.created_at,
-            a.print_job_id,
+    return out
+
+
+async def _parts(db: AsyncSession, project_id: int) -> list[ProjectItem]:
+    rows = await db.scalars(
+        select(ProjectItem)
+        .where(
+            ProjectItem.project_id == project_id,
+            ProjectItem.kind == "part",
+            ProjectItem.model_id.is_not(None),
         )
-        for a, g, c, res in rows
+        .order_by(ProjectItem.position, ProjectItem.id)
+    )
+    return list(rows)
+
+
+def _count_done(
+    parts: list[ProjectItem], runs: list[_Arc]
+) -> tuple[dict[int, int], dict[int, list[_Arc]]]:
+    done: dict[int, int] = {}
+    arcs: dict[int, list[_Arc]] = {}
+    for a in runs:
+        if a.result != ArchiveResult.COMPLETED.value:
+            continue
+        # A hand-linked run whose file is unknown still counts for its model.
+        files = a.file_ids or ({i.file_id for i in parts} if a.explicit else set())
+        cands = [i for i in parts if _matches(i, a.model_id, a.plate, files)]
+        if not cands:
+            continue
+        # Prefer the most specific line, then the first with room left.
+        cands.sort(
+            key=lambda i: (i.plate is None, i.file_id is None, done.get(i.id, 0) >= i.quantity)
+        )
+        tgt = cands[0]
+        done[tgt.id] = done.get(tgt.id, 0) + 1
+        arcs.setdefault(tgt.id, []).append(a)
+    return done, arcs
+
+
+async def _count_queued(
+    db: AsyncSession,
+    project: Project,
+    parts: list[ProjectItem],
+    done: dict[int, int],
+    finished_jobs: set[int],
+) -> dict[int, int]:
+    """Copies still to print per item of ``project``. Each queue entry goes to one
+    item of one project: the project that queued it, else the oldest open one
+    with room for it."""
+    mids = {i.model_id for i in parts}
+    entries = [
+        e
+        for e in await db.scalars(
+            select(PrintQueueEntry)
+            .where(PrintQueueEntry.model_id.in_(mids), PrintQueueEntry.state.notin_(_TERMINAL))
+            .order_by(PrintQueueEntry.position, PrintQueueEntry.id)
+        )
+        if e.print_job_id is None or e.print_job_id not in finished_jobs
     ]
+    if not entries:
+        return {}
+    owner: dict[int, int] = {}
+    for pid, payload in await db.execute(
+        select(ProjectEvent.project_id, ProjectEvent.payload).where(ProjectEvent.kind == "queue")
+    ):
+        owner.update(dict.fromkeys((payload or {}).get("entries") or [], pid))
+    others = await db.scalars(
+        select(Project)
+        .join(ProjectItem, ProjectItem.project_id == Project.id)
+        .where(
+            Project.id != project.id,
+            Project.is_template.is_(False),
+            Project.status.notin_(("completed", "archived")),
+            ProjectItem.kind == "part",
+            ProjectItem.model_id.in_(mids),
+        )
+        .distinct()
+    )
+    competing = []  # (project, parts, done)
+    for p in sorted([project, *others], key=lambda p: (p.created_at, p.id)):
+        if p.id == project.id:
+            competing.append((p, parts, done))
+            continue
+        theirs = await _parts(db, p.id)
+        runs = await _completed_archives(db, p, {i.model_id for i in theirs})
+        competing.append((p, theirs, _count_done(theirs, runs)[0]))
+    families = await _file_families(
+        db, {f for e in entries for f in (e.file_id, e.sliced_file_id) if f is not None}
+    )
+    queued: dict[int, int] = {}
+    # Entries with a known owner take their room first.
+    for e in sorted(entries, key=lambda e: e.id not in owner):
+        files = families.get(e.file_id, frozenset()) | families.get(e.sliced_file_id, frozenset())
+        cands = [
+            (
+                got.get(i.id, 0) + queued.get(i.id, 0) >= i.quantity,
+                rank,
+                i.plate is None,
+                i.file_id is None,
+                n,
+                i.id,
+            )
+            for rank, (p, items, got) in enumerate(competing)
+            if owner.get(e.id, p.id) == p.id
+            for n, i in enumerate(items)
+            if _matches(i, e.model_id, e.plate or 1, files)
+        ]
+        if cands:
+            item_id = min(cands)[-1]
+            queued[item_id] = queued.get(item_id, 0) + e.copies
+    return {i.id: queued.get(i.id, 0) for i in parts}
 
 
 async def _rollup(db: AsyncSession, project: Project, ctx: AuthContext | None = None) -> _Rollup:
@@ -178,30 +347,11 @@ async def _rollup(db: AsyncSession, project: Project, ctx: AuthContext | None = 
         else {}
     )
     r = _Rollup(items, models, files)
-    for a in await _completed_archives(db, project, {m for m in mids if m is not None}, ctx):
-        if a.result != ArchiveResult.COMPLETED.value:
-            continue
-        cands = [i for i in parts if _matches(i, a)]
-        if not cands:
-            continue
-        # Prefer the plate-specific line, then the first with room left.
-        cands.sort(key=lambda i: (i.plate is None, r.done.get(i.id, 0) >= i.quantity))
-        tgt = cands[0]
-        r.done[tgt.id] = r.done.get(tgt.id, 0) + 1
-        r.arcs.setdefault(tgt.id, []).append(a)
+    runs = await _completed_archives(db, project, mids, ctx)
+    r.done, r.arcs = _count_done(parts, runs)
     if mids:
-        rows = await db.execute(
-            select(PrintQueueEntry.model_id, PrintQueueEntry.file_id, PrintQueueEntry.copies).where(
-                PrintQueueEntry.model_id.in_(mids), PrintQueueEntry.state.notin_(_TERMINAL)
-            )
-        )
-        qrows = rows.all()
-        for i in parts:
-            r.queued[i.id] = sum(
-                c
-                for mid, fid, c in qrows
-                if mid == i.model_id and (i.file_id is None or fid == i.file_id)
-            )
+        finished = {a.print_job_id for a in runs}
+        r.queued = await _count_queued(db, project, parts, r.done, finished)
     return r
 
 
@@ -634,7 +784,7 @@ async def list_archives(
     p = await get_or_404(db, project_id)
     r = await _rollup(db, p, ctx)
     mids = {i.model_id for i in r.items if i.kind == "part" and i.model_id}
-    arcs = await _completed_archives(db, p, mids, ctx)
+    arcs = [a for a in await _completed_archives(db, p, mids, ctx) if a.latest]
     names = (
         {
             m.id: m.name

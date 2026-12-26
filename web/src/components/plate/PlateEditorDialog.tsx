@@ -167,7 +167,7 @@ export function NumField({
         type="number"
         step={step}
         aria-label={label}
-        value={draft ?? (Number.isFinite(value) ? value : 0)}
+        value={draft ?? (Number.isFinite(value) ? Math.round(value * 100) / 100 : 0)}
         onFocus={onFocus}
         onBlur={() => setDraft(null)}
         onChange={(e) => {
@@ -175,7 +175,7 @@ export function NumField({
           const v = Number(e.target.value);
           if (e.target.value !== "" && Number.isFinite(v)) onChange(v);
         }}
-        className="h-7 px-1.5 text-xs"
+        className="h-7 [appearance:textfield] px-1 text-xs tabular-nums [&::-webkit-inner-spin-button]:appearance-none"
       />
     </label>
   );
@@ -652,7 +652,7 @@ export function PlateEditorDialog({
               <p className="p-4 text-sm text-muted-foreground">{t("plate.loading")}</p>
             )}
 
-            <div className="absolute top-2 left-2 flex flex-wrap items-center gap-1 rounded-md bg-background/80 p-1 backdrop-blur">
+            <div className="absolute top-2 left-2 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-1 rounded-md bg-background/80 p-1 backdrop-blur max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:[&>*]:shrink-0">
               {modes.map(({ id, label, key, Icon }) => (
                 <Button
                   key={id}
@@ -664,7 +664,7 @@ export function PlateEditorDialog({
                   onClick={() => setMode(id)}
                 >
                   <Icon className="size-4" />
-                  {label}
+                  <span className="max-sm:sr-only">{label}</span>
                 </Button>
               ))}
               <Button type="button" size="icon-sm" variant="ghost" aria-label={t("plate.undo")} title="Ctrl+Z" disabled={state.past.length === 0} onClick={() => dispatch({ type: "undo" })}>
@@ -675,11 +675,11 @@ export function PlateEditorDialog({
               </Button>
               <Button type="button" size="sm" variant="ghost" disabled={auto.isPending || filling || !bedValid || !ready} onClick={autoArrange}>
                 <WandSparklesIcon className="size-4" />
-                {t("plate.autoArrange")}
+                <span className="max-sm:sr-only">{t("plate.autoArrange")}</span>
               </Button>
               <Button type="button" size="sm" variant="ghost" disabled={!fillTarget || filling || auto.isPending || !bedValid || !ready} title={fillTarget ? t("plate.fillHint") : t("plate.fillPick")} onClick={() => void fillPlate()}>
                 {filling ? <Loader2Icon className="size-4 animate-spin" /> : <LayoutGridIcon className="size-4" />}
-                {t("plate.fill")}
+                <span className="max-sm:sr-only">{t("plate.fill")}</span>
               </Button>
               <Button
                 type="button"
@@ -690,7 +690,7 @@ export function PlateEditorDialog({
                 onClick={orientAuto}
               >
                 <BoxSelectIcon className="size-4" />
-                {t("plate.autoOrient")}
+                <span className="max-sm:sr-only">{t("plate.autoOrient")}</span>
               </Button>
               <Button
                 type="button"
@@ -702,7 +702,7 @@ export function PlateEditorDialog({
                 onClick={() => setFaceMode((on) => !on)}
               >
                 <ArrowDownToLineIcon className="size-4" />
-                {t("plate.layOnFace")}
+                <span className="max-sm:sr-only">{t("plate.layOnFace")}</span>
               </Button>
               <Button
                 type="button"

@@ -19,6 +19,7 @@ never touched.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
@@ -35,7 +36,8 @@ from app.services.storage_backends import backend_for_id_sync, resolve_backend_f
 log = logging.getLogger(__name__)
 
 REAP_AFTER = timedelta(minutes=60)
-_TOMBSTONE = ".replaced-"
+# Exactly what an upload-replace appends; a user's own name may contain less.
+_TOMBSTONE = r"\.replaced-[0-9a-f]{32}$"
 
 
 def _latest_jobs_subq(cutoff: datetime):
@@ -162,8 +164,8 @@ def reap_unverified_files_sync(
         targets.append((f, None))
 
     # 2. Tombstones whose replacing file's job finished long ago.
-    for t in session.execute(select(File).where(File.rel_path.contains(_TOMBSTONE))).scalars():
-        base_path = t.rel_path.rsplit(_TOMBSTONE, 1)[0]
+    for t in session.execute(select(File).where(File.rel_path.regexp_match(_TOMBSTONE))).scalars():
+        base_path = re.sub(_TOMBSTONE, "", t.rel_path)
         new_id = session.scalar(
             select(File.id).where(File.revision_id == t.revision_id, File.rel_path == base_path)
         )

@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import AuthContext, require_owner_or_admin, require_perm, require_session
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.models import File, Job, Model
+from app.models import File, Job, Model, Revision
 from app.schemas.jobs import JobOut
 from app.schemas.storage_tree import FolderMoveIn, StorageTreeOut
 from app.services import jobs as jobs_service
@@ -51,13 +51,21 @@ async def move_folder(
     except storage_tree_service.FolderMoveError as exc:
         raise HTTPException(exc.status, exc.detail) from exc
     src = payload.src.strip("/")
-    model = (
-        await db.execute(select(Model).where(Model.slug == src.split("/", 1)[0]))
-    ).scalar_one_or_none()
-    if model is None:
-        raise HTTPException(404, "folder not found")
-    require_owner_or_admin(ctx, model.created_by_user_id)
     under = File.storage_path.like(f"{_escape_like(src)}/%", escape="\\")
+    # By the files' rows: an adopted folder's name need not be its model's slug.
+    owners = (
+        await db.scalars(
+            select(Model.created_by_user_id)
+            .join(Revision, Revision.model_id == Model.id)
+            .join(File, File.revision_id == Revision.id)
+            .where(under)
+            .distinct()
+        )
+    ).all()
+    if not owners:
+        raise HTTPException(404, "folder not found")
+    for owner in owners:
+        require_owner_or_admin(ctx, owner)
     ids = select(File.id).where(under)
     unsettled = await db.scalar(
         select(func.count()).select_from(File).where(under, File.verified_at.is_(None))

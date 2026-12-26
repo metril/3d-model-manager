@@ -122,6 +122,9 @@ function UserRow({
   onError: (m: string | null) => void;
 }) {
   const [pw, setPw] = useState("");
+  /** Draft email; null while the editor is closed. */
+  const [email, setEmail] = useState<string | null>(null);
+  const patchEmail = usePatchUser();
   const [open, setOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirm2fa, setConfirm2fa] = useState(false);
@@ -144,15 +147,35 @@ function UserRow({
     );
   }
 
+  function submitEmail() {
+    onError(null);
+    patchEmail.mutate(
+      { id: user.id, body: { email: email?.trim() || null } },
+      {
+        onSuccess: () => setEmail(null),
+        onError: (e) => onError(errText(e, t("settingsUsers.emailError"))),
+      },
+    );
+  }
+
   return (
     <li className="space-y-2 py-2">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-medium">{user.username}</span>
         {user.display_name && <span className="text-sm text-muted-foreground">{user.display_name}</span>}
+        {user.email && <span className="min-w-0 truncate text-sm text-muted-foreground">{user.email}</span>}
         {user.oidc_linked && <Badge variant="secondary">SSO</Badge>}
         {!user.is_active && <Badge variant="outline">{t("settingsUsers.inactive")}</Badge>}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <RoleSelect label={t("settingsUsers.roleFor", { name: user.username })} value={user.role} onChange={onRole} />
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setEmail((e) => (e === null ? (user.email ?? "") : null))}
+          >
+            {t("settingsUsers.editEmail")}
+          </Button>
           <Button type="button" size="sm" variant="outline" onClick={() => setOpen((o) => !o)}>
             {t("settingsUsers.resetPassword")}
           </Button>
@@ -195,6 +218,22 @@ function UserRow({
           });
         }}
       />
+      {email !== null && (
+        <div className="flex items-end gap-2">
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <Label htmlFor={`email-${user.id}`}>{t("settingsUsers.emailFor", { name: user.username })}</Label>
+            <Input id={`email-${user.id}`} type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+          </div>
+          <Button type="button" size="sm" disabled={patchEmail.isPending} onClick={submitEmail}>
+            {t("settingsUsers.saveEmail")}
+          </Button>
+        </div>
+      )}
+      {open && (
+        <p className="text-xs text-muted-foreground">
+          {t("settingsUsers.resetDeletesKeys", { name: user.username })}
+        </p>
+      )}
       {open && (
         <div className="flex items-end gap-2">
           <div className="flex flex-col gap-1.5">
@@ -221,16 +260,18 @@ function CreateUserForm() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<UserRole>("member");
+  const [email, setEmail] = useState("");
   const create = useCreateUser();
 
   function submit() {
     create.mutate(
-      { username: username.trim(), password: password || null, role },
+      { username: username.trim(), password: password || null, role, email: email.trim() || null },
       {
         onSuccess: () => {
           setUsername("");
           setPassword("");
           setRole("member");
+          setEmail("");
         },
       },
     );
@@ -238,12 +279,16 @@ function CreateUserForm() {
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-        <div className="flex flex-1 flex-col gap-1.5">
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+        <div className="flex min-w-40 flex-1 flex-col gap-1.5">
           <Label htmlFor="new-user-name">{t("settingsUsers.username")}</Label>
           <Input id="new-user-name" value={username} onChange={(e) => setUsername(e.target.value)} />
         </div>
-        <div className="flex flex-1 flex-col gap-1.5">
+        <div className="flex min-w-40 flex-1 flex-col gap-1.5">
+          <Label htmlFor="new-user-email">{t("settingsUsers.email")}</Label>
+          <Input id="new-user-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        </div>
+        <div className="flex min-w-40 flex-1 flex-col gap-1.5">
           <Label htmlFor="new-user-password">{t("settingsUsers.passwordLabel")}</Label>
           <Input
             id="new-user-password"

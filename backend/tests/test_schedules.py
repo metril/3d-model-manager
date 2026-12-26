@@ -667,7 +667,7 @@ def test_restore_strips_server_state_and_rearms(monkeypatch):
         def read(self, path):
             return iter([payload])
 
-    monkeypatch.setattr(backup, "resolve_backend_sync", lambda s, st_: FakeBackend())
+    monkeypatch.setattr(backup, "_run_backends", lambda *_: [FakeBackend()])
     run = type("R", (), {"status": "ok", "location": "x"})()
     now_before = datetime.now(UTC)
     with sync_session() as s:

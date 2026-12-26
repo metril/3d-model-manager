@@ -39,7 +39,7 @@ import smbclient
 from blake3 import blake3
 from smbprotocol.exceptions import SMBOSError
 
-from app.storage.base import EntryInfo, StatResult, WriteResult
+from app.storage.base import EntryInfo, StatResult, WriteResult, is_system_dir
 from app.storage.config import SmbConfig
 from app.storage.errors import StorageError, StorageKeyNotFound
 
@@ -282,6 +282,10 @@ class SmbStorageBackend:
         except SMBOSError as e:
             if _is_not_found(e):
                 return  # missing prefix (or dir removed mid-walk): nothing to list
+            # A locked-down system folder must not abort the whole walk.
+            denied = e.errno in (errno.EACCES, errno.EPERM)
+            if denied and rel_dir and is_system_dir(rel_dir.rsplit("/", 1)[-1]):
+                return
             raise  # permission/network errors must not look like an empty tree
         for entry in entries:
             if entry.name.startswith(_TMP_PREFIX):

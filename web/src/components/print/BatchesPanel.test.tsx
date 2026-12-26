@@ -69,6 +69,13 @@ beforeEach(() => {
 });
 
 describe("BatchesPanel", () => {
+  it("offers choosing a printer, not dispatch, for a draft whose printer was deleted", async () => {
+    batches = [batch({ status: "draft", options: { printer_deleted: true } as unknown as Batch["options"] })];
+    renderPanel();
+    expect(await screen.findByText("Printer deleted")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Dispatch" })).not.toBeInTheDocument();
+  });
+
   it("renders the table with a progress bar summarising done/failed/skipped/waiting", async () => {
     renderPanel();
     expect(await screen.findByText("Gears")).toBeInTheDocument();

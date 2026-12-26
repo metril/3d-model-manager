@@ -10,6 +10,13 @@ import type { CategoryOut } from "@/api/types";
 // limitation documented in LibraryPage.test.tsx) -- render trigger/content
 // unconditionally so the color swatch grid is reachable without a real
 // open click.
+// Permissions are mutable per test; default is allowed everything.
+const { auth } = vi.hoisted(() => ({ auth: { allowed: true } }));
+vi.mock("@/api/auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/auth")>()),
+  useAuth: () => ({ data: { id: 1 }, can: () => auth.allowed, canPrinter: () => auth.allowed }),
+}));
+
 vi.mock("@/components/ui/popover", () => ({
   Popover: ({ children }: { children?: ReactNode }) => <>{children}</>,
   PopoverTrigger: ({ children }: { children?: ReactNode }) => <>{children}</>,
@@ -114,5 +121,17 @@ describe("CategoriesSection -- color palette (fix-review finding 1/2)", () => {
     expect(dot).not.toBeNull();
     expect(dot).toHaveClass("bg-red-100");
     expect(dot?.getAttribute("style") ?? "").not.toContain("background-color");
+  });
+});
+
+describe("CategoriesSection -- permissions", () => {
+  it("is read-only without library:write", async () => {
+    auth.allowed = false;
+    renderSection();
+    expect(await screen.findByText("Miniatures")).toBeInTheDocument();
+    for (const name of ["Add category", "Edit", "Delete"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    auth.allowed = true;
   });
 });

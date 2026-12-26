@@ -56,3 +56,27 @@ describe("OidcProvidersCard", () => {
     expect(patchMock.mock.calls[0][1]).toMatchObject({ trusts_idp_mfa: true });
   });
 });
+
+describe("OidcProvidersCard group mapping", () => {
+  beforeEach(() => {
+    getMock.mockReset().mockImplementation((path: string) =>
+      Promise.resolve(
+        path === "/admin/groups"
+          ? [{ id: 4, name: "Makers" }]
+          : [{ ...provider, group_mapping: { staff: 4, old: 99 } }],
+      ),
+    );
+    patchMock.mockReset().mockResolvedValue(provider);
+  });
+
+  it("picks groups by name, keeps unknown ids and saves ids", async () => {
+    renderCard();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Authentik" }));
+    await screen.findAllByRole("option", { name: "Makers" });
+    expect(screen.getByLabelText("Group 1")).toHaveDisplayValue("Makers");
+    expect(screen.getByLabelText("Group 2")).toHaveDisplayValue("Unknown group (#99)");
+    fireEvent.click(screen.getByRole("button", { name: "Save provider" }));
+    await waitFor(() => expect(patchMock).toHaveBeenCalled());
+    expect(patchMock.mock.calls[0][1]).toMatchObject({ group_mapping: { staff: 4, old: 99 } });
+  });
+});

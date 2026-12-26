@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from app.models.enums import QueueState, ReviewState
 from app.schemas.library import FileOut, ModelSummary
@@ -57,7 +57,7 @@ class QueueEnqueueIn(BaseModel):
     # center (``app.services.billing.ensure_private_center``).
     cost_center_id: int | None = None
     # T4 scheduling (see ``app.services.dispatcher``).
-    scheduled_at: datetime | None = None
+    scheduled_at: AwareDatetime | None = None
     manual_start: bool = False
     require_previous_success: bool = False
     auto_off_after: bool = False
@@ -89,7 +89,7 @@ class QueueEnqueuePlatesIn(BaseModel):
     plate_ams_mappings: dict[str, list[int]] | None = None
     options: PlanOptions | None = None
     cost_center_id: int | None = None
-    scheduled_at: datetime | None = None
+    scheduled_at: AwareDatetime | None = None
     manual_start: bool = False
     require_previous_success: bool = False
     auto_off_after: bool = False
@@ -128,9 +128,11 @@ class QueueReorderIn(BaseModel):
     """
 
     position: int | None = None
+    # Print on this printer instead; releases a ``printer_deleted`` hold.
+    printer_id: int | None = None
     # T4: scheduling fields -- only keys present in the body are applied
     # (an explicit ``null`` clears ``scheduled_at``/``preheat_*``).
-    scheduled_at: datetime | None = None
+    scheduled_at: AwareDatetime | None = None
     manual_start: bool | None = None
     require_previous_success: bool | None = None
     auto_off_after: bool | None = None

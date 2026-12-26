@@ -129,9 +129,10 @@ def scan_library(scan_run_id: int) -> None:
             # (Workstream C task C2) -- sets state=done, finished_at.
             scanner.run_scan_all_backends(s, settings, scan_run_id)
             publish_scan_event_sync(settings.redis_url, scan_run_id, "done")
-    except Exception:
+    except Exception as exc:
+        reason = ": ".join([*getattr(exc, "__notes__", []), str(exc) or type(exc).__name__])
         with base.sync_session() as s:
-            scanner.mark_scan_state(s, scan_run_id, "failed")
+            scanner.mark_scan_state(s, scan_run_id, "failed", error=reason)
             publish_scan_event_sync(settings.redis_url, scan_run_id, "failed")
         raise
     finally:

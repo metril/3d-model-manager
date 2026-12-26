@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 
+import { useAuth } from "@/api/auth";
 import {
   useCreateRevision,
   useCreateRevisionNote,
@@ -12,6 +13,7 @@ import {
   useRevisions,
 } from "@/api/library";
 import { ApiError } from "@/api/client";
+import { canEditModel } from "@/components/model-detail/permissions";
 import { DiffView } from "@/components/model-detail/DiffView";
 import { NoteItem } from "@/components/model-detail/NoteItem";
 import { ExpandCollapseAll } from "@/components/ExpandCollapseAll";
@@ -193,6 +195,7 @@ function RevisionNotes({
   const createNote = useCreateRevisionNote(revision.id);
   const patchNote = usePatchRevisionNote(revision.id);
   const deleteNote = useDeleteRevisionNote(revision.id);
+  const canWrite = useAuth().can("library:write");
 
   const notes = revisionDetail.data?.notes ?? [];
   const label = revisionDetail.data ? t("mdRevisions.notesCount", { n: notes.length }) : t("mdRevisions.notes");
@@ -218,7 +221,7 @@ function RevisionNotes({
 
       {expanded ? (
         <div className="mt-2 space-y-3 border-l border-border pl-3">
-          <form onSubmit={handleSubmit} className="space-y-2">
+          {canWrite ? <form onSubmit={handleSubmit} className="space-y-2">
             <Textarea
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
@@ -229,7 +232,7 @@ function RevisionNotes({
             <Button type="submit" size="sm" disabled={createNote.isPending || draft.trim().length === 0}>
               {t("mdRevisions.addNote")}
             </Button>
-          </form>
+          </form> : null}
 
           {revisionDetail.isLoading ? (
             <p className="text-xs text-muted-foreground">{t("mdRevisions.loadingNotes")}</p>
@@ -241,6 +244,7 @@ function RevisionNotes({
                 <NoteItem
                   key={note.id}
                   note={note}
+                  readOnly={!canWrite}
                   isSaving={patchNote.isPending}
                   onSave={(body, onSuccess) => patchNote.mutate({ id: note.id, body }, { onSuccess })}
                   onDelete={() => deleteNote.mutateAsync(note.id)}
@@ -256,6 +260,7 @@ function RevisionNotes({
 
 export function RevisionsTab({ model }: { model: ModelDetail }) {
   const revisionsQuery = useRevisions(model.id);
+  const canEdit = canEditModel(useAuth(), model);
   const { t } = useTranslation();
   const revisions = revisionsQuery.data ?? [];
   const [diffA, setDiffA] = useState<number>();
@@ -305,7 +310,7 @@ export function RevisionsTab({ model }: { model: ModelDetail }) {
               onCollapseAll={closeAll}
             />
           ) : null}
-          <NewRevisionDialog model={model} />
+          {canEdit ? <NewRevisionDialog model={model} /> : null}
         </div>
       </div>
 

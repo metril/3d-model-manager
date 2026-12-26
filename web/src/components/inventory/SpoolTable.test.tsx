@@ -82,6 +82,14 @@ describe("SpoolTable", () => {
     });
   });
 
+  it("says there are no spools yet when nothing is filtered, and no match when filtered", async () => {
+    getMock.mockResolvedValue([]);
+    renderTable();
+    expect(await screen.findByText("No spools yet.")).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Low stock"));
+    expect(await screen.findByText("No spools match these filters.")).toBeInTheDocument();
+  });
+
   it("renders remaining grams and a low-stock badge", async () => {
     renderTable();
     expect(await screen.findByText("100 g")).toBeInTheDocument();

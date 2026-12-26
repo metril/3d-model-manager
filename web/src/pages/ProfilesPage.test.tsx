@@ -177,6 +177,19 @@ describe("ProfilesPage", () => {
     expect(await screen.findByText("Standard PLA")).toBeInTheDocument();
   });
 
+  it("starts with the filter sidebar collapsed on a narrow screen", async () => {
+    window.localStorage.clear();
+    const original = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: q === "(max-width: 639px)", addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+    try {
+      renderPage();
+      await screen.findByText("A1 mini 0.4");
+      expect(document.querySelector("nav[data-collapsed]")).toHaveAttribute("data-collapsed", "true");
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
   it("filters profiles by kind", async () => {
     renderPage();
     await screen.findByText("A1 mini 0.4");

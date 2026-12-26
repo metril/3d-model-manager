@@ -5,17 +5,13 @@ the adapter's normalized snapshot into Redis printer:{id}:state and wakes the
 status publisher, which builds + publishes the SSE delta once -- no polling; transitions the active
 print_jobs row + publishes a coarse print_job.updated SSE event; subscribes
 a Redis command channel for pause/resume/stop. NOT a Celery task -- a plain
-long-lived process (compose service, always-on -- Round 10 T3 retired the
-`printer` compose profile) reusing app.tasks.base.sync_session().
+long-lived, always-on compose service reusing app.tasks.base.sync_session().
 
-Round 10 T3: the daemon itself is no longer gated on the `printer_enabled`
-flag at process start -- it always runs. The flag (DB-backed `AppConfig`,
-`PUT /settings/app`) is instead read LIVE, once per `reconcile()` tick, in
-`enabled_printers()` below: off means every running worker tears down within
-one `_HOUSEKEEPING_S` cycle (the same presence-diff teardown a disabled
-`Printer` row already drives); back on means every enabled printer is picked
-back up on the very next tick. No process restart, no compose profile,
-required either way."""
+The daemon always runs. The ``printer_enabled`` flag (DB-backed ``AppConfig``,
+``PUT /settings/app``) is read live, once per ``reconcile()`` tick, in
+``enabled_printers()``: off means every running worker tears down within one
+``_HOUSEKEEPING_S`` cycle; back on picks every enabled printer up on the next
+tick. No process restart is needed."""
 
 from __future__ import annotations
 
@@ -29,7 +25,7 @@ import time
 from datetime import UTC, datetime, timedelta
 
 import redis
-from sqlalchemy import select
+from sqlalchemy import or_, select
 
 from app.config import Settings, get_settings
 from app.logging_config import LevelPoller, configure_logging
@@ -107,6 +103,10 @@ CMD_RECONNECT_MAX_S = 30.0
 KPROFILE_WAIT_S = 5.0
 # ...and when it re-sends the request once (firmware sometimes ignores the first).
 KPROFILE_RETRY_S = 2.5
+# How long a started job's printer must stay IDLE (no end report) before the
+# job is failed as interrupted, so one stale report after a reconnect is ignored.
+INTERRUPTED_GRACE_S = 30.0
+INTERRUPTED_ERROR = "print interrupted: the printer went idle without finishing"
 
 
 def terminal_result(
@@ -230,6 +230,8 @@ class PrinterWorker:
         self._live_errors: dict[int, int] = {}
         self._live_hms: dict[int, frozenset] = {}
         self._live_progressed: set[int] = set()
+        self._idle_seen = False  # this IDLE spell has already been checked
+        self._idle_timer: threading.Timer | None = None
         self.devmode = DevModeTracker()
         self._public: PrinterPublicState | None = None
         self._reply_evt = threading.Event()
@@ -299,6 +301,7 @@ class PrinterWorker:
 
     def stop_push(self) -> None:
         self._push_stop.set()
+        self._cancel_idle_timer()
         self._push_evt.set()
         t = self._push_thread
         if t is not None and t.ident is not None and t is not threading.current_thread():
@@ -531,6 +534,7 @@ class PrinterWorker:
         # builds with the fresh DB overlay (paused_at, spools) in the same delta.
         try:
             self._transition_active_job(public)
+            self._watch_interrupted(public)
             self._auto_assign_on_tray_change(public)
             self._persist_nozzle(public)
             self._reapply_on_idle(public)
@@ -863,12 +867,77 @@ class PrinterWorker:
                 log.error("printerd: archive enqueue failed: %s", type(exc).__name__)
         return True
 
-    def _transition_active_job(self, public: PrinterPublicState) -> None:
-        new_state = self.adapter.job_state(public)
+    def _started_job(self, session) -> PrintJob | None:
+        """The live job that really started printing (never one still waiting)."""
+        return (
+            session.execute(
+                select(PrintJob)
+                .where(
+                    PrintJob.printer_id == self.printer_id,
+                    PrintJob.state.notin_([s.value for s in _TERMINAL]),
+                    or_(
+                        PrintJob.started_at.is_not(None),
+                        PrintJob.state.in_(
+                            [PrintJobState.PRINTING.value, PrintJobState.PAUSED.value]
+                        ),
+                    ),
+                )
+                .order_by(PrintJob.id.desc())
+            )
+            .scalars()
+            .first()
+        )
+
+    def _cancel_idle_timer(self) -> None:
+        timer, self._idle_timer = self._idle_timer, None
+        if timer is not None:
+            timer.cancel()
+
+    def _watch_interrupted(self, public: PrinterPublicState) -> None:
+        """A power cycle brings the printer back IDLE with no end report. Arm a
+        one-shot deadline on entering IDLE; any other state disarms it."""
+        if public.gcode_state != "IDLE" or not public.connected:
+            self._idle_seen = False
+            self._cancel_idle_timer()
+            return
+        if self._idle_seen:
+            return
+        with base.sync_session() as session:
+            started = self._started_job(session) is not None
+        self._idle_seen = True
+        if started:
+            self._idle_timer = threading.Timer(INTERRUPTED_GRACE_S, self._end_interrupted)
+            self._idle_timer.daemon = True
+            self._idle_timer.start()
+
+    def _end_interrupted(self) -> None:
+        try:
+            with self._report_lock:
+                public = self._public
+                if (
+                    self._push_stop.is_set()
+                    or public is None
+                    or not public.connected
+                    or public.gcode_state != "IDLE"
+                ):
+                    return
+                self._idle_timer = None
+                self._transition_active_job(public, interrupted=True)
+            printer_events.notify(self.redis, self.printer_id)
+        except Exception:
+            self._idle_seen = False  # the next report re-arms the deadline
+            log.exception("printerd: ending interrupted job failed for %s", self.printer_id)
+
+    def _transition_active_job(
+        self, public: PrinterPublicState, *, interrupted: bool = False
+    ) -> None:
+        new_state = PrintJobState.FAILED if interrupted else self.adapter.job_state(public)
         if new_state is None:
             return
         with base.sync_session() as session:
-            job = self._active_job(session)
+            job = self._started_job(session) if interrupted else self._active_job(session)
+            if interrupted and job is None:
+                return
             if job is None:
                 if new_state in (PrintJobState.FINISHED, PrintJobState.FAILED):
                     self._adopt_unknown_timeout_job(session, public, new_state)
@@ -889,7 +958,8 @@ class PrinterWorker:
                     file_id=None,
                     origin=PrintJobOrigin.EXTERNAL,
                     created_by_user_id=None,
-                    print_error_at_send=0,
+                    # A code already showing on a running print is not its failure.
+                    print_error_at_send=int(public.print_error or 0),
                     state=PrintJobState.PRINTING,
                     started_at=datetime.now(UTC),
                     subtask_name=public.subtask_name,
@@ -916,11 +986,12 @@ class PrinterWorker:
                     {"job_id": job.id, "subtask_name": public.subtask_name},
                 )
                 return
-            new_state = self._effective_state(job, public, new_state)
-            if new_state is None:
-                return
-            if self._stale_for_live_job(job, public, new_state):
-                return
+            if not interrupted:
+                new_state = self._effective_state(job, public, new_state)
+                if new_state is None:
+                    return
+                if self._stale_for_live_job(job, public, new_state):
+                    return
             if job.state == new_state.value:
                 return
             if new_state in (PrintJobState.FINISHED, PrintJobState.FAILED):
@@ -932,7 +1003,9 @@ class PrinterWorker:
             result: ArchiveResult | None = None
             if new_state in _TERMINAL:
                 # An error equal to the send-time one is a leftover, not a cancel.
-                stale = int(public.print_error or 0) == self._error_baseline(job, public)
+                stale = interrupted or int(public.print_error or 0) == self._error_baseline(
+                    job, public
+                )
                 result = terminal_result(
                     new_state, 0 if stale else public.print_error, self._stop_requested
                 )
@@ -957,11 +1030,16 @@ class PrinterWorker:
                 self._stop_requested = False
             job.state = new_state.value
             job.paused_at = datetime.now(UTC) if new_state == PrintJobState.PAUSED else None
-            job.progress_pct = public.mc_percent
-            job.remaining_min = public.mc_remaining_time
-            job.layer = public.layer_num
-            job.total_layers = public.total_layer_num
-            job.printer_error = str(public.print_error) if public.print_error else None
+            error = str(public.print_error) if public.print_error else None
+            if interrupted:
+                # A rebooted printer reports zeros: keep the last real progress.
+                error = INTERRUPTED_ERROR if result == ArchiveResult.FAILED else None
+            else:
+                job.progress_pct = public.mc_percent
+                job.remaining_min = public.mc_remaining_time
+                job.layer = public.layer_num
+                job.total_layers = public.total_layer_num
+            job.printer_error = error
             job.raw_status = self._merged
             now = datetime.now(UTC)
             if new_state == PrintJobState.PRINTING and job.started_at is None:
@@ -1007,7 +1085,7 @@ class PrinterWorker:
                     self.printer_id,
                     {
                         **info,
-                        "error": str(public.print_error) if public.print_error else None,
+                        "error": error,
                         "result": result.value,
                     },
                 )

@@ -61,14 +61,14 @@ describe("useJobs", () => {
     expect(getMock).toHaveBeenCalledWith("/jobs");
   });
 
-  it("passes ?state= through to the request when a state filter is given", async () => {
+  it("sends one ?state= per requested state", async () => {
     getMock.mockResolvedValue([fakeJob({ state: "failed" })]);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
-    const { result } = renderHook(() => useJobs({ state: "failed" }), { wrapper: wrapper(queryClient) });
+    const { result } = renderHook(() => useJobs({ states: ["failed", "dead"] }), { wrapper: wrapper(queryClient) });
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(getMock).toHaveBeenCalledWith("/jobs?state=failed");
+    expect(getMock).toHaveBeenCalledWith("/jobs?state=failed&state=dead");
   });
 });
 

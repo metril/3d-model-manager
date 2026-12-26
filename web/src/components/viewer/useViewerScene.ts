@@ -89,6 +89,7 @@ export function useViewerScene({
   files,
   initial,
   persist = true,
+  canCover = true,
   coverUrl,
   defaultAllChecked = false,
   profilesHidden = false,
@@ -108,6 +109,8 @@ export function useViewerScene({
    * would let comparing settings in a pop-out silently change the tab's saved
    * defaults. */
   persist?: boolean;
+  /** False when this user may not change the model's cover. */
+  canCover?: boolean;
   /** When `initial.checkedIds` is absent, seed with every file checked
    * instead of only `files[0]`. The studio surface passes `true` -- its
    * `FileRail` is the single source of truth for part visibility and always
@@ -474,7 +477,7 @@ export function useViewerScene({
     coverUrl,
     onCaptureCover: captureCover,
     capturingCover,
-    canCaptureCover: persist,
+    canCaptureCover: persist && canCover,
     plateInfo:
       plateFiles.length > 0
         ? {

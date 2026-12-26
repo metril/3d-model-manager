@@ -145,6 +145,16 @@ describe("JobsPage", () => {
     expect(await screen.findByText("No jobs need attention.")).toBeInTheDocument();
   });
 
+  it("asks the server for failed and dead jobs, so older ones are not cut off", async () => {
+    getMock.mockImplementation((path: string) =>
+      Promise.resolve(path === "/jobs?state=failed&state=dead" ? [fakeJob({ type: "old_failure" })] : []),
+    );
+
+    renderJobsPage();
+
+    expect(await screen.findByText("old_failure")).toBeInTheDocument();
+  });
+
   it("switches to the full list and clears the filter-specific empty copy when 'All' is selected", async () => {
     getMock.mockResolvedValue([]);
 

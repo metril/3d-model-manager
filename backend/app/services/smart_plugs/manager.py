@@ -3,8 +3,8 @@
 Per plug: refresh state/power; integrate power into the printer's energy
 accumulator (``ha:energy:acc:{pid}``, the same one job start/finish snapshots
 read, see ``costing.job_energy_kwh``) unless the printer already has an HA
-``energy_kwh`` link; auto-off once the printer has been idle with a cold
-nozzle for ``auto_off_after_min``."""
+``energy_kwh`` link; auto-off once a print has ended since the plug was turned
+on and the printer has then been idle (``auto_off_after_min``, or until cool)."""
 
 from __future__ import annotations
 
@@ -19,13 +19,14 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.crypto import decrypt_secret
-from app.models import HaLink, SmartPlug
-from app.models.enums import HaRole
+from app.models import HaLink, PrintJob, SmartPlug
+from app.models.enums import HaRole, PrintJobState
 from app.printers.base import state_key
 from app.services.drying import ACTIVE_DRY_STATUSES
 from app.services.ha_state import energy_acc_key, energy_key
 from app.services.notify import events
 from app.services.printer_state import read_state_sync
+from app.services.redis_pool import get_sync_redis
 from app.services.smart_plugs.drivers import PlugError, PlugStatus, build_driver
 from app.services.tz import default_name
 
@@ -39,6 +40,15 @@ MAX_INTEGRATE_S = 300  # cap one tick's dt so a stalled poller can't invent ener
 
 def idle_key(plug_id: int) -> str:
     return f"plug:idle_since:{plug_id}"
+
+
+def on_since_key(plug_id: int) -> str:
+    """Epoch seconds of the last time the plug was turned (or first seen) on."""
+    return f"plug:on_since:{plug_id}"
+
+
+def note_on(r: Redis, plug: SmartPlug, now: datetime | None = None) -> None:
+    r.set(on_since_key(plug.id), repr((now or datetime.now(UTC)).timestamp()))
 
 
 BOOT_WAIT_S = 300
@@ -137,7 +147,11 @@ def tick(
         try:
             drv = driver_for(session, settings, plug)
             st = drv.status()
+            if st.on and plug.last_state == "off":
+                note_on(r, plug, now)  # switched on outside the app
             apply_status(plug, st, now)
+            if plug.last_state != "off":
+                r.set(on_since_key(plug.id), repr(now.timestamp()), nx=True)
             counts["polled"] += 1
             if st.power_w is not None:
                 _integrate(session, r, plug, st.power_w, now.timestamp())
@@ -146,7 +160,7 @@ def tick(
             _check_alert(plug, st, now)
             if _run_schedule(r, plug, drv, now, wanted) or _run_dry_off(r, plug, drv, now):
                 continue
-            if _maybe_auto_off(r, plug, drv, now, wanted):
+            if _maybe_auto_off(session, r, plug, drv, now, wanted):
                 counts["turned_off"] += 1
         except PlugError as exc:
             plug.last_error = str(exc)[:200]
@@ -233,8 +247,8 @@ def _run_schedule(
         return False
     try:
         local = now.astimezone(ZoneInfo(plug.schedule_tz or default_name()))
-    except Exception:  # noqa: BLE001 -- bad tz name: treat as UTC
-        local = now.astimezone(UTC)
+    except Exception:  # noqa: BLE001 -- bad tz name: use the app time zone
+        local = now.astimezone(ZoneInfo(default_name()))
     minute = local.hour * 60 + local.minute
     for action, hhmm in (("on", plug.schedule_on_time), ("off", plug.schedule_off_time)):
         if not hhmm:
@@ -256,6 +270,8 @@ def _run_schedule(
         plug.last_state = action
         if action == "off":
             mark_offline(r, plug)
+        else:
+            note_on(r, plug, now)
         return True
     return False
 
@@ -292,8 +308,27 @@ def _run_dry_off(r: Redis, plug: SmartPlug, drv, now: datetime) -> bool:
     return True
 
 
+_ENDED = (PrintJobState.FINISHED, PrintJobState.FAILED, PrintJobState.CANCELED)
+
+
+def _print_ended_since_on(session: Session, r: Redis, plug: SmartPlug) -> bool:
+    """A print ran and ended since the plug was turned on, and none is live --
+    otherwise a freshly powered, cold, idle printer would be cut off at once."""
+    since = r.get(on_since_key(plug.id))
+    if since is None:
+        return False
+    jobs = select(PrintJob.id).where(PrintJob.printer_id == plug.printer_id)
+    if session.scalar(jobs.where(PrintJob.state.notin_(_ENDED)).limit(1)) is not None:
+        return False
+    ended = jobs.where(
+        PrintJob.started_at.is_not(None),
+        PrintJob.finished_at > datetime.fromtimestamp(float(since), UTC),
+    )
+    return session.scalar(ended.limit(1)) is not None
+
+
 def _maybe_auto_off(
-    r: Redis, plug: SmartPlug, drv, now: datetime, wanted: set[int] | None = None
+    session: Session, r: Redis, plug: SmartPlug, drv, now: datetime, wanted: set[int] | None = None
 ) -> bool:
     if plug.printer_id is None:
         return False
@@ -311,7 +346,7 @@ def _maybe_auto_off(
         ok = can_power_off(state)
     else:
         ok = _idle_no_drying(state)  # accessories (fan, light): no cold-nozzle gate
-    if not ok:
+    if not ok or not _print_ended_since_on(session, r, plug):
         r.delete(idle_key(plug.id))
         return False
     if not temp_mode:
@@ -342,6 +377,7 @@ def wake_for_queue(session: Session, settings: Settings, r: Redis, printer_ids: 
         try:
             driver_for(session, settings, plug).on()
             plug.last_state = "on"
+            note_on(r, plug)
             r.set(woken_key(plug.printer_id), repr(datetime.now(UTC).timestamp()), ex=3600)
             n += 1
         except PlugError as exc:
@@ -354,6 +390,8 @@ def command(session: Session, settings: Settings, plug: SmartPlug, action: str) 
     """Run ``on``/``off`` now and record the resulting state."""
     drv = driver_for(session, settings, plug)
     getattr(drv, action)()
+    if action == "on":
+        note_on(get_sync_redis(settings.redis_url), plug)
     plug.last_state = action
     plug.last_error = None
     plug.last_polled_at = datetime.now(UTC)

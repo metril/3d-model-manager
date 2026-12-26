@@ -16,6 +16,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
+from app.models.library import File
 from app.models.storage import PendingStorageDelete
 from app.services.storage_backends import backend_for_id_sync, resolve_default_backend_sync
 from app.storage.base import StorageBackend
@@ -67,9 +68,18 @@ def pending_keys(session: Session, keys: Iterable[str]) -> set[str]:
 
 
 def retry_sync(session: Session, settings: Settings) -> int:
-    """Retry queued deletes; returns how many were cleared."""
+    """Retry queued deletes; returns how many were cleared.
+
+    A key that a ``files`` row uses again (re-upload, rename, move) is dropped
+    without deleting anything, whichever backend the file is on: two backends
+    can reach the same storage.
+    """
     cleared = 0
     for row in list(session.execute(select(PendingStorageDelete)).scalars()):
+        if session.scalar(select(File.id).where(File.storage_path == row.key).limit(1)):
+            session.execute(delete(PendingStorageDelete).where(PendingStorageDelete.id == row.id))
+            cleared += 1
+            continue
         try:
             if row.backend_id is None:
                 be, _ = resolve_default_backend_sync(session, settings)

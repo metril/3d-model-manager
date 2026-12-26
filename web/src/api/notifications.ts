@@ -111,6 +111,8 @@ export function useChannels() {
 export function useCreateChannel() {
   const qc = useQueryClient();
   return useMutation({
+    // The channel dialog shows the error inline.
+    meta: { silentError: true },
     mutationFn: (body: ChannelIn) => api.post<NotificationChannel>(`${BASE}/channels`, body),
     onSuccess: () => qc.invalidateQueries({ queryKey: channelsKey }),
   });
@@ -129,14 +131,17 @@ export function useNotifySettings() {
 export function useSaveNotifySettings() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { silentError: true },
     mutationFn: (body: Partial<NotifySettings>) => api.patch<NotifySettings>(`${BASE}/settings`, body),
     onSuccess: (data) => qc.setQueryData(settingsKey, data),
   });
 }
 
-export function useUpdateChannel() {
+/** `silentError`: the caller shows the error itself. */
+export function useUpdateChannel({ silentError = false }: { silentError?: boolean } = {}) {
   const qc = useQueryClient();
   return useMutation({
+    meta: { silentError },
     mutationFn: ({ id, body }: { id: number; body: ChannelPatch }) =>
       api.patch<NotificationChannel>(`${BASE}/channels/${id}`, body),
     onSuccess: () => qc.invalidateQueries({ queryKey: channelsKey }),
@@ -154,6 +159,7 @@ export function useDeleteChannel() {
 export function useTestChannel() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { silentError: true },
     mutationFn: (id: number) => api.post<{ ok: boolean; error: string | null }>(`${BASE}/channels/${id}/test`, {}),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["notifications", "log"] }),
   });
