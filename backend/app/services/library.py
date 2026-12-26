@@ -74,7 +74,7 @@ from app.schemas.library import (
     RevisionSummary,
     TagOut,
 )
-from app.services import derivatives, file_parts, layout, pending_deletes
+from app.services import assembly_files, derivatives, file_parts, layout, pending_deletes
 from app.services import jobs as jobs_service
 from app.services import tags as tags_svc
 from app.services.app_config import get_app_config
@@ -1802,6 +1802,11 @@ async def create_revision(
             )
         )
 
+    # The assembly and design source details, omitted files included.
+    if model.current_revision_id is not None:
+        for stmt in assembly_files.copy_statements(model.current_revision_id, new_revision.id):
+            await db.execute(stmt)
+
     model.current_revision_id = new_revision.id
     await db.commit()
 
@@ -2161,6 +2166,7 @@ async def _hard_delete_file_row(
     with contextlib.suppress(StorageKeyNotFound):
         await anyio.to_thread.run_sync(backend.delete, file.storage_path)
     revision_id = file.revision_id
+    await db.execute(assembly_files.forget_file(revision_id, file.rel_path))
     await db.delete(file)
     # Backlog fold: see `finalize_upload`'s matching comment -- deleting a
     # file never otherwise issues an UPDATE against `models`.

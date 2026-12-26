@@ -351,7 +351,7 @@ async def test_upload_read_and_download(client, make_key, corpus):
     version = (await client.get(f"{BASE}/versions/{vid}", headers=h)).json()
     assert version["editable"] is True
     stl, source = version["files"]
-    assert stl["conversion"] == {"state": "ready", "parts": "none", "error": None}
+    assert stl["conversion"] == {"state": "ready", "parts": "single", "error": None}
     assert source["conversion"]["state"] == "none" and source["format"] == "other"
     assert source["design_source"] is None and source["size"] == 6
     r = await client.get(f"{BASE}/files/{stl['id']}/content", headers=h)
