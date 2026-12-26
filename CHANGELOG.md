@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.43.2](https://github.com/metril/3d-model-manager/compare/v0.43.1...v0.43.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **web:** recreate panels when a pop-out dies without notice ([#471](https://github.com/metril/3d-model-manager/issues/471)) ([0866f96](https://github.com/metril/3d-model-manager/commit/0866f9626ddb1baf9cee9ac0a0c6b8534e89f6e8))
+* **web:** show one Open in OrcaSlicer button ([#469](https://github.com/metril/3d-model-manager/issues/469)) ([df6bd56](https://github.com/metril/3d-model-manager/commit/df6bd56bd0c9554869688f6090f95d3b2048a84c))
+
 ## [0.43.1](https://github.com/metril/3d-model-manager/compare/v0.43.0...v0.43.1) (2026-12-26)
 
 
