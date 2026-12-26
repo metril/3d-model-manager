@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { assembly } from "@/components/viewer/assembly/fixtures.test-util";
 import { StudioWorkspace } from "@/components/model-detail/StudioWorkspace";
 import { useStudioSelection } from "@/components/model-detail/studioSelection";
 import type { FileOut, ModelDetail } from "@/api/types";
@@ -24,6 +25,11 @@ const { modelViewerMock, platePanelMock } = vi.hoisted(() => ({
       {file.rel_path}
     </div>
   )),
+}));
+
+const savedAssembly = vi.hoisted(() => ({ current: null as unknown, loading: false }));
+vi.mock("@/api/assemblies", () => ({
+  useAssembly: () => ({ data: savedAssembly.current, isLoading: savedAssembly.loading }),
 }));
 
 vi.mock("@/components/viewer/ModelViewer", () => ({ default: modelViewerMock }));
@@ -278,5 +284,59 @@ describe("useStudioSelection", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Back to assembly" }));
     expect(await screen.findByTestId("model-viewer")).toBeInTheDocument();
+  });
+});
+
+describe("saved assembly", () => {
+  const file = fakeFile({ id: 1, rel_path: "a.3mf", format: "3mf", glb_status: "ok", blob_hash: "h" });
+
+  function Page() {
+    const studio = useStudioSelection(fakeModel([file]));
+    return <StudioWorkspace model={fakeModel([file])} {...studio} />;
+  }
+  const show = () =>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Page />
+      </QueryClientProvider>,
+    );
+
+  afterEach(() => {
+    savedAssembly.current = null;
+    savedAssembly.loading = false;
+  });
+
+  it("mounts no file view while the request is pending", () => {
+    savedAssembly.current = undefined;
+    savedAssembly.loading = true;
+    show();
+    expect(screen.queryByRole("button", { name: "Parts" })).toBeNull();
+    expect(screen.queryByTestId("model-viewer")).toBeNull();
+  });
+
+  it("shows the file view when the request fails", async () => {
+    savedAssembly.current = undefined;
+    show();
+    expect((await screen.findByTestId("model-viewer")).dataset.parts).toBe("1:1");
+  });
+
+  it("adds no segment or control without one", async () => {
+    show();
+    await screen.findByTestId("model-viewer");
+    expect(screen.queryByRole("radio", { name: "Assembly" })).toBeNull();
+    expect(screen.queryByTestId("assembly-controls")).toBeNull();
+  });
+
+  it("is the default, with the file view one click away", async () => {
+    savedAssembly.current = assembly();
+    show();
+    const viewer = await screen.findByTestId("model-viewer");
+    expect(screen.getByRole("radio", { name: "Assembly" })).toHaveAttribute("aria-checked", "true");
+    expect(viewer.dataset.parts).toBe("-1:1,-2:1");
+    expect(screen.queryByRole("button", { name: /^Paint/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("radio", { name: "Model" }));
+    expect(screen.getByTestId("model-viewer").dataset.parts).toBe("1:1");
+    expect(screen.queryByTestId("assembly-controls")).toBeNull();
   });
 });

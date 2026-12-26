@@ -28,7 +28,9 @@ function ViewerContent({ fill }: { fill?: boolean }) {
       glbable={studio.glbable}
       others={studio.others}
       selection={studio.selection}
+      chosen={studio.chosen}
       onSelectAssembly={studio.onSelectAssembly}
+      onSelectSaved={studio.onSelectSaved}
       onSelectFile={studio.onSelectFile}
       fill={fill}
     />
