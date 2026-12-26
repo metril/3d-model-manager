@@ -162,7 +162,12 @@ def _engine() -> f3d.Engine:
     return engine
 
 
-def render_glb_png(glb: Path, out_png: Path, size: int = 1024) -> None:
+def render_glb_png(
+    glb: Path,
+    out_png: Path,
+    size: int = 1024,
+    camera: tuple[float, float, float] | None = None,
+) -> None:
     """Render ``glb`` (a raw, uncompressed ``glb`` derivative or a merged
     assembly GLB) to a ``size`` x ``size`` PNG at ``out_png``, reusing the
     cached per-process engine.
@@ -171,14 +176,26 @@ def render_glb_png(glb: Path, out_png: Path, size: int = 1024) -> None:
     rendering, not derivative-store plumbing (callers stage/publish through
     ``app.services.derivatives`` themselves, exactly like every other step's
     tool invocation in this pipeline). The scene is cleared after every
+    ``camera`` is the direction from the model (Y-up) towards the viewer, with
+    everything fitted in the frame; ``None`` leaves f3d's own camera alone.
+
     render (success or failure) so the next caller -- another blob's
     ``render_thumb`` step, or the assembly task's merged-scene render --
     starts from an empty scene rather than accumulating geometry.
     """
     engine = _engine()
+    # The camera outlives the scene: put it back for the next caller.
+    saved = engine.window.camera.state if camera else None
     engine.scene.add(str(glb))
     try:
         engine.window.size = size, size
+        if camera:
+            view = engine.window.camera
+            view.position = tuple(f + c for f, c in zip(view.focal_point, camera, strict=True))
+            view.view_up = (0.0, 1.0, 0.0)
+            view.reset_to_bounds()  # keeps the direction, fits the scene
         engine.window.render_to_image(False).save(str(out_png))
     finally:
         engine.scene.clear()
+        if saved is not None:
+            engine.window.camera.state = saved
