@@ -58,6 +58,7 @@ celery_app.conf.update(
     # always match the catch-all first and land on `io`.
     task_routes={
         "app.tasks.pipeline.*": {"queue": "cpu"},
+        "app.tasks.assembly_views.*": {"queue": "cpu"},
         # P4 camera plan Task 7: ffmpeg transcode is CPU-heavy like pipeline's
         # extraction/render steps, same reason it needs its own entry ahead
         # of the general catch-all below.
@@ -70,6 +71,7 @@ celery_app.conf.update(
     imports=(
         "app.tasks.ingest",
         "app.tasks.pipeline",
+        "app.tasks.assembly_views",
         "app.tasks.scan",
         "app.tasks.migrate",
         "app.tasks.relocate",
