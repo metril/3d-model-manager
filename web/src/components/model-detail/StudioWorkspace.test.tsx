@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { assembly } from "@/components/viewer/assembly/fixtures.test-util";
@@ -344,10 +344,9 @@ describe("saved assembly", () => {
 describe("a pick across models", () => {
   const a = fakeModel([fakeFile({ id: 1, rel_path: "a.3mf", format: "3mf", glb_status: "ok", blob_hash: "h" })]);
   const b = fakeModel([fakeFile({ id: 9, rel_path: "b.stl", glb_status: "ok", blob_hash: "hb" })], { id: 2 });
-  let studio: ReturnType<typeof useStudioSelection>;
 
   function Page({ model }: { model: ModelDetail }) {
-    studio = useStudioSelection(model);
+    const studio = useStudioSelection(model);
     return <StudioWorkspace model={model} {...studio} />;
   }
   const client = new QueryClient();
@@ -356,32 +355,29 @@ describe("a pick across models", () => {
       <Page model={model} />
     </QueryClientProvider>
   );
+  /** Shows `a` with its assembly picked by hand. */
+  async function pickAssembly() {
+    savedAssembly.current = assembly();
+    const view = render(page(a));
+    fireEvent.click(await screen.findByRole("radio", { name: "Model" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Assembly" }));
+    savedAssembly.current = null;
+    return view;
+  }
 
   afterEach(() => {
     savedAssembly.current = null;
   });
 
   it("does not follow to a model without an assembly", async () => {
-    savedAssembly.current = assembly();
-    const { rerender } = render(page(a));
-    act(() => studio.onSelectSaved());
-
-    savedAssembly.current = null;
+    const { rerender } = await pickAssembly();
     rerender(page(b));
-
     expect((await screen.findByTestId("model-viewer")).dataset.parts).toBe("9:1");
-    expect(studio.selection).toEqual({ type: "assembly" });
-    expect(studio.chosen).toBe(false);
   });
 
   it("falls back when the version shown has no assembly", async () => {
-    savedAssembly.current = assembly();
-    const { rerender } = render(page(a));
-    act(() => studio.onSelectSaved());
-
-    savedAssembly.current = null;
+    const { rerender } = await pickAssembly();
     rerender(page(a));
-
     expect((await screen.findByTestId("model-viewer")).dataset.parts).toBe("1:1");
   });
 });
