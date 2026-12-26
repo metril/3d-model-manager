@@ -176,12 +176,12 @@ def render_glb_png(
     rendering, not derivative-store plumbing (callers stage/publish through
     ``app.services.derivatives`` themselves, exactly like every other step's
     tool invocation in this pipeline). The scene is cleared after every
-    ``camera`` is the direction from the model (Y-up) towards the viewer, with
-    everything fitted in the frame; ``None`` leaves f3d's own camera alone.
-
     render (success or failure) so the next caller -- another blob's
     ``render_thumb`` step, or the assembly task's merged-scene render --
     starts from an empty scene rather than accumulating geometry.
+
+    ``camera`` is the direction from the model (Y-up) towards the viewer, with
+    everything fitted in the frame; ``None`` leaves f3d's own camera alone.
     """
     engine = _engine()
     # The camera outlives the scene: put it back for the next caller.
