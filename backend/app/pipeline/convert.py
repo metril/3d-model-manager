@@ -17,6 +17,7 @@ import trimesh
 
 from app.models.enums import BlobFormat
 from app.pipeline import cad, meshload, plates3mf, threemf_colour
+from app.services import derivatives
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +71,12 @@ def to_z_up(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
 
 
 def convert_to_glb_file(
-    src: Path, fmt: BlobFormat, dst: Path, *, project: plates3mf.ParsedProject | None = None
+    src: Path,
+    fmt: BlobFormat,
+    dst: Path,
+    *,
+    project: plates3mf.ParsedProject | None = None,
+    keep_raw: Path | None = None,
 ) -> str:
     """Convert ``src`` (a temp file carrying its real extension) to a GLB at
     ``dst``, returning the name of the tool that did the conversion.
@@ -81,6 +87,8 @@ def convert_to_glb_file(
     caller uncaught -- ``app.tasks.pipeline``'s ``convert_to_glb`` step maps
     any of them to a failed derivative + failed job (Global Constraints
     "Failure semantics").
+
+    ``keep_raw`` (STEP only) receives cascadio's untouched output.
     """
     if fmt in _MESH_FORMATS:
         coloured = None
@@ -97,6 +105,11 @@ def convert_to_glb_file(
         return tool
     if fmt is BlobFormat.STEP:
         cascadio.step_to_glb(str(src), str(dst), tol_linear=0.1, tol_angular=0.5)
+        if keep_raw is not None:
+            try:
+                derivatives.publish_path(dst, keep_raw)
+            except OSError:  # only saves the parts step a second conversion
+                logger.warning("keeping raw CAD output failed", exc_info=True)
         _rescale_glb_in_place(dst, _CASCADIO_METERS_TO_MM)
         return "cascadio"
     if fmt is BlobFormat.IGES:
