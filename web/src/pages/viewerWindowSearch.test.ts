@@ -61,3 +61,10 @@ describe("parseViewerWindowSearch", () => {
     });
   });
 });
+
+describe("saved assembly params", () => {
+  it("round-trips through a URL, numbers included", () => {
+    const parsed = parseViewerWindowSearch({ asm: 1, av: "build", st: 2, ex: 1 });
+    expect(parsed).toMatchObject({ asm: "1", av: "build", st: "2", ex: "1" });
+  });
+});

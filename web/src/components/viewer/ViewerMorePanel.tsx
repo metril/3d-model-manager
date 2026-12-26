@@ -99,6 +99,8 @@ export interface ViewerMorePanelProps {
   onApplyAmsColors: (colors: PartColors) => void;
   onOpenWindow: (ids: number[]) => void;
   showWindowButtons: boolean;
+  /** The pop-out shows the whole scene, whatever `checkedList` holds. */
+  wholeScene?: boolean;
   /** Portal target for the Popover/Sheet content -- the fullscreened stage
    * element, so the panel survives fullscreen (risk resolution 2). */
   container: HTMLElement | null;
@@ -127,6 +129,7 @@ function MorePanelBody({
   onApplyAmsColors,
   onOpenWindow,
   showWindowButtons,
+  wholeScene = false,
 }: Omit<ViewerMorePanelProps, "container">) {
   const { t } = useTranslation();
   const handleOrthoToggle = () => {
@@ -253,7 +256,7 @@ function MorePanelBody({
 
       {showWindowButtons && (
         <div className="flex flex-col gap-1.5">
-          <Button type="button" variant="outline" size="sm" disabled={checkedList.length === 0} onClick={() => onOpenWindow(checkedList)}>
+          <Button type="button" variant="outline" size="sm" disabled={!wholeScene && checkedList.length === 0} onClick={() => onOpenWindow(checkedList)}>
             <ExternalLinkIcon />
             {t("viewer.panel.newWindow")}
           </Button>
@@ -268,7 +271,7 @@ function MorePanelBody({
       <div className="flex flex-col gap-1 border-t border-border pt-3 text-xs text-muted-foreground max-sm:hidden [@media(hover:none)]:hidden">
         <span className="font-medium tracking-wide uppercase">{t("viewer.hotkeys")}</span>
         <span>{t("viewer.hotkeyLegend")}</span>
-        <span data-testid="plate-hotkeys">{t("viewer.hotkeyPlates")}</span>
+        {!wholeScene && <span data-testid="plate-hotkeys">{t("viewer.hotkeyPlates")}</span>}
       </div>
     </div>
   );

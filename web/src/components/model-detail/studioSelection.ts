@@ -4,14 +4,14 @@ import { glbFiles, pickViewerFiles } from "@/components/viewer/viewable";
 import type { FileOut, ModelDetail } from "@/api/types";
 
 /** What the studio surface's selection points at -- the synthetic combined-
- * assembly entry, or one non-combinable file (sliced/gcode/pending/failed/
+ * assembly entry, the version's saved assembly, or one non-combinable file (sliced/gcode/pending/failed/
  * unsupported). Shared with `StudioWorkspace`/`StudioSurface` so all three
  * agree on the shape without a circular import. */
-export type StudioSelection = { type: "assembly" } | { type: "file"; id: number };
+export type StudioSelection = { type: "assembly" } | { type: "saved" } | { type: "file"; id: number };
 
 export function isSameSelection(a: StudioSelection | undefined, b: StudioSelection): boolean {
   if (!a) return false;
-  if (a.type === "assembly") return b.type === "assembly";
+  if (a.type !== "file") return b.type === a.type;
   return b.type === "file" && a.id === b.id;
 }
 
@@ -32,6 +32,10 @@ export function useStudioSelection(model: ModelDetail | undefined): {
   glbable: FileOut[];
   others: FileOut[];
   onSelectAssembly: () => void;
+  /** Shows the version's saved assembly. */
+  onSelectSaved: () => void;
+  /** The user picked what is shown (otherwise a saved assembly takes over). */
+  chosen: boolean;
   /** Switches the surface to one specific non-assembly file (sliced preview). */
   onSelectFile: (file: FileOut) => void;
   /** Files-card row action (eye icon): jumps the studio surface to this
@@ -47,6 +51,12 @@ export function useStudioSelection(model: ModelDetail | undefined): {
   );
   const [raw, setRaw] = useState<StudioSelection | undefined>(() => defaultSelection(glbable, others));
 
+  const [chosen, setChosen] = useState(false);
+  const choose = useCallback((next: StudioSelection) => {
+    setRaw(next);
+    setChosen(true);
+  }, []);
+
   // A selection that no longer resolves against the CURRENT file set (a
   // "file" pointing at an id that's gone, or "assembly" when no glb parts
   // exist any more -- e.g. navigating to a different model, or a pending
@@ -54,22 +64,23 @@ export function useStudioSelection(model: ModelDetail | undefined): {
   // to the same default a fresh mount would have seeded, instead of a blank
   // surface.
   const resolved: StudioSelection | undefined =
-    raw && (raw.type === "assembly" ? glbable.length > 0 : others.some((file) => file.id === raw.id))
+    raw && (raw.type === "saved" || (raw.type === "assembly" ? glbable.length > 0 : others.some((file) => file.id === raw.id)))
       ? raw
       : defaultSelection(glbable, others);
   // Primitive key keeps `selection` identity-stable across renders.
-  const selKey = resolved ? (resolved.type === "assembly" ? "assembly" : `file:${resolved.id}`) : "";
+  const selKey = resolved ? (resolved.type === "file" ? `file:${resolved.id}` : resolved.type) : "";
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const selection = useMemo(() => resolved, [selKey]);
-  const onSelectAssembly = useCallback(() => setRaw({ type: "assembly" }), []);
-  const onSelectFile = useCallback((file: FileOut) => setRaw({ type: "file", id: file.id }), []);
+  const onSelectAssembly = useCallback(() => choose({ type: "assembly" }), [choose]);
+  const onSelectSaved = useCallback(() => choose({ type: "saved" }), [choose]);
+  const onSelectFile = useCallback((file: FileOut) => choose({ type: "file", id: file.id }), [choose]);
   const onViewIn3D = useCallback(
-    (file: FileOut) => setRaw(file.glb_status === "ok" ? { type: "assembly" } : { type: "file", id: file.id }),
-    [],
+    (file: FileOut) => choose(file.glb_status === "ok" ? { type: "assembly" } : { type: "file", id: file.id }),
+    [choose],
   );
 
   return useMemo(
-    () => ({ selection, glbable, others, onSelectAssembly, onSelectFile, onViewIn3D }),
-    [selection, glbable, others, onSelectAssembly, onSelectFile, onViewIn3D],
+    () => ({ selection, glbable, others, chosen, onSelectAssembly, onSelectSaved, onSelectFile, onViewIn3D }),
+    [selection, glbable, others, chosen, onSelectAssembly, onSelectSaved, onSelectFile, onViewIn3D],
   );
 }

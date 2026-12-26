@@ -31,7 +31,7 @@ const value = {
   setEditMode: vi.fn(),
   relocateOpen: false,
   setRelocateOpen: vi.fn(),
-  studio: { selection: undefined, glbable: [], others: [], onSelectAssembly: vi.fn(),
+  studio: { selection: undefined, glbable: [], others: [], onSelectAssembly: vi.fn(), onSelectSaved: vi.fn(), chosen: false,
       onSelectFile: vi.fn(), onViewIn3D: vi.fn() },
 } as ModelDetailContextValue;
 

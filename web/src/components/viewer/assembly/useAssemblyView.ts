@@ -1,0 +1,178 @@
+/** View state of a saved assembly (view, slider, step, hidden, selected) and
+ * the parts it puts on the stage. Nothing here is saved. */
+import { useCallback, useMemo, useState } from "react";
+
+import type { Assembly, AssemblyComponent } from "@/api/assemblies";
+import type { FileOut } from "@/api/types";
+import {
+  buildInstances,
+  componentPose,
+  componentsUnder,
+  findView,
+  isDrawable,
+  viewSteps,
+  type Box,
+  type Instance,
+} from "@/components/viewer/assembly/assemblyMath";
+import { GLB_CACHE_V, glbUrl, type ViewerPart } from "@/components/viewer/viewable";
+
+export interface AssemblyInitial {
+  viewId?: string;
+  explode?: number;
+  step?: number | null;
+}
+
+export interface NodeRef {
+  id: string;
+  kind: "group" | "component";
+}
+
+/** What the lazy scene needs. Stable while only the slider or visibility moves. */
+export interface AssemblySceneModel {
+  instances: Instance[];
+  box: Box | null;
+  shift: [number, number, number];
+  selected: ReadonlySet<string>;
+  /** Per instance id, mm in the document's Z-up frame. */
+  offsets: ReadonlyMap<number, [number, number, number]>;
+  onFail: (url: string) => void;
+}
+
+export type ComponentBadge = "missing" | "changed" | "pending" | "failed";
+
+const NONE: ReadonlySet<string> = new Set();
+const NO_DOC: Assembly = { version: 0, revision_id: 0, groups: [], components: [], views: [] };
+
+/** `null` while the version has no assembly. */
+export function useAssemblyView(saved: Assembly | null | undefined, files: FileOut[], initial?: AssemblyInitial) {
+  const doc = saved ?? NO_DOC;
+  const [viewId, setViewId] = useState(initial?.viewId);
+  const [explode, setExplode] = useState(initial?.explode ?? 0);
+  const [rawStep, setStepState] = useState<number | null>(initial?.step ?? null);
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(NONE);
+  const [isolated, setIsolated] = useState<NodeRef | null>(null);
+  const [selectedRef, setSelected] = useState<NodeRef | null>(null);
+  const [failedUrls, setFailedUrls] = useState<ReadonlySet<string>>(NONE);
+
+  const view = findView(doc, viewId);
+  const steps = useMemo(() => viewSteps(view), [view]);
+  const step = rawStep !== null && steps.includes(rawStep) ? rawStep : null;
+
+  const scene = useMemo(
+    () =>
+      buildInstances(doc.components, (c: AssemblyComponent) => {
+        const file = files.find((f) => f.blob_hash === c.blob_hash);
+        return file ? glbUrl(file) : `/api/blobs/${c.blob_hash}/glb?v=${GLB_CACHE_V}`;
+      }),
+    [doc, files],
+  );
+
+  const under = useCallback(
+    (ref: NodeRef) => componentsUnder(ref.id, ref.kind, doc.groups, doc.components),
+    [doc],
+  );
+  const effectiveHidden = useMemo<ReadonlySet<string>>(() => {
+    if (!isolated) return hidden;
+    const keep = new Set(under(isolated));
+    return new Set(doc.components.filter((c) => !keep.has(c.id)).map((c) => c.id));
+  }, [doc, hidden, isolated, under]);
+
+  const selected = useMemo<ReadonlySet<string>>(
+    () => (selectedRef ? new Set(under(selectedRef)) : NONE),
+    [selectedRef, under],
+  );
+
+  const parts: ViewerPart[] = useMemo(
+    () =>
+      scene.instances.map((instance) => ({
+        id: instance.id,
+        url: instance.url,
+        visible: !effectiveHidden.has(instance.componentId) && !componentPose(view, instance.componentId, 0, step).hidden,
+      })),
+    [scene, effectiveHidden, view, step],
+  );
+
+  /** Per instance, in the document's frame. */
+  const offsets = useMemo(
+    () => new Map(scene.instances.map((i) => [i.id, componentPose(view, i.componentId, explode, step).offset])),
+    [scene, view, explode, step],
+  );
+
+  const onFail = useCallback((url: string) => {
+    setFailedUrls((prev) => (prev.has(url) ? prev : new Set(prev).add(url)));
+  }, []);
+
+  const sceneModel: AssemblySceneModel = useMemo(
+    () => ({ ...scene, selected, offsets, onFail }),
+    [scene, selected, offsets, onFail],
+  );
+
+  const badges = useMemo(() => {
+    const failed = new Set(scene.instances.filter((i) => failedUrls.has(i.url)).map((i) => i.componentId));
+    const map = new Map<string, ComponentBadge>();
+    for (const c of doc.components) {
+      if (failed.has(c.id)) map.set(c.id, "failed");
+      else if (c.status !== "ok") map.set(c.id, c.status);
+      else if (!isDrawable(c)) map.set(c.id, "failed");
+    }
+    return map;
+  }, [doc, scene, failedUrls]);
+
+  /** Flips the eye of a row, starting from what is on screen now. */
+  function toggleHidden(ref: NodeRef) {
+    const ids = under(ref);
+    const next = new Set(effectiveHidden);
+    const show = ids.every((id) => next.has(id));
+    for (const id of ids) {
+      if (show) next.delete(id);
+      else next.add(id);
+    }
+    setHidden(next);
+    setIsolated(null);
+  }
+
+  if (!saved) return null;
+
+  return {
+    doc,
+    view,
+    setViewId,
+    explode,
+    setExplode,
+    steps,
+    step,
+    setStep(next: number | null) {
+      setStepState(next);
+      if (next !== null) setExplode(1);
+    },
+    under,
+    hidden: effectiveHidden,
+    toggleHidden,
+    isolated,
+    toggleIsolated(ref: NodeRef) {
+      setIsolated((prev) => (prev?.id === ref.id && prev.kind === ref.kind ? null : ref));
+    },
+    canShowAll: isolated !== null || hidden.size > 0,
+    showAll() {
+      setIsolated(null);
+      setHidden(NONE);
+    },
+    selectedRef,
+    select(ref: NodeRef) {
+      setSelected((prev) => (prev?.id === ref.id && prev.kind === ref.kind ? null : ref));
+    },
+    badges,
+    parts,
+    scene: sceneModel,
+    /** The URL state of the pop-out window. */
+    windowParams(): Record<string, string> {
+      const params: Record<string, string> = { asm: "1" };
+      if (view) params.av = view.id;
+      if (step !== null) params.st = String(step);
+      if (explode !== 0) params.ex = explode.toFixed(2);
+      return params;
+    },
+  };
+}
+
+export type AssemblyViewState = NonNullable<ReturnType<typeof useAssemblyView>>;
