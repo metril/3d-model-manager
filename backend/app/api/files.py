@@ -389,10 +389,23 @@ async def _download_file(
     if file is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"file {file_id} not found")
 
-    filename = PurePosixPath(file.rel_path).name
-    if url_filename is not None and url_filename != filename:
+    if url_filename is not None and url_filename != PurePosixPath(file.rel_path).name:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "filename does not match this file")
 
+    return await serve_file(db, settings, file, member=member, plate=plate, inline=inline)
+
+
+async def serve_file(
+    db: AsyncSession,
+    settings: Settings,
+    file: File,
+    *,
+    member: str | None = None,
+    plate: int | None = None,
+    inline: bool = False,
+) -> StreamingResponse:
+    """Stream an already-authorised file (see ``_download_file``)."""
+    filename = PurePosixPath(file.rel_path).name
     backend = await resolve_backend_for_file(db, settings, file)
     if file.verified_at is None:
         exists = await anyio.to_thread.run_sync(backend.exists, file.storage_path)

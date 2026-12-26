@@ -19,10 +19,11 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import unicodedata
 import uuid
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Literal
 
@@ -243,12 +244,15 @@ async def _build_file_enrichments(
 # -- models -------------------------------------------------------------
 
 
-async def _unique_slug(db: AsyncSession, name: str) -> str:
-    """Base slug, uniquified with ``-2``, ``-3``, ... on collision."""
+async def _unique_slug(db: AsyncSession, backend: StorageBackend, name: str) -> str:
+    """Base slug, uniquified with ``-2``, ``-3``, ... on collision with a
+    model or with a folder already on storage."""
     base = layout.slug_for(name)
     slug = base
     suffix = 2
-    while await db.scalar(select(Model.id).where(Model.slug == slug)) is not None:
+    while await db.scalar(
+        select(Model.id).where(Model.slug == slug)
+    ) is not None or await anyio.to_thread.run_sync(layout.is_occupied, backend, slug):
         slug = f"{base}-{suffix}"
         suffix += 1
     return slug
@@ -278,7 +282,7 @@ async def create_model(
     409, an unexpected storage error) rolls back the model too, instead of
     leaving an orphan, file-less Model durably committed on its own.
     """
-    slug = await _unique_slug(db, name)
+    slug = await _unique_slug(db, backend, name)
     # `tags=[]` marks the relationship collection as already-loaded on this
     # (about to become persistent) instance -- without it, a bare
     # `model.tags` access later in the same request (build_model_detail)
@@ -324,11 +328,13 @@ async def create_model(
     return model
 
 
-def _unique_slug_sync(session: SyncSession, name: str) -> str:
+def _unique_slug_sync(session: SyncSession, backend: StorageBackend, name: str) -> str:
     base = layout.slug_for(name)
     slug = base
     suffix = 2
-    while session.scalar(select(Model.id).where(Model.slug == slug)) is not None:
+    while session.scalar(
+        select(Model.id).where(Model.slug == slug)
+    ) is not None or layout.is_occupied(backend, slug):
         slug = f"{base}-{suffix}"
         suffix += 1
     return slug
@@ -372,7 +378,7 @@ def create_imported_model_sync(
     ``source_collection_id``/``source_collection_title`` (Branch 3 Task 1) are
     the followed collection this import came from, if any -- ``None`` for a
     manually-pasted URL."""
-    slug = _unique_slug_sync(session, name)
+    slug = _unique_slug_sync(session, backend, name)
     model = Model(
         slug=slug,
         name=name,
@@ -1615,6 +1621,25 @@ async def list_revisions(db: AsyncSession, model: Model) -> list[RevisionSummary
     ]
 
 
+class OpError(HTTPException):
+    """A refused library operation, with a stable machine-readable ``code``."""
+
+    def __init__(
+        self, status_code: int, code: str, detail: str, headers: dict[str, str] | None = None
+    ) -> None:
+        super().__init__(status_code, detail, headers)
+        self.code = code
+
+
+def _store_failed(what: str) -> OpError:
+    return OpError(
+        status.HTTP_409_CONFLICT,
+        "store_failed",
+        f"{what} was never stored: leave it out of the new version "
+        "(replace_paths) or replace it in the web app",
+    )
+
+
 async def create_revision(
     db: AsyncSession,
     backend: StorageBackend,
@@ -1624,8 +1649,12 @@ async def create_revision(
     name: str | None,
     note: str | None,
     created_by_user_id: int | None = None,
+    omit_paths: Sequence[str] = (),
 ) -> Revision:
-    """Full-snapshot-copy the current revision's files into a new revision
+    """``omit_paths``: files of the current revision NOT copied into the new
+    one (each must exist, else 422).
+
+    Full-snapshot-copy the current revision's files into a new revision
     (SPEC "Storage layer" -> "New revision"): mkdirs -> ``backend.copy()``
     each file, reusing blob hashes (no re-hash) -> insert ``files`` rows ->
     bump ``current_revision_id``.
@@ -1652,6 +1681,16 @@ async def create_revision(
                 await db.execute(select(File).where(File.revision_id == model.current_revision_id))
             ).scalars()
         )
+
+    if omit_paths:
+        omit = set(omit_paths)
+        if missing := omit - {f.rel_path for f in old_files}:
+            raise OpError(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "unknown_path",
+                f"not in the current version: {', '.join(sorted(missing))}",
+            )
+        old_files = [f for f in old_files if f.rel_path not in omit]
 
     # Pre-check BEFORE creating the new revision row or touching disk:
     # `backend.copy()` on a file whose store job hasn't settled raises
@@ -1685,6 +1724,20 @@ async def create_revision(
             backend_by_id.setdefault(bid, default_backend)
         old_file_backend_id[old_file.id] = bid
 
+    # An unverified source with no live job: copy it only if its bytes are
+    # really there, or the copy would be marked verified.
+    for old_file in old_files:
+        if old_file.verified_at is None and not await anyio.to_thread.run_sync(
+            layout.object_matches,
+            backend_by_id[old_file_backend_id[old_file.id]],
+            old_file.storage_path,
+            old_file.blob_hash,
+        ):
+            raise _store_failed(old_file.rel_path)
+
+    dir_name = await anyio.to_thread.run_sync(
+        layout.free_name, [backend, *backend_by_id.values()], f"{model.slug}/", dir_name
+    )
     new_revision = Revision(
         model_id=model.id,
         number=next_number,
@@ -1710,8 +1763,12 @@ async def create_revision(
             new_key = layout.file_key(model.slug, dir_name, old_file.rel_path)
             be.copy(old_file.storage_path, new_key)
 
-    await anyio.to_thread.run_sync(_snapshot_copy)
+    try:
+        await anyio.to_thread.run_sync(_snapshot_copy)
+    except StorageKeyNotFound:
+        raise _store_failed("a file of the current version") from None
 
+    now = datetime.now(UTC)
     new_files: list[File] = []
     for old_file in old_files:
         new_file = File(
@@ -1719,10 +1776,9 @@ async def create_revision(
             blob_hash=old_file.blob_hash,
             rel_path=old_file.rel_path,
             storage_path=layout.file_key(model.slug, dir_name, old_file.rel_path),
-            # Unverified until a scan (SPEC "Rescan/reconcile") touches
-            # it -- the copy itself is trusted, but nothing has stat'd
-            # the resulting file yet.
-            verified_at=None,
+            # The copy succeeded and no store job will ever settle this
+            # row: unverified, the reaper would take it for an orphan.
+            verified_at=now,
             backend_id=old_file_backend_id[old_file.id],
             created_by_user_id=created_by_user_id,
         )
@@ -1733,7 +1789,7 @@ async def create_revision(
         await db.flush()  # assigns new_file.id, needed for file_locations below
         for new_file in new_files:
             db.add(
-                FileLocation(file_id=new_file.id, backend_id=new_file.backend_id, verified_at=None)
+                FileLocation(file_id=new_file.id, backend_id=new_file.backend_id, verified_at=now)
             )
         # Prints keep pointing at their parts, now the copies.
         old_to_new = {o.id: n.id for o, n in zip(old_files, new_files, strict=True)}
@@ -1929,6 +1985,7 @@ async def finalize_upload(
     created_by_user_id: int | None = None,
     job_id: uuid.UUID | None = None,
     replaced_ids: list[int] | None = None,
+    new_path_only: bool = False,
 ) -> File:
     """Upsert the ``Blob`` by hash (dedupe) and create/replace the ``File``
     row once the upload's bytes are fully spooled and hashed (Task 6
@@ -1942,6 +1999,10 @@ async def finalize_upload(
     ``replaced_ids``: when given, the replaced ``File`` is parked under a
     tombstone ``rel_path`` instead of deleted and its id appended here, so the
     caller can delete it once the store job is enqueued (or restore it).
+
+    ``new_path_only`` (library API): refuse, under the model lock, any path
+    that is not in normal form or that collides with an existing file or
+    folder of the revision. Never combined with ``replace``.
 
     ``after_blob_flush`` (R13a's ``POST /models/{slug}/cover``) runs once
     the ``Blob`` row is guaranteed to exist in this transaction -- a caller
@@ -1957,6 +2018,9 @@ async def finalize_upload(
             status.HTTP_409_CONFLICT,
             "uploads are only allowed on the model's current revision",
         )
+    if new_path_only:
+        assert not replace
+        await check_new_path(db, revision.id, rel_path)
     # KEY SHARE: the leftover-blob sweep skips this row until we commit.
     blob = (
         await db.execute(
@@ -2059,6 +2123,10 @@ async def finalize_upload(
         # raised had it lost the race instead of winning it, rather than an
         # unhandled IntegrityError surfacing as a 500.
         await db.rollback()
+        if new_path_only:
+            raise OpError(
+                status.HTTP_409_CONFLICT, "path_exists", f"{rel_path!r} already exists"
+            ) from None
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             f"rel_path {rel_path!r} already exists on this revision; pass replace=true",
@@ -2185,6 +2253,44 @@ def move_target_clash(target: str, others: Iterable[str]) -> str | None:
         if o == t or o.startswith(t + "/") or t.startswith(o + "/"):
             return other
     return None
+
+
+def new_path_error(rel: str) -> str | None:
+    """Stricter than ``validate_move_target``: also refuses names that some
+    storage backends fold onto other names or cannot hold."""
+    if error := validate_move_target(rel):
+        return error
+    # ":" opens an NTFS stream; ".replaced-" marks the reaper's tombstones.
+    if ":" in rel or ".replaced-" in rel.casefold():
+        return f"unsafe rel_path: {rel!r}"
+    if len(rel) > 1024 or any(ord(c) < 32 or ord(c) == 127 for c in rel):
+        return f"unsafe rel_path: {rel!r}"
+    for part in PurePosixPath(rel).parts:
+        # ".tdmm-" is the storage backends' staging namespace.
+        if (
+            len(part.encode()) > 255
+            or part.endswith((" ", "."))
+            or part.casefold().startswith(".tdmm-")
+        ):
+            return f"unsafe rel_path: {rel!r}"
+    return None
+
+
+async def check_new_path(db: AsyncSession, revision_id: int, rel_path: str) -> None:
+    """422 for an unacceptable path, 409 ``path_exists`` when it collides with
+    an existing file or folder (ignoring case and Unicode normalisation)."""
+    if error := new_path_error(rel_path):
+        raise OpError(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid_path", error)
+    others = (
+        await db.execute(select(File.rel_path).where(File.revision_id == revision_id))
+    ).scalars()
+    clash = move_target_clash(
+        unicodedata.normalize("NFC", rel_path), (unicodedata.normalize("NFC", o) for o in others)
+    )
+    if clash is not None:
+        raise OpError(
+            status.HTTP_409_CONFLICT, "path_exists", f"{rel_path!r} collides with {clash!r}"
+        )
 
 
 async def plan_file_moves(

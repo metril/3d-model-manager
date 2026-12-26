@@ -637,7 +637,9 @@ def _store_redownload_as_new_revision(
     backend, _default_backend_id = resolve_default_backend_sync(s, settings)
     max_number = s.scalar(select(func.max(Revision.number)).where(Revision.model_id == model.id))
     next_number = (max_number or 0) + 1
-    dir_name = layout.revision_dir_name(next_number, "re-downloaded")
+    dir_name = layout.free_name(
+        [backend], f"{model.slug}/", layout.revision_dir_name(next_number, "re-downloaded")
+    )
     revision = Revision(
         model_id=model.id, number=next_number, name="re-downloaded", dir_name=dir_name
     )
