@@ -439,6 +439,7 @@ class NoteOut(BaseModel):
     model_id: int
     revision_id: int | None
     body: str
+    created_by_user_id: int | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -449,6 +450,7 @@ class NoteOut(BaseModel):
             model_id=note.model_id,
             revision_id=note.revision_id,
             body=note.body,
+            created_by_user_id=note.created_by_user_id,
             created_at=note.created_at,
             updated_at=note.updated_at,
         )

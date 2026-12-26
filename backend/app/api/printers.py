@@ -279,9 +279,19 @@ async def update_printer(
     payload: PrinterUpdate,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
 ) -> PrinterOut:
     printer = await _get_or_404(db, printer_id)
     data = payload.model_dump(exclude_unset=True)
+    # A stored code is not sent to a new address on a non-admin's say-so
+    # (admins may keep it: DHCP moves are common).
+    new_code = (data.get("access_code") or "").strip() not in ("", _REDACTED_SENTINEL)
+    moved = data.get("host") not in (None, printer.host)
+    if moved and not new_code and printer.access_code_enc and not ctx.is_admin:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "the printer address changed: enter the access code again",
+        )
     if "access_code" in data:
         code = (data.pop("access_code") or "").strip()
         if code not in ("", _REDACTED_SENTINEL):

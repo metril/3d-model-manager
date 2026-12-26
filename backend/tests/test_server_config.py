@@ -550,6 +550,21 @@ async def test_orcaslicer_token_masked_and_kept_on_put(authenticated_client) -> 
 
 
 @pytest.mark.asyncio
+async def test_orcaslicer_token_is_not_sent_to_a_new_launcher_url(authenticated_client) -> None:
+    cfg = (await authenticated_client.get("/api/settings/server")).json()["config"]
+    put = await authenticated_client.put(
+        "/api/settings/server", json={**cfg, "orcaslicer_launcher_token": "abc"}
+    )
+    moved = {**put.json()["config"], "orcaslicer_launcher_url": "http://evil.test:3010"}
+    r = await authenticated_client.put("/api/settings/server", json=moved)
+    assert r.status_code == 422 and "token" in r.json()["detail"]
+    ok = await authenticated_client.put(
+        "/api/settings/server", json={**moved, "orcaslicer_launcher_token": "abc"}
+    )
+    assert ok.status_code == 200, ok.text
+
+
+@pytest.mark.asyncio
 async def test_probe_slicer_falls_back_to_bambu_version():
     from app.api.server_settings import _probe_slicer
 

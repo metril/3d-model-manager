@@ -17,6 +17,7 @@ the scanner (SPEC M3 "Rescan/reconcile") -- not handled here.
 
 from __future__ import annotations
 
+import errno
 import logging
 import unicodedata
 import uuid
@@ -81,7 +82,6 @@ from app.services.costing import CostRates
 from app.services.cursor import decode_cursor, encode_cursor
 from app.services.storage_backends import (
     backend_for_id,
-    resolve_backend_for_file,
     resolve_default_backend,
 )
 from app.storage.base import StorageBackend
@@ -448,6 +448,7 @@ def store_imported_file_sync(
     source_meta: dict | None = None,
     inherit_part_links: Sequence[int] = (),
     inline: bool = False,
+    created: list[int] | None = None,
 ) -> File:
     """The §3a ingest seam for one staged import file (SYNC twin of the
     ``finalize_upload`` + ``create_job`` + ``store_to_backend.apply_async``
@@ -498,6 +499,7 @@ def store_imported_file_sync(
     taken = session.scalars(select(File.rel_path).where(File.revision_id == revision.id))
     rel_path = _importable_rel_path(staged.rel_path, taken)
     storage_path = layout.file_key(model.slug, revision.dir_name, rel_path)
+    pending_deletes.lock_sync(session, [storage_path])
     session.execute(_forget_pending_deletes(storage_path))
     file = File(
         revision_id=revision.id,
@@ -513,6 +515,8 @@ def store_imported_file_sync(
         session.execute(file_parts.repoint_stmt(inherit_part_links, file.id))
     session.commit()
     session.refresh(file)
+    if created is not None:
+        created.append(file.id)
     job = jobs_service.create_job_sync(
         session, id=staged.token, type="store_to_backend", subject_type="file", subject_id=file.id
     )
@@ -738,51 +742,22 @@ async def hard_delete_model(
         )
 
     sidecar_key = layout.sidecar_key(model.slug)  # the commit below expires the ORM row
-    sidecar_target = [(backend, None, sidecar_key)]
-
+    targets: list[tuple[int | None, str]] = [(None, sidecar_key)]
     if files:
-        file_ids = [f.id for f in files]
-        locations = list(
-            (
-                await db.execute(select(FileLocation).where(FileLocation.file_id.in_(file_ids)))
-            ).scalars()
-        )
-        storage_path_by_file_id = {f.id: f.storage_path for f in files}
-
-        # Resolve every backend instance up front (async, off the DB) so the
-        # actual deletes below can run as one synchronous batch, off the
-        # event loop thread (`anyio.to_thread.run_sync`, per
-        # `app.storage.base`'s threading rule).
-        primary_backend_by_file_id: dict[int, StorageBackend] = {}
-        for file in files:
-            primary_backend_by_file_id[file.id] = await resolve_backend_for_file(db, settings, file)
-        location_backend_by_id: dict[int, StorageBackend] = {}
-        for loc in locations:
-            if loc.backend_id not in location_backend_by_id:
-                location_backend_by_id[loc.backend_id] = await backend_for_id(
-                    db, settings, loc.backend_id
-                )
-
-        # Snapshot plain values: the commit below expires/deletes the ORM rows.
-        targets = [
-            (primary_backend_by_file_id[f.id], f.backend_id, f.storage_path) for f in files
-        ] + [
-            (
-                location_backend_by_id[loc.backend_id],
-                loc.backend_id,
-                storage_path_by_file_id[loc.file_id],
+        paths = {f.id: f.storage_path for f in files}
+        targets += [(f.backend_id, f.storage_path) for f in files]
+        targets += [
+            (loc.backend_id, paths[loc.file_id])
+            for loc in await db.scalars(
+                select(FileLocation).where(FileLocation.file_id.in_(list(paths)))
             )
-            for loc in locations
         ]
-        targets += sidecar_target
-    else:
-        targets = sidecar_target
 
     # DB first: a failed commit must never leave rows pointing at deleted blobs.
+    queued = await pending_deletes.queue_async(db, targets)
     await db.execute(sa_delete(Model).where(Model.id == model.id))
     await db.commit()
-    failed = await anyio.to_thread.run_sync(pending_deletes.delete_collecting, targets)
-    await pending_deletes.record_async(db, failed)
+    await pending_deletes.purge_async(settings, queued)
 
 
 async def bulk_hard_delete_models(
@@ -1783,9 +1758,6 @@ async def create_revision(
                 f"not in the current version: {', '.join(sorted(missing))}",
             )
         old_files = [f for f in old_files if f.rel_path not in omit]
-    # A name too long to store has no bytes to carry over.
-    old_files = [f for f in old_files if not segment_too_long(f.storage_path)]
-
     # Pre-check BEFORE creating the new revision row or touching disk:
     # `backend.copy()` on a file whose store job hasn't settled raises
     # `StorageKeyNotFound` (the source object may not exist yet), which would
@@ -1818,6 +1790,21 @@ async def create_revision(
             backend_by_id.setdefault(bid, default_backend)
         old_file_backend_id[old_file.id] = bid
 
+    # A file whose name local disk refused has no bytes to carry over; S3 and
+    # SMB do store long names, so ask the storage.
+    def _never_stored(f: File) -> bool:
+        if f.verified_at is not None or not segment_too_long(f.storage_path):
+            return False
+        try:
+            return not backend_by_id[old_file_backend_id[f.id]].exists(f.storage_path)
+        except OSError as exc:
+            if exc.errno != errno.ENAMETOOLONG:
+                raise
+            return True
+
+    skipped = {f.id for f in old_files if await anyio.to_thread.run_sync(_never_stored, f)}
+    old_files = [f for f in old_files if f.id not in skipped]
+
     # An unverified source with no live job: copy it only if its bytes are
     # really there, or the copy would be marked verified.
     for old_file in old_files:
@@ -1842,6 +1829,10 @@ async def create_revision(
     )
     db.add(new_revision)
     await db.flush()
+    # The copies exist before their rows do.
+    await pending_deletes.lock_async(
+        db, [layout.file_key(model.slug, dir_name, f.rel_path) for f in old_files]
+    )
 
     def _snapshot_copy() -> None:
         if not old_files:
@@ -2201,6 +2192,7 @@ async def finalize_upload(
             await db.flush()
 
     storage_path = layout.file_key(model.slug, revision.dir_name, rel_path)
+    await pending_deletes.lock_async(db, [storage_path])
     await db.execute(_forget_pending_deletes(storage_path))
     file = File(
         revision_id=revision.id,
@@ -2258,76 +2250,24 @@ async def finalize_upload(
     return file
 
 
-async def _delete_targets(
-    db: AsyncSession, settings: Settings, file: File
-) -> tuple[list[tuple[StorageBackend, int | None, str]], list[tuple[int | None, str]]]:
-    """``(deletable, unreachable)`` copies of ``file``'s object: its primary
-    and every ``file_locations`` replica. Both are empty when another row of
-    the revision names the same object (rows written before paths had to be
-    normal), or when the name is too long to have ever been stored."""
-    path = file.storage_path
-    if segment_too_long(path):
-        return [], []
-    others = list(
-        await db.scalars(
-            select(File.storage_path).where(
-                File.revision_id == file.revision_id, File.id != file.id
-            )
-        )
-    )
-    ids = {file.backend_id} | set(
-        await db.scalars(select(FileLocation.backend_id).where(FileLocation.file_id == file.id))
-    )
-    fold = False
-    if others:
-        # SMB folds case, so there a case-only twin is the same object.
-        kinds = await db.scalars(
-            select(StorageBackendRow.scheme).where(StorageBackendRow.id.in_(ids - {None}))
-        )
-        fold = "smb" in set(kinds)
-
-    def norm(key: str) -> str:
-        key = str(PurePosixPath(key))
-        return key.casefold() if fold else key
-
-    if norm(path) in {norm(o) for o in others}:
-        return [], []
-    targets: list[tuple[StorageBackend, int | None, str]] = []
-    unreachable: list[tuple[int | None, str]] = []
-    # A replica row for the primary names the same copy: once is enough.
-    if file.backend_id is None:
-        _, default_id = await resolve_default_backend(db, settings)
-        if default_id in ids:
-            ids.discard(None)
-    for backend_id in ids:
-        try:
-            if backend_id is None:
-                backend, _ = await resolve_default_backend(db, settings)
-            else:
-                backend = await backend_for_id(db, settings, backend_id)
-        except Exception:
-            log.warning("storage backend %s unavailable; delete of %s queued", backend_id, path)
-            unreachable.append((backend_id, path))
-            continue
-        targets.append((backend, backend_id, path))
-    return targets, unreachable
-
-
 async def _hard_delete_file_row(
     db: AsyncSession, settings: Settings, *, file: File, model: Model
 ) -> None:
     """Post-guard body shared by ``delete_file`` and
     ``try_delete_duplicate_copy`` (Round 11 Task 2): delete the ``File`` row,
-    bump the owning model's ``updated_at``, commit, delete every stored copy
-    of its bytes, then re-check the revision for an assembly render. Callers
-    own the raising/skip-reason guard checks -- this is exactly the part that
-    must not diverge between them.
-
-    The row goes first, so a copy that can't be deleted now is recorded in
-    ``pending_storage_deletes`` (retried by the reaper, skipped by the
-    scanner) instead of being adopted again as a new file.
+    bump the owning model's ``updated_at``, commit, delete the stored copies
+    nothing else uses (``pending_deletes``), then re-check the revision for an
+    assembly render. Callers own the raising/skip-reason guard checks -- this
+    is exactly the part that must not diverge between them.
     """
-    targets, unreachable = await _delete_targets(db, settings, file)
+    ids = {file.backend_id} | set(
+        await db.scalars(select(FileLocation.backend_id).where(FileLocation.file_id == file.id))
+    )
+    if file.backend_id is None:
+        _, default_id = await resolve_default_backend(db, settings)
+        if default_id in ids:  # the replica row for the primary names the same copy
+            ids.discard(None)
+    queued = await pending_deletes.queue_async(db, [(i, file.storage_path) for i in ids])
     revision_id = file.revision_id
     await db.execute(assembly_files.forget_file(revision_id, file.rel_path))
     await db.delete(file)
@@ -2335,8 +2275,7 @@ async def _hard_delete_file_row(
     # file never otherwise issues an UPDATE against `models`.
     model.updated_at = func.now()
     await db.commit()
-    failed = await anyio.to_thread.run_sync(pending_deletes.delete_collecting, targets)
-    await pending_deletes.record_async(db, unreachable + failed)
+    await pending_deletes.purge_async(settings, queued)
 
     # Local import: breaks the same import cycle as `create_revision`'s call
     # above (see that comment). The revision's composition just changed --

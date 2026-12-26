@@ -49,6 +49,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatDate } from "@/lib/format";
 import type { TFunction } from "i18next";
 import { FORMAT_LABELS } from "@/lib/formatMeta";
+import { isOwnerOrAdmin } from "@/lib/permissions";
 
 const ANY_PRINTER = "any" as const;
 const PRINTER_DELETED = "printer_deleted";
@@ -385,7 +386,9 @@ function QueueRow({
   const reEnqueue = useEnqueue();
   const retryEntry = useRetryQueueEntry();
   const cancelSlice = useCancelQueueSlice();
-  const { can } = useAuth();
+  const { can, data: me } = useAuth();
+  // PATCH /queue/{id} is for the entry's creator or an admin.
+  const canAssign = can("printers:print") && isOwnerOrAdmin(me, entry.created_by?.id);
   const model = entry.model;
   const state = entry.state ?? "waiting";
   // A deleted printer's entry can't be retried until another one is chosen.
@@ -411,7 +414,7 @@ function QueueRow({
         aria: t("queuePage.choosePrinterNamed", { name }),
         icon: PrinterIcon,
         run: () => setExpanded(true),
-        disabled: !can("printers:print"),
+        disabled: !canAssign,
       }
     : canRetry
     ? {
@@ -449,7 +452,7 @@ function QueueRow({
         <ReviewChips entry={entry} />
         <ScheduleChips entry={entry} />
       </div>
-      {needsPrinter && can("printers:print") ? (
+      {needsPrinter && canAssign ? (
         <div className="space-y-1.5 text-sm">
           <p className="font-medium">{t("queuePage.choosePrinter")}</p>
           <PrinterPicker

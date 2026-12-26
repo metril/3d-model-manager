@@ -125,6 +125,12 @@ async def put_server_settings(
         incoming.smtp.password = old.smtp.password
     tok = incoming.orcaslicer_launcher_token
     if tok is not None and tok.get_secret_value() == SECRET_MASK:
+        moved = incoming.orcaslicer_launcher_url != old.orcaslicer_launcher_url
+        if moved and old.orcaslicer_launcher_token and incoming.orcaslicer_launcher_url:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "the OrcaSlicer launcher URL changed: enter the launcher token again",
+            )
         incoming.orcaslicer_launcher_token = old.orcaslicer_launcher_token
     if old.smtp.configured and not incoming.smtp.configured:
         await _guard_email_2fa(db)

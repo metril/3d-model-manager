@@ -291,6 +291,7 @@ export interface NoteOut {
   model_id: number;
   revision_id: number | null;
   body: string;
+  created_by_user_id?: number | null;
   created_at: string;
   updated_at: string;
 }

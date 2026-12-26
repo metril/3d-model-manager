@@ -1,59 +1,127 @@
-"""Best-effort storage deletes that outlive their DB rows.
+"""The only code that deletes library objects.
 
-Deleting the DB row first (so a failed commit never strands rows pointing at
-missing bytes) means a failed object delete would leave orphan bytes that the
-scanner would re-adopt. Failures are recorded here, retried by the reaper, and
-the scanner skips these keys.
+A delete is first queued as a ``pending_storage_deletes`` row in the same
+transaction that drops the ``files`` row (``queue_sync``/``queue_async``), then
+carried out by ``purge`` after that commit. A crash or failure leaves the row
+for the reaper (``retry_sync``), and the scanner skips queued keys so leftover
+bytes are not adopted again.
+
+``purge`` removes an object only when, under an exclusive advisory lock on it,
+no ``files``/``file_locations`` row on any backend resolves to the same
+physical object. Anything that points a row at an object, or writes one before
+its row is committed, takes the same lock shared (``lock_sync``/``lock_async``/
+``holding``). The lock is keyed on the lower-cased file name, the one part of a
+key that aliased, nested and case-folding backends all agree on. ``purge``
+never waits for it: a busy or doubtful object is kept and retried.
 """
 
 from __future__ import annotations
 
 import contextlib
+import errno
 import logging
-from collections.abc import Iterable
+import unicodedata
+import uuid
+from collections.abc import Iterable, Iterator
+from pathlib import PurePosixPath
 
-from sqlalchemy import delete, select
+import anyio
+from sqlalchemy import delete, func, or_, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.models.library import File
-from app.models.storage import PendingStorageDelete
-from app.services.storage_backends import backend_for_id_sync, resolve_default_backend_sync
+from app.models.library import File, Model
+from app.models.storage import FileLocation, PendingStorageDelete
+from app.services import layout
+from app.services.storage_backends import (
+    backend_for_id_sync,
+    get_default_backend_row_sync,
+    location_for_id_sync,
+    resolve_default_backend_sync,
+)
 from app.storage.base import StorageBackend
 from app.storage.errors import StorageKeyNotFound
+from app.storage.s3 import S3StorageBackend
+from app.storage.smb import SmbStorageBackend
 
 log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 50
+# How long a writer waits for a delete in progress before giving up.
+_WRITER_WAIT = "120s"
+_SHARED = text("SELECT pg_advisory_xact_lock_shared(hashtextextended(:name, 0))")
+_EXCLUSIVE = text("SELECT pg_try_advisory_xact_lock(hashtextextended(:name, 0))")
+
+Target = tuple[int | None, str]  # (backend_id, key); None = the default backend
 
 
-def delete_collecting(
-    targets: Iterable[tuple[StorageBackend, int | None, str]],
-) -> list[tuple[int | None, str]]:
-    """Delete each ``(backend, backend_id, key)``; return the failures."""
-    failed: list[tuple[int | None, str]] = []
-    for be, backend_id, key in targets:
-        try:
-            be.delete(key)
-        except StorageKeyNotFound:
-            pass
-        except Exception:
-            log.warning("storage delete failed for %s; queued for retry", key, exc_info=True)
-            failed.append((backend_id, key))
-    return failed
+# -- writers -----------------------------------------------------------------
 
 
-def record_sync(session: Session, failed: list[tuple[int | None, str]]) -> None:
-    if not failed:
-        return
-    session.add_all(PendingStorageDelete(backend_id=b, key=k) for b, k in failed)
-    session.commit()
+def _lock_name(key: str) -> str:
+    return "object:" + unicodedata.normalize("NFC", PurePosixPath(key).name).lower()
 
 
-async def record_async(db, failed: list[tuple[int | None, str]]) -> None:
-    if not failed:
-        return
-    db.add_all(PendingStorageDelete(backend_id=b, key=k) for b, k in failed)
-    await db.commit()
+def _lock_steps(keys: Iterable[str]) -> list[tuple]:
+    return [
+        (text(f"SET LOCAL lock_timeout = '{_WRITER_WAIT}'"), {}),
+        *((_SHARED, {"name": n}) for n in sorted({_lock_name(k) for k in keys})),
+        (text("SET LOCAL lock_timeout TO DEFAULT"), {}),
+    ]
+
+
+def lock_sync(session: Session, keys: Iterable[str]) -> None:
+    """Hold off deletes of ``keys`` until ``session``'s transaction ends."""
+    for stmt, params in _lock_steps(keys):
+        session.execute(stmt, params)
+
+
+async def lock_async(db: AsyncSession, keys: Iterable[str]) -> None:
+    for stmt, params in _lock_steps(keys):
+        await db.execute(stmt, params)
+
+
+@contextlib.contextmanager
+def holding(keys: Iterable[str]) -> Iterator[None]:
+    """``lock_sync`` for a span that commits its own session part way."""
+    from app.tasks import base
+
+    with base.sync_session() as s:
+        lock_sync(s, keys)
+        yield
+
+
+# -- queueing ----------------------------------------------------------------
+
+
+def targets_sync(session: Session, file: File) -> list[Target]:
+    """Every stored copy of ``file``: its primary and each replica."""
+    ids = {file.backend_id} | set(
+        session.scalars(select(FileLocation.backend_id).where(FileLocation.file_id == file.id))
+    )
+    # The replica row for a NULL primary names the same copy: once is enough.
+    if file.backend_id is None and (default := get_default_backend_row_sync(session)):
+        ids -= {None} if default.id in ids else set()
+    return [(i, file.storage_path) for i in ids]
+
+
+def _rows(targets: Iterable[Target]) -> list[PendingStorageDelete]:
+    return [PendingStorageDelete(backend_id=b, key=k) for b, k in dict.fromkeys(targets)]
+
+
+def queue_sync(session: Session, targets: Iterable[Target]) -> list[int]:
+    """Record ``targets`` in the caller's transaction; ``purge`` after commit."""
+    rows = _rows(targets)
+    session.add_all(rows)
+    session.flush()
+    return [r.id for r in rows]
+
+
+async def queue_async(db: AsyncSession, targets: Iterable[Target]) -> list[int]:
+    rows = _rows(targets)
+    db.add_all(rows)
+    await db.flush()
+    return [r.id for r in rows]
 
 
 def pending_keys(session: Session, keys: Iterable[str]) -> set[str]:
@@ -67,35 +135,195 @@ def pending_keys(session: Session, keys: Iterable[str]) -> set[str]:
     )
 
 
-def retry_sync(session: Session, settings: Settings) -> int:
-    """Retry queued deletes; returns how many were cleared.
+# -- deleting ----------------------------------------------------------------
 
-    A key that a ``files`` row uses again (re-upload, rename, move) is dropped
-    without deleting anything, whichever backend the file is on: two backends
-    can reach the same storage.
-    """
-    cleared = 0
-    for row in list(session.execute(select(PendingStorageDelete)).scalars()):
-        if session.scalar(select(File.id).where(File.storage_path == row.key).limit(1)):
-            session.execute(delete(PendingStorageDelete).where(PendingStorageDelete.id == row.id))
-            cleared += 1
-            continue
+
+def delete_collecting(targets: Iterable[tuple[StorageBackend, int | None, str]]) -> list[Target]:
+    """Delete each ``(backend, backend_id, key)``; return the failures. Only
+    ``purge`` may call this: it does no safety check of its own."""
+    failed: list[Target] = []
+    for be, backend_id, key in targets:
         try:
-            if row.backend_id is None:
-                be, _ = resolve_default_backend_sync(session, settings)
-            else:
-                be = backend_for_id_sync(session, settings, row.backend_id)
-            with contextlib.suppress(StorageKeyNotFound):
-                be.delete(row.key)
+            be.delete(key)
+        except StorageKeyNotFound:
+            pass
+        except Exception as exc:
+            if getattr(exc, "errno", None) == errno.ENAMETOOLONG:
+                continue  # never stored
+            log.warning("storage delete failed for %s; queued for retry", key, exc_info=True)
+            failed.append((backend_id, key))
+    return failed
+
+
+def delete_temp(backend: StorageBackend, key: str) -> None:
+    """Remove one of the app's own uniquely named probe or staging objects."""
+    if not PurePosixPath(key).name.startswith(".tdmm-"):
+        raise ValueError(f"not a temporary object: {key!r}")
+    backend.delete(key)
+
+
+def _folds(backend: StorageBackend, folder: str) -> bool:
+    """Whether names differing only in case are one object on ``backend``."""
+    if isinstance(backend, SmbStorageBackend):
+        return True
+    if isinstance(backend, S3StorageBackend):
+        return False
+    name = f".tdmm-probe-{uuid.uuid4().hex}"
+    backend.write(folder + name, [b"tdmm-probe"])
+    try:
+        return backend.exists(folder + name.upper())
+    finally:
+        with contextlib.suppress(Exception):
+            delete_temp(backend, folder + name)
+
+
+def _folder(key: str) -> str:
+    return key.rsplit("/", 1)[0] + "/" if "/" in key else ""
+
+
+def shares_folder(a: StorageBackend, key_a: str, b: StorageBackend, key_b: str) -> bool:
+    """Whether a probe written beside ``key_a`` on ``a`` shows up beside
+    ``key_b`` on ``b``: for aliases the configs can't reveal."""
+    name = f".tdmm-probe-{uuid.uuid4().hex}"
+    probe = _folder(key_a) + name
+    a.write(probe, [b"tdmm-probe"])
+    try:
+        return b.exists(_folder(key_b) + name)
+    finally:
+        with contextlib.suppress(Exception):
+            delete_temp(a, probe)
+
+
+def _same_object(
+    session: Session,
+    settings: Settings,
+    backend: StorageBackend,
+    backend_id: int,
+    key: str,
+    other_id: int,
+    other_key: str,
+) -> bool:
+    a = PurePosixPath(key).parts
+    b = PurePosixPath(other_key).parts
+    la = [p.lower() for p in a]
+    lb = [p.lower() for p in b]
+    n = min(len(la), len(lb))
+    if la[-n:] != lb[-n:]:
+        return False  # one physical object always means one key ends the other
+    mine = location_for_id_sync(session, settings, backend_id)
+    theirs = location_for_id_sync(session, settings, other_id)
+    if mine.namespace == theirs.namespace:
+        full_a, full_b = [*mine.parts, *a], [*theirs.parts, *b]
+        if full_a == full_b:
+            return True
+        if [p.lower() for p in full_a] == [p.lower() for p in full_b]:
+            return mine.fold or theirs.fold or _folds(backend, _folder(key))
+    if mine.same(theirs):
+        return False
+    other = backend_for_id_sync(session, settings, other_id)
+    if not shares_folder(backend, key, other, other_key):
+        return False
+    return a[-1] == b[-1] or _folds(backend, _folder(key))
+
+
+def _in_use(
+    session: Session, settings: Settings, backend: StorageBackend, backend_id: int, key: str
+) -> bool:
+    pure = PurePosixPath(key)
+    if pure.name == layout.SIDECAR_NAME and len(pure.parts) == 2:
+        return (
+            session.scalar(select(Model.id).where(Model.slug == pure.parts[0]).limit(1)) is not None
+        )
+    name = pure.name.lower()
+    path = func.rtrim(func.lower(File.storage_path), "/")
+    files = session.execute(
+        select(File.id, File.storage_path, File.backend_id).where(
+            or_(path == name, path.endswith("/" + name, autoescape=True))
+        )
+    ).all()
+    if not files:
+        return False
+    replicas: dict[int, set[int]] = {}
+    for file_id, other_id in session.execute(
+        select(FileLocation.file_id, FileLocation.backend_id).where(
+            FileLocation.file_id.in_([f.id for f in files])
+        )
+    ):
+        replicas.setdefault(file_id, set()).add(other_id)
+    default = get_default_backend_row_sync(session)
+    for file_id, other_key, primary in files:
+        # An unsettled row may be written to any backend.
+        if primary is None and PurePosixPath(other_key).as_posix().lower() == str(pure).lower():
+            return True
+        ids = {primary or (default.id if default else backend_id)} | replicas.get(file_id, set())
+        if any(
+            _same_object(session, settings, backend, backend_id, key, i, other_key) for i in ids
+        ):
+            return True
+    return False
+
+
+def _purge_one(session: Session, settings: Settings, row_id: int) -> bool:
+    """Carry out one queued delete; True when the queue entry is gone."""
+    row = session.scalar(
+        select(PendingStorageDelete)
+        .where(PendingStorageDelete.id == row_id)
+        .with_for_update(skip_locked=True)
+    )
+    if row is None:
+        return False  # done, dropped by a re-upload, or another worker's
+    if not session.scalar(_EXCLUSIVE, {"name": _lock_name(row.key)}):
+        return False  # being written or deleted: retried later
+    key = row.key
+    try:
+        if row.backend_id is None:
+            backend, backend_id = resolve_default_backend_sync(session, settings)
+        else:
+            backend_id = row.backend_id
+            backend = backend_for_id_sync(session, settings, backend_id)
+        try:
+            gone = not backend.exists(key)
+        except OSError as exc:
+            if exc.errno != errno.ENAMETOOLONG:
+                raise
+            gone = True
+        keep = gone or _in_use(session, settings, backend, backend_id, key)
+        failed = [] if keep else delete_collecting([(backend, row.backend_id, key)])
+    except Exception:
+        log.warning("could not delete %s; kept for retry", key, exc_info=True)
+        failed = [(row.backend_id, key)]
+    if failed:
+        row.attempts += 1
+        if row.attempts < MAX_ATTEMPTS:
+            return False
+        log.error("giving up deleting %s after %d attempts", key, row.attempts)
+    session.execute(delete(PendingStorageDelete).where(PendingStorageDelete.id == row_id))
+    return True
+
+
+def purge(settings: Settings, ids: Iterable[int]) -> int:
+    """Carry out queued deletes, each in its own short transaction. Call only
+    after the queueing transaction committed. Returns how many were cleared."""
+    from app.tasks import base
+
+    cleared = 0
+    for row_id in ids:
+        try:
+            with base.sync_session() as s:
+                cleared += _purge_one(s, settings, row_id)
+                s.commit()
         except Exception:
-            row.attempts += 1
-            if row.attempts >= MAX_ATTEMPTS:
-                log.error("giving up deleting %s after %d attempts", row.key, row.attempts)
-                session.execute(
-                    delete(PendingStorageDelete).where(PendingStorageDelete.id == row.id)
-                )
-            continue
-        session.execute(delete(PendingStorageDelete).where(PendingStorageDelete.id == row.id))
-        cleared += 1
-    session.commit()
+            log.warning("queued delete %s failed; kept for retry", row_id, exc_info=True)
     return cleared
+
+
+async def purge_async(settings: Settings, ids: list[int]) -> None:
+    if ids:
+        await anyio.to_thread.run_sync(purge, settings, ids)
+
+
+def retry_sync(session: Session, settings: Settings) -> int:
+    """Retry every queued delete (the reaper); returns how many were cleared."""
+    ids = list(session.scalars(select(PendingStorageDelete.id).order_by(PendingStorageDelete.id)))
+    session.commit()
+    return purge(settings, ids)

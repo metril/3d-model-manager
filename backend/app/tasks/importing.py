@@ -84,7 +84,6 @@ from app.services import assembly_files, events, file_parts, layout, library, pe
 from app.services import jobs as jobs_service
 from app.services.redis_pool import get_sync_redis
 from app.services.storage_backends import (
-    backend_for_id_sync,
     resolve_default_backend_sync,
 )
 from app.tasks import base
@@ -687,21 +686,6 @@ def _imported_paths(s, model_id: int) -> set[str]:
     return {p.casefold() for meta in metas for p in (meta or {}).get("files", [])}
 
 
-def _old_copies(s, settings: Settings, file, written: tuple[int | None, str] | None) -> list:
-    """``(backend, backend_id, key)`` of every stored copy of ``file``, leaving
-    out the object just ``written``."""
-    from app.models.storage import FileLocation
-
-    _backend, default_id = resolve_default_backend_sync(s, settings)
-    ids = {file.backend_id or default_id}
-    ids |= set(s.scalars(select(FileLocation.backend_id).where(FileLocation.file_id == file.id)))
-    return [
-        (backend_for_id_sync(s, settings, i), i, file.storage_path)
-        for i in ids
-        if (i, file.storage_path) != written
-    ]
-
-
 def _replace_file(s, settings: Settings, model, revision, sf, prior, source_meta):
     """Store ``sf``, taking ``prior``'s place when given. ``prior`` is only
     given up once the new bytes are stored and verified: until then it is
@@ -709,12 +693,14 @@ def _replace_file(s, settings: Settings, model, revision, sf, prior, source_meta
     back (the backends replace objects atomically, so its bytes are intact)."""
     from app.models.library import File
 
-    before = set(s.scalars(select(File.id).where(File.revision_id == revision.id)))
     original = None
     if prior is not None:
         original = prior.rel_path
         prior.rel_path = f"{original}.replaced-{uuid.uuid4().hex}"
         s.commit()
+    # The row the store creates: its own id, never "whatever is new", since a
+    # user may upload into this revision meanwhile.
+    created: list[int] = []
     error: Exception | None = None
     try:
         library.store_imported_file_sync(
@@ -724,32 +710,51 @@ def _replace_file(s, settings: Settings, model, revision, sf, prior, source_meta
             staged=sf,
             source_meta=source_meta,
             inline=True,
+            created=created,
         )
     except Exception as exc:  # noqa: BLE001 -- the new row decides what happened
         error = exc
         s.rollback()
     s.expire_all()
-    new = s.scalars(
-        select(File).where(File.revision_id == revision.id, File.id.not_in(before))
-    ).first()
+    new = s.get(File, created[0]) if created else None
     if new is None or new.verified_at is None:
         if new is not None:
             s.delete(new)
             s.flush()
         if prior is not None:
-            prior.rel_path = original
+            _unpark(s, revision.id, prior, original)
         s.commit()
         raise error or RuntimeError(f"could not store {sf.rel_path!r}")
     if prior is None:
         return new
-    targets = _old_copies(s, settings, prior, (new.backend_id, new.storage_path))
+    targets = pending_deletes.targets_sync(s, prior)
     links = file_parts.link_ids_sync(s, prior.id)
     if links:
         s.execute(file_parts.repoint_stmt(links, new.id))
+    queued = pending_deletes.queue_sync(s, targets)
     s.delete(prior)
     s.commit()
-    pending_deletes.record_sync(s, pending_deletes.delete_collecting(targets))
+    pending_deletes.purge(settings, queued)
     return new
+
+
+def _unpark(s, revision_id: int, prior, original: str) -> None:
+    """Give a parked file its name back after a failed replacement."""
+    from app.models.library import File
+
+    taken = s.scalar(
+        select(File.storage_path).where(
+            File.revision_id == revision_id, File.rel_path == original, File.id != prior.id
+        )
+    )
+    if taken is None:
+        prior.rel_path = original
+    elif taken == prior.storage_path:
+        # A user's upload took the name and overwrote the object: theirs now.
+        s.delete(prior)
+    else:
+        others = s.scalars(select(File.rel_path).where(File.revision_id == revision_id))
+        prior.rel_path = library._importable_rel_path(original, others)
 
 
 def _store_redownload_in_place(
@@ -812,16 +817,14 @@ def _store_redownload_in_place(
         if sf in staged:
             stored.append(new.rel_path)
 
-    for file in old.values():  # gone from the source
-        shared = s.scalar(
-            select(func.count())
-            .select_from(File)
-            .where(File.storage_path == file.storage_path, File.id != file.id)
-        )
-        targets = [] if shared else _old_copies(s, settings, file, None)
+    for file_id in [f.id for f in old.values()]:  # gone from the source
+        file = s.get(File, file_id)
+        if file is None:
+            continue  # deleted or replaced by a user meanwhile
+        queued = pending_deletes.queue_sync(s, pending_deletes.targets_sync(s, file))
         s.delete(file)
         s.commit()
-        pending_deletes.record_sync(s, pending_deletes.delete_collecting(targets))
+        pending_deletes.purge(settings, queued)
 
     latest = s.scalars(
         select(Import).where(Import.model_id == model.id).order_by(Import.id.desc()).limit(1)

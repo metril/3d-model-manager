@@ -377,3 +377,21 @@ async def test_patch_model_change_does_not_override_existing_build_volume(
     r = await authenticated_client.patch(f"/api/printers/{pid}", json={"model": "Prusa MK4"})
     assert r.status_code == 200, r.text
     assert r.json()["build_volume_mm"] == {"x": 9.0, "y": 9.0, "z": 9.0}
+
+
+async def test_host_change_needs_the_code_again_unless_admin(
+    authenticated_client, printer_enabled, make_user, make_group, login_as
+):
+    pid = (await authenticated_client.post("/api/printers", json=CREATE)).json()["id"]
+    editor = await make_user("viewer", username="editor")
+    await make_group("editors", permissions=["settings:write"], members=[editor])
+    client = await login_as(editor)
+    url = f"/api/printers/{pid}"
+    moved = {"host": "192.168.1.66"}
+    for extra in ({}, {"access_code": ""}, {"access_code": "***"}):
+        r = await client.patch(url, json={**moved, **extra})
+        assert r.status_code == 422 and "access code" in r.json()["detail"], r.text
+    assert (await client.patch(url, json={"host": CREATE["host"]})).status_code == 200
+    assert (await client.patch(url, json={**moved, "access_code": "87654321"})).status_code == 200
+    r = await authenticated_client.patch(url, json={"host": "192.168.1.67"})
+    assert r.status_code == 200, r.text

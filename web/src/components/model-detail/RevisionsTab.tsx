@@ -26,6 +26,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime } from "@/lib/format";
+import { isOwnerOrAdmin } from "@/lib/permissions";
 import { useOpenMap } from "@/lib/useOpenMap";
 import type { ModelDetail, RevisionSummary } from "@/api/types";
 
@@ -195,7 +196,8 @@ function RevisionNotes({
   const createNote = useCreateRevisionNote(revision.id);
   const patchNote = usePatchRevisionNote(revision.id);
   const deleteNote = useDeleteRevisionNote(revision.id);
-  const canWrite = useAuth().can("library:write");
+  const { can, data: me } = useAuth();
+  const canWrite = can("library:write");
 
   const notes = revisionDetail.data?.notes ?? [];
   const label = revisionDetail.data ? t("mdRevisions.notesCount", { n: notes.length }) : t("mdRevisions.notes");
@@ -244,7 +246,7 @@ function RevisionNotes({
                 <NoteItem
                   key={note.id}
                   note={note}
-                  readOnly={!canWrite}
+                  readOnly={!canWrite || !isOwnerOrAdmin(me, note.created_by_user_id)}
                   isSaving={patchNote.isPending}
                   onSave={(body, onSuccess) => patchNote.mutate({ id: note.id, body }, { onSuccess })}
                   onDelete={() => deleteNote.mutateAsync(note.id)}

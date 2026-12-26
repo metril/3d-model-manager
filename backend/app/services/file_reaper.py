@@ -10,8 +10,8 @@
   finished and is an hour old (or restored to its original name when the
   replacing file no longer exists).
 
-Each is deleted like ``library._hard_delete_file_row`` (object only when no
-other file row shares the storage key, model ``updated_at`` bump, assembly
+Each is deleted like ``library._hard_delete_file_row`` (object only when
+``pending_deletes`` finds nothing else using it, model ``updated_at`` bump, assembly
 re-check) plus its leftover spool file. Files with a queued/running job are
 never touched.
 """
@@ -31,7 +31,7 @@ from app.models.library import File, Model, Revision
 from app.models.storage import FileLocation
 from app.services import jobs as jobs_service
 from app.services import layout, pending_deletes, spool
-from app.services.storage_backends import backend_for_id_sync, resolve_backend_for_file_sync
+from app.services.storage_backends import resolve_backend_for_file_sync
 
 log = logging.getLogger(__name__)
 
@@ -76,35 +76,20 @@ def _delete(
     *,
     keep_object: bool = False,
 ) -> None:
-    path, fid, revision_id, blob_hash = (
-        file.storage_path,
-        file.id,
-        file.revision_id,
-        file.blob_hash,
-    )
-    shared = session.scalar(
-        select(func.count()).select_from(File).where(File.storage_path == path, File.id != fid)
-    )
-    targets = []
-    if not shared and not keep_object:
-        targets = [(resolve_backend_for_file_sync(session, settings, file), file.backend_id, path)]
-        for loc in session.execute(
-            select(FileLocation).where(FileLocation.file_id == fid)
-        ).scalars():
-            targets.append(
-                (backend_for_id_sync(session, settings, loc.backend_id), loc.backend_id, path)
-            )
+    revision_id, blob_hash = file.revision_id, file.blob_hash
+    targets = [] if keep_object else pending_deletes.targets_sync(session, file)
     model = session.scalar(
         select(Model)
         .join(Revision, Revision.model_id == Model.id)
         .where(Revision.id == revision_id)
     )
+    queued = pending_deletes.queue_sync(session, targets)
     session.delete(file)
     if model is not None:
         model.updated_at = func.now()
     # Commit the row delete first; storage cleanup is best-effort afterwards.
     session.commit()
-    pending_deletes.record_sync(session, pending_deletes.delete_collecting(targets))
+    pending_deletes.purge(settings, queued)
     if job_id is not None:
         spool.spool_path(settings, job_id).unlink(missing_ok=True)
     from app.tasks.pipeline import maybe_enqueue_assembly_sync

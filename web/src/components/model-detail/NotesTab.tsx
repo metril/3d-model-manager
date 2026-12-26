@@ -6,6 +6,7 @@ import { useCreateNote, useDeleteNote, usePatchNote } from "@/api/library";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { NoteItem } from "@/components/model-detail/NoteItem";
+import { isOwnerOrAdmin } from "@/lib/permissions";
 import type { ModelDetail } from "@/api/types";
 
 export function NotesTab({ model }: { model: ModelDetail }) {
@@ -14,7 +15,8 @@ export function NotesTab({ model }: { model: ModelDetail }) {
   const createNote = useCreateNote(model.slug);
   const patchNote = usePatchNote(model.slug);
   const deleteNote = useDeleteNote(model.slug);
-  const canWrite = useAuth().can("library:write");
+  const { can, data: me } = useAuth();
+  const canWrite = can("library:write");
 
   function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -46,7 +48,7 @@ export function NotesTab({ model }: { model: ModelDetail }) {
             <NoteItem
               key={note.id}
               note={note}
-              readOnly={!canWrite}
+              readOnly={!canWrite || !isOwnerOrAdmin(me, note.created_by_user_id)}
               isSaving={patchNote.isPending}
               onSave={(body, onSuccess) => patchNote.mutate({ id: note.id, body }, { onSuccess })}
               onDelete={() => deleteNote.mutateAsync(note.id)}
