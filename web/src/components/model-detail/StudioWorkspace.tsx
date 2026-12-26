@@ -1,4 +1,7 @@
 import { useTranslation } from "react-i18next";
+import { useAssembly } from "@/api/assemblies";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useAssemblyView } from "@/components/viewer/assembly/useAssemblyView";
 import { useCanPrintModel } from "@/components/model-detail/useCanPrintModel";
 import { useViewerScene } from "@/components/viewer/useViewerScene";
 import { PlaceholderCard } from "@/components/viewer/ViewerStage";
@@ -17,7 +20,9 @@ function StudioWorkspaceGeneration({
   glbable,
   others,
   selection,
+  chosen,
   onSelectAssembly,
+  onSelectSaved,
   onSelectFile,
   fill,
 }: {
@@ -25,28 +30,43 @@ function StudioWorkspaceGeneration({
   glbable: FileOut[];
   others: FileOut[];
   selection: StudioSelection | undefined;
+  chosen?: boolean;
   onSelectAssembly: () => void;
+  onSelectSaved?: () => void;
   onSelectFile?: (file: FileOut) => void;
   /** Fill the host's height (dock panel) rather than the fixed inline stage. */
   fill?: boolean;
 }) {
+  const saved = useAssembly(model.current_revision?.id);
+  const assembly = useAssemblyView(saved.data, model.current_revision?.files ?? []);
+  // The saved assembly is the default until the user picks something else.
+  const showSaved = assembly !== null && (!chosen || selection?.type === "saved");
   const coverUrl = model.cover_blob_hash ? `/api/blobs/${model.cover_blob_hash}/thumb?size=1024` : null;
   const { stageProps } = useViewerScene({
     slug: model.slug,
     files: glbable,
     coverUrl,
     defaultAllChecked: true,
+    profilesHidden: showSaved,
   });
+
 
   const canPrint = useCanPrintModel(model);
   const { t } = useTranslation();
-  if (glbable.length === 0 && others.length === 0) {
+  if (glbable.length === 0 && others.length === 0 && !assembly) {
     return (
       <PlaceholderCard
         title={t("mdStudio.noFilesTitle")}
         description={t("mdStudio.noFilesDesc")}
       />
     );
+  }
+
+  // Whether the saved assembly or the file view comes up isn't known yet: don't
+  // mount (and download) the file view only to replace it. A failed request
+  // ends the wait and shows the file view.
+  if (saved.isLoading) {
+    return <Skeleton className={fill ? "h-full w-full rounded-lg" : "h-[450px] w-full rounded-lg"} />;
   }
 
   return (
@@ -59,6 +79,9 @@ function StudioWorkspaceGeneration({
         stageProps={{ ...stageProps, canPrint }}
         onSelectAssembly={onSelectAssembly}
         onSelectFile={onSelectFile}
+        assembly={assembly}
+        showSaved={showSaved}
+        onSelectSaved={onSelectSaved}
       />
     </div>
   );
@@ -82,7 +105,9 @@ export function StudioWorkspace({
   glbable,
   others,
   selection,
+  chosen,
   onSelectAssembly,
+  onSelectSaved,
   onSelectFile,
   fill,
 }: {
@@ -90,7 +115,9 @@ export function StudioWorkspace({
   glbable: FileOut[];
   others: FileOut[];
   selection: StudioSelection | undefined;
+  chosen?: boolean;
   onSelectAssembly: () => void;
+  onSelectSaved?: () => void;
   onSelectFile?: (file: FileOut) => void;
   /** Fill the host's height (dock panel) rather than the fixed inline stage. */
   fill?: boolean;
@@ -102,7 +129,9 @@ export function StudioWorkspace({
       glbable={glbable}
       others={others}
       selection={selection}
+      chosen={chosen}
       onSelectAssembly={onSelectAssembly}
+      onSelectSaved={onSelectSaved}
       onSelectFile={onSelectFile}
       fill={fill}
     />
