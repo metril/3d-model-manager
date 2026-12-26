@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { FileOut } from "@/api/types";
 import { OpenInSlicerButton } from "@/components/model-detail/OpenInSlicerButton";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { LAST_SLICER_STORAGE_KEY, SLICER_OPTIONS } from "@/lib/slicers";
 
 const { postMock, toastMock, assignMock } = vi.hoisted(() => ({
@@ -50,7 +51,7 @@ describe("OpenInSlicerButton", () => {
   });
 
   it("lists all 4 slicers in the dropdown", async () => {
-    render(<OpenInSlicerButton file={FILE} />);
+    render(<OpenInSlicerButton file={FILE} />, { wrapper: TooltipProvider });
 
     fireEvent.pointerDown(screen.getByRole("button", { name: "Choose slicer" }), { button: 0 });
 
@@ -62,7 +63,7 @@ describe("OpenInSlicerButton", () => {
   it("posts for a slicer-link and assigns the scheme URL on click", async () => {
     postMock.mockResolvedValue({ url: "http://test/api/files/9/download?token=abc", expires_at: "later" });
 
-    render(<OpenInSlicerButton file={FILE} />);
+    render(<OpenInSlicerButton file={FILE} />, { wrapper: TooltipProvider });
 
     fireEvent.pointerDown(screen.getByRole("button", { name: "Choose slicer" }), { button: 0 });
     fireEvent.click(await screen.findByRole("menuitem", { name: "PrusaSlicer" }));
@@ -78,7 +79,7 @@ describe("OpenInSlicerButton", () => {
   it("remembers the last-chosen slicer as the primary action", async () => {
     postMock.mockResolvedValue({ url: "http://test/api/files/9/download?token=abc", expires_at: "later" });
 
-    render(<OpenInSlicerButton file={FILE} />);
+    render(<OpenInSlicerButton file={FILE} />, { wrapper: TooltipProvider });
     fireEvent.pointerDown(screen.getByRole("button", { name: "Choose slicer" }), { button: 0 });
     fireEvent.click(await screen.findByRole("menuitem", { name: "Bambu Studio" }));
 

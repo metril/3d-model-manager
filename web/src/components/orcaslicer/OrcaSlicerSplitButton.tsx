@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError } from "@/api/client";
 import { isOrcaSlicerOpenable, useEndOrcaSlicerSession, useOrcaSlicerEnabled, useOrcaSlicerSession } from "@/api/orcaslicer";
 import type { FileOut } from "@/api/types";
+import { useOpenInSlicer } from "@/components/model-detail/useOpenInSlicer";
 import { readOrcaSlicerMode, type OrcaSlicerOpenMode } from "@/components/orcaslicer/orcaslicerNav";
 import { FilamentSwatch } from "@/components/ui/filament-swatch";
 import { usePrinterChoice } from "@/components/orcaslicer/usePrinterChoice";
@@ -13,18 +14,22 @@ import { useOrcaSlicerLauncher } from "@/components/orcaslicer/useOrcaSlicerLaun
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { SLICER_OPTIONS } from "@/lib/slicers";
 
 /** "Open in OrcaSlicer" split button: the main action uses the last-chosen mode (tab by
  * default); the menu picks a tab or a window explicitly (and remembers it). Renders nothing
- * unless OrcaSlicer is enabled and the file is a verified, openable format. */
+ * unless OrcaSlicer is enabled and the file is a verified, openable format. With `desktopFile`
+ * the menu also offers the desktop slicers ("On this computer"). */
 export function OrcaSlicerSplitButton({
   file,
   slug,
   showLabel = false,
+  desktopFile,
 }: {
   file: FileOut;
   slug: string;
   showLabel?: boolean;
+  desktopFile?: FileOut;
 }) {
   const { t } = useTranslation();
   const enabled = useOrcaSlicerEnabled();
@@ -33,6 +38,7 @@ export function OrcaSlicerSplitButton({
   const end = useEndOrcaSlicerSession();
   const printer = usePrinterChoice(enabled);
   const [mode, setMode] = useState<OrcaSlicerOpenMode>(readOrcaSlicerMode);
+  const desktop = useOpenInSlicer(desktopFile ?? file);
   if (!enabled || !file.verified_at || !isOrcaSlicerOpenable(file)) return null;
 
   const open = (next: OrcaSlicerOpenMode) => {
@@ -40,24 +46,30 @@ export function OrcaSlicerSplitButton({
     launch([file], next);
   };
 
+  const main = (
+    <Button
+      type="button"
+      variant="outline"
+      size={showLabel ? "default" : "icon-sm"}
+      className="rounded-r-none"
+      aria-label={t("orcaslicer.openFile", { path: file.rel_path })}
+      onClick={() => open(mode)}
+    >
+      <BoxesIcon className="size-4" />
+      {showLabel ? t("orcaslicer.open") : null}
+    </Button>
+  );
+
   return (
     <div className="inline-flex">
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button
-            type="button"
-            variant="outline"
-            size={showLabel ? "default" : "icon-sm"}
-            className="rounded-r-none"
-            aria-label={t("orcaslicer.openFile", { path: file.rel_path })}
-            onClick={() => open(mode)}
-          >
-            <BoxesIcon className="size-4" />
-            {showLabel ? t("orcaslicer.open") : null}
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>{t("orcaslicer.open")}</TooltipContent>
-      </Tooltip>
+      {showLabel ? (
+        main
+      ) : (
+        <Tooltip>
+          <TooltipTrigger asChild>{main}</TooltipTrigger>
+          <TooltipContent>{t("orcaslicer.open")}</TooltipContent>
+        </Tooltip>
+      )}
       <DropdownMenu onOpenChange={(o) => o && printer.refresh()}>
         <DropdownMenuTrigger asChild>
           <Button
@@ -91,6 +103,17 @@ export function OrcaSlicerSplitButton({
                   </DropdownMenuRadioItem>
                 ))}
               </DropdownMenuRadioGroup>
+            </>
+          ) : null}
+          {desktopFile ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{t("orcaslicer.thisComputer")}</DropdownMenuLabel>
+              {SLICER_OPTIONS.map((slicer) => (
+                <DropdownMenuItem key={slicer.id} disabled={desktop.pending} onSelect={() => void desktop.openIn(slicer)}>
+                  {slicer.label}
+                </DropdownMenuItem>
+              ))}
             </>
           ) : null}
           <DropdownMenuSeparator />
@@ -135,6 +158,22 @@ export function OrcaSlicerSplitButton({
         </DropdownMenuContent>
       </DropdownMenu>
       {dialog}
+    </div>
+  );
+}
+
+/** Holds the labelled button's space while it is still unknown which slicer button applies. */
+export function SlicerButtonPlaceholder() {
+  const { t } = useTranslation();
+  return (
+    <div className="invisible inline-flex" aria-hidden data-testid="slicer-pending">
+      <Button type="button" variant="outline" className="rounded-r-none" disabled tabIndex={-1}>
+        <BoxesIcon className="size-4" />
+        {t("orcaslicer.open")}
+      </Button>
+      <Button type="button" variant="outline" className="rounded-l-none border-l-0 px-1.5" disabled tabIndex={-1}>
+        <ChevronDownIcon className="size-3.5" />
+      </Button>
     </div>
   );
 }
