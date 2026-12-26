@@ -1,0 +1,58 @@
+# Troubleshooting
+
+Find your symptom below and try the fix.
+
+Two places to look first:
+
+- **Settings > Server** shows the health of every service.
+- `docker compose logs <service>` shows what a service is doing, for example `docker compose logs api`.
+
+## Starting and signing in
+
+**You don't know the admin password.** If you did not set `ADMIN_PASSWORD`, the app made one up and printed it in the log once. See [sign in the first time](install.md#sign-in-the-first-time).
+
+**Changing `ADMIN_PASSWORD` in `.env` does nothing.** It only applies on the first start. Change your password under **Settings > General**.
+
+**Port 8080 is already taken.** Set `TDMM_API_HOST_PORT` in `.env` to another port.
+
+**Other services stay waiting.** They start after `api` is healthy, and `api` is healthy only after it has updated the database. Check `docker compose logs api`.
+
+**An upgrade shows the old version.** `curl -s localhost:8080/api/health` reports the running version. Pull and recreate the containers. See [upgrade](install.md#upgrade).
+
+**Signing in does nothing behind a reverse proxy.** The **Public URL** decides whether the session cookie needs HTTPS. If it starts with `https://`, open the app at that address. See [reverse proxy and HTTPS](configuration.md#reverse-proxy-and-https).
+
+**Single sign-on fails on the callback address.** Set **Public URL** under **Settings > Server** to the address you use. See [single sign-on](configuration.md#single-sign-on-oidc).
+
+## Files and storage
+
+**Files in `./library` belong to the wrong user.** Set `PUID` and `PGID` in `.env` to the output of `id -u` and `id -g`, then recreate the containers.
+
+**Files you copied onto the storage don't show up.** Run a scan. See [files changed outside the app](library.md#files-changed-outside-the-app).
+
+**An SMB share can't be reached by name.** The containers can't resolve `.local` or NetBIOS names. Use the IP address or a real DNS name. See [storage](configuration.md#storage).
+
+**Saved passwords and printer access codes stopped working after a restore.** The restored database needs the same `printer.key` it was made with. See [the encryption key](backup.md#the-encryption-key).
+
+## Printers
+
+**The printer pages are missing.** Turn printer support on under **Settings > Printer**.
+
+**Test connection fails.** On the printer, turn on LAN-only Mode and Developer Mode, and check the host, serial number and access code. If the access code shows zeros, turn LAN-only Mode off and on again.
+
+**Uploads fail with "Insert SD card".** Put a working microSD card in the printer.
+
+**A file can't be sent to the printer.** Only sliced `.gcode.3mf` files can be printed. A print also won't start while the printer is busy or offline.
+
+**It stopped working after a firmware update.** Check that Developer Mode is still on, then run **Test connection** again. See [before you connect a printer](printing.md#before-you-connect-a-printer).
+
+## Slicing
+
+**Slicing fails with "One of the plate is empty or has no object fully inside it".** The model isn't placed on the print bed. Open it in the plate editor, click **Auto-arrange**, then **Save & Slice**. See [arrange a plate](printing.md#arrange-a-plate).
+
+## OrcaSlicer
+
+See [OrcaSlicer troubleshooting](orcaslicer.md#troubleshooting).
+
+## API and AI tools
+
+For 401, 403, 404, 405, 421 and 429 errors, see the [MCP error table](mcp.md#errors). Key scopes are explained in [API](api.md#create-a-key).

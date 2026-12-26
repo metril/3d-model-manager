@@ -9,10 +9,10 @@
 # or balloon memory per-task, so each cpu worker child is recycled after 16
 # tasks OR 1.5 GiB RSS, whichever comes first.
 #
-# PUID/PGID (Task 9): unset by default (containers run as root, unchanged
-# M1 behavior). Set both in `.env` to have the entrypoint drop api/worker
-# to that host uid/gid instead, so files written under the bind-mounted
-# `./library` aren't root-owned -- see docker/entrypoint.sh.
+# PUID/PGID (Task 9): the entrypoint drops api/worker to 1000:1000 by
+# default. Set both in `.env` to your host uid/gid so files written under the
+# bind-mounted `./library` are owned by you; PUID=0 stays root -- see
+# docker/entrypoint.sh.
 #
 # `beat` and `printerd` are always-on services (Round 10 Task 3 retired
 # their compose profiles): every feature they might run -- the scheduled
@@ -33,7 +33,7 @@
 # live every reconcile tick (`app.printerd.PrinterDaemon.enabled_printers`,
 # Round 10 Task 3) and tears down/starts every printer's worker accordingly;
 # harmless with the flag off (zero workers) and needs no restart when it's
-# flipped on via the Settings UI (see README "Printer integration").
+# flipped on via the Settings UI (see docs/printing.md).
 #
 # Watched-folder auto-import (Round 8 Task 5): `worker-io` always mounts
 # `./slicer-watch` (override with `WATCH_HOST_DIR`) at `/watch`, but nothing
@@ -42,7 +42,7 @@
 # `app.tasks.scheduler.dispatch_scheduled`'s dispatch condition.
 #
 # Quickstart: `cp .env.example .env` then `docker compose up -d --build`.
-# See README "Quickstart" for the first-run admin password note.
+# See docs/install.md for the first-run admin password note.
 
 # Always-on sidecars (no profiles): the slicer and obico-ml containers always
 # start; Settings -> Server decides whether the app uses them. They cost RAM

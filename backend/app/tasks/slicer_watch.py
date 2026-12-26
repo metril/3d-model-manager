@@ -27,7 +27,7 @@ file whose mtime is younger than ``settings.watch_stable_s`` seconds
 is left exactly where it is and reconsidered on a later tick -- imported
 only once it's stopped changing. This gate (plus a ``_looks_like_temp_file``
 skip for common sync-tool in-flight names) runs BEFORE extension
-classification (M1 fix-review): the README recommends pointing a slicer's
+classification (M1 fix-review): users are told to point a slicer's
 export/SYNC target at this directory, and a sync tool typically stages an
 in-flight file under a non-dot temp name that doesn't match any recognized
 extension -- classifying first would quarantine that file to ``.failed/``
@@ -99,7 +99,7 @@ def _move_to(entry: Path, dest_dir: Path) -> None:
 
 
 # Common in-flight naming conventions used by sync tools writing INTO the
-# watched folder (the README recommends pointing a slicer's export/sync
+# watched folder (users are told to point a slicer's export/sync
 # target at this path) -- a partial/temp name is skipped outright,
 # regardless of its mtime, so a slow multi-GB transfer can never be
 # classified/quarantined mid-write before the tool's own atomic rename to

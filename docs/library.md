@@ -1,0 +1,131 @@
+# Library
+
+How to get models into your library, find them again and keep them tidy.
+
+## Add models
+
+Open **Add** in the sidebar. You have three choices:
+
+- **Upload files**: name a new model, then add files to it.
+- **Import from URL**: paste a model link from Printables, Thingiverse or MakerWorld.
+- **Search galleries**: search those sites and import a result.
+
+Some sites need an account or token before search or downloads work. See [model site accounts](integrations.md#model-site-accounts). Where an import came from, and its license when the site gives one, are kept with the model.
+
+To add files to a model you already have, open it and use **Add files**, or drop them on the Files panel. If the same file is already in your library, you are told where. You can still choose **Upload anyway**.
+
+The app recognizes STL, 3MF, sliced `.gcode.3mf` and `.gcode`, OBJ, STEP, IGES, PNG, JPG, WebP, PDF, Markdown, text and Word files. New files are processed in the background to make previews and read print details.
+
+### Import from a watched folder
+
+Anything you save into `./slicer-watch` next to your compose file can be imported for you. This is handy for slicer exports.
+
+1. Go to **Settings > General** and set **Watched folder poll (seconds)** to a number above 0.
+2. Save or copy files into the folder.
+
+Each file is attached to a matching model or gets a new one. Imported files move to `.imported` inside the folder, and files that failed move to `.failed`. Set `WATCH_HOST_DIR` in `.env` to use a different folder.
+
+A file is imported once it has stopped changing. **Watched folder stability delay (seconds)** sets how long that takes.
+
+To get a file you can print, use **File > Export > Export plate sliced file** in your slicer and save the `.gcode.3mf` here.
+
+### Upload every slice from your slicer
+
+A post-processing script can send each slice to your library on its own.
+
+1. In the app, open **Settings > Accounts > Slicer integration**. Create a token and download `slicer_postprocess.py`.
+2. In OrcaSlicer or Bambu Studio, open **Process > Others > Post-processing scripts** and add `python3 /path/to/slicer_postprocess.py`.
+3. Set two environment variables where your slicer runs: `INTAKE_URL` to `https://models.example.com/api/slicer/intake`, and `INTAKE_TOKEN` to your token.
+
+Each slice is attached to a matching model or gets a new one. This sends plain `.gcode`, which is kept in your library but can't be sent to a printer.
+
+### Follow saved collections
+
+**Collections** lets you follow saved lists from MakerWorld, Thingiverse and Printables and sync them with your library. Connect the accounts first, as described in [model site accounts](integrations.md#model-site-accounts). To sync on a schedule, set the interval under **Settings > General**.
+
+## Find models
+
+On the **Models** page, search by name, or use the filters for category, format, tags, favorites, followed collection and **Sliced only**. **Include archived** shows archived models too. You can sort by **Recently updated**, **Recently added**, **Most printed** or **Name**.
+
+Select a model to see its preview pane. Select several to get a bar of bulk actions: add or remove a tag, favorite, **Add to queue**, **Add to project** and **Move to trash**.
+
+Press `?` anywhere to see the keyboard shortcuts.
+
+## Work with a model's files
+
+The **Files** panel can show a list or a grid. Choose **Grouped** to keep the different formats of one part together, along with an image of the same name. Each file's menu has download, rename, move, **Set as cover** and delete.
+
+To put several parts on one bed, see [the plate editor](printing.md#arrange-a-plate).
+
+## View in 3D
+
+Drag to orbit and scroll to zoom. The viewer also has camera presets, solid, wireframe and X-ray shading, a section cut, lighting and background choices, screenshots, and exploding or separating parts. You can step through the plates of a multi-plate file and preview G-code layer by layer.
+
+| Key | Action |
+| --- | --- |
+| `F` | Fit the view |
+| `R` | Auto-rotate |
+| `W` | Wireframe |
+| `G` | Grid |
+| `Shift+F` | Fullscreen |
+| `[` `]` | Previous or next plate |
+| `0` | All plates |
+
+## Arrange the model page
+
+The panels on a model page are locked by default, so you can't drag them by accident. To move or resize them, open the **Layout** menu and choose **Rearrange panels…**, then press **Done**. **Reset layout** puts everything back.
+
+**Pop out to a window** moves a panel into its own browser window, which is useful with two screens. Allow pop-ups for the site if your browser asks.
+
+## Revisions
+
+A revision is a snapshot of all of a model's files. Before you change a design, create a **New revision** in the **Revisions** panel. Your changes apply to the new one and the old files stay as they were. You can add notes to each revision and compare two of them. The API and AI tools call a revision a version.
+
+## Delete, restore and archive
+
+**Move to trash** hides a model. Press **Undo** right away, or restore it later from **Trash**. Trashed models are removed for good after 30 days. You can change that in **Settings > Storage**, where 0 keeps them until you empty the trash yourself.
+
+**Delete permanently** and **Empty trash** remove the files from storage and can't be undone.
+
+To hide a model without deleting anything, use **Archive…**.
+
+Deleting a file inside a model removes it from the current revision only.
+
+## Clean up duplicates
+
+**Duplicates** lists files with identical content and how much space you could get back. In each group, mark the copy to keep, then delete the extras. **Delete all duplicates** does every group at once. Both are permanent, so read the confirmation before you accept it.
+
+## Projects
+
+A project collects what you need to build one thing. Open **Projects**, create one, then add parts from your library. You can also:
+
+- add bought items such as screws, with quantity, cost and a link
+- set a due date and see how many parts are printed
+- queue the remaining parts, and see what the project has cost
+- attach files, export the project, or save it as a template
+
+## Assemblies and exploded views
+
+A revision can hold one assembly: a set of components placed in space, each pointing at a file or at one part of a 3MF or STEP file. It can include exploded views with numbered steps.
+
+You view assemblies on the **Assembly** tab of the viewer, where you can show, hide and isolate parts and step through an exploded view. The web app can't create or edit them. That is done through the [API](api.md) or an [AI tool over MCP](mcp.md).
+
+Lengths are in millimeters with Z up. A new revision copies the assembly. Components whose file has changed or gone are marked **Changed** or **Missing**.
+
+## Record the original design
+
+If a file was made from a CAD design, choose **Design source…** in the file's menu. You can note the CAD tool and version, an `https` link, units, key parameters and which parts came from it. The app never opens the design file or fetches the link.
+
+The details follow the file through renames, moves and new revisions. Deleting the file removes them.
+
+## Files changed outside the app
+
+If you move or add files directly on your disk or share, press **Scan library**. The scan:
+
+- finds folders you moved and reconnects them
+- adds new folders as draft models for you to review
+- reports files that are missing
+
+A scan never deletes files or library entries. To scan on a schedule, set an interval under **Settings > General**. The first run comes one full interval after you turn it on.
+
+To change where files are stored, see [storage](configuration.md#storage). To protect them, see [backup](backup.md).
