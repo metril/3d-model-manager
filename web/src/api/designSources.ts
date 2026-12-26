@@ -57,6 +57,8 @@ export function useDesignSource(fileId: number) {
 export function useSaveDesignSource(slug: string, fileId: number) {
   const queryClient = useQueryClient();
   return useMutation({
+    // The dialog shows its own errors, and words a conflict itself.
+    meta: { silentError: true },
     mutationFn: ({ fields, version }: { fields: DesignSourceFields | null; version: number | null }) =>
       api.put<DesignSource>(`/files/${fileId}/design-source`, fields ?? { marked: false }, {
         headers: version === null ? { "If-None-Match": "*" } : { "If-Match": `"v${version}"` },

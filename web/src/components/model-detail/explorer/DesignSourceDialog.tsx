@@ -136,7 +136,7 @@ function Pairs({
         <div key={row.id} className={ROW}>
           <Input aria-label={nameLabel} className="font-mono text-xs" maxLength={64} value={row.name} onChange={(e) => set(row.id, { name: e.target.value })} />
           <Input aria-label={valueLabel} className="font-mono text-xs" maxLength={2000} value={row.value} onChange={(e) => set(row.id, { value: e.target.value })} />
-          <RemoveButton label={t("designSource.remove", { name: row.name || nameLabel })} onClick={() => onChange(rows.filter((r) => r.id !== row.id))} />
+          <RemoveButton label={row.name ? t("designSource.remove", { name: row.name }) : t("designSource.removeRow")} onClick={() => onChange(rows.filter((r) => r.id !== row.id))} />
         </div>
       ))}
       <AddButton onClick={() => onChange([...rows, { id: rowId(), name: "", value: "" }])}>{addLabel}</AddButton>
@@ -232,7 +232,7 @@ function SourceForm({
                         <option key={p.key} value={p.key}>{p.name}</option>
                       ))}
                     </select>
-                    <RemoveButton label={t("designSource.remove", { name: link.path || t("designSource.linkFile") })} onClick={() => set({ links: form.links.filter((l) => l.id !== link.id) })} />
+                    <RemoveButton label={link.path ? t("designSource.remove", { name: link.path }) : t("designSource.removeRow")} onClick={() => set({ links: form.links.filter((l) => l.id !== link.id) })} />
                   </div>
                 );
               })}
