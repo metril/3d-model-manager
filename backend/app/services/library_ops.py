@@ -6,8 +6,10 @@ ownership check and raises ``OpError``. Callers hold no rules.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+import re
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import anyio
@@ -17,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import Settings
-from app.models import Blob, Category, File, Job, Model, Revision, Tag
+from app.models import ApiToken, Blob, Category, File, Job, Model, Revision, Tag, User
 from app.models.enums import DerivativeKind, DerivativeStatus
 from app.models.library import model_tags
 from app.schemas.ext_library import (
@@ -41,6 +43,7 @@ from app.services import jobs as jobs_service
 from app.services import layout, library
 from app.services import tags as tags_svc
 from app.services.library import OpError
+from app.services.permissions import load_grants
 from app.services.storage_backends import resolve_default_backend
 
 if TYPE_CHECKING:
@@ -48,6 +51,8 @@ if TYPE_CHECKING:
 
     from app.api.deps import AuthContext
     from app.services.key_auth import KeyAuth
+
+_DIRS = re.compile(r"/(?:[^'\"\n:]*/)+")
 
 __all__ = ["Actor", "OpError", "key_actor", "readable_version", "session_actor", "writable_version"]
 
@@ -60,6 +65,8 @@ class Actor:
     can_write: bool = True
     # The model last acted on, for the audit log.
     model_id: int | None = None
+    # Re-checks the caller's right to write after a long wait.
+    revalidate: Callable[[AsyncSession], Awaitable[None]] | None = None
 
 
 def key_actor(auth: KeyAuth) -> Actor:
@@ -68,7 +75,32 @@ def key_actor(auth: KeyAuth) -> Actor:
     if "library" not in (auth.key.scopes or []):
         raise OpError(status.HTTP_403_FORBIDDEN, "missing_scope", "missing scope: library")
     user_id = auth.ctx.user.id
+    key_id, token_hash = auth.key.id, auth.key.token_hash
+    cached = (auth.key, auth.ctx.user, *auth.ctx.groups)
+
+    async def revalidate(db: AsyncSession) -> None:
+        for row in cached:  # so that the reads below see the database
+            if row in db:
+                db.expunge(row)
+        key = await db.get(ApiToken, key_id)
+        owner = await db.get(User, user_id)
+        if (
+            key is None
+            or key.token_hash != token_hash
+            or (key.expires_at is not None and key.expires_at <= datetime.now(UTC))
+            or "library" not in (key.scopes or [])
+            or owner is None
+            or not owner.is_active
+        ):
+            raise OpError(status.HTTP_401_UNAUTHORIZED, "unauthorized", "Not authenticated")
+        _, perms, _ = await load_grants(db, owner)
+        if "library:write" not in perms:
+            raise OpError(
+                status.HTTP_403_FORBIDDEN, "no_permission", "key owner lacks the permission"
+            )
+
     return Actor(
+        revalidate=revalidate,
         user_id=user_id,
         can_edit=lambda m: m.created_by_user_id is not None and m.created_by_user_id == user_id,
         can_write="library:write" in auth.ctx.perms,
@@ -85,6 +117,18 @@ def session_actor(ctx: AuthContext) -> Actor:
         ),
         can_write=ctx.can("library:write"),
     )
+
+
+# -- input --------------------------------------------------------------
+
+
+def _is_id(value: int) -> bool:
+    """Whether ``value`` fits a database id; anything else would be a 500."""
+    return 0 < value < 2**63
+
+
+def _invalid(detail: str) -> OpError:
+    return OpError(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid", detail)
 
 
 # -- access -------------------------------------------------------------
@@ -106,7 +150,7 @@ async def _load_model(
     )
     if lock:
         stmt = stmt.with_for_update(of=Model)
-    model = (await db.execute(stmt)).scalar_one_or_none()
+    model = (await db.execute(stmt)).scalar_one_or_none() if _is_id(model_id) else None
     if model is None or model.deleted_at is not None:
         raise OpError(status.HTTP_404_NOT_FOUND, "not_found", f"model {model_id} not found")
     actor.model_id = model.id
@@ -126,14 +170,13 @@ async def _owned_model(db: AsyncSession, actor: Actor, model_id: int, *, lock: b
 
 
 async def _revision(db: AsyncSession, version_id: int) -> Revision:
-    revision = (
-        await db.execute(
-            select(Revision)
-            .where(Revision.id == version_id)
-            .options(selectinload(Revision.files).selectinload(File.blob))
-            .execution_options(populate_existing=True)
-        )
-    ).scalar_one_or_none()
+    stmt = (
+        select(Revision)
+        .where(Revision.id == version_id)
+        .options(selectinload(Revision.files).selectinload(File.blob))
+        .execution_options(populate_existing=True)
+    )
+    revision = (await db.execute(stmt)).scalar_one_or_none() if _is_id(version_id) else None
     if revision is None:
         raise OpError(status.HTTP_404_NOT_FOUND, "not_found", f"version {version_id} not found")
     return revision
@@ -215,6 +258,12 @@ async def list_models(
     page_size: int = 50,
 ) -> LibraryModelPage:
     """Live, unarchived models, newest change first."""
+    if not (1 <= page <= 1_000_000 and 1 <= page_size <= 100):
+        raise _invalid("page must be 1-1000000 and page_size 1-100")
+    if any("\x00" in v for v in (q, tag) if v is not None):
+        raise _invalid("NUL is not allowed")
+    if category_id is not None and not _is_id(category_id):
+        raise _invalid("invalid category_id")
     where = [Model.deleted_at.is_(None), Model.is_archived.is_(False)]
     if q:
         like = f"%{library._escape_like(q)}%"
@@ -256,7 +305,9 @@ async def get_model(
 
 
 async def _require_category(db: AsyncSession, category_id: int | None) -> None:
-    if category_id is not None and await db.get(Category, category_id) is None:
+    if category_id is not None and (
+        not _is_id(category_id) or await db.get(Category, category_id) is None
+    ):
         raise OpError(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown_category", "unknown category_id"
         )
@@ -406,7 +457,9 @@ async def _conversions(db: AsyncSession, files: Sequence[File]) -> dict[int, Con
         elif glb is None or glb.status == DerivativeStatus.PENDING:
             out[f.id] = ConversionOut(state="pending")
         else:
-            out[f.id] = ConversionOut(state="failed", error=(glb.error or "")[:300] or None)
+            # Tool errors name server paths: keep only the file names.
+            error = _DIRS.sub("", glb.error or "")
+            out[f.id] = ConversionOut(state="failed", error=error[:300] or None)
     return out
 
 
@@ -458,6 +511,8 @@ async def upload_file(
     await library.check_new_path(db, revision.id, path)
 
     async def recheck() -> None:
+        if actor.revalidate is not None:
+            await actor.revalidate(db)
         locked, current = await writable_version(db, actor, version_id)
         await library.check_new_path(db, current.id, path)
         # Bytes without a row (dropped in by hand, or a move still tidying up).
@@ -489,7 +544,7 @@ async def download_file(
 ) -> StreamingResponse:
     from app.api.files import serve_file
 
-    file = await library.get_live_file(db, file_id)
+    file = await library.get_live_file(db, file_id) if _is_id(file_id) else None
     if file is None or layout.is_snapshot_path(file.rel_path):
         raise OpError(status.HTTP_404_NOT_FOUND, "not_found", f"file {file_id} not found")
     revision = await db.get(Revision, file.revision_id)

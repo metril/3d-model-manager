@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Callable, Coroutine
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
@@ -41,6 +41,7 @@ _CODES = {
     401: "unauthorized",
     403: "forbidden",
     404: "not_found",
+    408: "timeout",
     409: "conflict",
     413: "too_large",
     422: "invalid",
@@ -121,11 +122,6 @@ Config = Annotated[Settings, Depends(get_settings)]
 Key = Annotated[Actor, Depends(library_actor)]
 
 
-def _no_nul(*values: str | None) -> None:
-    if any(v is not None and "\x00" in v for v in values):
-        raise OpError(status.HTTP_422_UNPROCESSABLE_CONTENT, "invalid", "NUL is not allowed")
-
-
 @router.get("/models", response_model=LibraryModelPage)
 async def list_models(
     db: DB,
@@ -135,10 +131,9 @@ async def list_models(
     tag: str | None = None,
     category_id: int | None = None,
     mine: bool = False,
-    page: int = Query(1, ge=1, le=1_000_000),
-    page_size: int = Query(50, ge=1, le=100),
+    page: int = 1,
+    page_size: int = 50,
 ):
-    _no_nul(q, tag)
     return await library_ops.list_models(
         db,
         settings,
@@ -220,6 +215,8 @@ async def upload_file(
         db, settings, actor, version_id, path, request, allow_duplicate=allow_duplicate
     )
     if isinstance(result, DuplicateUploadOut):
+        # Not an accepted call, for the audit log.
+        request.state.error = OpError(status.HTTP_409_CONFLICT, "duplicate", result.detail)
         return JSONResponse({**result.model_dump(), "code": "duplicate"}, status.HTTP_409_CONFLICT)
     return result
 

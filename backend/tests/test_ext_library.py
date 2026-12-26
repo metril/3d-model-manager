@@ -8,12 +8,12 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import redis as redis_lib
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from app.config import get_settings
 from app.main import create_app
 from app.models import AuditLog, File, Model, Tag
-from app.services import file_reaper
+from app.services import file_reaper, spool
 from app.tasks import base as tasks_base
 from app.tasks.ingest import store_to_backend
 
@@ -499,3 +499,147 @@ async def test_reaper_repairs_copies_left_unverified(client, make_key, db_sessio
     assert _reap() == 0
     db_session.expire_all()
     assert all(f.verified_at for f in (await db_session.scalars(select(File))).all())
+
+
+# -- upload lifetime ----------------------------------------------------------------
+
+
+async def test_no_connection_is_held_while_streaming(client, make_key, db_session):
+    _, h = await make_key()
+    vid = (await _model(client, h))["current_version_id"]
+
+    async def body():
+        yield b"a"
+        idle = await db_session.scalar(
+            text(
+                "select count(*) from pg_stat_activity where state = 'idle in transaction' "
+                "and datname = current_database() and pid <> pg_backend_pid()"
+            )
+        )
+        await db_session.commit()
+        assert idle == 0
+        yield b"b"
+
+    assert (await _put(client, h, vid, "a.txt", body())).status_code == 201
+
+
+async def test_stalled_body_times_out(client, make_key, monkeypatch):
+    monkeypatch.setattr(spool, "STALL_TIMEOUT_S", 0.1)
+    _, h = await make_key()
+    vid = (await _model(client, h))["current_version_id"]
+
+    async def body():
+        yield b"a"
+        await asyncio.sleep(5)
+
+    r = await _put(client, h, vid, "a.txt", body())
+    assert r.status_code == 408 and r.json()["code"] == "timeout"
+    assert await _paths(client, h, vid) == []
+
+
+@pytest.mark.parametrize(
+    "change,expected",
+    [
+        ("delete from api_tokens", 401),
+        ("update api_tokens set expires_at = now() - interval '1 minute'", 401),
+        ("update users set is_active = false", 401),
+        ("update users set role = 'viewer'", 403),
+    ],
+)
+async def test_rights_lost_mid_upload(client, make_key, db_session, change, expected):
+    _, h = await make_key()
+    vid = (await _model(client, h))["current_version_id"]
+
+    async def body():
+        yield b"a"
+        await db_session.execute(text(change))
+        await db_session.commit()
+        yield b"b"
+
+    r = await _put(client, h, vid, "a.txt", body())
+    assert r.status_code == expected, r.text
+    assert (await db_session.execute(select(File))).first() is None
+
+
+# -- storage collisions ---------------------------------------------------------------
+
+
+async def test_reserved_names(client, make_key):
+    _, h = await make_key()
+    vid = (await _model(client, h))["current_version_id"]
+    for path in ("a.replaced-abc", "d.replaced-x/a", ".tdmm-tmp-x", "d/.TDMM-pub", "a:b"):
+        r = await _put(client, h, vid, path)
+        assert r.status_code == 422, (path, r.text)
+
+
+async def test_stray_folders_are_skipped(client, make_key, backend):
+    backend.write("panel/.3dmm.json", [b"foreign"])
+    _, h = await make_key()
+    model = await _model(client, h)
+    assert model["slug"] == "panel-2"
+    assert b"".join(backend.read("panel/.3dmm.json")) == b"foreign"
+
+    v1 = model["current_version_id"]
+    await _put(client, h, v1, "keep.txt", b"k")
+    backend.write("panel-2/rev-002_rev/keep.txt", [b"by hand"])
+    r = await _new_version(client, h, model["id"], v1)
+    assert r.status_code == 201, r.text
+    assert b"".join(backend.read("panel-2/rev-002_rev/keep.txt")) == b"by hand"
+    assert b"".join(backend.read("panel-2/rev-002_rev-2/keep.txt")) == b"k"
+
+
+# -- small ------------------------------------------------------------------------------
+
+
+async def test_refused_duplicate_is_not_audited_as_success(client, db_session, make_key):
+    _, h = await make_key()
+    first = (await _model(client, h))["current_version_id"]
+    second = (await _model(client, h, name="B"))["current_version_id"]
+    await _put(client, h, first, "a.txt", b"same")
+    before = await db_session.scalar(select(func.count(AuditLog.id)))
+    assert (await _put(client, h, second, "a.txt", b"same")).status_code == 409
+    assert await db_session.scalar(select(func.count(AuditLog.id))) == before
+
+
+async def test_new_version_after_a_failed_store(client, make_key, monkeypatch, db_session):
+    monkeypatch.setattr(store_to_backend, "apply_async", lambda *a, **k: None)
+    _, h = await make_key()
+    model = await _model(client, h)
+    mid, v1 = model["id"], model["current_version_id"]
+    await _put(client, h, v1, "a.txt", b"x")
+    await db_session.execute(text("update jobs set state = 'failed'"))
+    await db_session.commit()
+    r = await _new_version(client, h, mid, v1)
+    assert r.status_code == 409 and r.json()["code"] == "store_failed", r.text
+    assert (await _new_version(client, h, mid, v1, replace_paths=["a.txt"])).status_code == 201
+
+
+async def test_oversized_ids(client, make_key):
+    _, h = await make_key()
+    huge = 10**20
+    for url, expected in (
+        (f"models/{huge}", 404),
+        (f"models/{huge}/versions", 404),
+        (f"versions/{huge}", 404),
+        (f"files/{huge}/content", 404),
+        (f"models?category_id={huge}", 422),
+        ("models?q=%00", 422),
+    ):
+        assert (await client.get(f"{BASE}/{url}", headers=h)).status_code == expected, url
+    r = await client.post(f"{BASE}/models", json={"name": "x", "category_id": huge}, headers=h)
+    assert r.status_code == 422
+
+
+async def test_conversion_error_has_no_server_paths(client, make_key, db_session):
+    _, h = await make_key()
+    vid = (await _model(client, h))["current_version_id"]
+    await _put(client, h, vid, "bad.stl", b"garbage" * 20)
+    await db_session.execute(
+        text(
+            "update derivatives set status = 'failed', "
+            "error = 'cannot read /tmp/tdmm-pipe-x/in.stl: bad' where kind = 'glb'"
+        )
+    )
+    await db_session.commit()
+    version = (await client.get(f"{BASE}/versions/{vid}", headers=h)).json()
+    assert version["files"][0]["conversion"]["error"] == "cannot read in.stl: bad"

@@ -97,9 +97,10 @@ async def receive_upload(
     # Any failure between here and the job dispatch below must not orphan
     # the spool file (once dispatched, the spool's lifecycle belongs to
     # store_to_backend: deleted on success, kept on failure for retry).
-    token, path, blob_hash, size = await spool.stream_to_spool(
-        request, settings, max_size=(await get_server_config(db)).max_upload_bytes
-    )
+    max_size = (await get_server_config(db)).max_upload_bytes
+    # Hand the pooled connection back: the body may take a long time.
+    await db.commit()
+    token, path, blob_hash, size = await spool.stream_to_spool(request, settings, max_size=max_size)
     replaced_ids: list[int] = []
     try:
         if size == 0:

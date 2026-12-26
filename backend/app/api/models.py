@@ -274,6 +274,8 @@ async def set_model_cover(
         raise HTTPException(status.HTTP_409_CONFLICT, "model has no current revision")
     revision = await db.get(Revision, model.current_revision_id)
 
+    # Hand the pooled connection back: the body may take a long time.
+    await db.commit()
     token, path, blob_hash, size = await spool.stream_to_spool(
         request, settings, max_size=_COVER_MAX_SIZE
     )

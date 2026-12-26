@@ -244,12 +244,15 @@ async def _build_file_enrichments(
 # -- models -------------------------------------------------------------
 
 
-async def _unique_slug(db: AsyncSession, name: str) -> str:
-    """Base slug, uniquified with ``-2``, ``-3``, ... on collision."""
+async def _unique_slug(db: AsyncSession, backend: StorageBackend, name: str) -> str:
+    """Base slug, uniquified with ``-2``, ``-3``, ... on collision with a
+    model or with a folder already on storage."""
     base = layout.slug_for(name)
     slug = base
     suffix = 2
-    while await db.scalar(select(Model.id).where(Model.slug == slug)) is not None:
+    while await db.scalar(
+        select(Model.id).where(Model.slug == slug)
+    ) is not None or await anyio.to_thread.run_sync(layout.is_occupied, backend, slug):
         slug = f"{base}-{suffix}"
         suffix += 1
     return slug
@@ -279,7 +282,7 @@ async def create_model(
     409, an unexpected storage error) rolls back the model too, instead of
     leaving an orphan, file-less Model durably committed on its own.
     """
-    slug = await _unique_slug(db, name)
+    slug = await _unique_slug(db, backend, name)
     # `tags=[]` marks the relationship collection as already-loaded on this
     # (about to become persistent) instance -- without it, a bare
     # `model.tags` access later in the same request (build_model_detail)
@@ -325,11 +328,13 @@ async def create_model(
     return model
 
 
-def _unique_slug_sync(session: SyncSession, name: str) -> str:
+def _unique_slug_sync(session: SyncSession, backend: StorageBackend, name: str) -> str:
     base = layout.slug_for(name)
     slug = base
     suffix = 2
-    while session.scalar(select(Model.id).where(Model.slug == slug)) is not None:
+    while session.scalar(
+        select(Model.id).where(Model.slug == slug)
+    ) is not None or layout.is_occupied(backend, slug):
         slug = f"{base}-{suffix}"
         suffix += 1
     return slug
@@ -373,7 +378,7 @@ def create_imported_model_sync(
     ``source_collection_id``/``source_collection_title`` (Branch 3 Task 1) are
     the followed collection this import came from, if any -- ``None`` for a
     manually-pasted URL."""
-    slug = _unique_slug_sync(session, name)
+    slug = _unique_slug_sync(session, backend, name)
     model = Model(
         slug=slug,
         name=name,
@@ -1730,6 +1735,9 @@ async def create_revision(
         ):
             raise _store_failed(old_file.rel_path)
 
+    dir_name = await anyio.to_thread.run_sync(
+        layout.free_name, [backend, *backend_by_id.values()], f"{model.slug}/", dir_name
+    )
     new_revision = Revision(
         model_id=model.id,
         number=next_number,
@@ -2252,10 +2260,18 @@ def new_path_error(rel: str) -> str | None:
     storage backends fold onto other names or cannot hold."""
     if error := validate_move_target(rel):
         return error
+    # ":" opens an NTFS stream; ".replaced-" marks the reaper's tombstones.
+    if ":" in rel or ".replaced-" in rel.casefold():
+        return f"unsafe rel_path: {rel!r}"
     if len(rel) > 1024 or any(ord(c) < 32 or ord(c) == 127 for c in rel):
         return f"unsafe rel_path: {rel!r}"
     for part in PurePosixPath(rel).parts:
-        if len(part.encode()) > 255 or part.endswith((" ", ".")):
+        # ".tdmm-" is the storage backends' staging namespace.
+        if (
+            len(part.encode()) > 255
+            or part.endswith((" ", "."))
+            or part.casefold().startswith(".tdmm-")
+        ):
             return f"unsafe rel_path: {rel!r}"
     return None
 

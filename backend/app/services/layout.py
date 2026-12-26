@@ -11,6 +11,7 @@ callers, per ``app.storage.base``'s threading rule).
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from pathlib import Path
 
 from blake3 import blake3
@@ -82,6 +83,22 @@ def object_matches(backend: StorageBackend, key: str, blob_hash: str) -> bool:
     for chunk in backend.read(key):
         hasher.update(chunk)
     return hasher.hexdigest() == blob_hash
+
+
+def is_occupied(backend: StorageBackend, key: str) -> bool:
+    """Whether storage already holds a file at or under ``key``."""
+    return backend.exists(key) or next(iter(backend.walk(key)), None) is not None
+
+
+def free_name(backends: Iterable[StorageBackend], prefix: str, name: str) -> str:
+    """``name``, or ``name-2``, ``-3``... : the first that is unused under
+    ``prefix`` on every backend. Synchronous."""
+    backends = list(backends)
+    candidate, n = name, 1
+    while any(is_occupied(be, f"{prefix}{candidate}") for be in backends):
+        n += 1
+        candidate = f"{name}-{n}"
+    return candidate
 
 
 def write_sidecar(backend: StorageBackend, model_id: int, slug: str, name: str) -> None:
