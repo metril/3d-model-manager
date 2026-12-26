@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI
+from starlette.routing import Route
 
 from app.api import api_router
 from app.api.orcaslicer_proxy import close_client as close_orcaslicer_client
@@ -15,6 +16,8 @@ from app.api.orcaslicer_proxy import router as orcaslicer_router
 from app.config import get_settings
 from app.db import get_sessionmaker
 from app.logging_config import LevelPoller, apply_level, configure_logging
+from app.mcp_server import PATH as MCP_PATH
+from app.mcp_server import McpEndpoint
 from app.security_headers import SecurityHeadersMiddleware
 from app.services import offline_watcher, spool
 from app.services.app_config import get_app_config, seed_app_config, warn_ignored_env
@@ -71,7 +74,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     proxy_task = asyncio.create_task(orcaslicer_proxy.watch(get_settings()))
     try:
-        yield
+        async with app.state.mcp.run():
+            yield
     finally:
         proxy_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
@@ -122,6 +126,9 @@ def create_app() -> FastAPI:
     app.include_router(api_router, prefix="/api")
     # OrcaSlicer sidecar proxy: outside /api, before the SPA catch-all.
     app.include_router(orcaslicer_router)
+    # MCP server for the library API: also before the SPA catch-all.
+    app.state.mcp = McpEndpoint(app)
+    app.router.routes.append(Route(MCP_PATH, app.state.mcp))
 
     # SPA static serving (Task 9): only when STATIC_DIR is set AND
     # actually has a built frontend in it. Registered last so its catch-all

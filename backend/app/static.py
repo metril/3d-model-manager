@@ -27,7 +27,7 @@ from fastapi import FastAPI, HTTPException, status
 from fastapi.responses import FileResponse
 
 _API_PREFIX = "api"
-_DECLINED_PREFIXES = (f"{_API_PREFIX}/", "slicer/")
+_DECLINED_PREFIXES = (f"{_API_PREFIX}/", "slicer/", "mcp/")
 
 
 _NO_CACHE_FILES = {"sw.js", "manifest.webmanifest"}
@@ -46,9 +46,9 @@ def mount_spa(app: FastAPI, static_dir: Path) -> None:
         # Bare `/slicer` is a client-side route (full-page embed); only
         # `/slicer/...` belongs to the proxy.
         if full_path == _API_PREFIX or full_path.startswith(_DECLINED_PREFIXES):
-            # Never serve the SPA shell for an unmatched /api/* (or /slicer/*,
-            # owned by the OrcaSlicer proxy) path -- it keeps 404ing as normal
-            # JSON, via FastAPI's default handler.
+            # Never serve the SPA shell for an unmatched /api/*, /mcp/* or
+            # /slicer/* (owned by the OrcaSlicer proxy) path -- it keeps 404ing
+            # as normal JSON, via FastAPI's default handler.
             raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
 
         candidate = (static_root / full_path).resolve()
