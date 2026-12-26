@@ -64,6 +64,7 @@ _PATH_PARAM_VALUES = {
     "provider_id": "1",
     "group_id": "1",
     "revision_id": "1",
+    "version_id": "1",
     "revision_a_id": "1",
     "revision_b_id": "2",
     "file_id": "1",

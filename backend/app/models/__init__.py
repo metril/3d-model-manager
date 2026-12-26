@@ -5,6 +5,7 @@ Importing this package registers every mapped class on the shared
 see the full schema (SPEC "Data model").
 """
 
+from app.models.assemblies import DesignSource, RevisionAssembly
 from app.models.audit_log import AuditLog
 from app.models.auth import (
     ApiToken,
@@ -98,6 +99,7 @@ __all__ = [
     "Category",
     "CostCenter",
     "Derivative",
+    "DesignSource",
     "ExternalLink",
     "OverlayToken",
     "File",
@@ -146,6 +148,7 @@ __all__ = [
     "RemoteCollectionCache",
     "RemoteCollectionItem",
     "Revision",
+    "RevisionAssembly",
     "ScanRun",
     "Session",
     "Setting",

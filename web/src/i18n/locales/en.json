@@ -2309,6 +2309,10 @@
       "upload": {
         "label": "Upload / import",
         "hint": "create models, upload files, import from URL"
+      },
+      "library": {
+        "label": "Manage my models",
+        "hint": "Browse and download all models; create and edit only your own, adding files and versions. Never overwrites, deletes or prints. Combines only with Read status."
       }
     },
     "expiry": {

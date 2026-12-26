@@ -79,7 +79,7 @@ from app.importers.registry import IMPORTER_REGISTRY
 from app.models.collections import FollowedCollection
 from app.models.enums import ImportSite, ImportState
 from app.models.system import Import, Job
-from app.services import events, layout, library
+from app.services import assembly_files, events, layout, library
 from app.services import jobs as jobs_service
 from app.services.redis_pool import get_sync_redis
 from app.services.storage_backends import (
@@ -637,7 +637,9 @@ def _store_redownload_as_new_revision(
     backend, _default_backend_id = resolve_default_backend_sync(s, settings)
     max_number = s.scalar(select(func.max(Revision.number)).where(Revision.model_id == model.id))
     next_number = (max_number or 0) + 1
-    dir_name = layout.revision_dir_name(next_number, "re-downloaded")
+    dir_name = layout.free_name(
+        [backend], f"{model.slug}/", layout.revision_dir_name(next_number, "re-downloaded")
+    )
     revision = Revision(
         model_id=model.id, number=next_number, name="re-downloaded", dir_name=dir_name
     )
@@ -662,6 +664,13 @@ def _store_redownload_as_new_revision(
     # blob) is left exactly as the user set it.
     if refresh_cover:
         model.cover_blob_hash = cover_staged.blob_hash
+
+    # Locked only now: the stores above commit one by one.
+    library.lock_model_row_sync(s, model.id)
+    previous = s.scalar(select(type(model).current_revision_id).where(type(model).id == model.id))
+    if previous is not None:
+        for stmt in assembly_files.copy_statements(previous, revision.id):
+            s.execute(stmt)
 
     model.current_revision_id = revision.id
     model.updated_at = func.now()

@@ -95,6 +95,20 @@ describe("ApiKeysCard", () => {
     expect(screen.queryByText("tdmm_SECRETVALUE")).not.toBeInTheDocument();
   });
 
+  it("never offers the library scope together with printer or upload scopes", async () => {
+    renderCard();
+    await screen.findByText("Home Assistant");
+    fireEvent.click(screen.getByRole("button", { name: "Create key" }));
+    const dialog = await screen.findByRole("dialog");
+    const box = (name: RegExp) => within(dialog).getByRole("checkbox", { name });
+    fireEvent.click(box(/Manage queue/));
+    expect(box(/Manage my models/)).toBeDisabled();
+    fireEvent.click(box(/Manage queue/));
+    fireEvent.click(box(/Manage my models/));
+    for (const name of [/Control printers/, /Manage queue/, /Upload \/ import/]) expect(box(name)).toBeDisabled();
+    expect(box(/^Read status/)).toBeEnabled();
+  });
+
   it("rotates a key after confirming and shows the new secret", async () => {
     postMock.mockResolvedValue({ ...KEY, key: "tdmm_ROTATEDSECRET" });
     renderCard();

@@ -8,6 +8,8 @@ completes (see ``app.tasks.ingest.store_to_backend``).
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
+
 import anyio
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import JSONResponse
@@ -16,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import AuthContext, require_owner_or_admin, require_perm, require_session
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.models import File
+from app.models import File, Model, Revision
 from app.schemas.uploads import DuplicateUploadOut, ExistingUploadModel, UploadResult
 from app.services import file_parts, library, spool
 from app.services import jobs as jobs_service
@@ -59,20 +61,53 @@ async def upload_file(
         db, model_id=model_id, revision_id=revision_id, rel_path=rel_path, replace=replace
     )
     require_owner_or_admin(ctx, model.created_by_user_id)
+    result = await receive_upload(
+        db,
+        settings,
+        request,
+        model=model,
+        revision=revision,
+        rel_path=rel_path,
+        replace=replace,
+        allow_duplicate=allow_duplicate,
+        user_id=ctx.user.id,
+    )
+    if isinstance(result, DuplicateUploadOut):
+        return JSONResponse(status_code=status.HTTP_409_CONFLICT, content=result.model_dump())
+    return result
 
+
+async def receive_upload(
+    db: AsyncSession,
+    settings: Settings,
+    request: Request,
+    *,
+    model: Model,
+    revision: Revision,
+    rel_path: str,
+    replace: bool,
+    allow_duplicate: bool,
+    user_id: int,
+    new_path_only: bool = False,
+    before_finalize: Callable[[], Awaitable[None]] | None = None,
+) -> UploadResult | DuplicateUploadOut:
+    """Spool the request body and record it as ``rel_path`` of ``revision``.
+    The caller has already authorised the upload; ``before_finalize`` runs
+    once the body is in, for checks that must hold under the model lock."""
     # Any failure between here and the job dispatch below must not orphan
     # the spool file (once dispatched, the spool's lifecycle belongs to
     # store_to_backend: deleted on success, kept on failure for retry).
-    token, path, blob_hash, size = await spool.stream_to_spool(
-        request, settings, max_size=(await get_server_config(db)).max_upload_bytes
-    )
+    max_size = (await get_server_config(db)).max_upload_bytes
+    # Hand the pooled connection back: the body may take a long time.
+    await db.commit()
+    token, path, blob_hash, size = await spool.stream_to_spool(request, settings, max_size=max_size)
     replaced_ids: list[int] = []
     try:
         if size == 0:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "empty upload body")
 
         if not allow_duplicate:
-            existing = await find_model_by_blob_hash(db, blob_hash, exclude_model_id=model_id)
+            existing = await find_model_by_blob_hash(db, blob_hash, exclude_model_id=model.id)
             if existing is not None:
                 raise _DuplicateBlob(
                     DuplicateUploadOut(
@@ -87,6 +122,9 @@ async def upload_file(
 
         kind, format_ = await anyio.to_thread.run_sync(classify_blob, rel_path, path)
 
+        if before_finalize is not None:
+            await before_finalize()
+
         file = await library.finalize_upload(
             db,
             model=model,
@@ -97,14 +135,15 @@ async def upload_file(
             kind=kind,
             format_=format_,
             replace=replace,
-            created_by_user_id=ctx.user.id,
+            created_by_user_id=user_id,
+            new_path_only=new_path_only,
             job_id=token,
             replaced_ids=replaced_ids,
         )
         job = await jobs_service.get_job_or_404(db, token)
     except _DuplicateBlob as dup:
         await anyio.to_thread.run_sync(lambda: path.unlink(missing_ok=True))
-        return JSONResponse(status_code=status.HTTP_409_CONFLICT, content=dup.body.model_dump())
+        return dup.body
     except BaseException:
         await anyio.to_thread.run_sync(lambda: path.unlink(missing_ok=True))
         raise

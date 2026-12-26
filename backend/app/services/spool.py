@@ -45,6 +45,10 @@ def spool_path(settings: Settings, token: uuid.UUID | str) -> Path:
     return spool_dir(settings) / str(token)
 
 
+# A body that sends nothing for this long is abandoned.
+STALL_TIMEOUT_S = 60
+
+
 async def stream_to_spool(
     request: Request, settings: Settings, *, max_size: int | None = None
 ) -> tuple[uuid.UUID, Path, str, int]:
@@ -71,7 +75,15 @@ async def stream_to_spool(
     try:
         fh = await anyio.to_thread.run_sync(path.open, "wb")
         try:
-            async for chunk in request.stream():
+            stream = aiter(request.stream())
+            while True:
+                try:
+                    with anyio.fail_after(STALL_TIMEOUT_S):
+                        chunk = await anext(stream)
+                except StopAsyncIteration:
+                    break
+                except TimeoutError:
+                    raise HTTPException(status.HTTP_408_REQUEST_TIMEOUT, "upload stalled") from None
                 if not chunk:
                     continue
                 size += len(chunk)

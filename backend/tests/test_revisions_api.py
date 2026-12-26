@@ -98,7 +98,7 @@ async def test_create_revision_snapshot_copies_all_files_on_disk(
 
     files_by_path = {f["rel_path"]: f for f in body["files"]}
     assert set(files_by_path) == {"part.stl", "nested/sub.stl"}
-    assert files_by_path["part.stl"]["verified_at"] is None
+    assert files_by_path["part.stl"]["verified_at"] is not None
 
     # Real bytes exist at the new revision's path -- not just DB rows.
     assert b"".join(backend.read("snapshot-test/rev-002_rev/part.stl")) == b"stl-bytes-one"
