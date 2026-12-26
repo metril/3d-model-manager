@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.43.1](https://github.com/metril/3d-model-manager/compare/v0.43.0...v0.43.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **viewer:** recover when the graphics context is lost for good ([#467](https://github.com/metril/3d-model-manager/issues/467)) ([8541902](https://github.com/metril/3d-model-manager/commit/8541902a95cef42262f96205444b61b493d5181c))
+
 ## [0.43.0](https://github.com/metril/3d-model-manager/compare/v0.42.0...v0.43.0) (2026-12-26)
 
 
