@@ -18,8 +18,8 @@ CODE_SPAN = re.compile(r"(`+).+?\1")
 # [text](target "title") and ![alt](target); <target> may contain spaces.
 INLINE = re.compile(r"\]\(\s*(<[^>]*>|(?:[^()\s]|\([^()\s]*\))+)")
 REFERENCE = re.compile(r"^ {0,3}\[[^\]^]+\]:\s*(<[^>]*>|\S+)")
-HTML_LINK = re.compile(r"<(?:a|img)\s[^>]*?(?:href|src)=[\"']([^\"']+)", re.I)
-HTML_ANCHOR = re.compile(r"<a\s[^>]*?(?:id|name)=[\"']([^\"']+)", re.I)
+HTML_LINK = re.compile(r"<(?:a|img)\s[^>]*?(?:href|src)=[\"']([^\"']+)", re.IGNORECASE)
+HTML_ANCHOR = re.compile(r"<a\s[^>]*?(?:id|name)=[\"']([^\"']+)", re.IGNORECASE)
 HEADING = re.compile(r"^ {0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$")
 
 
@@ -67,7 +67,7 @@ def check(path):
             targets.append(match[1])
         for target in targets:
             target = target.strip("<>")
-            if re.match(r"[a-z][a-z0-9+.-]*:|//", target, re.I):
+            if re.match(r"[a-z][a-z0-9+.-]*:|//", target, re.IGNORECASE):
                 continue  # external: not checked offline
             file_part, _, anchor = target.partition("#")
             file_part = unquote(file_part.partition("?")[0])
@@ -79,7 +79,11 @@ def check(path):
                 dest = path.parent / file_part
             if not dest.exists():
                 errors.append(f"{path}:{number}: missing file: {target}")
-            elif anchor and dest.suffix.lower() == ".md" and unquote(anchor) not in anchors(dest):
+            elif (
+                anchor
+                and dest.suffix.lower() == ".md"
+                and unquote(anchor) not in anchors(dest)
+            ):
                 errors.append(f"{path}:{number}: missing heading: {target}")
     return errors
 
