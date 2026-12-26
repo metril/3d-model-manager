@@ -68,7 +68,8 @@ export function ProfilesPanel({
   onSelectAssembly,
 }: {
   model: ModelDetail;
-  /** The studio's current selection: picking a profile while a sliced file is open returns to the model view. */
+  /** The studio's current selection: picking a profile while a sliced file or the
+   * saved assembly is open returns to the model view. */
   selection?: StudioSelection;
   onSelectAssembly?: () => void;
 }) {
@@ -83,7 +84,8 @@ export function ProfilesPanel({
   const activeBlob = useActiveViewerBlob();
   const slicedOpen = selection?.type === "file" && allFiles.some((f) => f.id === selection.id && f.kind === "sliced");
   const pick = () => {
-    if (slicedOpen) onSelectAssembly?.();
+    // Not a file card: the model view, or a saved assembly standing in for it.
+    if (slicedOpen || selection?.type !== "file") onSelectAssembly?.();
   };
   if (files.length === 0) return null;
   return (

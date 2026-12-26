@@ -2,7 +2,9 @@ import { useMemo } from "react";
 import { useParams, useSearch } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
+import { useAssembly, type Assembly } from "@/api/assemblies";
 import { useModel } from "@/api/library";
+import { useAssemblyView, type AssemblyInitial } from "@/components/viewer/assembly/useAssemblyView";
 import type { BackgroundPreset } from "@/components/viewer/background";
 import type { LightingPreset } from "@/components/viewer/lighting";
 import { decodePartColors } from "@/components/viewer/partColors";
@@ -97,12 +99,35 @@ function decodeTools(search: WindowSearch): Partial<ViewerToolsState> {
   return tools;
 }
 
+function decodeAssembly(search: WindowSearch): AssemblyInitial {
+  const explode = Number(search.ex);
+  const step = Number(search.st);
+  return {
+    viewId: search.av,
+    explode: Number.isFinite(explode) ? clamp01(explode) : 0,
+    step: Number.isInteger(step) && step > 0 ? step : null,
+  };
+}
+
 /** The loaded half: the model's GLB parts are known, so it can call
  * `useViewerScene` unconditionally (hook rules forbid it after the early
  * returns above). Seeds the scene from the URL and renders the SAME stage as
  * the inline tab and Expand dialog -- full parts checklist, per-part colors,
  * Background, and Lighting -- so the pop-out is no longer a bare canvas. */
-function ViewerWindow({ slug, files, search }: { slug: string; files: FileOut[]; search: WindowSearch }) {
+function ViewerWindow({
+  slug,
+  files,
+  search,
+  saved,
+  revisionFiles,
+}: {
+  slug: string;
+  files: FileOut[];
+  search: WindowSearch;
+  saved: Assembly | null;
+  revisionFiles: FileOut[];
+}) {
+  const assembly = useAssemblyView(saved, revisionFiles, decodeAssembly(search));
   const requestedIds = parseIds(search.ids);
   const validRequested = files.filter((file) => requestedIds.has(file.id)).map((file) => file.id);
   // No ids -> show every part (the old "open the whole model" behavior). Ids
@@ -113,7 +138,7 @@ function ViewerWindow({ slug, files, search }: { slug: string; files: FileOut[];
       ? files.map((file) => file.id)
       : validRequested.length > 0
         ? validRequested
-        : [files[0].id];
+        : files.slice(0, 1).map((file) => file.id);
 
   const { stageProps } = useViewerScene({
     slug,
@@ -135,7 +160,7 @@ function ViewerWindow({ slug, files, search }: { slug: string; files: FileOut[];
 
   return (
     <div className="flex h-svh w-svw flex-col gap-2 bg-background p-2">
-      <ViewerStage {...stageProps} variant="window" showWindowButtons={false} />
+      <ViewerStage {...stageProps} assembly={assembly} variant="window" showWindowButtons={false} />
     </div>
   );
 }
@@ -151,9 +176,11 @@ export function ViewerWindowPage() {
   const modelQuery = useModel(slug ?? "");
   const { t } = useTranslation();
   const model = modelQuery.data;
+  const assemblyQuery = useAssembly(search.asm === "1" ? model?.current_revision?.id : undefined);
+  const saved = assemblyQuery.data ?? null;
   const glbable = useMemo(() => (model ? glbFiles(model) : []), [model]);
 
-  if (modelQuery.isLoading) {
+  if (modelQuery.isLoading || assemblyQuery.isLoading) {
     return (
       <div className="h-svh w-svw bg-background p-2">
         <Skeleton className="h-full w-full rounded-lg" />
@@ -174,7 +201,15 @@ export function ViewerWindowPage() {
     );
   }
   if (!model) return <Centered>{t("viewer.modelNotFound")}</Centered>;
-  if (glbable.length === 0) return <Centered>{t("viewer.noRenderable")}</Centered>;
+  if (glbable.length === 0 && !saved) return <Centered>{t("viewer.noRenderable")}</Centered>;
 
-  return <ViewerWindow slug={model.slug} files={glbable} search={search} />;
+  return (
+    <ViewerWindow
+      slug={model.slug}
+      files={glbable}
+      search={search}
+      saved={saved}
+      revisionFiles={model.current_revision?.files ?? []}
+    />
+  );
 }

@@ -8,6 +8,7 @@ import { formatStats, type SceneStats } from "@/components/viewer/tools";
 import type { PartColors } from "@/components/viewer/partColors";
 import type { FileOut } from "@/api/types";
 import { useTranslation } from "react-i18next";
+import type { ReactNode } from "react";
 
 /** Top overlay (R13a GyroidVault re-chrome): the "how big is this print"
  * dims pill on the left, and on the right the Parts popover (hosting the
@@ -33,6 +34,7 @@ export function ViewerTopOverlay({
   isFullscreen,
   onToggleFullscreen,
   container,
+  partsPanel,
 }: {
   stats: SceneStats | null;
   files: FileOut[];
@@ -50,6 +52,8 @@ export function ViewerTopOverlay({
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
   container: HTMLElement | null;
+  /** Replaces the file checklist in the Parts menu (saved assembly). */
+  partsPanel?: ReactNode;
 }) {
   const { t } = useTranslation();
   return (
@@ -65,7 +69,7 @@ export function ViewerTopOverlay({
         className="pointer-events-auto flex items-center gap-1.5"
         onKeyDown={(event) => event.stopPropagation()}
       >
-        {files.length > 0 && (
+        {(files.length > 0 || partsPanel) && (
           <Popover>
             <PopoverTrigger asChild>
               <Button type="button" variant="outline" size="sm">
@@ -79,15 +83,17 @@ export function ViewerTopOverlay({
               className="max-h-[70vh] w-80 overflow-y-auto"
               onKeyDown={(event) => event.stopPropagation()}
             >
-              <PartsChecklist
-                glbFiles={files}
-                checkedIds={checkedIds}
-                onToggleFile={onToggleFile}
-                onSetAllChecked={onSetAllChecked}
-                colors={colors}
-                onSetPartColor={onSetPartColor}
-                onClearPartColor={onClearPartColor}
-              />
+              {partsPanel ?? (
+                <PartsChecklist
+                  glbFiles={files}
+                  checkedIds={checkedIds}
+                  onToggleFile={onToggleFile}
+                  onSetAllChecked={onSetAllChecked}
+                  colors={colors}
+                  onSetPartColor={onSetPartColor}
+                  onClearPartColor={onClearPartColor}
+                />
+              )}
             </PopoverContent>
           </Popover>
         )}

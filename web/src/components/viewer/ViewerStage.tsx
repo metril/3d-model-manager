@@ -34,6 +34,9 @@ import { ViewerTopOverlay } from "@/components/viewer/ViewerTopOverlay";
 import type { ViewerPart } from "@/components/viewer/viewable";
 import { openPrint } from "@/components/print/printDialogStore";
 import { PlateSelector } from "@/components/viewer/PlateSelector";
+import { AssemblyControls } from "@/components/viewer/assembly/AssemblyControls";
+import { AssemblyPartsTree } from "@/components/viewer/assembly/AssemblyPartsTree";
+import type { AssemblySceneModel, AssemblyViewState } from "@/components/viewer/assembly/useAssemblyView";
 import type { FileOut, PlateOut } from "@/api/types";
 import { handlePlateKey, type PlateLayout, type ViewerPlateFile } from "@/components/viewer/plates";
 
@@ -166,6 +169,7 @@ function MeshCanvas({
   onCameraPresetClear,
   hasCoverThumbnail,
   onError,
+  assembly,
 }: {
   parts: ViewerPart[];
   background: string;
@@ -199,8 +203,17 @@ function MeshCanvas({
    * cover the gap (e.g. the pop-out window, or a model with no cover
    * image). */
   hasCoverThumbnail: boolean;
+  assembly?: AssemblySceneModel | null;
 }) {
   const { t } = useTranslation();
+  if (parts.length === 0 && assembly) {
+    // Below the controls, which take the top of the stage.
+    return (
+      <div className="pt-12">
+        <PlaceholderCard title={t("viewer.assembly.nothingTitle")} description={t("viewer.assembly.nothingBody")} />
+      </div>
+    );
+  }
   if (parts.length === 0) {
     return (
       <PlaceholderCard
@@ -223,6 +236,7 @@ function MeshCanvas({
             tools={tools}
             plateSize={plateSize}
             layout={layout}
+            assembly={assembly}
             onStats={onStats}
             fitSignal={fitSignal}
             apiRef={apiRef}
@@ -276,7 +290,10 @@ export interface ViewerStageProps {
   onApplyAmsColors: (colors: PartColors) => void;
   parts: ViewerPart[];
   checkedList: number[];
-  onOpenWindow: (ids: number[]) => void;
+  onOpenWindow: (ids: number[], assembly?: Record<string, string>) => void;
+  /** Set while the saved assembly is shown: it supplies the parts and hides
+   * the controls that act on single files. */
+  assembly?: AssemblyViewState | null;
   /** Shows the "New window" / "Parts in windows" pop-out buttons (now inside
    * `ViewerMorePanel`). False in the `window` variant -- you're already in a
    * pop-out, so re-popping is noise. */
@@ -417,10 +434,19 @@ export function ViewerStage({
   capturingCover,
   canCaptureCover,
   active = true,
-  plateInfo = null,
+  plateInfo: filePlateInfo = null,
   canPrint = false,
+  assembly = null,
 }: ViewerStageProps) {
   const { t } = useTranslation();
+  const plateInfo = assembly ? null : filePlateInfo;
+  const stageParts = assembly ? assembly.parts : parts;
+  const assemblyFiles = assembly
+    ? files.filter((file) => assembly.doc.components.some((c) => c.blob_hash === file.blob_hash))
+    : null;
+  const assemblyFailed =
+    assembly !== null && assembly.scene.instances.length > 0 &&
+    assembly.scene.instances.every((i) => assembly.badges.get(i.componentId) === "failed");
   const handleAutoRotateToggle = useCallback(() => {
     onToolsChange({ autoRotate: !tools.autoRotate });
   }, [onToolsChange, tools.autoRotate]);
@@ -460,6 +486,7 @@ export function ViewerStage({
   const [swapping, setSwapping] = useState(false);
   const loadsRef = useRef(0);
   const initialPartsRef = useRef(parts.length);
+  const isAssembly = assembly !== null;
   const handlePartLoaded = useCallback(() => {
     setSwapping(false);
     if (!firstLoadRef.current) {
@@ -469,9 +496,9 @@ export function ViewerStage({
     // The initial burst of loads keeps a seeded explode (pop-out `?ex=`); only
     // parts that arrive later (plate swap, late check) reset it.
     loadsRef.current += 1;
-    if (loadsRef.current <= initialPartsRef.current) return;
+    if (isAssembly || loadsRef.current <= initialPartsRef.current) return;
     if (tools.explode !== 0) onToolsChange({ explode: 0 });
-  }, [tools.explode, onToolsChange]);
+  }, [tools.explode, onToolsChange, isAssembly]);
 
   // Plate / profile swap: show the spinner until the next part reports loaded
   // (or a safety timeout, e.g. when the swap reuses an already-mounted GLB).
@@ -520,10 +547,10 @@ export function ViewerStage({
   // cover so the user at least sees the canvas underneath instead of a
   // frozen thumbnail.
   useEffect(() => {
-    if (modelReady || !coverUrl || parts.length === 0) return;
+    if (modelReady || !coverUrl || stageParts.length === 0) return;
     const id = window.setTimeout(() => setThumbnailMounted(false), 8000);
     return () => window.clearTimeout(id);
-  }, [modelReady, coverUrl, parts.length]);
+  }, [modelReady, coverUrl, stageParts.length]);
 
   // Explode classification reported by `ModelViewer` once parts load --
   // "none" until then (and for single-part / degenerate scenes), which keeps
@@ -618,7 +645,8 @@ export function ViewerStage({
         onKeyDown={handleCanvasKeyDown}
       >
         <MeshCanvas
-          parts={parts}
+          parts={stageParts}
+          assembly={assembly?.scene}
           background={background}
           lighting={lighting}
           tools={tools}
@@ -630,10 +658,15 @@ export function ViewerStage({
           onPartLoaded={handlePartLoaded}
           onExplodeModeChange={setExplodeMode}
           onCameraPresetClear={() => onToolsChange({ cameraPreset: null })}
-          hasCoverThumbnail={Boolean(coverUrl) && parts.length > 0}
+          hasCoverThumbnail={Boolean(coverUrl) && stageParts.length > 0}
           onError={handleLoadError}
         />
-        {coverUrl && parts.length > 0 && thumbnailMounted && (
+        {assemblyFailed && (
+          <div role="alert" className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/50 text-sm text-muted-foreground">
+            {t("viewer.assembly.loadFailed")}
+          </div>
+        )}
+        {coverUrl && stageParts.length > 0 && thumbnailMounted && (
           <img
             src={coverUrl}
             alt=""
@@ -655,7 +688,7 @@ export function ViewerStage({
             <LoaderCircleIcon className="size-4 animate-spin text-muted-foreground" />
           </div>
         )}
-        {coverUrl && parts.length > 0 && !modelReady && (
+        {coverUrl && stageParts.length > 0 && !modelReady && (
           <div
             data-testid="viewer-loading-indicator"
             className="pointer-events-none absolute top-2 right-2 rounded-full bg-background/70 p-1.5 backdrop-blur-sm"
@@ -670,7 +703,8 @@ export function ViewerStage({
             cover. */}
         <ViewerTopOverlay
           stats={stats}
-          files={profileActive ? [] : files}
+          files={profileActive || assembly ? [] : files}
+          partsPanel={assembly ? <AssemblyPartsTree state={assembly} /> : undefined}
           checkedIds={checkedIds}
           onToggleFile={onToggleFile}
           onSetAllChecked={onSetAllChecked}
@@ -686,6 +720,11 @@ export function ViewerStage({
           onToggleFullscreen={toggleFullscreen}
           container={overlayContainer}
         />
+        {assembly && (
+          <div className="pointer-events-none absolute inset-x-0 top-11 flex justify-center px-2">
+            <AssemblyControls state={assembly} />
+          </div>
+        )}
         {plateInfo ? (
           <div className="pointer-events-none absolute inset-x-0 top-11 flex justify-center">
             <PlateSelector
@@ -706,6 +745,7 @@ export function ViewerStage({
             tools={tools}
             onToolsChange={onToolsChange}
             checkedList={checkedList}
+            showColors={!assembly}
             onQuickColor={handleQuickColor}
             morePanel={
               <ViewerMorePanel
@@ -720,12 +760,13 @@ export function ViewerStage({
                 explodeMode={explodeMode}
                 onFit={onFit}
                 onScreenshot={handleScreenshot}
-                hasColors={hasColors}
+                hasColors={!assembly && hasColors}
                 onResetColors={onResetColors}
-                printerId={printerId}
-                checkedList={checkedList}
+                printerId={assembly ? undefined : printerId}
+                checkedList={assembly ? [] : checkedList}
+                wholeScene={assembly !== null}
                 onApplyAmsColors={onApplyAmsColors}
-                onOpenWindow={onOpenWindow}
+                onOpenWindow={assembly ? () => onOpenWindow([], assembly.windowParams()) : onOpenWindow}
                 showWindowButtons={showWindowButtons}
                 container={overlayContainer}
               />
@@ -734,7 +775,10 @@ export function ViewerStage({
         </div>
       </div>
       </PortalContainerContext.Provider>
-      <div className="shrink-0"><ViewerFooterStrip files={files} checkedIds={checkedIds} /></div>
+      <div className="shrink-0"><ViewerFooterStrip
+          files={assemblyFiles ?? files}
+          checkedIds={assemblyFiles ? new Set(assemblyFiles.map((f) => f.id)) : checkedIds}
+        /></div>
     </TooltipProvider>
   );
 }

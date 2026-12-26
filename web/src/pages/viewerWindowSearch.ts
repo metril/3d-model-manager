@@ -35,6 +35,12 @@ export interface WindowSearch {
   blob?: string;
   /** Selected plate index within that profile. */
   plate?: string;
+  /** `"1"` -> the version's saved assembly; `ex` is then its slider. */
+  asm?: string;
+  /** Saved view id (unknown: the first). */
+  av?: string;
+  /** Step number while stepping through a view. */
+  st?: string;
 }
 
 /** Validate + normalize the window's search params. TanStack's default parser
@@ -65,6 +71,9 @@ export function parseViewerWindowSearch(search: Record<string, unknown>): Window
     ex: asString(search.ex),
     blob: asString(search.blob),
     plate: asString(search.plate),
+    asm: asString(search.asm),
+    av: asString(search.av),
+    st: asString(search.st),
   };
 }
 

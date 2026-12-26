@@ -2819,6 +2819,40 @@
       "layer": "Layer",
       "layerOf": "Layer {{layer}} / {{total}}",
       "start": "Start"
+    },
+    "assembly": {
+      "tab": "Assembly",
+      "parts": "Parts",
+      "view": "View",
+      "explode": "Explode",
+      "previous": "Previous step",
+      "next": "Next step",
+      "allSteps": "All steps",
+      "step": "Step {{n}} / {{total}}",
+      "all": "All",
+      "show": "Show {{name}}",
+      "hide": "Hide {{name}}",
+      "isolate": "Isolate {{name}}",
+      "showAll": "Show all",
+      "badge": {
+        "missing": "Missing",
+        "changed": "Changed",
+        "pending": "Pending",
+        "failed": "Failed"
+      },
+      "count": {
+        "missing_one": "{{count}} missing",
+        "missing_other": "{{count}} missing",
+        "changed_one": "{{count}} changed",
+        "changed_other": "{{count}} changed",
+        "pending_one": "{{count}} pending",
+        "pending_other": "{{count}} pending",
+        "failed_one": "{{count}} failed",
+        "failed_other": "{{count}} failed"
+      },
+      "nothingTitle": "Nothing to show",
+      "nothingBody": "No part of this assembly is ready or present.",
+      "loadFailed": "Couldn't load the parts."
     }
   },
   "camera": {

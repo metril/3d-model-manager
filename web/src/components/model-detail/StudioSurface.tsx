@@ -6,6 +6,7 @@ import { SegmentedControl } from "@/components/viewer/SegmentedControl";
 import { PlatePanel } from "@/components/model-detail/PlatePanel";
 import { PlaceholderCard, ViewerStage, type ViewerStageProps } from "@/components/viewer/ViewerStage";
 import type { StudioSelection } from "@/components/model-detail/studioSelection";
+import type { AssemblyViewState } from "@/components/viewer/assembly/useAssemblyView";
 import type { FileOut } from "@/api/types";
 
 type StageProps = Omit<ViewerStageProps, "variant" | "showWindowButtons">;
@@ -70,7 +71,14 @@ export function StudioSurface({
   onSelectAssembly,
   onSelectFile,
   fill = false,
+  assembly = null,
+  showSaved = false,
+  onSelectSaved,
 }: {
+  /** The version's saved assembly, if it has one. */
+  assembly?: AssemblyViewState | null;
+  showSaved?: boolean;
+  onSelectSaved?: () => void;
   /** Stretch the viewer to its container's height (dock panel) instead of the
    * fixed inline height. */
   fill?: boolean;
@@ -86,24 +94,33 @@ export function StudioSurface({
 }) {
   const { t } = useTranslation();
   const sliced = otherFiles.filter((f) => f.kind === "sliced");
-  const canToggle = hasGlb && sliced.length > 0 && onSelectFile !== undefined;
+  const modes = [
+    ...(assembly ? (["saved"] as const) : []),
+    ...(hasGlb ? (["model"] as const) : []),
+    ...(sliced.length > 0 && onSelectFile ? (["sliced"] as const) : []),
+  ];
+  const canToggle = modes.length > 1 && (assembly !== null || (hasGlb && sliced.length > 0));
   const toggle = canToggle ? (
     <div className="flex shrink-0 flex-wrap items-center gap-2">
       <SegmentedControl
         label={t("mdStudio.viewerMode")}
-        options={["model", "sliced"] as const}
-        labels={{ model: t("mdStudio.model"), sliced: t("mdStudio.sliced") }}
-        value={selection?.type === "assembly" ? "model" : selection?.type === "file" && sliced.some((f) => f.id === selection.id) ? "sliced" : null}
-        onChange={(next) => (next === "model" ? onSelectAssembly() : onSelectFile(sliced.find((f) => selection?.type === "file" && f.id === selection.id) ?? sliced[0]))}
+        options={modes}
+        labels={{ saved: t("viewer.assembly.tab"), model: t("mdStudio.model"), sliced: t("mdStudio.sliced") }}
+        value={showSaved ? "saved" : selection?.type === "assembly" ? "model" : selection?.type === "file" && sliced.some((f) => f.id === selection.id) ? "sliced" : null}
+        onChange={(next) => {
+          if (next === "saved") onSelectSaved?.();
+          else if (next === "model") onSelectAssembly();
+          else onSelectFile?.(sliced.find((f) => selection?.type === "file" && f.id === selection.id) ?? sliced[0]);
+        }}
       />
-      {selection?.type === "file" && sliced.length > 1 && (
+      {!showSaved && selection?.type === "file" && sliced.length > 1 && (
         <select
           aria-label={t("mdStudio.slicedFile")}
           className="h-7 max-w-48 rounded-md border border-border bg-card ps-1 text-xs"
           value={selection.id}
           onChange={(e) => {
             const f = sliced.find((x) => x.id === Number(e.target.value));
-            if (f) onSelectFile(f);
+            if (f) onSelectFile?.(f);
           }}
         >
           {sliced.map((f) => (
@@ -115,7 +132,7 @@ export function StudioSurface({
       )}
     </div>
   ) : null;
-  if (!selection) {
+  if (!selection && !showSaved) {
     return (
       <PlaceholderCard
         title={t("mdStudio.noFilesTitle")}
@@ -124,18 +141,18 @@ export function StudioSurface({
     );
   }
 
-  if (selection.type === "assembly" && hasGlb) {
+  if (showSaved || (selection?.type === "assembly" && hasGlb)) {
     return (
       <div className={fill ? "flex h-full min-h-0 min-w-0 flex-col gap-4" : "flex min-w-0 flex-col gap-4"}>
         {toggle}
         <div className={fill ? "flex min-h-0 flex-1 flex-col" : undefined}>
-          <ViewerStage {...stageProps} variant={fill ? "window" : "inline"} showWindowButtons />
+          <ViewerStage {...stageProps} assembly={showSaved ? assembly : null} variant={fill ? "window" : "inline"} showWindowButtons />
         </div>
       </div>
     );
   }
 
-  const file = otherFiles.find((candidate) => selection.type === "file" && candidate.id === selection.id);
+  const file = otherFiles.find((candidate) => selection?.type === "file" && candidate.id === selection.id);
   if (!file) {
     return (
       <PlaceholderCard

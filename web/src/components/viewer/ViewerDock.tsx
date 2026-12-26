@@ -41,12 +41,15 @@ export function ViewerDock({
   checkedList,
   onQuickColor,
   morePanel,
+  showColors = true,
 }: {
   tools: ViewerToolsState;
   onToolsChange: (patch: Partial<ViewerToolsState>) => void;
   checkedList: number[];
   onQuickColor: (hex: string) => void;
   morePanel: ReactNode;
+  /** False where recolouring would do nothing (saved assembly). */
+  showColors?: boolean;
 }) {
   const { t } = useTranslation();
   const cameraLabels = Object.fromEntries(
@@ -83,7 +86,7 @@ export function ViewerDock({
         value={tools.shading}
         onChange={(shading) => onToolsChange({ shading })}
       />
-      <div role="group" aria-label={t("viewer.dock.quickColors")} className="flex shrink-0 items-center gap-1 px-1">
+      {showColors && <div role="group" aria-label={t("viewer.dock.quickColors")} className="flex shrink-0 items-center gap-1 px-1">
         {QUICK_COLORS.map((hex) => (
           <button
             key={hex}
@@ -95,7 +98,7 @@ export function ViewerDock({
             className="size-4 shrink-0 cursor-pointer rounded-full border border-black/25 shadow-sm outline-none transition-shadow focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-white/30"
           />
         ))}
-      </div>
+      </div>}
       <Tooltip>
         <TooltipTrigger asChild>
           <Button
