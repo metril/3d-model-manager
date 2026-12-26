@@ -1,4 +1,4 @@
-import { CameraIcon, ChevronDownIcon, MaximizeIcon, MinimizeIcon, RotateCwIcon } from "lucide-react";
+import { CameraIcon, ChevronDownIcon, ListTreeIcon, MaximizeIcon, MinimizeIcon, RotateCwIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -9,6 +9,18 @@ import type { PartColors } from "@/components/viewer/partColors";
 import type { FileOut } from "@/api/types";
 import { useTranslation } from "react-i18next";
 import type { ReactNode } from "react";
+
+/** `formatStats`, as one line, or as dims over triangles on a phone. */
+function Stats({ text }: { text: string }) {
+  const [dims, tris] = text.split(" · ");
+  return (
+    <>
+      <span className="max-sm:block max-sm:truncate">{dims}</span>
+      <span className="max-sm:hidden"> · </span>
+      <span className="max-sm:block max-sm:truncate">{tris}</span>
+    </>
+  );
+}
 
 /** Top overlay (R13a GyroidVault re-chrome): the "how big is this print"
  * dims pill on the left, and on the right the Parts popover (hosting the
@@ -62,19 +74,22 @@ export function ViewerTopOverlay({
     // `ViewerTopOverlay.test.tsx`.
     <TooltipProvider>
     <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-2">
-      <div className="pointer-events-none rounded-full bg-background/80 px-3 py-1 text-xs whitespace-nowrap text-muted-foreground backdrop-blur-sm">
-        {stats ? formatStats(stats) : t("viewer.noPartsSelected")}
+      {/* On a phone the dims give way (two small lines, the pill's height unchanged)
+          so every button stays on the stage. */}
+      <div className="pointer-events-none min-w-0 overflow-hidden text-ellipsis rounded-full bg-background/80 px-3 py-1 text-xs whitespace-nowrap text-muted-foreground backdrop-blur-sm max-sm:rounded-lg max-sm:px-2 max-sm:py-px max-sm:text-[10px] max-sm:leading-[13px]">
+        {stats ? <Stats text={formatStats(stats)} /> : t("viewer.noPartsSelected")}
       </div>
       <div
-        className="pointer-events-auto flex items-center gap-1.5"
+        className="pointer-events-auto flex shrink-0 items-center gap-1.5 max-sm:gap-1"
         onKeyDown={(event) => event.stopPropagation()}
       >
         {(files.length > 0 || partsPanel) && (
           <Popover>
             <PopoverTrigger asChild>
-              <Button type="button" variant="outline" size="sm">
-                {t("viewer.top.parts")}
-                <ChevronDownIcon />
+              <Button type="button" variant="outline" size="sm" className="max-sm:w-7 max-sm:px-0">
+                <ListTreeIcon className="sm:hidden" />
+                <span className="max-sm:sr-only">{t("viewer.top.parts")}</span>
+                <ChevronDownIcon className="max-sm:hidden" />
               </Button>
             </PopoverTrigger>
             <PopoverContent
