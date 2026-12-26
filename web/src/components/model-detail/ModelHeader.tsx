@@ -27,7 +27,8 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { AddToProjectDialog } from "@/components/projects/AddToProjectDialog";
 import { InlineEdit } from "@/components/InlineEdit";
 import { useHotkeys } from "@/hooks/useHotkeys";
-import { OrcaSlicerSplitButton } from "@/components/orcaslicer/OrcaSlicerSplitButton";
+import { useBuiltinSlicer } from "@/components/orcaslicer/useBuiltinSlicer";
+import { OrcaSlicerSplitButton, SlicerButtonPlaceholder } from "@/components/orcaslicer/OrcaSlicerSplitButton";
 import { isOrcaSlicerOpenable } from "@/api/orcaslicer";
 import { OpenInSlicerButton } from "@/components/model-detail/OpenInSlicerButton";
 import { SliceDialog } from "@/components/slice/SliceDialog";
@@ -185,6 +186,7 @@ export function ModelHeader({
       : slicerFile && isOrcaSlicerOpenable(slicerFile)
         ? slicerFile
         : files.find((f) => f.verified_at && isOrcaSlicerOpenable(f));
+  const slicerButton = useBuiltinSlicer(orcaFile);
   const sliceableFile =
     viewerFile && pickSliceableFile([viewerFile]) ? viewerFile : pickSliceableFile(files);
   // The plate picked in the model viewer seeds the dialogs (only when it is this file's profile).
@@ -268,9 +270,15 @@ export function ModelHeader({
           >
             <StarIcon className={model.favorite ? "fill-warning text-warning" : ""} />
           </Button>
-          {orcaFile ? <OrcaSlicerSplitButton file={orcaFile} slug={model.slug} showLabel /> : null}
-          {/* One split button for Slice + Open in slicer. */}
-          {canSlice && slicerFile ? (
+          {slicerButton === "builtin" ? (
+            <>
+              <OrcaSlicerSplitButton file={orcaFile!} desktopFile={slicerFile} slug={model.slug} showLabel />
+              {sliceableFile ? <SliceFileButton file={sliceableFile} size="default" modelSlug={model.slug} initialPlate={dialogPlate} /> : null}
+            </>
+          ) : slicerButton === "pending" ? (
+            slicerFile || orcaFile ? <SlicerButtonPlaceholder /> : null
+          ) : canSlice && slicerFile ? (
+            // One split button for Slice + Open in slicer.
             <>
               <OpenInSlicerButton file={slicerFile} size="default" onSlice={() => setSliceOpen(true)} />
               <SliceDialog open={sliceOpen} onOpenChange={setSliceOpen} file={sliceableFile!} modelSlug={model.slug} initialPlate={dialogPlate} />

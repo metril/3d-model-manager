@@ -449,7 +449,7 @@ describe("Printer choice", () => {
     await renderSplit([printers[0]]);
     fireEvent.pointerDown(screen.getByRole("button", { name: "OrcaSlicer options" }), { button: 0 });
     await screen.findByRole("menuitem", { name: "Open in a tab" });
-    expect(screen.queryByText("Printer")).not.toBeInTheDocument();
+    expect(screen.queryByText("Load filaments from")).not.toBeInTheDocument();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     fireEvent.click(screen.getByRole("button", { name: /Open b.stl in OrcaSlicer/ }));
     await waitFor(() => expect(postMock).toHaveBeenCalledWith("/models/m/orcaslicer", { file_ids: [2] }));
