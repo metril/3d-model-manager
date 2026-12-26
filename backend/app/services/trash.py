@@ -24,7 +24,7 @@ from app.models.enums import TRASH_HOLD, QueueState
 from app.models.library import Blob, File, Model, PrintQueueEntry, Revision
 from app.models.storage import FileLocation
 from app.schemas.trash import TrashItemOut, TrashListOut
-from app.services import layout, library, pending_deletes
+from app.services import assembly_views, layout, library, pending_deletes
 from app.services.app_config import get_app_config
 from app.services.storage_backends import (
     backend_for_id_sync,
@@ -136,7 +136,18 @@ async def purge(
     for m in models:
         require_owner_or_admin(ctx, m.created_by_user_id)
     info = {"model_ids": [m.id for m in models], "slugs": [m.slug for m in models]}
-    n = await library.bulk_hard_delete_models(db, backend, settings, ids=[m.id for m in models])
+    revisions = list(
+        await db.scalars(select(Revision.id).where(Revision.model_id.in_(info["model_ids"])))
+    )
+    try:
+        n = await library.bulk_hard_delete_models(db, backend, settings, ids=info["model_ids"])
+    except BaseException:
+        await db.rollback()
+        raise
+    finally:
+        # a failure part way may already have purged some of the models
+        kept = set(await db.scalars(select(Revision.id).where(Revision.id.in_(revisions))))
+        assembly_views.remove_images(settings, set(revisions) - kept)
     if n:
         _audit(db, ctx, "model.purge", info)
         await db.commit()
@@ -244,9 +255,11 @@ def purge_model_sync(session: SyncSession, settings: Settings, model: Model) -> 
     targets = [(primary[f.id], fbid[f.id], paths[f.id]) for f in files]
     targets += [(loc_backends[loc.backend_id], loc.backend_id, paths[loc.file_id]) for loc in locs]
     targets.append((default_backend, None, layout.sidecar_key(model.slug)))
+    revisions = list(session.scalars(select(Revision.id).where(Revision.model_id == model.id)))
     # Commit the DB delete first; storage cleanup is best-effort afterwards.
     session.execute(sa_delete(Model).where(Model.id == model.id))
     session.commit()
+    assembly_views.remove_images(settings, revisions)
     pending_deletes.record_sync(session, pending_deletes.delete_collecting(targets))
     return True
 

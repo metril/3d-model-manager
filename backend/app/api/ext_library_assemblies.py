@@ -14,7 +14,7 @@ from app.schemas.assemblies import (
     DesignSourceOut,
     FilePartsOut,
 )
-from app.services import assemblies, design_sources
+from app.services import assemblies, assembly_views, design_sources
 from app.services.library import OpError
 
 router = APIRouter(prefix="/ext/v2/library", tags=["library"], route_class=LibraryRoute)
@@ -98,3 +98,48 @@ async def put_assembly(
     )
     etag(response, out.version)
     return out
+
+
+_IMAGE_RESPONSES = {
+    200: {"content": {"image/png": {}}},
+    202: {"description": "Being drawn: ask again after Retry-After"},
+    304: {"description": "Not modified"},
+}
+
+
+@router.get(
+    "/versions/{version_id}/assembly/image",
+    response_class=Response,
+    responses=_IMAGE_RESPONSES,
+)
+async def get_assembly_image(
+    version_id: int,
+    request: Request,
+    db: DB,
+    settings: Config,
+    actor: Key,
+    view: str | None = None,
+):
+    """1024 px PNG: assembled, or with ``view`` fully exploded."""
+    image = await assembly_views.lookup(db, settings, actor, version_id, view)
+    headers = {"Cache-Control": "private, no-cache"}
+    if image.missing:
+        headers["X-Assembly-Missing"] = _listed(image.missing)
+    if not isinstance(image.result, assembly_views.Pending):
+        tag = f'"{image.key}"'
+        if request.headers.get("if-none-match") == tag:
+            return Response(status_code=304, headers={**headers, "ETag": tag})
+        try:
+            data = await anyio.Path(image.result).read_bytes()
+        except FileNotFoundError:  # pruned just now: the next request redraws it
+            image.result = assembly_views.Pending()
+        else:
+            return Response(data, media_type="image/png", headers={**headers, "ETag": tag})
+    headers["Retry-After"] = str(image.result.retry_after)
+    return Response(status_code=status.HTTP_202_ACCEPTED, headers=headers)
+
+
+def _listed(ids: list[str]) -> str:
+    """Component ids for a header, cut at a whole id to fit a proxy's limit."""
+    value = ",".join(ids)
+    return value if len(value) <= 4000 else value[:4000].rsplit(",", 1)[0]
