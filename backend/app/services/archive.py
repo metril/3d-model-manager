@@ -203,19 +203,19 @@ def _find_same_print(
     return None
 
 
-def _append_run(session: Session, arc: PrintArchive, job: PrintJob) -> None:
-    """Make ``job`` the latest run of ``arc``. The per-run archive columns
-    (print job, result, media, verdict) roll over to the new run; the previous
-    run's snapshot/timelapse stay reachable as archive photos."""
-    prev = session.scalars(select(Print).where(Print.print_job_id == arc.print_job_id)).first()
-    if prev is not None and prev.archive_id is None:
-        prev.archive_id = arc.id
-    stamp = (arc.verdict_at or datetime.now(UTC)).isoformat()
+def _is_newer(session: Session, job_id: int, than: PrintJob) -> bool:
+    other = session.get(PrintJob, job_id)
+    if other is None:
+        return False
+    return (other.created_at, other.id) > (than.created_at, than.id)
+
+
+def _keep_as_photos(
+    session: Session, arc: PrintArchive, snapshot: str | None, timelapse: str | None, stamp: str
+) -> None:
+    """Keep one run's snapshot/timelapse reachable among the archive photos."""
     kept = list(arc.photos or [])
-    for blob, kind, ext in (
-        (arc.snapshot_blob, "photo", "jpg"),
-        (arc.timelapse_blob, "timelapse", None),
-    ):
+    for blob, kind, ext in ((snapshot, "photo", "jpg"), (timelapse, "timelapse", None)):
         if not blob:
             continue
         if ext is None:
@@ -231,6 +231,17 @@ def _append_run(session: Session, arc: PrintArchive, job: PrintJob) -> None:
             }
         )
     arc.photos = kept
+
+
+def _append_run(session: Session, arc: PrintArchive, job: PrintJob) -> None:
+    """Make ``job`` the latest run of ``arc``. The per-run archive columns
+    (print job, result, media, verdict) roll over to the new run; the previous
+    run's snapshot/timelapse stay reachable as archive photos."""
+    prev = session.scalars(select(Print).where(Print.print_job_id == arc.print_job_id)).first()
+    if prev is not None and prev.archive_id is None:
+        prev.archive_id = arc.id
+    stamp = (arc.verdict_at or datetime.now(UTC)).isoformat()
+    _keep_as_photos(session, arc, arc.snapshot_blob, arc.timelapse_blob, stamp)
     arc.print_job_id = job.id
     arc.run_count += 1
     arc.snapshot_blob = None
@@ -283,6 +294,9 @@ def _archive_job(
         if folded is not None:
             return folded
     is_new = arc is None
+    # The archive of a later run of the same file, which this older job joins
+    # without becoming its latest result.
+    newer: PrintArchive | None = None
     if arc is None:
         # Added to the session only once we know no existing archive of the
         # same file+plate absorbs this job as a new run.
@@ -336,9 +350,17 @@ def _archive_job(
                         # The earlier failed-fetch sibling folds into `existing`.
                         session.delete(arc)
                         session.flush()
-                    _append_run(session, existing, job)
-                    existing.snapshot_blob, existing.timelapse_blob = carried
-                    arc, is_new = existing, False
+                    if _is_newer(session, existing.print_job_id, job):
+                        newer = existing
+                        newer.run_count += 1
+                        _keep_as_photos(session, newer, *carried, datetime.now(UTC).isoformat())
+                        # Scratch row for this run's figures; never stored.
+                        arc = PrintArchive(print_job_id=job.id, result=result)
+                        is_new = False
+                    else:
+                        _append_run(session, existing, job)
+                        existing.snapshot_blob, existing.timelapse_blob = carried
+                        arc, is_new = existing, False
                     arc.result = result
                     arc.created_by_user_id = job.created_by_user_id
             publish_path(data, archive_path(settings, sha, "gcode.3mf"))
@@ -394,7 +416,7 @@ def _archive_job(
         model_id, revision_id = arc.model_id, arc.revision_id
     arc.model_id = model_id
     arc.revision_id = revision_id
-    if model_id is not None:
+    if model_id is not None and newer is None:
         from app.services import archive_sources
 
         try:
@@ -445,8 +467,9 @@ def _archive_job(
         filament_cost=filament_cost(usages, cfg.filament_cost_per_kg),
         wear_per_hour=printer.wear_cost_per_hour,
     )
-    session.flush()  # `arc.id` for the run link
-    run.archive_id = arc.id
+    stored = arc if newer is None else newer
+    session.flush()  # `stored.id` for the run link
+    run.archive_id = stored.id
     run.printer_id = printer.id
     run.started_at = job.started_at
     run.finished_at = job.finished_at
@@ -468,10 +491,11 @@ def _archive_job(
             model.print_count += 1
     session.flush()  # so `run.id` exists for `settle_job`'s `charge(print_id=run.id)`
     billing.settle_job(session, job, run)
-    try:
-        archive_confirm.request_confirm(session, settings, arc, job, printer.name)
-    except Exception:
-        logger.exception("confirm request failed for job %s", job.id)
+    if newer is None:
+        try:
+            archive_confirm.request_confirm(session, settings, arc, job, printer.name)
+        except Exception:
+            logger.exception("confirm request failed for job %s", job.id)
     session.commit()
     printer_events.notify_url(settings.redis_url, job.printer_id)  # spool usage / low_stock
     # Q9: after the commit; push_usages sends only the delta vs. what was
@@ -480,7 +504,7 @@ def _archive_job(
     _notify_low_stock(job.printer_id, usages)
     if fetch_exc is not None:
         raise ArchiveFetchError(str(fetch_exc)) from fetch_exc
-    return arc
+    return stored
 
 
 def mark_archive_error(

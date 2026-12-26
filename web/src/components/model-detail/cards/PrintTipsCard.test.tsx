@@ -5,6 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { PrintTipsCard } from "@/components/model-detail/cards/PrintTipsCard";
 import type { ModelDetail } from "@/api/types";
 
+vi.mock("@/api/auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/auth")>()),
+  useAuth: () => ({ data: { id: 1, username: "tester" }, can: () => true, canPrinter: () => true }),
+}));
+
 const { patchMock } = vi.hoisted(() => ({
   patchMock: vi.fn().mockResolvedValue({}),
 }));

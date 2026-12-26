@@ -152,14 +152,19 @@ async def test_smtp_password_masked_encrypted_and_kept(login_as, make_user, db_s
 
     # "***" round-trips as "keep"; null clears
     cfg = (await admin.get("/api/settings/server")).json()["config"]
-    cfg["smtp"]["host"] = "smtp2.test"
+    cfg["smtp"]["from_addr"] = "new@b.c"
     assert (await admin.put("/api/settings/server", json=cfg)).status_code == 200
     db_session.expire_all()
     assert (
         await server_config.get_server_config(db_session)
     ).smtp.password.get_secret_value() == "hunter2"
+    # a new server needs the password again, or none at all
+    cfg["smtp"]["host"] = "smtp2.test"
+    assert (await admin.put("/api/settings/server", json=cfg)).status_code == 422
+    db_session.expire_all()
+    assert (await server_config.get_server_config(db_session)).smtp.host == "smtp.test"
     cfg["smtp"]["password"] = None
-    await admin.put("/api/settings/server", json=cfg)
+    assert (await admin.put("/api/settings/server", json=cfg)).status_code == 200
     db_session.expire_all()
     assert (await server_config.get_server_config(db_session)).smtp.password is None
 

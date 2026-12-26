@@ -20,7 +20,7 @@ const errText = (e: unknown, fb: string) => (e instanceof ApiError ? e.detail : 
 const NONE = "none";
 
 // status | kind | when | size | git | location | restore. Narrow: two columns of the same cells.
-const RUN_GRID = "grid-cols-2 @min-[50rem]:grid-cols-[4.5rem_5.5rem_10.5rem_4.5rem_4.5rem_minmax(6rem,1fr)_9rem]";
+const RUN_GRID = "grid-cols-2 @min-[50rem]:grid-cols-[4.5rem_5.5rem_10.5rem_4.5rem_6rem_minmax(6rem,1fr)_9rem]";
 
 function fmtSize(n: number | null) {
   if (n == null) return EMPTY_VALUE;
@@ -36,7 +36,9 @@ function RunRow({ run, isAdmin }: { run: BackupRun; isAdmin: boolean }) {
       <span className="text-muted-foreground">{t(`settingsBackups.kind.${run.kind}`, { defaultValue: run.kind })}</span>
       <span className="col-span-full text-muted-foreground tabular-nums @min-[50rem]:col-span-1">{new Date(run.created_at).toLocaleString()}</span>
       <span className="text-muted-foreground tabular-nums @min-[50rem]:text-right">{fmtSize(run.size_bytes)}</span>
-      <span className="text-muted-foreground @min-[50rem]:pl-4">{run.git_pushed ? t("settingsBackups.pushed") : EMPTY_VALUE}</span>
+      <span className="text-muted-foreground @min-[50rem]:pl-4">{run.git_pushed
+          ? t(run.git_dump_skipped ? "settingsBackups.pushedNoDump" : "settingsBackups.pushed")
+          : EMPTY_VALUE}</span>
       <span className="col-span-full min-w-0 @min-[50rem]:col-span-1">
         {run.location ? (
           <span className="block truncate text-xs text-muted-foreground" title={run.location}>{run.location}</span>
@@ -86,6 +88,7 @@ export function BackupsCard() {
   const [repo, setRepo] = useState("");
   const [branch, setBranch] = useState("main");
   const [token, setToken] = useState("");
+  const [pushDump, setPushDump] = useState(true);
 
   const d = ops.data;
   // Seed the draft once from the first server snapshot; later refetches
@@ -99,6 +102,7 @@ export function BackupsCard() {
     setBaseUrl(d.git_base_url ?? "");
     setRepo(d.git_repo ?? "");
     setBranch(d.git_branch);
+    setPushDump(d.git_push_dump ?? true);
   }
 
   // Adopt a server change (Schedules edited it) while the draft is untouched.
@@ -116,6 +120,7 @@ export function BackupsCard() {
         git_base_url: baseUrl.trim() || null,
         git_repo: repo.trim() || null,
         git_branch: branch.trim() || "main",
+        ...(d && pushDump !== (d.git_push_dump ?? true) ? { git_push_dump: pushDump } : {}),
         // Blank = keep stored token (omit); never echo it back.
         ...(token ? { git_token: token } : {}),
       },
@@ -184,6 +189,14 @@ export function BackupsCard() {
                   onChange={(e) => setToken(e.target.value)}
                 />
               </div>
+              <SwitchRow
+                id="bk-push-dump"
+                className="sm:col-span-2"
+                label={t("settingsBackups.pushDump")}
+                description={t("settingsBackups.pushDumpHint")}
+                checked={pushDump}
+                onCheckedChange={setPushDump}
+              />
             </>
           ) : null}
         </div>

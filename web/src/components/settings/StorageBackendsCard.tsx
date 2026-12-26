@@ -10,6 +10,7 @@
  * default backend, or one still holding files) as a plain error message
  * rather than trying to predict it client-side.
  */
+import { useAuth } from "@/api/auth";
 import { useTranslation } from "react-i18next";
 import { useState, type FormEvent, type ReactNode } from "react";
 
@@ -186,6 +187,8 @@ function BackendRow({ backend }: { backend: StorageBackendOut }) {
   const setDefaultBackend = useSetDefaultBackend();
   const deleteBackend = useDeleteBackend();
   const migrateBackend = useMigrateToBackend();
+  // Changing storage is admin-only; others see the list.
+  const isAdmin = useAuth().can("admin");
 
   const testingThis = testBackend.isPending && testBackend.variables === backend.id;
   const testResultForThis = (testBackend.isSuccess || testBackend.isError) && testBackend.variables === backend.id;
@@ -207,7 +210,7 @@ function BackendRow({ backend }: { backend: StorageBackendOut }) {
             type="button"
             size="sm"
             variant="outline"
-            disabled={testingThis}
+            disabled={!isAdmin || testingThis}
             onClick={() => testBackend.mutate(backend.id)}
           >
             {testingThis ? t("settingsStorage.testing") : t("settingsStorage.test")}
@@ -217,7 +220,7 @@ function BackendRow({ backend }: { backend: StorageBackendOut }) {
               type="button"
               size="sm"
               variant="outline"
-              disabled={settingDefaultThis}
+              disabled={!isAdmin || settingDefaultThis}
               onClick={() => setDefaultBackend.mutate(backend.id)}
             >
               {settingDefaultThis ? t("settingsStorage.setting") : t("settingsStorage.setDefault")}
@@ -226,7 +229,7 @@ function BackendRow({ backend }: { backend: StorageBackendOut }) {
           {!backend.is_default ? (
             <ConfirmDialog
               trigger={
-                <Button type="button" size="sm" variant="outline" disabled={migratingThis}>
+                <Button type="button" size="sm" variant="outline" disabled={!isAdmin || migratingThis}>
                   {migratingThis ? t("settingsStorage.moving") : t("settingsStorage.moveAll")}
                 </Button>
               }
@@ -239,14 +242,14 @@ function BackendRow({ backend }: { backend: StorageBackendOut }) {
           <BackendFormDialog
             backend={backend}
             trigger={
-              <Button type="button" size="sm" variant="outline">
+              <Button type="button" size="sm" variant="outline" disabled={!isAdmin}>
                 {t("common.edit")}
               </Button>
             }
           />
           <ConfirmDialog
             trigger={
-              <Button type="button" size="sm" variant="destructive" disabled={deletingThis}>
+              <Button type="button" size="sm" variant="destructive" disabled={!isAdmin || deletingThis}>
                 {deletingThis ? t("settingsStorage.deleting") : t("common.delete")}
               </Button>
             }
@@ -296,6 +299,7 @@ function BackendRow({ backend }: { backend: StorageBackendOut }) {
 export function StorageBackendsCard() {
   const { t } = useTranslation();
   const backendsQuery = useStorageBackends();
+  const isAdmin = useAuth().can("admin");
   const backends = backendsQuery.data ?? [];
 
   return (
@@ -308,7 +312,7 @@ export function StorageBackendsCard() {
         <CardAction>
           <BackendFormDialog
             trigger={
-              <Button type="button" variant="outline">
+              <Button type="button" variant="outline" disabled={!isAdmin}>
                 {t("settingsStorage.addBackend")}
               </Button>
             }

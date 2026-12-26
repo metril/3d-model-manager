@@ -241,7 +241,10 @@ describe("SettingsPage access gating", () => {
     authState.perms = [];
     authState.has_password = false;
     renderSettingsPage();
-    await screen.findByText("Automation & scheduling");
+    await screen.findByRole("tab", { name: "General" });
+    // Cards that save shared settings are hidden, not left to fail on save.
+    expect(screen.queryByText("Automation & scheduling")).not.toBeInTheDocument();
+    expect(screen.queryByText("Print cost estimate")).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Storage" })).not.toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Printer" })).not.toBeInTheDocument();
     expect(screen.queryByText("Password")).not.toBeInTheDocument();
@@ -322,6 +325,14 @@ describe("SettingsPage tabs", () => {
 
     const link = await screen.findByRole("link", { name: "Collections" });
     expect(link).toHaveAttribute("href", "/collections");
+  });
+
+  it("disables storage changes for a non-admin with settings:write", async () => {
+    mockGet();
+    authState.perms = ["settings:write"];
+    renderSettingsPage();
+    fireEvent.click(await screen.findByRole("tab", { name: "Storage" }));
+    expect(await screen.findByRole("button", { name: "Add backend" })).toBeDisabled();
   });
 
   // The Scan tab was folded into Storage: ScanReport now renders alongside

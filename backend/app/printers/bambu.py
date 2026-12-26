@@ -46,12 +46,15 @@ from app.services.spool_inventory import EXTERNAL_SLOT, EXTERNAL_UNIT, global_tr
 log = logging.getLogger(__name__)
 
 _GCODE_STATE_TO_JOB = {
+    "SLICING": PrintJobState.STARTING,
     "PREPARE": PrintJobState.STARTING,
     "RUNNING": PrintJobState.PRINTING,
     "PAUSE": PrintJobState.PAUSED,
     "FINISH": PrintJobState.FINISHED,
     "FAILED": PrintJobState.FAILED,
 }
+
+_LIVE_GCODE_STATES = {"SLICING", "PREPARE", "RUNNING", "PAUSE"}
 
 
 def _build_printer(conn: PrinterConnection):
@@ -1435,9 +1438,11 @@ class BambuLanAdapter(PrinterAdapter):
         return public_state_from(merged)
 
     def job_state(self, public: PrinterPublicState) -> PrintJobState | None:
-        if public.print_error:
+        # A live print wins: a pause carries a print_error and can be resumed.
+        gcode = public.gcode_state or ""
+        if public.print_error and gcode not in _LIVE_GCODE_STATES:
             return PrintJobState.FAILED
-        return _GCODE_STATE_TO_JOB.get(public.gcode_state or "")
+        return _GCODE_STATE_TO_JOB.get(gcode)
 
     # -- lifecycle -----------------------------------------------------
     def connect(self) -> None:

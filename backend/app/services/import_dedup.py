@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session as SyncSession
 from app.models.enums import ImportSite, ImportState
 from app.models.library import File, Model, Revision
 from app.models.system import Import
+from app.services import layout
 
 
 def _live_import_stmt(site: ImportSite, external_id: str):
@@ -159,7 +160,11 @@ async def find_model_by_blob_hash(
         select(Model)
         .join(Revision, Revision.model_id == Model.id)
         .join(File, File.revision_id == Revision.id)
-        .where(File.blob_hash == blob_hash, Model.deleted_at.is_(None))
+        .where(
+            File.blob_hash == blob_hash,
+            Model.deleted_at.is_(None),
+            ~File.rel_path.startswith(layout.SNAPSHOT_PREFIX, autoescape=True),
+        )
         .order_by(Model.id)
         .limit(1)
     )

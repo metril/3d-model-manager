@@ -246,19 +246,15 @@ async def build_overview(
 
     # P6 Task 8: one batched windowed query (per-target ``row_number()``,
     # not one query per printer) returns up to 3 non-terminal entries per
-    # printer plus up to 3 unassigned ones; split back out in Python so
-    # each printer's card shows only ITS up-next items and the top-level
-    # list keeps only the unassigned ones.
+    # printer plus up to 3 unassigned ones, in queue order; each printer's card
+    # shows its own and the top-level list shows the first 3 of them all.
     up_next_entries = await queue_service.list_queue(
         db, settings, printer_ids=printer_ids, limit_per_printer=3, redis=redis
     )
     up_next_by_printer: dict[int, list] = {}
-    unassigned: list = []
     for entry in up_next_entries:
         target = entry.printer_id if entry.printer_id is not None else entry.assigned_printer_id
-        if target is None:
-            unassigned.append(entry)
-        else:
+        if target is not None:
             up_next_by_printer.setdefault(target, []).append(entry)
 
     def _printer_out(p: Printer) -> PrinterOut:
@@ -284,4 +280,4 @@ async def build_overview(
 
     recent_runs = await _recent_runs(db, printer_ids)
 
-    return PrintersOverviewOut(printers=items, up_next=unassigned[:3], recent_runs=recent_runs)
+    return PrintersOverviewOut(printers=items, up_next=up_next_entries[:3], recent_runs=recent_runs)

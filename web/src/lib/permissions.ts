@@ -16,6 +16,12 @@ export function can(me: Me | undefined, perm: Perm): boolean {
   return me.role === "admin" || !!me.permissions?.includes(perm);
 }
 
+/** Admin or the row's creator, mirroring the server's `require_owner_or_admin`. */
+export function isOwnerOrAdmin(me: Me | undefined, createdByUserId: number | null | undefined): boolean {
+  if (!me) return false;
+  return can(me, "admin") || (createdByUserId != null && createdByUserId === me.id);
+}
+
 /** Perm `printers:{kind}` AND per-printer ACL (`printer_access === null` = all printers). */
 export function canPrinter(me: Me | undefined, printerId: number, kind: "print" | "control"): boolean {
   if (!me || !can(me, kind === "print" ? "printers:print" : "printers:control")) return false;

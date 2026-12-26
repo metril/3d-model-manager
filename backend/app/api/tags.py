@@ -65,7 +65,14 @@ async def create_tag(payload: TagCreate, db: AsyncSession = Depends(get_db)) -> 
     response_model=TagOut,
     dependencies=_W,
 )
-async def add_tag(model_id: int, payload: TagCreate, db: AsyncSession = Depends(get_db)) -> TagOut:
+async def add_tag(
+    model_id: int,
+    payload: TagCreate,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> TagOut:
+    model = await library.get_model_by_id(db, model_id)
+    require_owner_or_admin(ctx, model.created_by_user_id, "retag")
     return await library.add_tag_to_model(db, model_id, payload.name, payload.color)
 
 
@@ -215,7 +222,14 @@ async def merge_tag(tag_id: int, payload: TagMergeIn, db: AsyncSession = Depends
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=_W,
 )
-async def remove_tag(model_id: int, name: str, db: AsyncSession = Depends(get_db)) -> None:
+async def remove_tag(
+    model_id: int,
+    name: str,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> None:
+    model = await library.get_model_by_id(db, model_id)
+    require_owner_or_admin(ctx, model.created_by_user_id, "retag")
     await library.remove_tag_from_model(db, model_id, name)
 
 

@@ -14,6 +14,8 @@ import { BoxesIcon, DownloadIcon, EyeIcon, LayoutGridIcon, ImageIcon, StarIcon, 
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
+import { useAuth } from "@/api/auth";
+import { canEditModel } from "@/components/model-detail/permissions";
 import { useCanEditSource } from "@/api/designSources";
 import { useDeleteFile, usePatchModel } from "@/api/library";
 import { canAddToSession, isOrcaSlicerOpenable, useOrcaSlicerEnabled, useOrcaSlicerSession } from "@/api/orcaslicer";
@@ -49,6 +51,7 @@ export function useFileActionItems({
 }): { fileItems: OverflowItem[]; dangerItems: OverflowItem[]; dialogs: ReactNode } {
   const deleteFile = useDeleteFile(model.slug);
   const patchModel = usePatchModel(model.slug);
+  const canEdit = canEditModel(useAuth(), model);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [sourceOpen, setSourceOpen] = useState(false);
   const canEditSource = useCanEditSource(model);
@@ -146,14 +149,14 @@ export function useFileActionItems({
       id: "cover",
       label: t("mdFileActions.setCover"),
       icon: ImageIcon,
-      hidden: !canSetCover,
+      hidden: !canSetCover || !canEdit,
       onSelect: () => setAsCoverOrPreview(t("mdFileActions.coverUpdated")),
     },
     {
       id: "preview",
       label: t("mdFileActions.setPreview"),
       icon: StarIcon,
-      hidden: !canSetPreview,
+      hidden: !canSetPreview || !canEdit,
       onSelect: () => setAsCoverOrPreview(t("mdFileActions.previewUpdated")),
     },
   ];
@@ -163,6 +166,7 @@ export function useFileActionItems({
       label: t("common.delete"),
       icon: Trash2Icon,
       destructive: true,
+      hidden: !canEdit,
       ariaLabel: t("mdFileActions.deleteAria", { path: file.rel_path }),
       onSelect: (event) => {
         if (onDelete) return onDelete(file);

@@ -27,7 +27,7 @@ from app.schemas.reports import (
     KeepChoiceIn,
     SkippedCopyOut,
 )
-from app.services.library import try_delete_duplicate_copy
+from app.services.library import try_delete_duplicate_copy, user_file
 
 
 @dataclass(slots=True)
@@ -42,7 +42,7 @@ async def duplicate_files_report(db: AsyncSession) -> DuplicatesReport:
         select(File.blob_hash)
         .join(Revision, Revision.id == File.revision_id)
         .join(Model, Model.id == Revision.model_id)
-        .where(File.blob_hash.is_not(None), Model.deleted_at.is_(None))
+        .where(File.blob_hash.is_not(None), Model.deleted_at.is_(None), user_file())
         .group_by(File.blob_hash)
         .having(func.count(func.distinct(Model.id)) > 1)
     )
@@ -62,7 +62,7 @@ async def duplicate_files_report(db: AsyncSession) -> DuplicatesReport:
         .join(Blob, Blob.hash == File.blob_hash)
         .join(Revision, Revision.id == File.revision_id)
         .join(Model, Model.id == Revision.model_id)
-        .where(File.blob_hash.is_not(None), Model.deleted_at.is_(None))
+        .where(File.blob_hash.is_not(None), Model.deleted_at.is_(None), user_file())
         # Only hashes spread over 2+ live models can be duplicates; filtering
         # in SQL keeps the (usually huge) unique-file majority out of Python.
         .where(File.blob_hash.in_(dup_hashes))
@@ -178,6 +178,7 @@ async def resolve_duplicates(
     deleted = 0
     reclaimed_bytes = 0
     skipped: list[SkippedCopyOut] = []
+    down: set[int] = set()  # one request waits once for an unreachable backend
     for choice in keep:
         group = groups_by_hash[choice.blob_hash]
         keeper_row = (
@@ -203,7 +204,7 @@ async def resolve_duplicates(
         for entry in group.files:
             if entry.file_id == choice.file_id:
                 continue  # the keeper -- never a delete candidate
-            reason = await try_delete_duplicate_copy(db, settings, entry.file_id)
+            reason = await try_delete_duplicate_copy(db, settings, entry.file_id, down)
             if reason is None:
                 deleted += 1
                 reclaimed_bytes += group.size

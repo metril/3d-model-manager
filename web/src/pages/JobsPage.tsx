@@ -30,12 +30,8 @@ const STATE_VARIANT: Record<JobState, "default" | "secondary" | "outline" | "des
   dead: "destructive",
 };
 
-// The backend's `state` filter (`app/api/jobs.py`'s `GET /jobs?state=`)
-// only ever takes a single value -- there's no way to ask it for "failed OR
-// dead" in one request. "attention" and "all" are client-only pseudo-
-// filters layered on top of that: both fetch the full (unfiltered) list and
-// differ only in how this page narrows it afterward; every other value is
-// passed straight through as `?state=`.
+// "attention" and "all" are page-level filters: "attention" asks the server
+// for failed and dead jobs, "all" sends no filter.
 type StateFilter = "attention" | "all" | JobState;
 
 const FILTER_OPTIONS: { value: StateFilter; label: string }[] = [
@@ -48,7 +44,8 @@ const FILTER_OPTIONS: { value: StateFilter; label: string }[] = [
   { value: "dead", label: "jobsPage.filter.dead" },
 ];
 
-const NEEDS_ATTENTION = new Set<JobState>(["failed", "dead"]);
+const ATTENTION_STATES: JobState[] = ["failed", "dead"];
+const NEEDS_ATTENTION = new Set<JobState>(ATTENTION_STATES);
 
 /** A job counts as dead-lettered either because the backend already parked
  * it there (`state === "dead"`, Task 8's auto-park), or defensively, if it
@@ -61,11 +58,9 @@ function isDeadLettered(job: JobOut): boolean {
 export function JobsPage() {
   const { t } = useTranslation();
   const [filter, setFilter] = useState<StateFilter>("attention");
-  const backendState = filter === "attention" || filter === "all" ? undefined : filter;
-  const jobsQuery = useJobs({ state: backendState });
-
-  const allJobs = jobsQuery.data ?? [];
-  const jobs = filter === "attention" ? allJobs.filter((job) => NEEDS_ATTENTION.has(job.state)) : allJobs;
+  const states = filter === "attention" ? ATTENTION_STATES : filter === "all" ? undefined : [filter];
+  const jobsQuery = useJobs({ states });
+  const jobs = jobsQuery.data ?? [];
 
   return (
     <PageContainer width="default">

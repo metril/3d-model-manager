@@ -1,8 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/api/client";
 import { serverSettingsQueryOptions } from "@/api/serverSettings";
+import { queryClient } from "@/queryClient";
 import { fakeServer } from "@/components/settings/server/fixtures";
 import { SmtpCard } from "@/components/settings/server/SmtpCard";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -77,5 +80,27 @@ describe("SmtpCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(putMock).toHaveBeenCalled());
     expect(putMock.mock.calls[0][1].smtp.password).toBe("");
+  });
+});
+
+describe("SmtpCard save errors", () => {
+  it("shows a refused save once, not twice", async () => {
+    vi.mocked(toast.error).mockClear();
+    putMock.mockReset().mockRejectedValue(new ApiError(409, "2 accounts depend on email codes"));
+    queryClient.setQueryData(serverSettingsQueryOptions.queryKey, data);
+    // The app's client, with its global mutation error toast.
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TooltipProvider>
+          <SmtpCard data={data} />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+    fireEvent.change(screen.getByLabelText("Host"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenCalledWith("2 accounts depend on email codes");
+    queryClient.clear();
   });
 });

@@ -9,7 +9,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints, field_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.models.enums import BlobFormat, BlobKind
 from app.services.costing import price_run
@@ -22,6 +29,17 @@ if TYPE_CHECKING:
 # Empty/whitespace-only strings 422 (stripped before the min_length check),
 # per Task 5's "empty-name model -> 422" interface decision.
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+def _no_nul(value: str) -> str:
+    if "\x00" in value:
+        raise ValueError("NUL characters are not allowed")
+    return value
+
+
+ModelName = Annotated[NonEmptyStr, StringConstraints(max_length=255), AfterValidator(_no_nul)]
+RevisionName = Annotated[str, StringConstraints(max_length=200), AfterValidator(_no_nul)]
+Text = Annotated[str, AfterValidator(_no_nul)]
 
 # R13c custom metadata bounds (`ModelPatch.metadata`/`ModelDetail.metadata`):
 # a plain, small key/value bag -- not a schema-free document store.
@@ -47,8 +65,8 @@ def _validate_metadata(value: dict[str, str] | None) -> dict[str, str] | None:
 
 
 class ModelCreate(BaseModel):
-    name: NonEmptyStr
-    description: str | None = None
+    name: ModelName
+    description: Text | None = None
 
 
 class ModelPatch(BaseModel):
@@ -63,8 +81,8 @@ class ModelPatch(BaseModel):
     model is reversible PATCH traffic, same as any other field here.
     """
 
-    name: NonEmptyStr | None = None
-    description: str | None = None
+    name: ModelName | None = None
+    description: Text | None = None
     cover_blob_hash: str | None = None
     review_state: str | None = None
     favorite: bool | None = None
@@ -76,7 +94,14 @@ class ModelPatch(BaseModel):
     # the API field is named `metadata` -- `metadata` itself is reserved on
     # SQLAlchemy's declarative `Base`, hence the column's different name).
     metadata: dict[str, str] | None = None
-    print_tips: str | None = None
+    print_tips: Text | None = None
+
+    @model_validator(mode="after")
+    def _not_null(self) -> ModelPatch:
+        for field in ("name", "favorite", "is_archived"):
+            if field in self.model_fields_set and getattr(self, field) is None:
+                raise ValueError(f"{field} cannot be null")
+        return self
 
     @field_validator("metadata")
     @classmethod
@@ -414,6 +439,7 @@ class NoteOut(BaseModel):
     model_id: int
     revision_id: int | None
     body: str
+    created_by_user_id: int | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -424,6 +450,7 @@ class NoteOut(BaseModel):
             model_id=note.model_id,
             revision_id=note.revision_id,
             body=note.body,
+            created_by_user_id=note.created_by_user_id,
             created_at=note.created_at,
             updated_at=note.updated_at,
         )
@@ -433,8 +460,8 @@ class NoteOut(BaseModel):
 
 
 class RevisionCreate(BaseModel):
-    name: str | None = None
-    note: str | None = None
+    name: RevisionName | None = None
+    note: Text | None = None
 
 
 class RevisionSummary(BaseModel):

@@ -229,6 +229,11 @@ function LatestRun({ run }: { run: ScanRunOut }) {
   return (
     <div className="space-y-3">
       <CountersRow run={run} />
+      {run.state === "failed" && run.report?.error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {run.report.error}
+        </p>
+      ) : null}
       <div className="flex justify-end">
         <ExpandCollapseAll
           label={t("settingsScan.sections")}

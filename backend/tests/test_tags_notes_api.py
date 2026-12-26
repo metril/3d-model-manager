@@ -204,3 +204,12 @@ async def test_create_note_unknown_model_is_404(authenticated_client: httpx.Asyn
     )
 
     assert response.status_code == 404
+
+
+async def test_note_carries_its_author(authenticated_client) -> None:
+    me = (await authenticated_client.get("/api/auth/me")).json()
+    model = await authenticated_client.post("/api/models", json={"name": "Authored"})
+    r = await authenticated_client.post(
+        "/api/notes", json={"model_id": model.json()["id"], "body": "hi"}
+    )
+    assert r.json()["created_by_user_id"] == me["id"], r.text

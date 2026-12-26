@@ -155,6 +155,11 @@ describe("NumField", () => {
     return <NumField label="X" value={v} onFocus={() => {}} onChange={setV} />;
   }
 
+  it("shows long coordinates rounded to two decimals", () => {
+    render(<NumField label="X" value={63.641025641} onFocus={() => {}} onChange={() => {}} />);
+    expect((screen.getByLabelText("X") as HTMLInputElement).value).toBe("63.64");
+  });
+
   it("keeps partial input in a local draft and re-syncs on blur", () => {
     render(<Harness />);
     const input = screen.getByLabelText("X") as HTMLInputElement;

@@ -207,7 +207,7 @@ def test_convert_ams_mapping_v2_and_legacy():
         ],
         "ams_mapping": [9, 9, 9, 9, 9],  # ignored when v2 is present
     }
-    assert convert_ams_mapping(v2) == [1, -1, 6, 254, 512]
+    assert convert_ams_mapping(v2) == [1, -1, 6, 254, 128]
     assert convert_ams_mapping({"ams_mapping": [0, -1, 5]}) == [0, -1, 5]
     assert convert_ams_mapping({"ams_mapping2": [{"ams_id": 0, "slot_id": 9}]}) is None
     assert convert_ams_mapping({"ams_mapping2": [{"ams_id": "0", "slot_id": 0}]}) is None

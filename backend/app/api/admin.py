@@ -116,7 +116,7 @@ async def create_user(payload: UserCreateIn, db: AsyncSession = Depends(get_db))
             else None
         ),
         display_name=payload.display_name,
-        email=payload.email or None,
+        email=payload.email,
         role=payload.role,
     )
     db.add(user)
@@ -135,8 +135,18 @@ async def patch_user(
 ) -> UserAdminOut:
     user = await _get(db, user_id)
     fields = payload.model_dump(exclude_unset=True)
-    if "email" in fields:
-        fields["email"] = fields["email"] or None
+    # Emailed codes go to this address, so moving it would move the second
+    # factor. It takes a re-authenticated disable or an audited 2FA reset first.
+    if (
+        "email" in fields
+        and user.email_otp_enabled
+        and (fields["email"] or "").lower() != (user.email or "").lower()
+    ):
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "this account signs in with emailed codes; turn off email 2FA or reset the "
+            "user's 2FA before changing the address",
+        )
     if fields.get("role") is None:
         fields.pop("role", None)
     if fields.get("is_active") is None:

@@ -23,6 +23,7 @@ from app.config import get_settings
 from app.services import jobs, storage_config
 from app.services.storage_config import resolve_backend_sync, set_active_config_sync
 from app.storage.config import parse_storage_config
+from app.storage.location import location_of
 from app.storage.registry import get_backend
 from app.tasks import base
 from app.tasks.celery_app import LONG_SOFT_TIME_LIMIT_S, LONG_TIME_LIMIT_S, celery_app
@@ -44,10 +45,18 @@ def migrate_storage(job_id: str, target: dict) -> None:
     target_cfg = parse_storage_config(data)
     with base.sync_session() as s:
         jobs.mark_running(s, job_id)
+        source_cfg = storage_config.get_active_config_sync(s, settings)
         source = resolve_backend_sync(s, settings)
-    dest = get_backend(settings, target_cfg)
     try:
-        for entry in source.walk(""):
+        dest = get_backend(settings, target_cfg)
+        here = location_of(settings, source_cfg)
+        there = location_of(settings, target_cfg)
+        if there.overlaps(here) and not there.same(here):
+            raise RuntimeError(
+                "the new location overlaps the current one (one is inside the other)"
+            )
+        # Same folder: nothing to copy, only the saved settings change.
+        for entry in [] if there.same(here) else source.walk(""):
             # One streaming pass: hash the source bytes WHILE feeding them to
             # dest.write, then assert dest agrees. dest.write returns the
             # blake3 of what it actually wrote, so a single read verifies the

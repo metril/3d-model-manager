@@ -326,3 +326,12 @@ async def test_notify_settings_api(authenticated_client):
     assert (
         await c.patch("/api/notifications/settings", json={"hms_renotify_clear_s": -1})
     ).status_code == 422
+
+
+def test_bad_stored_quiet_zone_falls_back_to_app_zone(monkeypatch):
+    from app.services.notify import delivery
+
+    monkeypatch.setattr(delivery, "default_name", lambda: "UTC")
+    quiet = {"start": "22:00", "end": "07:00", "tz": "Mars/Olympus"}
+    assert in_quiet_hours(quiet, datetime(2026, 1, 1, 23, 0, tzinfo=UTC))
+    assert not in_quiet_hours(quiet, datetime(2026, 1, 1, 12, 0, tzinfo=UTC))

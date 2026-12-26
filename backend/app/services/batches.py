@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext
 from app.config import Settings
+from app.models import CostCenter, Printer
 from app.models.audit_log import AuditLog
 from app.models.enums import QueueState
 from app.models.library import File, Model, PrintBatch, PrintQueueEntry, Revision
@@ -85,7 +86,7 @@ async def to_out(db: AsyncSession, batches: list[PrintBatch]) -> list[BatchOut]:
     for b in batches:
         o = b.options or {}
         p = progress[b.id]
-        st = b.status
+        st = "active" if b.status == "dispatching" else b.status  # transient claim
         if st == "active" and p.waiting == 0:
             st = "done"  # all terminal, or ungrouped (nothing left to track)
         result.append(
@@ -127,6 +128,18 @@ def _check_plate_sum(quantity: int, plate_targets: dict[str, int]) -> None:
         )
 
 
+async def _check_refs(
+    db: AsyncSession, printer_id: int | None, recipe_id: int | None, cost_center_id: int | None
+) -> None:
+    for model, ref, label in (
+        (Printer, printer_id, "printer"),
+        (PrintRecipe, recipe_id, "recipe"),
+        (CostCenter, cost_center_id, "cost center"),
+    ):
+        if ref is not None and await db.get(model, ref) is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"{label} {ref} not found")
+
+
 async def create_batch(
     db: AsyncSession, settings: Settings, payload: BatchIn, ctx: AuthContext
 ) -> BatchOut:
@@ -142,6 +155,7 @@ async def create_batch(
     elif (m := await db.get(Model, payload.model_id)) is None or m.deleted_at is not None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"model {payload.model_id} not found")
     _check_plate_sum(payload.quantity, payload.plate_targets)
+    await _check_refs(db, payload.printer_id, payload.recipe_id, payload.cost_center_id)
     batch = PrintBatch(
         name=payload.name,
         model_id=model_id,
@@ -183,11 +197,16 @@ async def patch_batch(db: AsyncSession, batch_id: int, payload: BatchPatch) -> B
     structural = {"quantity", "plate_targets", "recipe_id", "printer_id"} & sent
     if structural and batch.status != "draft":
         raise HTTPException(status.HTTP_409_CONFLICT, "batch already dispatched")
+    await _check_refs(db, payload.printer_id, payload.recipe_id, None)
     for name in sent:
         value = getattr(payload, name)
         if name in ("name", "quantity", "notes", "plate_targets") and value is None:
             continue
         setattr(batch, name, value)
+    if payload.printer_id is not None:
+        options = dict(batch.options or {})
+        options.pop(queue_service.HOLD_PRINTER_DELETED, None)
+        batch.options = options
     _check_plate_sum(batch.quantity, batch.plate_targets or {})
     await db.commit()
     await db.refresh(batch)
@@ -221,6 +240,8 @@ async def dispatch_batch(
     batch = await get_or_404(db, batch_id)
     if batch.status != "draft":
         raise HTTPException(status.HTTP_409_CONFLICT, "batch already dispatched")
+    if batch.printer_id is None and (batch.options or {}).get(queue_service.HOLD_PRINTER_DELETED):
+        raise HTTPException(status.HTTP_409_CONFLICT, "Choose a printer first")
     # Atomic claim: only one concurrent dispatcher wins the draft -> dispatching flip.
     claimed = await db.execute(
         update(PrintBatch)
@@ -249,9 +270,10 @@ async def dispatch_batch(
             file = await library.get_live_file(db, file_id)
             if recipe is not None and file is not None:
                 await guard_files_fit(db, recipe, [file], None, settings)
-    except HTTPException:
+    except BaseException:
         await _unclaim()
         raise
+    before = await _entry_ids(db, batch_id)
     created: list[int] = []
     try:
         for plate in _plate_sequence(batch):
@@ -288,10 +310,9 @@ async def dispatch_batch(
                 ),
             )
             created.append(entry.id)
-    except HTTPException:
+    except BaseException:
         await db.rollback()
-        for entry_id in created:
-            await queue_service.remove_entry(db, entry_id)
+        await _remove_new_entries(db, batch_id, before)
         await _unclaim()
         raise
     batch = await get_or_404(db, batch_id)
@@ -307,6 +328,18 @@ async def dispatch_batch(
     await db.commit()
     await db.refresh(batch)
     return (await to_out(db, [batch]))[0]
+
+
+async def _entry_ids(db: AsyncSession, batch_id: int) -> set[int]:
+    return set(
+        await db.scalars(select(PrintQueueEntry.id).where(PrintQueueEntry.batch_id == batch_id))
+    )
+
+
+async def _remove_new_entries(db: AsyncSession, batch_id: int, before: set[int]) -> None:
+    """Undo a failed fan-out, including an entry committed just before the error."""
+    for entry_id in await _entry_ids(db, batch_id) - before:
+        await queue_service.remove_entry(db, entry_id)
 
 
 async def ungroup_batch(db: AsyncSession, batch_id: int) -> BatchOut:
@@ -395,7 +428,7 @@ async def enqueue_plates(
     )
     try:
         await dispatch_batch(db, settings, batch.id, ctx, force=payload.force)
-    except HTTPException:
+    except BaseException:
         await db.rollback()
         await db.delete(await get_or_404(db, batch.id))  # no half-made draft left behind
         await db.commit()
@@ -416,6 +449,7 @@ async def _enqueue_plates_into(
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"batch {payload.batch_id} not found")
     if batch.status in ("cancelled", "done"):
         raise HTTPException(status.HTTP_409_CONFLICT, f"batch is {batch.status}")
+    before = await _entry_ids(db, batch.id)
     created: list[int] = []
     try:
         for plate in sorted(payload.plates):
@@ -445,10 +479,9 @@ async def _enqueue_plates_into(
                 else None,
             )
             created.append(entry.id)
-    except HTTPException:
+    except BaseException:
         await db.rollback()
-        for entry_id in created:
-            await queue_service.remove_entry(db, entry_id)
+        await _remove_new_entries(db, payload.batch_id, before)
         raise
     rows = await db.scalars(select(PrintQueueEntry).where(PrintQueueEntry.id.in_(created)))
     return await queue_service._to_out(db, settings, sorted(rows, key=lambda e: e.position))

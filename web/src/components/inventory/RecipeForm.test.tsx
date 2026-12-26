@@ -1,16 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PrintRecipe, SlicerProfile } from "@/api/types";
 import { RecipeForm } from "@/components/inventory/RecipeForm";
 
-const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
+const { getMock, patchMock } = vi.hoisted(() => ({ getMock: vi.fn(), patchMock: vi.fn() }));
 
 vi.mock("@/api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/client")>();
-  return { ...actual, api: { ...actual.api, get: getMock } };
+  return { ...actual, api: { ...actual.api, get: getMock, patch: patchMock, put: patchMock, post: patchMock } };
 });
 
 vi.mock("@/components/ui/checkbox", () => ({
@@ -103,6 +103,7 @@ function processOptions(): string[] {
 
 beforeEach(() => {
   getMock.mockReset();
+  patchMock.mockReset().mockResolvedValue(recipe());
   getMock.mockImplementation((path: string) => {
     if (path.startsWith("/profiles?")) {
       const kind = new URL(path, "http://x").searchParams.get("kind");
@@ -165,5 +166,30 @@ describe("RecipeForm editor page", () => {
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Renamed" } });
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     expect(await screen.findByText("Discard changes?")).toBeInTheDocument();
+  });
+});
+
+describe("RecipeForm arrange option", () => {
+  const saved = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(patchMock).toHaveBeenCalled());
+    return (patchMock.mock.calls[0][1] as { options: Record<string, unknown> }).options;
+  };
+
+  it("defaults to Automatic and leaves arrange unset", async () => {
+    renderForm(recipe({ options: { custom: 1 } }));
+    await screen.findByRole("option", { name: "Mini draft" });
+    expect(screen.getByLabelText("Arrange")).toHaveValue("auto");
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "S" } });
+    const options = await saved();
+    expect(options).not.toHaveProperty("arrange");
+    expect(options.custom).toBe(1);
+  });
+
+  it.each([["on", true], ["off", false]])("saves %s", async (choice, value) => {
+    renderForm(recipe());
+    await screen.findByRole("option", { name: "Mini draft" });
+    fireEvent.change(screen.getByLabelText("Arrange"), { target: { value: choice } });
+    expect(await saved()).toHaveProperty("arrange", value);
   });
 });

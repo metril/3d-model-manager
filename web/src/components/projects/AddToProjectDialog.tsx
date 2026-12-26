@@ -2,12 +2,14 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
+import { useAuth } from "@/api/auth";
 import { useAddModelsToProject, useCreateProject, useProjects } from "@/api/projects";
 import { Button } from "@/components/ui/button";
 import { DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { nativeSelectClass } from "@/components/ui/native-select";
+import { canEditProject } from "@/components/projects/permissions";
 
 /** Pick an existing project (or create one) and add the given models to its BOM. */
 export function AddToProjectDialog({
@@ -30,7 +32,8 @@ export function AddToProjectDialog({
   // A project made by a first attempt whose "add" step then failed: a retry
   // must reuse it instead of creating a duplicate.
   const [createdId, setCreatedId] = useState<number | null>(null);
-  const list = (projects.data ?? []).filter((p) => p.status !== "archived");
+  const auth = useAuth();
+  const list = (projects.data ?? []).filter((p) => p.status !== "archived" && canEditProject(auth, p));
   const creating = choice === "new";
   const busy = add.isPending || create.isPending;
   const canSubmit = !busy && (creating ? newName.trim() !== "" : choice !== "");

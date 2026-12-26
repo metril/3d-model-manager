@@ -17,7 +17,9 @@ export function NoteItem({
   isSaving,
   onSave,
   onDelete,
+  readOnly,
 }: {
+  readOnly?: boolean;
   note: NoteOut;
   isSaving: boolean;
   onSave: (body: string, onSuccess: () => void) => void;
@@ -67,14 +69,14 @@ export function NoteItem({
       <div className={MARKDOWN_CLASSNAME} dangerouslySetInnerHTML={{ __html: renderMarkdown(note.body) }} />
       <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
         <span>{formatDateTime(note.updated_at)}</span>
-        <div className="flex gap-3">
+        {readOnly ? null : <div className="flex gap-3">
           <button type="button" className="hover:underline" onClick={() => setEditing(true)}>
             {t("common.edit")}
           </button>
           <button type="button" className="hover:underline" onClick={() => undo.remove([note.id], t("mdNote.deleted"))}>
             {t("common.delete")}
           </button>
-        </div>
+        </div>}
       </div>
     </li>
   );

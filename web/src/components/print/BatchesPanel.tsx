@@ -426,9 +426,12 @@ function BatchRow({
       : b.file_id != null
         ? t("queueSched.batches.fileId", { id: b.file_id })
         : EMPTY_VALUE);
+  const needsPrinter =
+    b.status === "draft" && !!(b.options as { printer_deleted?: boolean } | null | undefined)?.printer_deleted;
   // One primary per status; Edit and Delete live in the menu (Edit is primary only when nothing else is).
-  const primary =
-    b.status === "draft"
+  const primary = needsPrinter
+    ? { label: t("queuePage.choosePrinterShort"), run: onEdit, disabled: false }
+    : b.status === "draft"
       ? { label: t("queueSched.batches.dispatch"), run: onDispatch, disabled: dispatchPending }
       : b.status === "active"
         ? { label: t("queueSched.batches.ungroup"), run: onUngroup, disabled: false }
@@ -460,6 +463,7 @@ function BatchRow({
         </button>
       }
       nameTitle={b.name}
+      meta={needsPrinter ? <Badge variant="outline" className="border-warning text-warning">{t("queuePage.printerDeleted")}</Badge> : null}
       columns={batchColumns(t, b)}
       trailingWidth={canReview ? BATCH_SLOT : undefined}
       trailing={

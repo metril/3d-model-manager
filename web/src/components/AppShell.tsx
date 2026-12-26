@@ -99,7 +99,9 @@ export function AppShell() {
         <div className="flex min-w-0 flex-1 flex-col">
           <TopBar onOpenPalette={() => setPaletteOpen(true)} onOpenMobileNav={() => setMobileNavOpen(true)} />
           <DevModeBanner />
-          <main className="flex-1 overflow-y-auto p-6">
+          {/* `relative` contains absolutely positioned descendants (sr-only text),
+              which would otherwise stretch the document past the viewport. */}
+          <main className="relative flex-1 overflow-y-auto p-6">
             <Outlet />
           </main>
         </div>

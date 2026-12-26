@@ -40,9 +40,8 @@ from app.schemas.stats import (
     RecentStats,
     StatsOut,
 )
-from app.services import layout
 from app.services.app_config import get_app_config
-from app.services.library import build_model_summaries
+from app.services.library import build_model_summaries, user_file
 
 VALID_BUCKETS = ("day", "week", "month")
 
@@ -85,7 +84,7 @@ async def _files_stats(db: AsyncSession) -> FilesStats:
     # Internal snapshot files (the cover-image snapshot -- R13a review fix)
     # are never user content; exclude them from every total below, same as
     # the model detail/files listing and zip export.
-    not_snapshot = ~File.rel_path.startswith(layout.SNAPSHOT_PREFIX)
+    not_snapshot = user_file()
 
     total, bytes_total = (
         await db.execute(
@@ -229,7 +228,7 @@ async def _material_usage(db: AsyncSession) -> list[MaterialUsageOut]:
                 Material.id,
                 Material.name,
                 func.coalesce(func.sum(SpoolUsage.grams), 0.0),
-                func.count(SpoolUsage.id),
+                func.count(func.distinct(SpoolUsage.print_job_id)),
             )
             .select_from(SpoolUsage)
             .join(Spool, Spool.id == SpoolUsage.spool_id)
@@ -242,7 +241,7 @@ async def _material_usage(db: AsyncSession) -> list[MaterialUsageOut]:
             select(
                 Spool.material_type,
                 func.coalesce(func.sum(SpoolUsage.grams), 0.0),
-                func.count(SpoolUsage.id),
+                func.count(func.distinct(SpoolUsage.print_job_id)),
             )
             .select_from(SpoolUsage)
             .join(Spool, Spool.id == SpoolUsage.spool_id)

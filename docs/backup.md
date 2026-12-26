@@ -35,7 +35,7 @@ The file is created the first time the app needs it, so a brand-new install may 
 2. Turn on **Scheduled backups** and set **Interval (hours)**. The default is 24.
 3. Click **Save**, then **Run backup now** to test it.
 
-Each backup is a folder named `backups/<date>-<number>/` with `db.dump` and `settings.json`. It is written to your default storage backend. With local storage, that is `./library/backups/`, on the same disk as everything else. Copy it somewhere else.
+Each backup is a folder named `backups/<date>-<number>/` with `db.dump` and `settings.json`. It is written to your default storage backend, and the app remembers where, so you can still restore it after you change the default. With local storage, that is `./library/backups/`, on the same disk as everything else. Copy it somewhere else.
 
 The newest 7 are kept. Change that under **Settings > Schedules**, **Scheduled backups**, **Backups to keep**.
 
@@ -43,7 +43,7 @@ The newest 7 are kept. Change that under **Settings > Schedules**, **Scheduled b
 
 In the same card, choose a **Git provider**: GitHub, GitLab, Gitea or Forgejo. Then fill in **Repository (owner/name)**, **Branch** and **Access token**, and click **Save**. The token needs permission to write files. For everything but GitHub, also enter the **Base URL**, for example `https://gitlab.com`.
 
-Each backup adds a folder under `tdmm-backups/` with `settings.json` and `db.dump`. A dump over 50 MB is left out without a warning, so check the repository now and then. Old folders are never removed.
+Each backup adds a folder under `tdmm-backups/` with `settings.json` and `db.dump`. A dump over 50 MB is left out, and the backup is then marked **Settings only**. Old folders are never removed.
 
 Use a private repository. The dump contains your whole database, including account details and encrypted secrets. Don't put `printer.key` in it.
 
@@ -119,7 +119,7 @@ docker compose run --rm --no-deps -T api \
   sh -c 'umask 077; mkdir -p /data/secrets; cat > /data/secrets/printer.key' < printer.key
 ```
 
-Do this before step 6. A built-in backup has no print history files, project attachments or thumbnails. Your models still open and download, but their thumbnails stay missing, and **Scan library** does not bring them back.
+Do this before step 6. A built-in backup has no print history files, project attachments or thumbnails. Your models still open and download, and the app makes a missing thumbnail again when you view it.
 
 ### Over an existing install
 

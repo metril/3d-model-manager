@@ -18,6 +18,7 @@ import { toast } from "sonner";
 
 import { useAuth } from "@/api/auth";
 import { useFeatures } from "@/api/features";
+import { canEditModel } from "@/components/model-detail/permissions";
 import { useCanPrintModel } from "@/components/model-detail/useCanPrintModel";
 import { useRestoreTrash } from "@/api/trash";
 import { useArchiveModel, useDeleteModel, usePatchModel, useRedownloadModel } from "@/api/library";
@@ -145,8 +146,9 @@ export function ModelHeader({
 }) {
   const navigate = useNavigate();
   const { t } = useTranslation();
-  const { data: me, can } = useAuth();
-  const canDelete = can("admin") || (!!me && model.created_by_user_id === me.id);
+  const auth = useAuth();
+  const { can } = auth;
+  const canEdit = canEditModel(auth, model);
   const patchModel = usePatchModel(model.slug);
   const archiveModel = useArchiveModel(model.slug);
   const deleteModel = useDeleteModel(model.slug);
@@ -168,7 +170,7 @@ export function ModelHeader({
   useEffect(() => () => closePrint(), []);
 
   // R9-C item 5: same mutation as the star button below.
-  useHotkeys({ f: () => patchModel.mutate({ favorite: !model.favorite }) });
+  useHotkeys({ f: () => canEdit && patchModel.mutate({ favorite: !model.favorite }) });
 
   // R10-C: the header's "Open in slicer" split button targets the best
   // slicer-eligible (3mf/step/obj/stl/iges) stored file on the current
@@ -236,7 +238,7 @@ export function ModelHeader({
             {needsReview ? (
               <Badge variant="secondary" className="gap-1 pr-1" data-testid="review-badge">
                 {t("mdHeader.needsReview")}
-                <ConfirmDialog
+                {canEdit ? <ConfirmDialog
                   trigger={
                     <button type="button" aria-label={t("mdHeader.dismissNeedsReview")} className="rounded-full hover:opacity-70">
                       <XIcon className="size-3" />
@@ -245,7 +247,7 @@ export function ModelHeader({
                   title={t("mdHeader.clearReviewTitle")}
                   confirmLabel={t("mdHeader.clear")}
                   onConfirm={() => patchModel.mutate({ review_state: null })}
-                />
+                /> : null}
               </Badge>
             ) : null}
             {/* Not edit-gated -- a print history fact, not editable metadata,
@@ -266,6 +268,7 @@ export function ModelHeader({
             size="icon"
             aria-label={model.favorite ? t("mdHeader.removeFav") : t("mdHeader.addFav")}
             aria-pressed={model.favorite}
+            disabled={!canEdit}
             onClick={() => patchModel.mutate({ favorite: !model.favorite })}
           >
             <StarIcon className={model.favorite ? "fill-warning text-warning" : ""} />
@@ -307,24 +310,28 @@ export function ModelHeader({
             </>
           ) : null}
           {/* Queueing a model to print is a normal action too, not an edit. */}
-          <Button
-            type="button"
-            variant="outline"
-            disabled={enqueueModel.isPending}
-            onClick={() =>
-              enqueueModel.mutate(model.id, {
-                onSuccess: () => toast.success(t("mdHeader.addedToQueue")),
-              })
-            }
-          >
-            <ListPlusIcon />
-            {t("mdHeader.addToQueue")}
-          </Button>
+          {can("printers:print") ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={enqueueModel.isPending}
+              onClick={() =>
+                enqueueModel.mutate(model.id, {
+                  onSuccess: () => toast.success(t("mdHeader.addedToQueue")),
+                })
+              }
+            >
+              <ListPlusIcon />
+              {t("mdHeader.addToQueue")}
+            </Button>
+          ) : null}
           {panelsMenu}
-          <Button type="button" variant="ghost" onClick={onToggleEditMode}>
-            <PencilIcon />
-            {editMode ? t("mdHeader.done") : t("mdHeader.editDetails")}
-          </Button>
+          {canEdit ? (
+            <Button type="button" variant="ghost" onClick={onToggleEditMode}>
+              <PencilIcon />
+              {editMode ? t("mdHeader.done") : t("mdHeader.editDetails")}
+            </Button>
+          ) : null}
           {/* Lifecycle actions (re-download, relocate, archive, delete) live
               behind this overflow menu regardless of edit mode -- edit mode
               only gates metadata (name/description/tags). Each item opens
@@ -340,7 +347,7 @@ export function ModelHeader({
               {
                 label: t("common.groupFile"),
                 items: [
-                  { id: "redownload", label: t("mdHeader.redownloadItem"), icon: DownloadIcon, disabled: !canRedownload, onSelect: () => setRedownloadOpen(true) },
+                  { id: "redownload", label: t("mdHeader.redownloadItem"), icon: DownloadIcon, disabled: !canRedownload, hidden: !canEdit, onSelect: () => setRedownloadOpen(true) },
                   /* Plain anchor -- the session cookie carries auth (R11-A). */
                   { id: "zip", label: t("mdHeader.downloadZip"), icon: FileArchiveIcon, href: `/api/models/${model.slug}/zip`, download: true },
                 ],
@@ -349,13 +356,13 @@ export function ModelHeader({
                 label: t("common.groupOrganize"),
                 items: [
                   { id: "project", label: t("mdHeader.addToProject"), icon: FolderKanbanIcon, hidden: !can("library:write"), onSelect: () => setProjectOpen(true) },
-                  { id: "relocate", label: t("mdHeader.moveCopy"), icon: FolderInputIcon, onSelect: onOpenRelocate },
-                  { id: "archive", label: t("mdHeader.archiveItem"), icon: ArchiveIcon, onSelect: () => setArchiveOpen(true) },
+                  { id: "relocate", label: t("mdHeader.moveCopy"), icon: FolderInputIcon, hidden: !canEdit, onSelect: onOpenRelocate },
+                  { id: "archive", label: t("mdHeader.archiveItem"), icon: ArchiveIcon, hidden: !canEdit, onSelect: () => setArchiveOpen(true) },
                 ],
               },
               {
                 label: t("common.groupDanger"),
-                items: [{ id: "trash", label: t("mdHeader.trashItem"), icon: Trash2Icon, destructive: true, hidden: !canDelete, onSelect: () => setDeleteOpen(true) }],
+                items: [{ id: "trash", label: t("mdHeader.trashItem"), icon: Trash2Icon, destructive: true, hidden: !canEdit, onSelect: () => setDeleteOpen(true) }],
               },
             ]}
           />

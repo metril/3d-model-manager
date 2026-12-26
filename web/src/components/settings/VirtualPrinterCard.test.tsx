@@ -131,3 +131,17 @@ describe("VirtualPrinterCard", () => {
     expect(await screen.findByText("No virtual printers yet.")).toBeInTheDocument();
   });
 });
+
+describe("VirtualPrinterCard setup steps", () => {
+  it("does not send people to a compose profile that does not exist", async () => {
+    getMock.mockReset().mockResolvedValue([]);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <VirtualPrinterCard />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/The service runs with the app/)).toBeInTheDocument();
+    expect(container.textContent).not.toContain("--profile");
+  });
+});

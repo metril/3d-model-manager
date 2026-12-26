@@ -3,10 +3,10 @@
  * Lists/creates/edits/deletes `virtual_printers` rows and shows each one's
  * serial + access code with Bambu Studio setup steps. Rendered on the
  * Settings -> Printer tab only when `GET /features` reports
- * `virtual_printer_enabled` (the `virtual-printer` compose service is opt-in).
+ * `virtual_printer_enabled`.
  */
 import { useState } from "react";
-import { Trans, useTranslation } from "react-i18next";
+import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 
 import { ApiError } from "@/api/client";
@@ -283,7 +283,7 @@ export function VirtualPrinterCard() {
           <p className="font-medium text-foreground">{t("settingsVirtualPrinter.stepsTitle")}</p>
           <ol className="list-decimal space-y-0.5 pl-5">
             <li>
-              <Trans i18nKey="settingsVirtualPrinter.step1" components={{ code: <code /> }} />
+              {t("settingsVirtualPrinter.step1")}
             </li>
             <li>{t("settingsVirtualPrinter.step2")}</li>
             <li>{t("settingsVirtualPrinter.step3")}</li>

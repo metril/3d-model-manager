@@ -113,3 +113,30 @@ async def test_delete_user(authenticated_client, make_user: MakeUser):
 
 async def test_member_403_on_admin_users(member_client):
     assert (await member_client.get("/api/admin/users")).status_code == 403
+
+
+async def test_email_set_change_clear_and_validate(authenticated_client, make_user: MakeUser):
+    u = await make_user("member")
+    url = f"/api/admin/users/{u.id}"
+    for value, stored in (("a@x.test", "a@x.test"), (" b@x.test ", "b@x.test"), ("", None)):
+        r = await authenticated_client.patch(url, json={"email": value})
+        assert r.status_code == 200 and r.json()["email"] == stored
+    for bad in ("nope", "a@b@c", "a b@x.test"):
+        assert (await authenticated_client.patch(url, json={"email": bad})).status_code == 422
+
+
+async def test_email_change_blocked_while_email_2fa(
+    authenticated_client, make_user: MakeUser, db_session
+):
+    u = await make_user("member")
+    u.email, u.email_otp_enabled = "a@x.test", True
+    await db_session.commit()
+    url = f"/api/admin/users/{u.id}"
+    for value in ("evil@x.test", None):
+        r = await authenticated_client.patch(url, json={"email": value})
+        assert r.status_code == 409 and "2FA" in r.json()["detail"]
+    same = await authenticated_client.patch(url, json={"email": "A@x.test", "display_name": "n"})
+    assert same.status_code == 200
+    assert (await authenticated_client.post(f"{url}/2fa/reset")).status_code == 204
+    r = await authenticated_client.patch(url, json={"email": "new@x.test"})
+    assert r.status_code == 200

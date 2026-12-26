@@ -1,5 +1,7 @@
 import { useTranslation } from "react-i18next";
+import { useAuth } from "@/api/auth";
 import { usePatchModel } from "@/api/library";
+import { canEditModel } from "@/components/model-detail/permissions";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { InlineEdit } from "@/components/InlineEdit";
 import { sanitizeDescriptionHtml } from "@/lib/richText";
@@ -12,6 +14,7 @@ import type { ModelDetail } from "@/api/types";
 export function DescriptionCard({ model, editMode }: { model: ModelDetail; editMode: boolean }) {
   const { t } = useTranslation();
   const patchModel = usePatchModel(model.slug);
+  const canEdit = canEditModel(useAuth(), model);
 
   return (
     <Card>
@@ -19,7 +22,7 @@ export function DescriptionCard({ model, editMode }: { model: ModelDetail; editM
         <CardTitle>{t("mdDesc.title")}</CardTitle>
       </CardHeader>
       <CardContent>
-        {editMode ? (
+        {editMode && canEdit ? (
           <InlineEdit
             value={model.description ?? ""}
             placeholder={t("mdDesc.placeholder")}

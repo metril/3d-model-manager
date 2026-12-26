@@ -59,6 +59,7 @@ class FakeCamera:
 
 
 _JOB_STATE = {
+    "SLICING": PrintJobState.STARTING,
     "PREPARE": PrintJobState.STARTING,
     "RUNNING": PrintJobState.PRINTING,
     "PAUSE": PrintJobState.PAUSED,
@@ -310,7 +311,12 @@ class FakePrinterAdapter(PrinterAdapter):
         return public_state_from(merged)
 
     def job_state(self, public: PrinterPublicState) -> PrintJobState | None:
-        if public.print_error:
+        if public.print_error and public.gcode_state not in (
+            "SLICING",
+            "PREPARE",
+            "RUNNING",
+            "PAUSE",
+        ):
             return PrintJobState.FAILED
         return _JOB_STATE.get(public.gcode_state or "")
 

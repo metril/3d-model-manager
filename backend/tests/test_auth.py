@@ -232,8 +232,8 @@ async def test_change_password_success_rotates_credentials(
         json={"current_password": PASSWORD, "new_password": NEW_PASSWORD},
     )
 
-    assert response.status_code == 204
-    assert response.content == b""
+    assert response.status_code == 200
+    assert response.json() == {"api_keys_removed": 0}
 
     old_login = await client.post(
         "/api/auth/login", json={"username": USERNAME, "password": PASSWORD}
@@ -301,7 +301,7 @@ async def test_change_password_invalidates_other_sessions_but_keeps_current(
         "/api/auth/password",
         json={"current_password": PASSWORD, "new_password": NEW_PASSWORD},
     )
-    assert response.status_code == 204
+    assert response.status_code == 200
 
     client.cookies.set("tdmm_session", second_token)
     second_followup = await client.get("/api/auth/me")

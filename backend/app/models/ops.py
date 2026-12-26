@@ -118,6 +118,11 @@ class BackupRun(Base):
     status: Mapped[str] = mapped_column(Text, nullable=False)  # running | ok | failed
     size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     location: Mapped[str | None] = mapped_column(Text)
+    # The backend `location` lives on; NULL for runs from before this column.
+    backend_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("storage_backends.id", ondelete="SET NULL"), index=True
+    )
+    git_dump_skipped: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     git_pushed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     error: Mapped[str | None] = mapped_column(Text)
     created_by_user_id: Mapped[int | None] = mapped_column(

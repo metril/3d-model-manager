@@ -539,8 +539,49 @@ describe("PrintDialog", () => {
 
     const select = await screen.findByRole("combobox", { name: "Tray for PLA" });
     const options = Array.from(select.querySelectorAll("option")).map((o) => o.textContent);
-    expect(options).toContain("AMS 0·1");
+    expect(options).toContain("AMS 1-2");
     expect(options).toContain("External");
+  });
+
+  it("sends the print options and cost center with a slice", async () => {
+    financeConfigBox.current = { billing_enabled: true };
+    costCentersBox.current = [{ id: 2, name: "Mine", owner_user_id: 1, group_id: null, available: null }];
+    renderDialog({ kind: "file", fileId: 10, format: "stl" });
+    fireEvent.click(await screen.findByLabelText("PLA fast"));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    fireEvent.click(await screen.findByLabelText("Timelapse"));
+    fireEvent.click(screen.getByLabelText("Bed levelling"));
+    fireEvent.click(screen.getByRole("button", { name: "Add to queue" }));
+    await waitFor(() =>
+      expect(postMock).toHaveBeenCalledWith(
+        "/queue",
+        expect.objectContaining({
+          recipe_id: 9,
+          cost_center_id: 2,
+          options: { bed_levelling: false, flow_cali: true, timelapse: true },
+        }),
+      ),
+    );
+  });
+
+  it("lists the files of the model's current revision", async () => {
+    const base = getMock.getMockImplementation() ?? (() => Promise.resolve({}));
+    mockApi();
+    const api = getMock.getMockImplementation() ?? base;
+    getMock.mockImplementation((path: string) => {
+      if (path === "/models/3/revisions") return Promise.resolve([{ id: 101 }, { id: 103 }]);
+      if (path === "/revisions/101")
+        return Promise.resolve({ files: [{ id: 1, rel_path: "old.gcode.3mf", format: "gcode_3mf" }] });
+      if (path === "/models/3/files")
+        return Promise.resolve([
+          { id: 21, rel_path: "new-a.gcode.3mf", format: "gcode_3mf" },
+          { id: 22, rel_path: "new-b.gcode.3mf", format: "gcode_3mf" },
+        ]);
+      return api(path);
+    });
+    renderDialog({ kind: "model", modelId: 3 });
+    expect(await screen.findByText("new-a.gcode.3mf")).toBeInTheDocument();
+    expect(screen.queryByText("old.gcode.3mf")).not.toBeInTheDocument();
   });
 
   it("a gcode_3mf file source offers no recipe radios", async () => {
@@ -785,7 +826,7 @@ describe("PrintDialog", () => {
 
     const sliceAndSend = await screen.findByRole("button", { name: "Slice and send" });
     expect(sliceAndSend).toBeDisabled();
-    expect(sliceAndSend).toHaveAttribute("title", expect.stringContaining("Slicer sidecar unavailable"));
+    expect(sliceAndSend).toHaveAttribute("title", expect.stringContaining("The slicer is unavailable"));
     // M6: "Add to queue" with a recipe only enqueues it for the dispatcher
     // to slice later -- it never calls the sidecar itself, so it must stay
     // enabled even while the sidecar is down.
@@ -818,14 +859,11 @@ describe("PrintDialog", () => {
     const base = getMock.getMockImplementation()!;
     getMock.mockImplementation((path: string) => {
       if (path === "/features") return Promise.resolve({ printer_enabled: true, slicer_configured: true });
-      if (path === "/models/3/revisions") return Promise.resolve([{ id: 103 }]);
-      if (path === "/revisions/103")
-        return Promise.resolve({
-          files: [
-            { id: 21, rel_path: "a.stl", format: "stl" },
-            { id: 22, rel_path: "b.stl", format: "stl" },
-          ],
-        });
+      if (path === "/models/3/files")
+        return Promise.resolve([
+          { id: 21, rel_path: "a.stl", format: "stl" },
+          { id: 22, rel_path: "b.stl", format: "stl" },
+        ]);
       return base(path);
     });
     renderDialog({ kind: "model", modelId: 3 });
@@ -1104,14 +1142,11 @@ describe("PrintDialog plate before slicing", () => {
     });
     getMock.mockImplementation((path: string) => {
       if (path === "/features") return Promise.resolve({ printer_enabled: true, slicer_configured: true });
-      if (path === "/models/3/revisions") return Promise.resolve([{ id: 103 }]);
-      if (path === "/revisions/103")
-        return Promise.resolve({
-          files: [
-            { id: 21, rel_path: "a.3mf", format: "3mf" },
-            { id: 22, rel_path: "b.3mf", format: "3mf" },
-          ],
-        });
+      if (path === "/models/3/files")
+        return Promise.resolve([
+          { id: 21, rel_path: "a.3mf", format: "3mf" },
+          { id: 22, rel_path: "b.3mf", format: "3mf" },
+        ]);
       if (path === "/files/21") return Promise.resolve(withPlates("ha"));
       if (path === "/files/22") return Promise.resolve(withPlates("hb"));
       return base(path);

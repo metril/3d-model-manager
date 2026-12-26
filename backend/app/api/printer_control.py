@@ -163,8 +163,8 @@ async def run_command(
     client = get_async_redis(settings.redis_url)
     try:
         state = await read_state_async(client, printer.id)
-        if state is None:
-            return _err(409, "offline", "printer is offline (no state from printerd)")
+        if state is None or state.get("connected") is False:
+            return _err(409, "offline", "printer is offline")
         if (denied := _gate(command, clean, printer, state)) is not None:
             return denied
         if command in _AUDITED:

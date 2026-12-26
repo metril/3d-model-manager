@@ -70,6 +70,7 @@ export interface ProjectSummary {
   tag_refs?: TagRef[];
   is_template: boolean;
   completed_at: string | null;
+  created_by_user_id?: number | null;
   created_at: string;
   updated_at: string;
   progress: ProjectProgress;
@@ -162,8 +163,9 @@ export function useProjectTemplates() {
   return useQuery(projectTemplatesQueryOptions);
 }
 
-export function useProject(id: number) {
+export function useProject(id: number, { enabled = true }: { enabled?: boolean } = {}) {
   return useQuery({
+    enabled,
     queryKey: ["projects", "detail", id] as const,
     queryFn: () => api.get<ProjectDetail>(`/projects/${id}`),
   });

@@ -4,6 +4,7 @@ import { CheckIcon, CopyIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import {
+  useAdminGroups,
   useAdminOidcProviders,
   useCreateOidcProvider,
   useDeleteOidcProvider,
@@ -16,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { nativeSelectClass } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SwitchRow } from "@/components/ui/switch-row";
 
@@ -107,6 +109,7 @@ function ProviderForm({ provider, onDone }: { provider: OidcProviderOut | null; 
   const { t } = useTranslation();
   const create = useCreateOidcProvider();
   const patch = usePatchOidcProvider();
+  const groups = useAdminGroups().data;
   const [name, setName] = useState(provider?.name ?? "");
   const [slug, setSlug] = useState(provider?.slug ?? "");
   const [discovery, setDiscovery] = useState(provider?.discovery_url ?? "");
@@ -219,15 +222,25 @@ function ProviderForm({ provider, onDone }: { provider: OidcProviderOut | null; 
               value={row.claim}
               onChange={(e) => setMapping((m) => m.map((r, j) => (j === i ? { ...r, claim: e.target.value } : r)))}
             />
-            <Input
+            <select
               aria-label={t("oidc.mappingGroup", { n: i + 1 })}
-              type="number"
-              min={1}
-              className="w-28"
-              placeholder={t("oidc.mappingGroupPh")}
+              className={`${nativeSelectClass} w-44 shrink-0`}
               value={row.groupId}
               onChange={(e) => setMapping((m) => m.map((r, j) => (j === i ? { ...r, groupId: e.target.value } : r)))}
-            />
+            >
+              <option value="">{t("oidc.mappingGroupPh")}</option>
+              {groups?.map((g) => (
+                <option key={g.id} value={String(g.id)}>
+                  {g.name}
+                </option>
+              ))}
+              {/* A stored id with no matching group stays visible and is saved unchanged. */}
+              {row.groupId !== "" && !groups?.some((g) => String(g.id) === row.groupId) && (
+                <option value={row.groupId}>
+                  {groups ? t("oidc.mappingUnknown", { id: row.groupId }) : t("oidc.mappingId", { id: row.groupId })}
+                </option>
+              )}
+            </select>
             <Button
               type="button"
               size="icon-sm"

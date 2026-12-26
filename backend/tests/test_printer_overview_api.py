@@ -225,7 +225,8 @@ async def test_overview_up_next_per_printer(
     items = {item["printer"]["id"]: item for item in body["printers"]}
     assert [e["model"]["slug"] for e in items[p1.id]["up_next"]] == ["p1-a", "p1-b"]
     assert [e["model"]["slug"] for e in items[p2.id]["up_next"]] == ["p2-dispatched"]
-    assert [e["model"]["slug"] for e in body["up_next"]] == ["bare"]
+    # The dashboard's list is the head of the whole queue, pinned entries included.
+    assert [e["model"]["slug"] for e in body["up_next"]] == ["p1-a", "p1-b", "p2-dispatched"]
 
 
 async def test_overview_503_when_disabled(authenticated_client: httpx.AsyncClient):

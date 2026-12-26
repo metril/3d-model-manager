@@ -109,3 +109,24 @@ async def test_events_catalog_is_session_only_and_management_is_gated(
     }  # fmt: skip
     for path in ("channels", "templates", "log"):
         assert (await viewer_client.get(f"/api/notifications/{path}")).status_code == 403
+
+
+async def test_masked_secret_is_not_sent_to_a_new_destination(authenticated_client):
+    c = authenticated_client
+    cid = (await _mk(c)).json()["id"]
+    url = f"/api/notifications/channels/{cid}"
+    moved = {"topic": "t", "server": "https://evil.test", "auth_token": "********"}
+    r = await c.patch(url, json={"config": moved})
+    assert r.status_code == 422 and "auth_token" in r.json()["detail"]
+    r = await c.patch(url, json={"config": {**moved, "auth_token": "new"}})
+    assert r.status_code == 200
+    # the default spelled out is the same destination
+    cid = (await _mk(c, name="two")).json()["id"]
+    same = {"topic": "x", "server": "https://ntfy.sh/", "auth_token": "********"}
+    r = await c.patch(f"/api/notifications/channels/{cid}", json={"config": same})
+    assert r.status_code == 200, r.text
+
+
+async def test_quiet_hours_time_zone_is_validated(authenticated_client):
+    quiet = {"start": "22:00", "end": "07:00", "tz": "Mars/Olympus"}
+    assert (await _mk(authenticated_client, quiet_hours=quiet)).status_code == 422

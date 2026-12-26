@@ -17,7 +17,7 @@ the scanner (SPEC M3 "Rescan/reconcile") -- not handled here.
 
 from __future__ import annotations
 
-import contextlib
+import errno
 import logging
 import unicodedata
 import uuid
@@ -29,8 +29,8 @@ from typing import TYPE_CHECKING, Literal
 
 import anyio
 from fastapi import HTTPException, status
+from sqlalchemy import and_, exists, func, or_, select, tuple_
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import exists, func, or_, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session as SyncSession
@@ -55,7 +55,7 @@ from app.models.library import (
     model_tags,
 )
 from app.models.processing import AssemblyThumb, BlobMeta, Derivative
-from app.models.storage import FileLocation, StorageBackendRow
+from app.models.storage import FileLocation, PendingStorageDelete, StorageBackendRow
 from app.models.system import Job
 from app.schemas.library import (
     BlobMetaOut,
@@ -82,7 +82,6 @@ from app.services.costing import CostRates
 from app.services.cursor import decode_cursor, encode_cursor
 from app.services.storage_backends import (
     backend_for_id,
-    resolve_backend_for_file,
     resolve_default_backend,
 )
 from app.storage.base import StorageBackend
@@ -116,6 +115,26 @@ def _parse_cursor_str(raw: str) -> str:
     return raw
 
 
+# Longest path segment a filesystem holds, and longest whole ``rel_path``.
+MAX_SEGMENT_BYTES = 255
+MAX_REL_PATH = 1024
+# Slugs and revision folder names are cut well short of a segment's limit.
+_MAX_SLUG = 100
+_MAX_DIR_NAME = 120
+
+
+def segment_too_long(path: str) -> bool:
+    return any(len(part.encode()) > MAX_SEGMENT_BYTES for part in PurePosixPath(path).parts)
+
+
+def _slug_base(name: str) -> str:
+    return layout.slug_for(name)[:_MAX_SLUG].rstrip("-") or "model"
+
+
+def _dir_name(number: int, name: str | None) -> str:
+    return layout.revision_dir_name(number, name)[:_MAX_DIR_NAME].rstrip("-")
+
+
 # Table-driven keyset-cursor support (Task 5 D1; R13b Risk resolution 7):
 # each sortable field maps to `(column, parse, extract)` -- `parse` turns
 # the cursor's decoded string back into a value comparable against `column`
@@ -126,9 +145,15 @@ def _parse_cursor_str(raw: str) -> str:
 _SORT_FIELDS: dict[str, tuple[object, object, object]] = {
     "updated_at": (Model.updated_at, _parse_cursor_datetime, lambda m: m.updated_at.isoformat()),
     "created_at": (Model.created_at, _parse_cursor_datetime, lambda m: m.created_at.isoformat()),
-    "name": (Model.name, _parse_cursor_str, lambda m: m.name),
+    "name": (Model.name, _parse_cursor_str, lambda m: m.name),  # compared lower-cased
     "print_count": (Model.print_count, _parse_cursor_int, lambda m: str(m.print_count)),
 }
+
+
+def user_file():
+    """SQL condition: a ``files`` row the user can see (not an internal snapshot)."""
+    return ~File.rel_path.startswith(layout.SNAPSHOT_PREFIX, autoescape=True)
+
 
 # Formats whose blobs get a `glb` derivative at all (Global Constraints
 # "Pipeline shape" table) -- mirrors `app.tasks.pipeline`'s private
@@ -247,7 +272,7 @@ async def _build_file_enrichments(
 async def _unique_slug(db: AsyncSession, backend: StorageBackend, name: str) -> str:
     """Base slug, uniquified with ``-2``, ``-3``, ... on collision with a
     model or with a folder already on storage."""
-    base = layout.slug_for(name)
+    base = _slug_base(name)
     slug = base
     suffix = 2
     while await db.scalar(
@@ -305,7 +330,7 @@ async def create_model(
     db.add(model)
     await db.flush()  # assigns model.id, needed for the sidecar body
 
-    dir_name = layout.revision_dir_name(1, initial_revision_name)
+    dir_name = _dir_name(1, initial_revision_name)
     revision = Revision(
         model_id=model.id,
         number=1,
@@ -329,7 +354,7 @@ async def create_model(
 
 
 def _unique_slug_sync(session: SyncSession, backend: StorageBackend, name: str) -> str:
-    base = layout.slug_for(name)
+    base = _slug_base(name)
     slug = base
     suffix = 2
     while session.scalar(
@@ -395,7 +420,7 @@ def create_imported_model_sync(
     )
     session.add(model)
     session.flush()
-    dir_name = layout.revision_dir_name(1, initial_revision_name)
+    dir_name = _dir_name(1, initial_revision_name)
     revision = Revision(model_id=model.id, number=1, name=initial_revision_name, dir_name=dir_name)
     session.add(revision)
     session.flush()
@@ -422,6 +447,8 @@ def store_imported_file_sync(
     staged: StagedFile,
     source_meta: dict | None = None,
     inherit_part_links: Sequence[int] = (),
+    inline: bool = False,
+    created: list[int] | None = None,
 ) -> File:
     """The §3a ingest seam for one staged import file (SYNC twin of the
     ``finalize_upload`` + ``create_job`` + ``store_to_backend.apply_async``
@@ -429,7 +456,11 @@ def store_imported_file_sync(
     File (verified_at NULL), then dispatches the SAME store_to_backend job a
     browser upload does -- so glb/thumbs run afterward via the normal
     pipeline. ``staged.token`` is the spool token AND the job id (so a retry
-    re-finds the spool), mirroring ``app.api.uploads``."""
+    re-finds the spool), mirroring ``app.api.uploads``.
+
+    The stored ``rel_path`` may differ from ``staged.rel_path`` (see
+    ``_importable_rel_path``). ``inline`` runs the store job in this process,
+    so a failed write raises here or leaves ``verified_at`` NULL."""
     from app.services import jobs as jobs_service
     from app.tasks import celery_app as _celery_app  # noqa: F401  (must load before ingest: cycle)
     from app.tasks.ingest import store_to_backend
@@ -465,11 +496,16 @@ def store_imported_file_sync(
         # genuinely ambiguous, so that case is deliberately left untouched.
         blob.kind = staged.kind
         blob.format = staged.format_
+    taken = session.scalars(select(File.rel_path).where(File.revision_id == revision.id))
+    rel_path = _importable_rel_path(staged.rel_path, taken)
+    storage_path = layout.file_key(model.slug, revision.dir_name, rel_path)
+    pending_deletes.lock_sync(session, [storage_path])
+    session.execute(_forget_pending_deletes(storage_path))
     file = File(
         revision_id=revision.id,
         blob_hash=staged.blob_hash,
-        rel_path=staged.rel_path,
-        storage_path=layout.file_key(model.slug, revision.dir_name, staged.rel_path),
+        rel_path=rel_path,
+        storage_path=storage_path,
         verified_at=None,
         source_meta=source_meta,
     )
@@ -479,13 +515,63 @@ def store_imported_file_sync(
         session.execute(file_parts.repoint_stmt(inherit_part_links, file.id))
     session.commit()
     session.refresh(file)
+    if created is not None:
+        created.append(file.id)
     job = jobs_service.create_job_sync(
         session, id=staged.token, type="store_to_backend", subject_type="file", subject_id=file.id
     )
-    store_to_backend.apply_async(
-        args=[str(job.id), file.id, str(staged.spool_path)], task_id=str(job.id)
-    )
+    args = [str(job.id), file.id, str(staged.spool_path)]
+    if inline:
+        store_to_backend(*args)
+        session.refresh(file)
+    else:
+        store_to_backend.apply_async(args=args, task_id=str(job.id))
     return file
+
+
+def _cut_segment(name: str) -> str:
+    """``name`` cut to fit a path segment, keeping its extension."""
+    if len(name.encode()) <= MAX_SEGMENT_BYTES:
+        return name
+    stem, ext = _split_ext(name)
+    if len(ext.encode()) > 32:
+        stem, ext = name, ""
+    keep = MAX_SEGMENT_BYTES - len(ext.encode()) - 8  # room for a " (n)" suffix
+    return stem.encode()[:keep].decode(errors="ignore") + ext
+
+
+def _split_ext(name: str) -> tuple[str, str]:
+    if name.lower().endswith(".gcode.3mf"):
+        return name[:-10], name[-10:]
+    pure = PurePosixPath(name)
+    return (name[: -len(pure.suffix)], pure.suffix) if pure.suffix else (name, "")
+
+
+def _importable_rel_path(rel_path: str, taken: Iterable[str]) -> str:
+    """A name from outside (archive member, site, slicer) made safe to store:
+    normal form, never under ``_snapshots/``, segments that fit, and no
+    case-only twin of a file already there."""
+    parts = [_cut_segment(p) for p in PurePosixPath(rel_path.replace("\x00", "")).parts]
+    if parts and parts[0].casefold() == layout.SNAPSHOT_PREFIX.rstrip("/"):
+        parts[0] = "snapshots"
+    rel = "/".join(parts)
+    used = {_fold(p) for p in taken}
+    head, _, name = rel.rpartition("/")
+    stem, ext = _split_ext(name)
+    n = 2
+    while _fold(rel) in used:
+        rel = f"{head}/{stem} ({n}){ext}" if head else f"{stem} ({n}){ext}"
+        n += 1
+    return rel
+
+
+def _fold(rel_path: str) -> str:
+    return unicodedata.normalize("NFC", rel_path).casefold()
+
+
+def _forget_pending_deletes(storage_path: str):
+    """Drop queued retries for a key that is about to be written again."""
+    return sa_delete(PendingStorageDelete).where(PendingStorageDelete.key == storage_path)
 
 
 async def get_model_by_id(db: AsyncSession, model_id: int) -> Model:
@@ -566,15 +652,7 @@ async def patch_model(
                     status.HTTP_422_UNPROCESSABLE_CONTENT, detail="unknown category_id"
                 )
 
-    new_name = changes.get("name")
-    name_changing = "name" in changes and new_name != model.name
-    if name_changing:
-        # Storage side effect before the commit (module docstring's ordering
-        # rule): if the sidecar write fails, the request fails and nothing
-        # about it is committed.
-        await anyio.to_thread.run_sync(
-            layout.write_sidecar, backend, model.id, model.slug, new_name
-        )
+    name_changing = "name" in changes and changes["name"] != model.name
 
     for field in (
         "name",
@@ -592,6 +670,15 @@ async def patch_model(
     # (`metadata` is reserved on `Base`).
     if "metadata" in changes:
         model.metadata_json = changes["metadata"]
+    # The database accepts the change before anything is written to storage.
+    await db.flush()
+    if name_changing:
+        # Storage side effect before the commit (module docstring's ordering
+        # rule): if the sidecar write fails, the request fails and nothing
+        # about it is committed.
+        await anyio.to_thread.run_sync(
+            layout.write_sidecar, backend, model.id, model.slug, model.name
+        )
     await db.commit()
     if "category_id" in changes:
         # `expire_on_commit=False` (app.db.get_sessionmaker) means the
@@ -604,7 +691,12 @@ async def patch_model(
 
 
 async def hard_delete_model(
-    db: AsyncSession, backend: StorageBackend, settings: Settings, model: Model
+    db: AsyncSession,
+    backend: StorageBackend,
+    settings: Settings,
+    model: Model,
+    *,
+    down: set[int] | None = None,
 ) -> None:
     """``DELETE /models/{slug}`` (feat/import-fidelity T3): a REAL delete,
     replacing the old soft-delete-only behavior (soft-delete is now `PATCH
@@ -655,51 +747,22 @@ async def hard_delete_model(
         )
 
     sidecar_key = layout.sidecar_key(model.slug)  # the commit below expires the ORM row
-    sidecar_target = [(backend, None, sidecar_key)]
-
+    targets: list[tuple[int | None, str]] = [(None, sidecar_key)]
     if files:
-        file_ids = [f.id for f in files]
-        locations = list(
-            (
-                await db.execute(select(FileLocation).where(FileLocation.file_id.in_(file_ids)))
-            ).scalars()
-        )
-        storage_path_by_file_id = {f.id: f.storage_path for f in files}
-
-        # Resolve every backend instance up front (async, off the DB) so the
-        # actual deletes below can run as one synchronous batch, off the
-        # event loop thread (`anyio.to_thread.run_sync`, per
-        # `app.storage.base`'s threading rule).
-        primary_backend_by_file_id: dict[int, StorageBackend] = {}
-        for file in files:
-            primary_backend_by_file_id[file.id] = await resolve_backend_for_file(db, settings, file)
-        location_backend_by_id: dict[int, StorageBackend] = {}
-        for loc in locations:
-            if loc.backend_id not in location_backend_by_id:
-                location_backend_by_id[loc.backend_id] = await backend_for_id(
-                    db, settings, loc.backend_id
-                )
-
-        # Snapshot plain values: the commit below expires/deletes the ORM rows.
-        targets = [
-            (primary_backend_by_file_id[f.id], f.backend_id, f.storage_path) for f in files
-        ] + [
-            (
-                location_backend_by_id[loc.backend_id],
-                loc.backend_id,
-                storage_path_by_file_id[loc.file_id],
+        paths = {f.id: f.storage_path for f in files}
+        targets += [(f.backend_id, f.storage_path) for f in files]
+        targets += [
+            (loc.backend_id, paths[loc.file_id])
+            for loc in await db.scalars(
+                select(FileLocation).where(FileLocation.file_id.in_(list(paths)))
             )
-            for loc in locations
         ]
-        targets += sidecar_target
-    else:
-        targets = sidecar_target
 
     # DB first: a failed commit must never leave rows pointing at deleted blobs.
+    queued = await pending_deletes.queue_async(db, targets)
     await db.execute(sa_delete(Model).where(Model.id == model.id))
     await db.commit()
-    failed = await anyio.to_thread.run_sync(pending_deletes.delete_collecting, targets)
-    await pending_deletes.record_async(db, failed)
+    await pending_deletes.purge_async(settings, queued, down)
 
 
 async def bulk_hard_delete_models(
@@ -759,8 +822,9 @@ async def bulk_hard_delete_models(
             f"model(s) have files still processing: {sorted(blocked)}",
         )
 
+    down: set[int] = set()  # one request waits once for an unreachable backend
     for model_id in unique_ids:
-        await hard_delete_model(db, backend, settings, models_by_id[model_id])
+        await hard_delete_model(db, backend, settings, models_by_id[model_id], down=down)
 
     return len(unique_ids)
 
@@ -1007,16 +1071,15 @@ async def _gallery_aggregates(
                 "mesh_candidates": [],
             },
         )
+        # Internal snapshot files (the cover image) are not the user's files:
+        # they never count, and never win the thumbnail fallback.
+        if layout.is_snapshot_path(rel_path):
+            continue
         bucket["file_ids"].add(file_id)
         bucket["formats"].add(fmt)
         if print_time_s is not None:
             bucket["print_times"].append(print_time_s)
-        # Internal snapshot files (the cover-image snapshot -- R13a review
-        # fix) must never win the "first ok thumb by rel_path" gallery
-        # fallback below -- `_snapshots/` sorts first, which would make a
-        # user-set cover eclipse every uploaded model file's own thumb.
-        if not layout.is_snapshot_path(rel_path):
-            bucket["thumb_files"].append((rel_path, blob_hash, thumb_ok_id is not None))
+        bucket["thumb_files"].append((rel_path, blob_hash, thumb_ok_id is not None))
 
         file_row = {
             "id": file_id,
@@ -1325,7 +1388,7 @@ async def list_models(
     if format_:
         stmt = stmt.where(
             exists()
-            .where(File.revision_id == Model.current_revision_id)
+            .where(File.revision_id == Model.current_revision_id, user_file())
             .where(Blob.hash == File.blob_hash, Blob.format.in_(format_))
         )
     if has_sliced is not None:
@@ -1344,6 +1407,9 @@ async def list_models(
     if category is not None:
         stmt = stmt.where(Model.category_id == category)
 
+    by_name = field_name == "name"
+    if by_name:
+        sort_column = func.lower(Model.name)
     order_col = sort_column.desc() if is_desc else sort_column.asc()
     order_id = Model.id.desc() if is_desc else Model.id.asc()
     stmt = stmt.order_by(order_col, order_id)
@@ -1351,6 +1417,8 @@ async def list_models(
     if cursor:
         cursor_raw, cursor_id = decode_cursor(cursor)
         cursor_value = parse_cursor_value(cursor_raw)
+        if by_name:  # lower-cased by the database, the same way as the column
+            cursor_value = func.lower(cursor_value)
         keyset = tuple_(sort_column, Model.id)
         cursor_tuple = tuple_(cursor_value, cursor_id)
         stmt = stmt.where(keyset < cursor_tuple if is_desc else keyset > cursor_tuple)
@@ -1605,7 +1673,7 @@ async def build_model_detail(db: AsyncSession, model: Model, settings: Settings)
 async def list_revisions(db: AsyncSession, model: Model) -> list[RevisionSummary]:
     stmt = (
         select(Revision, func.count(File.id))
-        .outerjoin(File, File.revision_id == Revision.id)
+        .outerjoin(File, and_(File.revision_id == Revision.id, user_file()))
         .where(Revision.model_id == model.id)
         .group_by(Revision.id)
         .order_by(Revision.number)
@@ -1677,7 +1745,7 @@ async def create_revision(
         select(func.max(Revision.number)).where(Revision.model_id == model.id)
     )
     next_number = (max_number or 0) + 1
-    dir_name = layout.revision_dir_name(next_number, name)
+    dir_name = _dir_name(next_number, name)
 
     old_files: list[File] = []
     if model.current_revision_id is not None:
@@ -1696,7 +1764,6 @@ async def create_revision(
                 f"not in the current version: {', '.join(sorted(missing))}",
             )
         old_files = [f for f in old_files if f.rel_path not in omit]
-
     # Pre-check BEFORE creating the new revision row or touching disk:
     # `backend.copy()` on a file whose store job hasn't settled raises
     # `StorageKeyNotFound` (the source object may not exist yet), which would
@@ -1729,6 +1796,21 @@ async def create_revision(
             backend_by_id.setdefault(bid, default_backend)
         old_file_backend_id[old_file.id] = bid
 
+    # A file whose name local disk refused has no bytes to carry over; S3 and
+    # SMB do store long names, so ask the storage.
+    def _never_stored(f: File) -> bool:
+        if f.verified_at is not None or not segment_too_long(f.storage_path):
+            return False
+        try:
+            return not backend_by_id[old_file_backend_id[f.id]].exists(f.storage_path)
+        except OSError as exc:
+            if exc.errno != errno.ENAMETOOLONG:
+                raise
+            return True
+
+    skipped = {f.id for f in old_files if await anyio.to_thread.run_sync(_never_stored, f)}
+    old_files = [f for f in old_files if f.id not in skipped]
+
     # An unverified source with no live job: copy it only if its bytes are
     # really there, or the copy would be marked verified.
     for old_file in old_files:
@@ -1753,6 +1835,10 @@ async def create_revision(
     )
     db.add(new_revision)
     await db.flush()
+    # The copies exist before their rows do.
+    await pending_deletes.lock_async(
+        db, [layout.file_key(model.slug, dir_name, f.rel_path) for f in old_files]
+    )
 
     def _snapshot_copy() -> None:
         if not old_files:
@@ -1845,8 +1931,10 @@ async def diff_revisions(db: AsyncSession, revision_a_id: int, revision_b_id: in
     if revision_a.model_id != revision_b.model_id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "revisions belong to different models")
 
-    files_a = {f.rel_path: f for f in revision_a.files}
-    files_b = {f.rel_path: f for f in revision_b.files}
+    files_a, files_b = (
+        {f.rel_path: f for f in r.files if not layout.is_snapshot_path(f.rel_path)}
+        for r in (revision_a, revision_b)
+    )
 
     added: list[DiffEntry] = []
     removed: list[DiffEntry] = []
@@ -1877,20 +1965,37 @@ def _validate_rel_path(rel_path: str) -> None:
 
     ``rel_path`` is user input that gets embedded into the file's storage
     key (``<slug>/<dir_name>/<rel_path>``). The storage backend would also
-    reject these keys (``LocalStorageBackend._resolve``), but only later,
-    inside the Celery task -- by which point a poisoned ``files`` row is
-    already committed. Mirror the backend's key rules up front instead:
-    no empty/dot paths, no backslashes, no absolute paths, no ``..``.
+    reject or normalize these keys, but only later, inside the Celery task --
+    by which point a poisoned ``files`` row is already committed (and a
+    non-normal path such as ``./a`` would overwrite ``a``).
     """
-    pure = PurePosixPath(rel_path)
-    if (
-        not rel_path
-        or "\\" in rel_path
-        or pure.is_absolute()
-        or pure.parts == ()
-        or ".." in pure.parts
-    ):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"unsafe rel_path: {rel_path!r}")
+    if any(ord(c) < 32 or ord(c) == 127 for c in rel_path):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "file name contains control characters"
+        )
+    if error := validate_move_target(rel_path):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, error)
+    if len(rel_path) > MAX_REL_PATH or segment_too_long(rel_path):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"file or folder name is too long (at most {MAX_SEGMENT_BYTES} bytes each)",
+        )
+
+
+async def _check_case_clash(db: AsyncSession, revision_id: int, rel_path: str) -> None:
+    """409 when ``rel_path`` is new but differs only in case (or collides as
+    file against folder) from a file of the revision: SMB and macOS would fold
+    the two into one. Replacing the exact same path is fine."""
+    others = list(await db.scalars(select(File.rel_path).where(File.revision_id == revision_id)))
+    if rel_path in others:
+        return
+    clash = move_target_clash(
+        unicodedata.normalize("NFC", rel_path), (unicodedata.normalize("NFC", o) for o in others)
+    )
+    if clash is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"rel_path {rel_path!r} conflicts with {clash!r}"
+        )
 
 
 async def _file_store_pending(db: AsyncSession, file: File) -> bool:
@@ -1977,6 +2082,7 @@ async def validate_upload_target(
             status.HTTP_409_CONFLICT,
             f"rel_path {rel_path!r} already exists on this revision; pass replace=true",
         )
+    await _check_case_clash(db, revision.id, rel_path)
     return model, revision
 
 
@@ -2031,6 +2137,8 @@ async def finalize_upload(
     if new_path_only:
         assert not replace
         await check_new_path(db, revision.id, rel_path)
+    else:
+        await _check_case_clash(db, revision.id, rel_path)
     # KEY SHARE: the leftover-blob sweep skips this row until we commit.
     blob = (
         await db.execute(
@@ -2089,11 +2197,14 @@ async def finalize_upload(
                 replaced_ids.append(existing.id)
             await db.flush()
 
+    storage_path = layout.file_key(model.slug, revision.dir_name, rel_path)
+    await pending_deletes.lock_async(db, [storage_path])
+    await db.execute(_forget_pending_deletes(storage_path))
     file = File(
         revision_id=revision.id,
         blob_hash=blob_hash,
         rel_path=rel_path,
-        storage_path=layout.file_key(model.slug, revision.dir_name, rel_path),
+        storage_path=storage_path,
         verified_at=None,
         created_by_user_id=created_by_user_id,
     )
@@ -2146,30 +2257,28 @@ async def finalize_upload(
 
 
 async def _hard_delete_file_row(
-    db: AsyncSession, settings: Settings, *, file: File, model: Model
+    db: AsyncSession,
+    settings: Settings,
+    *,
+    file: File,
+    model: Model,
+    down: set[int] | None = None,
 ) -> None:
     """Post-guard body shared by ``delete_file`` and
-    ``try_delete_duplicate_copy`` (Round 11 Task 2): resolve ``file``'s own
-    primary backend, delete its bytes (tolerating an already-missing
-    object), delete the ``File`` row, bump the owning model's
-    ``updated_at``, commit, then re-check the revision for an assembly
-    render. Callers own the raising/skip-reason guard checks -- this is
-    exactly the part that must not diverge between them.
-
-    Workstream C task C2: deletes off ``file``'s OWN primary backend
-    (``resolve_backend_for_file``), not the caller's default -- a file
-    relocated (or adopted) onto a non-default backend must be deleted from
-    where its bytes actually are.
+    ``try_delete_duplicate_copy`` (Round 11 Task 2): delete the ``File`` row,
+    bump the owning model's ``updated_at``, commit, delete the stored copies
+    nothing else uses (``pending_deletes``), then re-check the revision for an
+    assembly render. Callers own the raising/skip-reason guard checks -- this
+    is exactly the part that must not diverge between them.
     """
-    backend = await resolve_backend_for_file(db, settings, file)
-    # Already absent from the backend (e.g. the write never landed, or a
-    # previous delete attempt crashed after removing the object but before
-    # this commit) is tolerated, not an error: treating it as one would
-    # permanently block deleting a `files` row whose object doesn't exist.
-    # The DB row is what "should this file exist" actually means here, so a
-    # missing backend object is just as good as a successful delete.
-    with contextlib.suppress(StorageKeyNotFound):
-        await anyio.to_thread.run_sync(backend.delete, file.storage_path)
+    ids = {file.backend_id} | set(
+        await db.scalars(select(FileLocation.backend_id).where(FileLocation.file_id == file.id))
+    )
+    if file.backend_id is None:
+        _, default_id = await resolve_default_backend(db, settings)
+        if default_id in ids:  # the replica row for the primary names the same copy
+            ids.discard(None)
+    queued = await pending_deletes.queue_async(db, [(i, file.storage_path) for i in ids])
     revision_id = file.revision_id
     await db.execute(assembly_files.forget_file(revision_id, file.rel_path))
     await db.delete(file)
@@ -2177,6 +2286,7 @@ async def _hard_delete_file_row(
     # file never otherwise issues an UPDATE against `models`.
     model.updated_at = func.now()
     await db.commit()
+    await pending_deletes.purge_async(settings, queued, down)
 
     # Local import: breaks the same import cycle as `create_revision`'s call
     # above (see that comment). The revision's composition just changed --
@@ -2417,7 +2527,7 @@ async def enqueue_file_moves(
 
 
 async def try_delete_duplicate_copy(
-    db: AsyncSession, settings: Settings, file_id: int
+    db: AsyncSession, settings: Settings, file_id: int, down: set[int] | None = None
 ) -> str | None:
     """``resolve_duplicates`` (Round 11 Task 2): same three guard checks as
     ``delete_file``, but return a skip reason instead of raising -- one
@@ -2440,7 +2550,7 @@ async def try_delete_duplicate_copy(
     if await _file_store_pending(db, file):
         return "store_pending"
 
-    await _hard_delete_file_row(db, settings, file=file, model=model)
+    await _hard_delete_file_row(db, settings, file=file, model=model, down=down)
     return None
 
 

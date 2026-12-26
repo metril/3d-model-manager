@@ -215,7 +215,7 @@ It cannot:
 
 It can rename models, change their details, replace a model's tags, and replace an assembly or design source record. Ask it to show you the change first if that matters to you.
 
-Writes are recorded in the audit log. You can revoke the key under **Settings > API** at any time, and it stops working at once.
+Writes are recorded in the audit log. You can revoke the key under **Settings > API** at any time, and it stops working at once. Changing your password removes all your keys, so create a new one afterwards.
 
 ## How uploads and downloads work
 

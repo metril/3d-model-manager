@@ -317,6 +317,8 @@ async def _command(
     _visible(auth, printer_id)
     auth.ctx.require_printer(printer_id, "control")
     printer = await printers_api._get_enabled_or_404(db, printer_id)
+    if not await printers_api._is_online(settings, printer_id):
+        return JSONResponse({"code": "offline", "detail": "printer is offline"}, status_code=409)
     return await printer_control.run_command(
         db,
         settings,

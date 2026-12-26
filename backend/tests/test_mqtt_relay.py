@@ -227,7 +227,9 @@ async def test_relay_settings_api(authenticated_client: httpx.AsyncClient, redis
     assert body["has_password"] is True and "pw" not in json.dumps(body)
     assert body["topic_prefix"] == "farm/a1" and body["port"] == 1883
     # sentinel keeps password
-    body = (await c.put("/api/settings/mqtt-relay", json={"password": "***", "port": 8883})).json()
+    body = (await c.put("/api/settings/mqtt-relay", json={"password": "***"})).json()
+    assert body["has_password"] is True
+    body = (await c.put("/api/settings/mqtt-relay", json={"password": "pw", "port": 8883})).json()
     assert body["has_password"] is True and body["port"] == 8883
     assert (
         await c.put("/api/settings/mqtt-relay", json={"topic_prefix": "bad/#"})
@@ -294,3 +296,17 @@ def test_low_filament_retained_and_threshold(r):
         ("x/y/SER1/ams/0/2/low_filament", "true")
     ]
     r.delete("printer:1:state")
+
+
+async def test_relay_password_is_not_sent_to_a_new_broker(authenticated_client):
+    url = "/api/settings/mqtt-relay"
+    body = {"host": "broker.test", "username": "u", "password": "pw"}
+    assert (await authenticated_client.put(url, json=body)).status_code == 200
+    moved = {"host": "evil.test", "password": "***"}
+    for r in (
+        await authenticated_client.put(url, json=moved),
+        await authenticated_client.post(f"{url}/test", json=moved),
+    ):
+        assert r.status_code == 422, r.text
+    same = {"host": "broker.test", "username": "u", "topic_prefix": "x"}
+    assert (await authenticated_client.put(url, json=same)).status_code == 200

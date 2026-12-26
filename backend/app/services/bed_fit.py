@@ -10,6 +10,8 @@ import os
 import re
 import tempfile
 import zipfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
@@ -64,12 +66,24 @@ class FitResult(BaseModel):
     height: float | None = None
 
 
-def rotation_allowed(*options: dict | None) -> bool:
-    """The slicer orients/arranges the part itself (recipe + overrides)."""
+def will_arrange(arrange: object, is_3mf: bool, placed: Callable[[], bool]) -> bool:
+    """Whether the slicer lays the parts out: the ``arrange`` option when set,
+    else only for what nobody has placed."""
+    if arrange is not None:
+        return bool(arrange)
+    return not is_3mf or not placed()
+
+
+def rotation_allowed(*options: dict | None) -> bool | None:
+    """The slicer orients/arranges the part itself (recipe + overrides).
+    None = ``arrange`` is unset, so it depends on the file (``will_arrange``)."""
     merged: dict = {}
     for o in options:
         merged.update(o or {})
-    return bool(merged.get("auto_orient") or merged.get("arrange"))
+    if merged.get("auto_orient"):
+        return True
+    arrange = merged.get("arrange")
+    return None if arrange is None else bool(arrange)
 
 
 def unknown_fit() -> FitResult:
@@ -159,8 +173,30 @@ async def bed_for_printer(db: AsyncSession, printer_id: int) -> Bed | None:
             return None
         z = vol.get("z")
         if x > 0 and y > 0:
-            return (x, y), float(z) if isinstance(z, int | float) and z > 0 else None
+            height = await _profile_height(db, printer.model, printer.serial)
+            if height is None and isinstance(z, int | float) and z > 0:
+                height = float(z)
+            return (x, y), height
     return None
+
+
+async def _profile_height(db: AsyncSession, model: str | None, serial: str | None) -> float | None:
+    """The lowest printable height of the synced printer profiles for this
+    model -- what a slice is held to, which can be below the build volume."""
+    from app.models.enums import ProfileKind
+    from app.models.slicing import SlicerProfile
+    from app.printers.capabilities import model_key
+
+    key = model_key(model, serial)
+    if key is None:
+        return None
+    rows = await db.execute(
+        select(SlicerProfile.printer_model, SlicerProfile.data).where(
+            SlicerProfile.kind == ProfileKind.PRINTER
+        )
+    )
+    heights = [h for m, data in rows if model_key(m) == key and (h := parse_printable_height(data))]
+    return min(heights, default=None)
 
 
 _PLATE_JSON = re.compile(r"^Metadata/plate_\d+\.json$")
@@ -169,17 +205,42 @@ _PLATE_JSON = re.compile(r"^Metadata/plate_\d+\.json$")
 def _count_plates(backend, storage_path: str) -> int:
     """Plates in a 3MF from its zip namelist (Bambu projects carry one
     ``Metadata/plate_<n>.json`` per plate; plain 3MFs count as 1)."""
-    fd, tmp_name = tempfile.mkstemp(prefix="tdmm-platecount-", suffix=".3mf")
+    with _local_3mf(backend, storage_path) as tmp, zipfile.ZipFile(tmp) as zf:
+        n = sum(1 for name in zf.namelist() if _PLATE_JSON.match(name))
+    return max(1, n)
+
+
+@contextmanager
+def _local_3mf(backend, storage_path: str) -> Iterator[Path]:
+    fd, tmp_name = tempfile.mkstemp(prefix="tdmm-bedfit-", suffix=".3mf")
     tmp = Path(tmp_name)
     try:
         with os.fdopen(fd, "wb") as fh:
             for chunk in backend.read(storage_path):
                 fh.write(chunk)
-        with zipfile.ZipFile(tmp) as zf:
-            n = sum(1 for name in zf.namelist() if _PLATE_JSON.match(name))
-        return max(1, n)
+        yield tmp
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def _has_placement(backend, storage_path: str, bed: tuple[float, float]) -> bool:
+    from app.pipeline import plates3mf
+
+    with _local_3mf(backend, storage_path) as tmp:
+        return plates3mf.has_placement(tmp, bed)
+
+
+async def _is_placed(db: AsyncSession, file, bed: tuple[float, float], settings) -> bool:
+    """``plates3mf.has_placement`` for a stored 3MF; unreadable counts as placed."""
+    if file is None or settings is None:
+        return True
+    try:
+        from app.services.storage_backends import resolve_backend_for_file
+
+        backend = await resolve_backend_for_file(db, settings, file)
+        return await anyio.to_thread.run_sync(_has_placement, backend, file.storage_path, bed)
+    except Exception:
+        return True
 
 
 async def _ensure_plate_count(db: AsyncSession, meta, file, settings) -> int | None:
@@ -205,7 +266,7 @@ async def fit_for_file(
     db: AsyncSession,
     file,
     bed: Bed | None,
-    allow_rotate: bool = False,
+    allow_rotate: bool | None = False,
     settings=None,
     plate: int | None = None,
 ) -> FitResult:
@@ -246,13 +307,21 @@ async def fit_for_file(
             else:
                 chosen = list(boxes.values())
             results = [
-                check_fit((b[0], b[1], b[2]), bed[0], bed[1], allow_rotate=allow_rotate)
+                # a multi-plate project is placed: unset ``arrange`` leaves it
+                check_fit((b[0], b[1], b[2]), bed[0], bed[1], allow_rotate=bool(allow_rotate))
                 for b in chosen
             ]
             return next((r for r in results if r.status == "too_large"), results[0])
     elif blob.format not in (BlobFormat.STL, BlobFormat.OBJ):
         return unknown_fit()
-    return check_fit((d[0], d[1], d[2]), bed[0], bed[1], allow_rotate=allow_rotate)
+    is_3mf = blob.format is BlobFormat.THREEMF
+    result = check_fit((d[0], d[1], d[2]), bed[0], bed[1], allow_rotate=bool(allow_rotate))
+    # Unset ``arrange``: read the file only when turning the part would matter.
+    if allow_rotate is None and result.status == "too_large" and result.rotated:
+        placed = await _is_placed(db, file, bed[0], settings) if is_3mf else False
+        if will_arrange(None, is_3mf, lambda: placed):
+            return check_fit((d[0], d[1], d[2]), bed[0], bed[1], allow_rotate=True)
+    return result
 
 
 async def fit_for_selection(

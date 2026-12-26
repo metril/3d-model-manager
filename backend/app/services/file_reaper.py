@@ -10,17 +10,20 @@
   finished and is an hour old (or restored to its original name when the
   replacing file no longer exists).
 
-Each is deleted like ``library._hard_delete_file_row`` (object only when no
-other file row shares the storage key, model ``updated_at`` bump, assembly
+Each is deleted like ``library._hard_delete_file_row`` (object only when
+``pending_deletes`` finds nothing else using it, model ``updated_at`` bump, assembly
 re-check) plus its leftover spool file. Files with a queued/running job are
 never touched.
 """
 
 from __future__ import annotations
 
+import errno
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 
+from billiard.exceptions import SoftTimeLimitExceeded
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session as SyncSession
 
@@ -30,12 +33,16 @@ from app.models.library import File, Model, Revision
 from app.models.storage import FileLocation
 from app.services import jobs as jobs_service
 from app.services import layout, pending_deletes, spool
-from app.services.storage_backends import backend_for_id_sync, resolve_backend_for_file_sync
+from app.services.storage_backends import (
+    get_default_backend_row_sync,
+    resolve_backend_for_file_sync,
+)
 
 log = logging.getLogger(__name__)
 
 REAP_AFTER = timedelta(minutes=60)
-_TOMBSTONE = ".replaced-"
+# Exactly what an upload-replace appends; a user's own name may contain less.
+_TOMBSTONE = r"\.replaced-[0-9a-f]{32}$"
 
 
 def _latest_jobs_subq(cutoff: datetime):
@@ -52,6 +59,14 @@ def _latest_jobs_subq(cutoff: datetime):
 def _verify_if_stored(session: SyncSession, settings: Settings, file: File) -> bool:
     """Mark ``file`` verified when its bytes are on storage and match."""
     backend = resolve_backend_for_file_sync(session, settings, file)
+    # A backend that does not answer is not an absent object: let that raise.
+    try:
+        if not backend.exists(file.storage_path):
+            return False
+    except OSError as exc:
+        if exc.errno != errno.ENAMETOOLONG:
+            raise
+        return False
     if not layout.object_matches(backend, file.storage_path, file.blob_hash):
         return False
     now = datetime.now(UTC)
@@ -73,36 +88,22 @@ def _delete(
     job_id: object | None,
     *,
     keep_object: bool = False,
+    down: set[int] | None = None,
 ) -> None:
-    path, fid, revision_id, blob_hash = (
-        file.storage_path,
-        file.id,
-        file.revision_id,
-        file.blob_hash,
-    )
-    shared = session.scalar(
-        select(func.count()).select_from(File).where(File.storage_path == path, File.id != fid)
-    )
-    targets = []
-    if not shared and not keep_object:
-        targets = [(resolve_backend_for_file_sync(session, settings, file), file.backend_id, path)]
-        for loc in session.execute(
-            select(FileLocation).where(FileLocation.file_id == fid)
-        ).scalars():
-            targets.append(
-                (backend_for_id_sync(session, settings, loc.backend_id), loc.backend_id, path)
-            )
+    revision_id, blob_hash = file.revision_id, file.blob_hash
+    targets = [] if keep_object else pending_deletes.targets_sync(session, file)
     model = session.scalar(
         select(Model)
         .join(Revision, Revision.model_id == Model.id)
         .where(Revision.id == revision_id)
     )
+    queued = pending_deletes.queue_sync(session, targets)
     session.delete(file)
     if model is not None:
         model.updated_at = func.now()
     # Commit the row delete first; storage cleanup is best-effort afterwards.
     session.commit()
-    pending_deletes.record_sync(session, pending_deletes.delete_collecting(targets))
+    pending_deletes.purge(settings, queued, down)
     if job_id is not None:
         spool.spool_path(settings, job_id).unlink(missing_ok=True)
     from app.tasks.pipeline import maybe_enqueue_assembly_sync
@@ -113,7 +114,10 @@ def _delete(
 def reap_unverified_files_sync(
     session: SyncSession, settings: Settings, now: datetime | None = None
 ) -> int:
-    pending_deletes.retry_sync(session, settings)
+    down: set[int] = set()  # backends that did not answer in this run
+    pending_deletes.retry_sync(session, settings, down)
+    default = get_default_backend_row_sync(session)
+    default_id = default.id if default else None
     cutoff = (now or datetime.now(UTC)) - REAP_AFTER
     latest = _latest_jobs_subq(cutoff)
     reaped = 0
@@ -150,11 +154,17 @@ def reap_unverified_files_sync(
         .scalars()
         .all()
     ):
-        fid = f.id
+        fid, backend_id = f.id, f.backend_id or default_id
+        if backend_id in down:
+            continue
         try:
             if _verify_if_stored(session, settings, f):
                 continue
-        except Exception:
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception as exc:
+            if pending_deletes.unreachable(exc) and backend_id is not None:
+                pending_deletes.mark_down(down, backend_id, exc)
             session.rollback()
             log.exception("could not check unverified file %s", fid)
             continue
@@ -162,8 +172,8 @@ def reap_unverified_files_sync(
         targets.append((f, None))
 
     # 2. Tombstones whose replacing file's job finished long ago.
-    for t in session.execute(select(File).where(File.rel_path.contains(_TOMBSTONE))).scalars():
-        base_path = t.rel_path.rsplit(_TOMBSTONE, 1)[0]
+    for t in session.execute(select(File).where(File.rel_path.regexp_match(_TOMBSTONE))).scalars():
+        base_path = re.sub(_TOMBSTONE, "", t.rel_path)
         new_id = session.scalar(
             select(File.id).where(File.revision_id == t.revision_id, File.rel_path == base_path)
         )
@@ -175,6 +185,8 @@ def reap_unverified_files_sync(
             try:
                 session.commit()
                 reaped += 1
+            except SoftTimeLimitExceeded:
+                raise
             except Exception:
                 session.rollback()
                 log.exception("tombstone restore failed for file %s", t.id)
@@ -190,8 +202,10 @@ def reap_unverified_files_sync(
     for file, jid in targets:
         fid = file.id
         try:
-            _delete(session, settings, file, jid, keep_object=fid in jobless)
+            _delete(session, settings, file, jid, keep_object=fid in jobless, down=down)
             reaped += 1
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             session.rollback()
             log.exception("file reap failed for file %s", fid)

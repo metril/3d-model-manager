@@ -47,6 +47,8 @@ summary_router = APIRouter(
 _write = Depends(require_perm("settings:write"))
 _KEEP = "***"
 _SECRET_KEYS = {"password", "token", "headers", "body", "authorization"}
+# Where those secrets are sent.
+_TARGET_KEYS = ("host", "on_url", "off_url", "status_url")
 
 
 def _mask(cfg: dict) -> dict:
@@ -158,6 +160,12 @@ async def _apply(db: AsyncSession, row: SmartPlug, payload: PlugIn, settings: Se
     cfg = dict(payload.config)
     if row.id is not None and row.kind == payload.kind:
         old = json.loads(decrypt_secret(settings, row.config_enc))
+        moved = any((cfg.get(k) or "") != (old.get(k) or "") for k in _TARGET_KEYS)
+        if moved and any(v == _KEEP and old.get(k) for k, v in cfg.items()):
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                "the plug address changed: enter the hidden fields again",
+            )
         for k, v in cfg.items():
             if v == _KEEP and k in old:
                 cfg[k] = old[k]

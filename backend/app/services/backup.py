@@ -5,6 +5,7 @@ re-applied (``restore_settings``). Manual DB restore: see the Q7 plan doc."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import os
@@ -21,11 +22,18 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.models import BackupRun, Setting
-from app.services import git_backup, schedules
+from app.services import git_backup, schedules, two_factor
 from app.services import settings_store as store
+from app.services.notify import events
 from app.services.ops_settings import OpsConfig, get_ops_config_sync
-from app.services.storage_config import resolve_backend_sync
+from app.services.server_config import config_from_row, get_server_config_sync
+from app.services.storage_backends import (
+    backend_for_id_sync,
+    list_backends_sync,
+    resolve_default_backend_sync,
+)
 from app.storage.base import StorageBackend
+from app.storage.errors import StorageKeyNotFound
 
 log = logging.getLogger(__name__)
 
@@ -88,7 +96,18 @@ def _chunks(path: Path, size: int = 1 << 20) -> Iterator[bytes]:
             yield chunk
 
 
-def _prune(backend: StorageBackend, session: Session, keep: int) -> None:
+def _run_backends(session: Session, settings: Settings, run: BackupRun) -> list[StorageBackend]:
+    """Where ``run``'s files can be: the backend it was written to, or every
+    backend (default first) for a run that didn't record one."""
+    if run.backend_id is not None:
+        return [backend_for_id_sync(session, settings, run.backend_id)]
+    rows = sorted(list_backends_sync(session), key=lambda r: not r.is_default)
+    if not rows:
+        return [resolve_default_backend_sync(session, settings)[0]]
+    return [backend_for_id_sync(session, settings, r.id) for r in rows]
+
+
+def _prune(session: Session, settings: Settings, keep: int) -> None:
     runs = session.scalars(
         select(BackupRun)
         .where(BackupRun.status == "ok", BackupRun.location.is_not(None))
@@ -98,8 +117,11 @@ def _prune(backend: StorageBackend, session: Session, keep: int) -> None:
         raise ValueError(f"keep must be at least 1, got {keep}")
     for run in runs[keep:]:
         try:
-            for entry in list(backend.walk(run.location)):
-                backend.delete(entry.key)
+            for backend in _run_backends(session, settings, run):
+                for entry in list(backend.walk(run.location)):
+                    # Two backends may be one store: already gone is fine.
+                    with contextlib.suppress(StorageKeyNotFound):
+                        backend.delete(entry.key)
         except Exception:  # noqa: BLE001 -- pruning is best-effort
             log.warning("backup prune failed for run %s", run.id)
             continue
@@ -160,7 +182,7 @@ def run_backup(session: Session, settings: Settings, run_id: int) -> BackupRun:
     backend = None
     stored = False  # True once the dump + settings are safely in storage
     try:
-        backend = resolve_backend_sync(session, settings)
+        backend, backend_id = resolve_default_backend_sync(session, settings)
         settings_json = json.dumps(export_settings(session), indent=2, sort_keys=True).encode()
         with tempfile.TemporaryDirectory(prefix="tdmm-backup-") as tmp:
             dump = Path(tmp) / "db.dump"
@@ -169,6 +191,7 @@ def run_backup(session: Session, settings: Settings, run_id: int) -> BackupRun:
             backend.write(f"{prefix}/db.dump", _chunks(dump))
             backend.write(f"{prefix}/settings.json", iter([settings_json]))
             run.location, run.size_bytes = prefix, size
+            run.backend_id = backend_id
             # The backup itself is safe in storage; a git push problem is a
             # warning on an otherwise-ok run, not a failed backup.
             run.status, run.error = "ok", None
@@ -176,10 +199,20 @@ def run_backup(session: Session, settings: Settings, run_id: int) -> BackupRun:
             if cfg.git_active:
                 try:
                     files = {f"{stamp}/settings.json": settings_json}
-                    if cfg.git_push_dump and dump.stat().st_size <= git_backup.MAX_FILE_BYTES:
-                        files[f"{stamp}/db.dump"] = dump.read_bytes()
+                    too_big = False
+                    if cfg.git_push_dump:
+                        too_big = dump.stat().st_size > git_backup.MAX_FILE_BYTES
+                        if not too_big:
+                            files[f"{stamp}/db.dump"] = dump.read_bytes()
                     _git_push(cfg, stamp, files)
                     run.git_pushed = True
+                    if too_big:
+                        run.git_dump_skipped = True
+                        limit = git_backup.MAX_FILE_BYTES // (1024 * 1024)
+                        run.error = (
+                            f"git push left out the database: the dump is over {limit} MB "
+                            "(settings only)"
+                        )
                 except git_backup.GitPushError as exc:
                     run.git_pushed = False
                     run.error = f"git push failed: {exc}"[:500]
@@ -195,7 +228,7 @@ def run_backup(session: Session, settings: Settings, run_id: int) -> BackupRun:
             except schedules.InvalidSettings as exc:
                 run.error = run.error or f"old backups were not pruned: {exc}"[:500]
             else:
-                _prune(backend, session, keep)
+                _prune(session, settings, keep)
         except Exception:  # noqa: BLE001 -- pruning never fails a stored backup
             log.exception("backup run %s: prune failed", run.id)
             session.rollback()
@@ -215,7 +248,39 @@ def run_backup(session: Session, settings: Settings, run_id: int) -> BackupRun:
         run.location = None
     run.finished_at = datetime.now(UTC)
     session.commit()
+    if run.status == "failed":
+        events.emit("backup_failed", payload={"error": run.error})
     return run
+
+
+def _read_settings(session: Session, settings: Settings, run: BackupRun) -> object:
+    key = f"{run.location}/settings.json"
+    try:
+        for backend in _run_backends(session, settings, run):
+            try:
+                return json.loads(b"".join(backend.read(key)))
+            except StorageKeyNotFound:
+                continue
+    except Exception:  # noqa: BLE001 -- unreachable storage or a damaged file
+        log.warning("restore: could not read %s", key, exc_info=True)
+        raise BackupError(
+            "settings.json could not be read; check the storage backend it was written to"
+        ) from None
+    raise BackupError("settings.json is missing from the storage it was written to")
+
+
+def _guard_email_2fa(session: Session, restored: object) -> None:
+    """Refuse a restore that would break outgoing mail while accounts depend on
+    it to sign in."""
+    if not isinstance(restored, dict) or not get_server_config_sync(session).smtp.configured:
+        return
+    smtp = config_from_row(restored).smtp
+    # A password saved under another key is dropped on load: mail would fail.
+    lost = bool((restored.get("smtp") or {}).get("password")) and smtp.password is None
+    if smtp.configured and not lost:
+        return
+    if n := session.scalar(two_factor.email_only_count()):
+        raise BackupError(two_factor.smtp_required_message(n))
 
 
 def restore_settings(session: Session, settings: Settings, run: BackupRun) -> int:
@@ -223,13 +288,10 @@ def restore_settings(session: Session, settings: Settings, run: BackupRun) -> in
     the file are left alone). Returns the number of keys restored."""
     if run.status != "ok" or not run.location:
         raise BackupError("backup is not available")
-    backend = resolve_backend_sync(session, settings)
-    try:
-        data = json.loads(b"".join(backend.read(f"{run.location}/settings.json")))
-    except (OSError, ValueError, FileNotFoundError):
-        raise BackupError("settings.json is missing or unreadable") from None
+    data = _read_settings(session, settings, run)
     if not isinstance(data, dict):
         raise BackupError("settings.json is malformed")
+    _guard_email_2fa(session, data.get("server"))
     n = 0
     schedules.lock_all_sched(session)  # lock order: job rows before the rows they adapt
     for key, value in data.items():
@@ -261,6 +323,8 @@ def expire_stale(session: Session, now: datetime | None = None) -> int:
     for r in rows:
         r.status, r.error, r.finished_at = "failed", "timed out (worker killed)", now
     session.commit()
+    for r in rows:
+        events.emit("backup_failed", payload={"error": r.error})
     return len(rows)
 
 

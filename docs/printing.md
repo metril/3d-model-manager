@@ -29,6 +29,8 @@ The connection to the printer is encrypted, but its certificate is not verified,
 
 If the test fails, **Run diagnostic** shows which check did not pass. See [troubleshooting](troubleshooting.md).
 
+If you delete a printer later, its print job history goes with it. Prints waiting for it are held until you choose another printer. You can't delete a printer while it is printing.
+
 ## Watch and control it
 
 The **Dashboard** shows every printer, and each printer has its own page. Depending on the model you can pause, resume or stop, skip objects, change speed and temperatures, move the axes, load or unload filament, browse the SD card and add maintenance tasks. **Maintenance mode** stops the queue from starting prints on a printer.

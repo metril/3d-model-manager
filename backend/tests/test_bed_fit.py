@@ -364,3 +364,46 @@ async def test_slice_plate_guard_per_plate_and_range(
     assert r.status_code == 422 and r.json()["detail"]["code"] == "does_not_fit"
     r = await authenticated_client.post(url, json={"recipe_id": recipe.id, "plate": 1})
     assert r.status_code == 201, r.text
+
+
+@pytest.mark.parametrize(
+    ("options", "expect"),
+    [({}, "rotated"), ({"arrange": False}, "too_large"), ({"arrange": True}, "rotated")],
+)
+async def test_unset_arrange_allows_turning_a_plain_model(
+    authenticated_client: httpx.AsyncClient, db_session, seed_file, options, expect
+) -> None:
+    model, f, recipe, _ = await _prep(db_session, seed_file, "bf-turn", [200, 100, 50], False)
+    await db_session.execute(
+        update(SlicerProfile)
+        .where(SlicerProfile.id == recipe.printer_profile_id)
+        .values(data={"printable_area": ["0x0", "120x0", "120x250", "0x250"]})
+    )
+    recipe.options = options
+    await db_session.commit()
+    r = await authenticated_client.get(
+        f"/api/models/{model.slug}/files/{f.id}/bed-fit", params={"recipe_id": recipe.id}
+    )
+    assert r.json()["status"] == expect, r.text
+
+
+@pytest.mark.parametrize(("placed", "expect"), [(True, "too_large"), (False, "rotated")])
+async def test_unset_arrange_turns_only_an_unplaced_3mf(
+    authenticated_client: httpx.AsyncClient, db_session, seed_file, monkeypatch, placed, expect
+) -> None:
+    from app.pipeline import plates3mf
+
+    monkeypatch.setattr(plates3mf, "has_placement", lambda path, bed: placed)
+    model, f3, recipe = await _seed_3mf(
+        db_session, seed_file, "bf-unplaced", _zip3mf(), [200, 100, 50]
+    )
+    await db_session.execute(
+        update(SlicerProfile)
+        .where(SlicerProfile.id == recipe.printer_profile_id)
+        .values(data={"printable_area": ["0x0", "120x0", "120x250", "0x250"]})
+    )
+    await db_session.commit()
+    r = await authenticated_client.get(
+        f"/api/models/{model.slug}/files/{f3.id}/bed-fit", params={"recipe_id": recipe.id}
+    )
+    assert r.json()["status"] == expect, r.text

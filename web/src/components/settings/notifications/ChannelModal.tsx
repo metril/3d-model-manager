@@ -30,7 +30,7 @@ interface Props {
 export function ChannelModal({ catalog, channel, onClose }: Props) {
   const { t } = useTranslation();
   const create = useCreateChannel();
-  const update = useUpdateChannel();
+  const update = useUpdateChannel({ silentError: true });
   const [kind, setKind] = useState(channel?.kind ?? catalog.kinds[0]?.kind ?? "");
   const [name, setName] = useState(channel?.name ?? "");
   const [config, setConfig] = useState<Record<string, string>>(channel?.config ?? {});

@@ -29,6 +29,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+from billiard.exceptions import SoftTimeLimitExceeded
 from blake3 import blake3
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
@@ -41,9 +42,10 @@ from app.models.library import Blob, File, Model, PrintQueueEntry, Revision
 from app.models.printing import Printer
 from app.pipeline import plates3mf, slicedmeta
 from app.schemas.slice_overrides import filament_overrides, layer_height_problem, process_patch
-from app.services import billing, derivatives, events, library, spool
+from app.services import billing, derivatives, events, library, pending_deletes, spool
 from app.services import file_settings as file_settings_service
 from app.services.app_config import get_app_config_sync
+from app.services.bed_fit import parse_printable_area, will_arrange
 from app.services.dispatcher import (
     ALL_PLATES_KEY,
     FILE_SETTINGS_KEY,
@@ -126,11 +128,8 @@ def _discard_new_file(session: Session, settings, outcome: SliceOutcome | None) 
         file = session.get(File, outcome.file_id)
         if file is None or library.file_store_pending_sync(session, file):
             return
-        from contextlib import suppress
-
-        from app.services.storage_config import resolve_backend_sync
-
-        blob_hash, key = file.blob_hash, file.storage_path
+        blob_hash = file.blob_hash
+        queued = pending_deletes.queue_sync(session, pending_deletes.targets_sync(session, file))
         session.delete(file)
         session.flush()
         shared = session.scalar(select(File.id).where(File.blob_hash == blob_hash).limit(1))
@@ -139,8 +138,9 @@ def _discard_new_file(session: Session, settings, outcome: SliceOutcome | None) 
             if blob is not None:
                 session.delete(blob)
         session.commit()
-        with suppress(Exception):
-            resolve_backend_sync(session, settings).delete(key)
+        pending_deletes.purge(settings, queued)
+    except SoftTimeLimitExceeded:
+        raise
     except Exception:  # noqa: BLE001 -- cleanup must never mask the real outcome
         logger.warning("could not discard orphan sliced file %s", outcome.file_id, exc_info=True)
         session.rollback()
@@ -374,7 +374,14 @@ def _guard_arrange_spill(src_path: Path, out_path: Path, meta, plate: int | None
                 "or use a larger bed."
             )
         return
-    wanted = (src_counts or {}).get(plate)
+    # A file without plate data is all on plate 1.
+    wanted = (
+        src_counts.get(plate)
+        if src_counts
+        else plates3mf.build_item_count(src_path)
+        if plate == 1
+        else None
+    )
     got = plates3mf.sliced_object_count(out_path)
     if wanted and got is not None and got < wanted:
         raise ValueError(
@@ -658,9 +665,14 @@ def slice_source(
         if problem is not None:
             raise ValueError(problem)
         expected = plates3mf.process_settings_summary(patch)
+        arrange = will_arrange(
+            merged_options.get("arrange"),
+            suffix.lower() == ".3mf",
+            lambda: plates3mf.has_placement(src_path, parse_printable_area(printer_profile.data)),
+        )
         options = SliceOptions(
             auto_orient=bool(merged_options.get("auto_orient", False)),
-            arrange=bool(merged_options.get("arrange", False)),
+            arrange=arrange,
             plate=plate,
         )
         out_bytes = _slice_with_sanitize(

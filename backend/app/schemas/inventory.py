@@ -24,9 +24,15 @@ def _validate_hex(value: str | None) -> str | None:
     return value
 
 
+# A million grams (a tonne) is far past any spool; huge floats sum to infinity.
+MAX_GRAMS = 1_000_000
+
+
 def _non_negative(value: float | None) -> float | None:
     if value is not None and value < 0:
         raise ValueError("must be >= 0")
+    if value is not None and value > MAX_GRAMS:
+        raise ValueError(f"must be <= {MAX_GRAMS}")
     return value
 
 
@@ -200,6 +206,8 @@ class ManualUsageIn(BaseModel):
     def _positive(cls, v: float) -> float:
         if v <= 0:
             raise ValueError("grams must be > 0")
+        if v > MAX_GRAMS:
+            raise ValueError(f"grams must be <= {MAX_GRAMS}")
         return v
 
 

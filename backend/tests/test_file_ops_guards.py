@@ -12,7 +12,7 @@ from app.config import get_settings
 from app.importers.download import StagedFile
 from app.models import File, Model, Revision
 from app.models.enums import BlobFormat, BlobKind
-from app.services import library
+from app.services import library, pending_deletes
 from app.tasks import base, ingest, relocate
 from tests.test_file_ops import _ids, _model, _rels
 from tests.test_file_ops_hardening import _fresh_job, _run
@@ -46,18 +46,17 @@ async def test_old_object_kept_when_referenced_again(
     with base.sync_session() as s:
         old = s.get(File, ids["a.stl"]).storage_path
         other_id = ids["b.stl"]
-    real = relocate.lock_model_row_sync
-    calls: list[int] = []
+    real = pending_deletes.purge
 
-    def lock_then_rereference(session, model_id):
-        real(session, model_id)
-        calls.append(1)
-        if len(calls) == 1:  # the post-commit lock, right before deleting `old`
-            session.execute(
+    def rereference_then_purge(settings, queued):
+        with base.sync_session() as s:  # after the commit, right before deleting `old`
+            s.execute(
                 text("update files set storage_path=:p where id=:i"), {"p": old, "i": other_id}
             )
+            s.commit()
+        return real(settings, queued)
 
-    monkeypatch.setattr(relocate, "lock_model_row_sync", lock_then_rereference)
+    monkeypatch.setattr(pending_deletes, "purge", rereference_then_purge)
     with base.sync_session() as s:
         f = s.get(File, ids["a.stl"])
         relocate._move_file_to(s, get_settings(), f, old.rsplit("/", 1)[0] + "/moved.stl")

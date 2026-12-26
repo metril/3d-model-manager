@@ -128,6 +128,7 @@ class BackupRunOut(BaseModel):
     size_bytes: int | None
     location: str | None
     git_pushed: bool
+    git_dump_skipped: bool
     error: str | None
     created_by_user_id: int | None
     created_at: datetime

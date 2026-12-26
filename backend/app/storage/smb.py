@@ -39,7 +39,7 @@ import smbclient
 from blake3 import blake3
 from smbprotocol.exceptions import SMBOSError
 
-from app.storage.base import EntryInfo, StatResult, WriteResult
+from app.storage.base import EntryInfo, StatResult, WriteResult, is_system_dir
 from app.storage.config import SmbConfig
 from app.storage.errors import StorageError, StorageKeyNotFound
 
@@ -49,6 +49,9 @@ _READ_CHUNK_SIZE = 1024 * 1024  # 1 MiB
 # write()/copy() live under this prefix so walk() can filter them out (an
 # in-flight write, or one abandoned by a crash before cleanup ran).
 _TMP_PREFIX = ".tdmm-tmp-"
+# For opening the connection only (the library's default is 60 s): a NAS on the
+# local network answers at once, and a dead one should not hold a request.
+CONNECT_TIMEOUT_S = 15
 
 
 def _safe_key(key: str) -> str:
@@ -125,7 +128,9 @@ class SmbStorageBackend:
         memoized: it's already cheap when a live connection is cached, and
         memoizing it introduces a staleness hazard.
         """
-        smbclient.register_session(self._c.host, **self._kwargs)
+        smbclient.register_session(
+            self._c.host, connection_timeout=CONNECT_TIMEOUT_S, **self._kwargs
+        )
 
     # -- path helpers ----------------------------------------------------
 
@@ -282,6 +287,10 @@ class SmbStorageBackend:
         except SMBOSError as e:
             if _is_not_found(e):
                 return  # missing prefix (or dir removed mid-walk): nothing to list
+            # A locked-down system folder must not abort the whole walk.
+            denied = e.errno in (errno.EACCES, errno.EPERM)
+            if denied and rel_dir and is_system_dir(rel_dir.rsplit("/", 1)[-1]):
+                return
             raise  # permission/network errors must not look like an empty tree
         for entry in entries:
             if entry.name.startswith(_TMP_PREFIX):

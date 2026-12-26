@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 from app.models import Blob, File, Model, Printer, PrintJob, PrintQueueEntry, Revision
 from app.models.enums import BlobFormat, PrintJobState
 from app.models.processing import BlobMeta
+from app.printers.capabilities import model_key
 from app.schemas.library import PlateOut
 from app.schemas.print_flow import PlanFilament, PlanIn, PlanOut, PlanPrinter
 from app.schemas.printers import PrintRequest, SpoolBriefOut
@@ -54,20 +55,25 @@ def _spool_label(s) -> str:
     return " ".join(b for b in bits if b) or f"spool {s.id}"
 
 
-def model_matches(need: str | None, printer_model: str | None) -> bool:
+def model_matches(need: str | None, printer_model: str | None, serial: str | None = None) -> bool:
     """Whether a sliced file's required ``printer_model`` (or a recipe's
-    ``target_printer_model``) is compatible with an actual printer's
-    reported ``model`` -- a case-insensitive substring match (e.g. "Bambu
-    Lab A1 mini" sliced-for vs a printer's "A1 mini"). Either side unset is
-    treated as compatible (nothing to check against). Shared by
-    ``build_plan``'s ``PlanPrinter.compatible`` and the P6 dispatcher's
-    ``compatibility_reason`` (``app.services.dispatcher``) so the two never
-    drift.
+    ``target_printer_model``) is the printer's model: canonical keys must be
+    equal ("A1 mini" is not "A1"), unknown names must match exactly once
+    normalised. Either side unset is treated as compatible (nothing to check
+    against). ``serial`` identifies a printer whose ``model`` text is not
+    recognised. Shared by ``build_plan``'s ``PlanPrinter.compatible`` and the
+    dispatcher's ``compatibility_reason`` so the two never drift.
     """
     if not need or not printer_model:
         return True
-    a, b = need.lower(), printer_model.lower()
-    return a in b or b in a
+    a, b = model_key(need), model_key(printer_model, serial)
+    if a or b:
+        return a == b
+    return _plain(need) == _plain(printer_model)
+
+
+def _plain(model: str) -> str:
+    return "".join(c for c in model.lower().replace("bambu lab", "") if c.isalnum())
 
 
 def recipe_compatibility_reason(
@@ -84,9 +90,9 @@ def recipe_compatibility_reason(
     """
     if recipe.target_printer_id is not None and recipe.target_printer_id != printer.id:
         return f"pinned to {pinned_name or 'another printer'}"
-    if not model_matches(recipe.target_printer_model, printer.model):
+    if not model_matches(recipe.target_printer_model, printer.model, printer.serial):
         return f"for {recipe.target_printer_model}"
-    if not model_matches(profile_printer_model, printer.model):
+    if not model_matches(profile_printer_model, printer.model, printer.serial):
         return f"profile is for {profile_printer_model}"
     return None
 
@@ -264,7 +270,7 @@ async def build_plan(
     for p in printable:
         state = states[p.id]
         idle = preflight_ok(state)
-        compatible = model_matches(printer_model, p.model)
+        compatible = model_matches(printer_model, p.model, p.serial)
         reason = f"sliced for {printer_model}" if not compatible else None
         printers.append(
             PlanPrinter(

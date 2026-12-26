@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 import redis as redis_lib
+from blake3 import blake3
 from smbprotocol.exceptions import NtStatus, SMBOSError
 
 from app.config import get_settings
@@ -382,40 +383,60 @@ def test_reap_stuck_pipeline_jobs(migrated_db):
         assert s.get(Job, fresh).state == jobs.STATE_RUNNING
 
 
-def test_relocate_holds_no_locks_during_copy(migrated_db, monkeypatch):
+def test_relocate_holds_no_locks_during_copy(migrated_db, tmp_path):
     """The model/file row locks are taken only for the cutover re-check."""
+    from sqlalchemy import select
+
+    from app.config import get_settings
+    from app.models import Blob, File, Model, Revision
+    from app.models.enums import BlobFormat, BlobKind
+    from app.services import storage_backends as sb
+    from app.storage.config import LocalConfig
+    from app.storage.local import LocalStorageBackend
     from app.tasks import relocate
 
-    calls: list[str] = []
-    monkeypatch.setattr(relocate, "lock_model_row_sync", lambda s, m: calls.append("lock"))
+    settings = get_settings()
+    digest = blake3(b"x").hexdigest()
+    with base.sync_session() as s:
+        source, target = (
+            sb.create_backend_sync(s, settings, n, LocalConfig(root=str(tmp_path / n))).id
+            for n in ("source", "target")
+        )
+        model = Model(slug="nolock", name="nolock")
+        s.add(model)
+        s.flush()
+        revision = Revision(model_id=model.id, number=1, name="i", dir_name="rev")
+        s.add_all([revision, Blob(hash=digest, size=1, kind=BlobKind.MESH, format=BlobFormat.STL)])
+        s.flush()
+        file = File(
+            revision_id=revision.id,
+            blob_hash=digest,
+            rel_path="a.stl",
+            storage_path="nolock/rev/a.stl",
+            backend_id=source,
+        )
+        s.add(file)
+        s.commit()
+        model_id, file_id = model.id, file.id
+    LocalStorageBackend(tmp_path / "source").write("nolock/rev/a.stl", [b"x"])
+    copies: list[str] = []
 
-    class _S:
-        def scalar(self, *_):
-            return 1
+    class _Target(LocalStorageBackend):
+        def write(self, key, chunks):
+            # NOWAIT fails at once if the relocate holds either row.
+            with base.sync_session() as other:
+                for cls, row_id in ((Model, model_id), (File, file_id)):
+                    other.execute(
+                        select(cls.id).where(cls.id == row_id).with_for_update(nowait=True)
+                    )
+            copies.append(key)
+            return super().write(key, chunks)
 
-        def get(self, model, key):
-            if model is relocate.File:
-                return SimpleNamespace(
-                    id=1, backend_id=1, storage_path="a/b", blob_hash="h", revision_id=1
-                )
-            return None
+    with base.sync_session() as s:
+        relocate._relocate_one_file(
+            s, settings, file_id, target, _Target(tmp_path / "target"), "move"
+        )
 
-        def commit(self):
-            calls.append("commit")
-
-        def add(self, *_):
-            pass
-
-    class _Tgt:
-        def write(self, path, chunks):
-            calls.append("write")
-            list(chunks)
-            return SimpleNamespace(hash="h")
-
-    class _Src:
-        def read(self, path):
-            yield b"x"
-
-    monkeypatch.setattr(relocate, "backend_for_id_sync", lambda s, st, i: _Src())
-    relocate._relocate_one_file(_S(), None, 1, 2, _Tgt(), "replicate")
-    assert calls.index("write") < len(calls) and "lock" not in calls[: calls.index("write")]
+    assert "nolock/rev/a.stl" in copies
+    with base.sync_session() as s:
+        assert s.get(File, file_id).backend_id == target

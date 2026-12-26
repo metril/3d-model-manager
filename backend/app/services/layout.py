@@ -77,7 +77,10 @@ def sidecar_content(model_id: int, slug: str, name: str) -> dict[str, object]:
 def object_matches(backend: StorageBackend, key: str, blob_hash: str) -> bool:
     """Whether ``key`` holds exactly the bytes named by ``blob_hash``. Reads
     the whole object; synchronous."""
-    if not backend.exists(key):
+    try:
+        if not backend.exists(key):
+            return False
+    except OSError:  # e.g. a name too long to have ever been stored
         return False
     hasher = blake3()
     for chunk in backend.read(key):

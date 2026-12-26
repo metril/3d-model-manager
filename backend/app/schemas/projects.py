@@ -51,7 +51,7 @@ class ItemIn(BaseModel):
     plate: int | None = Field(default=None, ge=1)
     quantity: int = Field(default=1, ge=1, le=10000)
     acquired: int = Field(default=0, ge=0, le=10000)
-    unit_cost: float | None = Field(default=None, ge=0)
+    unit_cost: float | None = Field(default=None, ge=0, le=1_000_000_000)
     url: str | None = Field(default=None, max_length=2000)
     notes: str | None = Field(default=None, max_length=2000)
 
@@ -62,7 +62,7 @@ class ItemPatch(BaseModel):
     plate: int | None = Field(default=None, ge=1)
     quantity: int | None = Field(default=None, ge=1, le=10000)
     acquired: int | None = Field(default=None, ge=0, le=10000)
-    unit_cost: float | None = Field(default=None, ge=0)
+    unit_cost: float | None = Field(default=None, ge=0, le=1_000_000_000)
     url: str | None = Field(default=None, max_length=2000)
     notes: str | None = Field(default=None, max_length=2000)
 

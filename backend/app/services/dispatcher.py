@@ -33,6 +33,7 @@ from app.models.enums import Fanout, PrintJobState, QueueState, ReviewState
 from app.models.library import File, Model, PrintQueueEntry
 from app.models.printing import PlateReference, Printer, PrintJob
 from app.models.processing import BlobMeta
+from app.models.projects import ProjectEvent
 from app.models.slicing import PrintRecipe
 from app.schemas.printers import PrintRequest
 from app.services import billing, drying_tick, ha_state, hms, printer_events, queue_schedule
@@ -56,6 +57,7 @@ from app.services.printer_state import (
 from app.services.queue_position import append_position_sync
 from app.services.queue_preheat import get_preheat_config_sync
 from app.services.queue_settings import get_queue_config_sync
+from app.services.server_config import get_server_config_sync
 
 # 3 attempts total (slicing + dispatch share the one `attempts` counter) --
 # a sidecar-down slicer failure doesn't consume one (`app.tasks.slicing`'s
@@ -70,8 +72,11 @@ NOZZLE_TOL_MM = 0.05
 SLICES_PER_TICK = 3
 # A `slicing` entry whose `slicing_started_at` is older than this (seconds)
 # never got a result back (worker crash/kill mid-slice) -- `_reconcile`
-# bounces it back to `waiting` rather than leaving it stuck forever.
+# bounces it back to `waiting` rather than leaving it stuck forever. A slice
+# timeout configured above this raises the cutoff with it.
 SLICING_STALE_S = 900
+# Time on top of the slice timeout to fetch the model and store the result.
+SLICING_STALE_GRACE_S = 300
 
 # ``slice_options`` marker on a "print all plates" batch's recipe entries: the
 # whole project is sliced once (plate=None) and every plate entry reuses it.
@@ -120,7 +125,7 @@ def slice_siblings(session: Session, item: PrintQueueEntry) -> list[PrintQueueEn
 # NULL`) for this long lost its worker (OOM / redeploy between claim and
 # upload); `_reconcile` fails it so the printer unblocks and the item retries.
 UPLOADING_STALE_S = 900
-# A job sent to the printer that never reports PREPARE/RUNNING/PAUSE in this long.
+# A job sent to the printer that never reports SLICING/PREPARE/RUNNING/PAUSE in this long.
 STARTING_STALE_S = 300
 
 
@@ -163,7 +168,7 @@ def compatibility_reason(printer: Printer, state: dict | None, need: Needs) -> s
     when either side is unknown), then whether every sliced filament has
     SOME compatible tray (``plan_mapping``'s per-filament status, rejecting
     "type"/"none" -- a mere color mismatch, "color", is fine)."""
-    if not model_matches(need.printer_model, printer.model):
+    if not model_matches(need.printer_model, printer.model, printer.serial):
         return f"sliced for {need.printer_model}"
 
     printer_nozzle = (state or {}).get("nozzle_mm")
@@ -377,6 +382,22 @@ def eligible_queue_items(
     return list(session.scalars(stmt).all())
 
 
+def _send_failure_payload(
+    session: Session, item: PrintQueueEntry, job: PrintJob | None
+) -> tuple[int | None, dict]:
+    """``job_failed`` event args for a queued print that is given up on."""
+    model = session.get(Model, item.model_id)
+    payload = {
+        "subtask_name": (job.subtask_name if job else None) or (model.name if model else "print"),
+        "error": item.last_error,
+        "result": "failed",
+    }
+    if job is not None:
+        payload["job_id"] = job.id
+    printer_id = job.printer_id if job else item.printer_id
+    return printer_id, payload
+
+
 def _bump_attempt(item: PrintQueueEntry, error: str) -> None:
     item.attempts += 1
     item.last_error = " ".join(error.split())[:200]
@@ -431,6 +452,8 @@ def _reconcile(session: Session, counts: dict, client: Redis | None = None) -> N
     `UPLOADING_STALE_S` is failed first, so step 1 retries its item.
     """
     touched: set[int] = set()  # printers whose status overlay changed
+    failed_here: set[int] = set()  # jobs failed below: printerd never saw them fail
+    notices: list[tuple[int | None, dict]] = []
     upload_cutoff = datetime.now(UTC) - timedelta(seconds=UPLOADING_STALE_S)
     for stuck in session.scalars(
         select(PrintJob).where(
@@ -443,6 +466,7 @@ def _reconcile(session: Session, counts: dict, client: Redis | None = None) -> N
         stuck.state = PrintJobState.FAILED
         stuck.printer_error = stuck.printer_error or "upload interrupted (worker lost)"
         stuck.finished_at = datetime.now(UTC)
+        failed_here.add(stuck.id)
     start_cutoff = datetime.now(UTC) - timedelta(seconds=STARTING_STALE_S)
     for unstarted in session.scalars(
         select(PrintJob).where(
@@ -454,7 +478,7 @@ def _reconcile(session: Session, counts: dict, client: Redis | None = None) -> N
         touched.add(unstarted.printer_id)
         state = read_state_sync(client, unstarted.printer_id) if client is not None else None
         gcode = (state or {}).get("gcode_state")
-        if gcode in ("PREPARE", "RUNNING", "PAUSE"):
+        if gcode in ("SLICING", "PREPARE", "RUNNING", "PAUSE"):
             continue  # the printer is visibly working on it
         err = int((state or {}).get("print_error") or 0)
         at_send = unstarted.print_error_at_send
@@ -493,6 +517,7 @@ def _reconcile(session: Session, counts: dict, client: Redis | None = None) -> N
                 printer.failed_at = datetime.now(UTC)
         else:
             unstarted.printer_error = START_TIMEOUT_ERROR
+        failed_here.add(unstarted.id)
         unstarted.state = PrintJobState.FAILED
         unstarted.finished_at = datetime.now(UTC)
     session.flush()
@@ -526,11 +551,20 @@ def _reconcile(session: Session, counts: dict, client: Redis | None = None) -> N
             item.state = QueueState.FAILED
             item.last_error = _printer_error_text(job.printer_error)
             queue_schedule.note_finished(client, item, session)
+            if job.id in failed_here:
+                notices.append(_send_failure_payload(session, item, job))
         elif job.state == PrintJobState.FAILED and job.started_at is None:
             _bump_attempt(item, job.printer_error or "send failed")
             counts["retried"] += 1
+            # printerd reports a failure it saw itself (the start command went out).
+            if item.state == QueueState.FAILED and (
+                job.id in failed_here or job.starting_at is None
+            ):
+                notices.append(_send_failure_payload(session, item, job))
 
-    stale_cutoff = datetime.now(UTC) - timedelta(seconds=SLICING_STALE_S)
+    slice_timeout = get_server_config_sync(session, get_settings()).slice_timeout_s
+    stale_after = max(SLICING_STALE_S, slice_timeout + SLICING_STALE_GRACE_S)
+    stale_cutoff = datetime.now(UTC) - timedelta(seconds=stale_after)
     stale_items = session.scalars(
         select(PrintQueueEntry).where(
             PrintQueueEntry.state == QueueState.SLICING,
@@ -544,6 +578,8 @@ def _reconcile(session: Session, counts: dict, client: Redis | None = None) -> N
         item.slicing_started_at = None
 
     session.commit()
+    for printer_id, payload in notices:
+        events.emit("job_failed", printer_id, payload)
     for pid in touched:  # FAILED / awaiting_plate_clear / failed_at show in the status
         _wake_status(client, pid)
 
@@ -670,7 +706,9 @@ def _candidate_printers(
         and recipe.target_printer_id is None
         and recipe.target_printer_model is not None
     ):
-        printers = [p for p in printers if model_matches(recipe.target_printer_model, p.model)]
+        printers = [
+            p for p in printers if model_matches(recipe.target_printer_model, p.model, p.serial)
+        ]
 
     if not printers:
         # M1: nothing matches this item's own printer target at all -- not
@@ -707,6 +745,70 @@ def _candidate_printers(
     return candidates, True, None
 
 
+# Every ``PrintQueueEntry`` column is in exactly one of these (a test enforces
+# it): carried to a clone, or left for the clone / caller to set.
+CLONE_COPIED = (
+    "created_by_user_id",
+    "model_id",
+    "added_at",
+    "printer_id",
+    "recipe_id",
+    "file_id",
+    "sliced_file_id",
+    "plate",
+    "slice_options",
+    "ams_mapping",
+    "source",
+    "slots",
+    "print_options",
+    "cost_center_id",
+    "review_state",
+    "reviewed_by",
+    "reviewed_at",
+    "review_note",
+    "scheduled_at",
+    "manual_start",
+    "require_previous_success",
+    "auto_off_after",
+    "preheat_override",
+    "preheat_chamber_target",
+    "batch_id",
+    "released_at",
+    "released_by_user_id",
+)
+CLONE_RESET = (
+    "id",
+    "position",
+    "copies",
+    "state",
+    "slicing_started_at",
+    "assigned_printer_id",
+    "print_job_id",
+    "attempts",
+    "last_error",
+    "last_log",
+    "slice_task_id",
+    "reserved_cost",  # moved by ``billing.transfer`` / re-reserved
+    "hold_reason",
+    "stage",
+)
+
+
+def clone_values(item: PrintQueueEntry) -> dict:
+    return {name: getattr(item, name) for name in CLONE_COPIED}
+
+
+def link_clone_to_project(session: Session, source_id: int, clone_id: int) -> None:
+    """A clone of an entry a project queued still belongs to that project."""
+    for event in session.scalars(
+        select(ProjectEvent).where(
+            ProjectEvent.kind == "queue", ProjectEvent.payload["entries"].contains([source_id])
+        )
+    ):
+        payload = event.payload or {}
+        event.payload = {**payload, "entries": [*payload["entries"], clone_id]}
+
+
 def _clone_entry(
     session: Session,
     item: PrintQueueEntry,
@@ -730,25 +832,10 @@ def _clone_entry(
             .where(PrintQueueEntry.position >= position, PrintQueueEntry.id != item.id)
             .values(position=PrintQueueEntry.position + 1)
         )
-    clone = PrintQueueEntry(
-        model_id=item.model_id,
-        file_id=item.file_id,
-        sliced_file_id=item.sliced_file_id,
-        printer_id=item.printer_id,
-        recipe_id=item.recipe_id,
-        plate=item.plate,
-        slice_options=item.slice_options,
-        copies=copies,
-        state=state,
-        position=position,
-        ams_mapping=item.ams_mapping,
-        print_options=item.print_options,
-        created_by_user_id=item.created_by_user_id,
-        cost_center_id=item.cost_center_id,
-        review_state=item.review_state,
-    )
+    clone = PrintQueueEntry(**clone_values(item), copies=copies, state=state, position=position)
     session.add(clone)
     session.flush()
+    link_clone_to_project(session, item.id, clone.id)
     return clone
 
 
@@ -800,7 +887,12 @@ def _send_one(
         target.print_job_id = job.id
     except (ValueError, NotSendableError) as exc:
         _bump_attempt(target, str(exc))
+    notice = None
+    if target.state == QueueState.FAILED:
+        notice = _send_failure_payload(session, target, None)
     session.commit()
+    if notice is not None:
+        events.emit("job_failed", printer_id, notice[1])
 
 
 def _dispatch(

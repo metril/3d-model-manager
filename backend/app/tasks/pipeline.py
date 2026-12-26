@@ -57,7 +57,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session as SyncSession
 
 from app.config import Settings, get_settings
-from app.models import Blob, BlobMeta, BlobParts, Derivative, File, Job, Model, Revision
+from app.models import (
+    AssemblyThumb,
+    Blob,
+    BlobMeta,
+    BlobParts,
+    Derivative,
+    File,
+    Job,
+    Model,
+    Revision,
+)
 from app.models.enums import (
     BlobFormat,
     BlobKind,
@@ -259,6 +269,77 @@ def start_pipeline_sync(session: SyncSession, *, blob_hash: str, file_id: int) -
     step = next_step(blob.format, None)
     if step is not None:
         enqueue_step_sync(session, step=step, blob_hash=blob_hash, file_id=file_id)
+
+
+def requeue_missing_sync(session: SyncSession, settings: Settings, blob_hash: str) -> bool:
+    """Rebuild a blob's derivatives whose rows say ``ok`` but whose files are
+    gone (e.g. only the database was restored). Resetting those rows is the
+    claim: of any number of concurrent callers one queues the pipeline."""
+    rows = session.execute(
+        select(Derivative.id, Derivative.kind).where(
+            Derivative.blob_hash == blob_hash, Derivative.status == DerivativeStatus.OK
+        )
+    ).all()
+    missing = [
+        i for i, kind in rows if not derivatives.derivative_path(settings, blob_hash, kind).exists()
+    ]
+    if not missing:
+        return False
+    file_id = session.scalar(
+        select(File.id)
+        .where(File.blob_hash == blob_hash, File.verified_at.is_not(None))
+        .order_by(File.id)
+        .limit(1)
+    )
+    if file_id is None:  # nothing to rebuild from
+        return False
+    claimed = session.execute(
+        update(Derivative)
+        .where(Derivative.id.in_(missing), Derivative.status == DerivativeStatus.OK)
+        .values(status=DerivativeStatus.PENDING, error=None)
+        .returning(Derivative.id)
+    ).all()
+    session.commit()
+    if claimed:
+        start_pipeline_sync(session, blob_hash=blob_hash, file_id=file_id)
+    return bool(claimed)
+
+
+def requeue_missing_blob(blob_hash: str) -> None:
+    """``requeue_missing_sync`` for a request: never fails it."""
+    try:
+        with base.sync_session() as session:
+            requeue_missing_sync(session, get_settings(), blob_hash)
+    except Exception:
+        logger.warning("could not requeue derivatives of %s", blob_hash, exc_info=True)
+
+
+def requeue_missing_assembly(revision_id: int) -> None:
+    """The same for a revision's assembly thumbnail, whose inputs (the blobs'
+    GLBs) may be gone too: rebuilding those re-queues it when they finish."""
+    try:
+        with base.sync_session() as session:
+            claimed = session.execute(
+                update(AssemblyThumb)
+                .where(
+                    AssemblyThumb.revision_id == revision_id,
+                    AssemblyThumb.status == DerivativeStatus.OK,
+                )
+                .values(status=DerivativeStatus.PENDING, error=None)
+                .returning(AssemblyThumb.revision_id)
+            ).all()
+            session.commit()
+            if not claimed:
+                return
+            hashes = session.scalars(
+                select(File.blob_hash).where(File.revision_id == revision_id).distinct()
+            ).all()
+            settings = get_settings()
+            healed = [requeue_missing_sync(session, settings, h) for h in hashes]
+            if not any(healed):
+                maybe_enqueue_assembly_for_revision_sync(session, revision_id)
+    except Exception:
+        logger.warning("could not requeue the assembly of %s", revision_id, exc_info=True)
 
 
 # Keys a MakerWorld ``source_meta`` may be missing that the 3MF itself carries.
@@ -1693,6 +1774,11 @@ def optimize_glb(job_id: str, blob_hash: str) -> None:
 _IMAGE_FORMATS = (BlobFormat.PNG, BlobFormat.JPG, BlobFormat.WEBP)
 
 
+# Towards the viewer from the model (Y-up): an isometric view, fitted to the
+# bounds, so flat parts aren't seen edge-on and tall ones aren't cropped.
+THUMB_CAMERA = (1.0, 1.0, 1.0)
+
+
 def _render_mesh_thumb(session: SyncSession, settings: Settings, blob: Blob) -> None:
     """Render the ok `glb` derivative via f3d, then hand the resulting PNG
     to `_publish_image_thumbs` for the 1024/256 derivative bookkeeping.
@@ -1709,7 +1795,7 @@ def _render_mesh_thumb(session: SyncSession, settings: Settings, blob: Blob) -> 
     with tempfile.TemporaryDirectory(prefix="tdmm-pipe-") as tmp:
         rendered_png = Path(tmp) / "render.png"
         try:
-            render.render_glb_png(glb_path, rendered_png, size=1024)
+            render.render_glb_png(glb_path, rendered_png, size=1024, camera=THUMB_CAMERA)
         except Exception as exc:
             derivatives.mark_derivative(
                 session, deriv_1024, status=DerivativeStatus.FAILED, tool="f3d", error=str(exc)
@@ -2025,7 +2111,7 @@ def render_assembly_thumb(job_id: str, revision_id: int) -> None:
             with tempfile.TemporaryDirectory(prefix="tdmm-assembly-") as tmp:
                 merged_glb = Path(tmp) / "merged.glb"
                 scene.export(merged_glb, file_type="glb")
-                render.render_glb_png(merged_glb, tmp_png, size=1024)
+                render.render_glb_png(merged_glb, tmp_png, size=1024, camera=THUMB_CAMERA)
         except BaseException:
             tmp_png.unlink(missing_ok=True)
             raise

@@ -85,3 +85,13 @@ async def test_delete_and_404(authenticated_client):
 
 async def test_non_admin_forbidden(member_client):
     assert (await member_client.get(URL)).status_code == 403
+
+
+async def test_new_discovery_url_needs_the_secret_again(authenticated_client):
+    pid = (await authenticated_client.post(URL, json=BODY)).json()["id"]
+    moved = {"discovery_url": "https://evil.example/.well-known/openid-configuration"}
+    assert (await authenticated_client.patch(f"{URL}/{pid}", json=moved)).status_code == 422
+    r = await authenticated_client.patch(f"{URL}/{pid}", json={**moved, "client_secret": "n"})
+    assert r.status_code == 200
+    same = {"discovery_url": moved["discovery_url"], "name": "x"}
+    assert (await authenticated_client.patch(f"{URL}/{pid}", json=same)).status_code == 200

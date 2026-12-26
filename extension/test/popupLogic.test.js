@@ -15,13 +15,15 @@ test("popupView: setup / model / collections / detail / other (non-model page, n
   assert.equal(popupView({ configured: true, url: "https://makerworld.com/en/@me/collections", hasTab: false }), "other");
 });
 
-test("importView: progress wording per state, done links to /models/{id}, failure shows the error", () => {
+test("importView: progress wording per state, done links to /models/{slug}, failure shows the error", () => {
   const base = "https://app.test/";
   assert.equal(importView({ state: "fetching" }, { base }).text, "Fetching model details…");
   assert.equal(importView({ state: "downloading" }, { base }).text, "Downloading files…");
   assert.equal(importView({ state: "pending" }, { base }).kind, "progress");
-  const done = importView({ state: "done", modelId: 42 }, { base });
-  assert.deepEqual([done.text, done.done, done.openUrl], ["Imported ✓", true, "https://app.test/models/42"]);
+  const done = importView({ state: "done", modelId: 42, modelSlug: "cube" }, { base });
+  assert.deepEqual([done.text, done.done, done.openUrl], ["Imported ✓", true, "https://app.test/models/cube"]);
+  // A record saved without a slug must not link to the id (a 404).
+  assert.equal(importView({ state: "done", modelId: 42 }, { base }).openUrl, "https://app.test/library");
   assert.equal(importView({ state: "done", modelId: 42, deduped: true }, { base }).text, "Already in your library ✓");
   assert.equal(importView({ state: "done", modelId: null }, { base }).openUrl, null);
   const failed = importView({ state: "failed", error: "Bambu sign-in expired" }, { base });

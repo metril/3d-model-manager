@@ -109,7 +109,8 @@ from app.services import layout, pending_deletes
 from app.services import prints as prints_service
 from app.services import storage_backends as storage_backends_service
 from app.services.archive_blobs import lock_existing_blob
-from app.storage.base import EntryInfo, StorageBackend
+from app.storage.base import EntryInfo, StorageBackend, is_system_dir
+from app.storage.location import Location
 from app.storage.s3 import S3StorageBackend
 
 logger = logging.getLogger(__name__)
@@ -129,7 +130,9 @@ _MTIME_TOLERANCE_S = 2.0
 _CHUNK = 500
 
 
-def mark_scan_state(session: Session, scan_run_id: int, state: str) -> None:
+def mark_scan_state(
+    session: Session, scan_run_id: int, state: str, error: str | None = None
+) -> None:
     """Transition a ``ScanRun``'s ``state`` (Celery task bookkeeping, called
     before/around ``run_scan`` -- ``run_scan`` itself sets the terminal
     ``"done"`` state as the last step of a successful pass).
@@ -138,6 +141,8 @@ def mark_scan_state(session: Session, scan_run_id: int, state: str) -> None:
     if scan_run is None:
         raise LookupError(f"scan run {scan_run_id} not found")
     scan_run.state = state
+    if error:
+        scan_run.report = {"error": error[:500]}
     if state in ("failed", "skipped"):
         scan_run.finished_at = datetime.now(UTC)
     session.commit()
@@ -227,9 +232,32 @@ def run_scan_all_backends(session: Session, settings: Settings, scan_run_id: int
         "verified": 0,
     }
 
+    places: dict[int, Location] = {}
     for row in backend_rows:
-        backend = storage_backends_service.backend_for_id_sync(session, settings, row.id)
-        _reconcile_against_backend(session, backend, row, now, counters, report)
+        try:
+            places[row.id] = storage_backends_service.location_for_id_sync(
+                session, settings, row.id
+            )
+        except Exception as exc:
+            exc.add_note(f"storage backend {row.name!r}")
+            raise
+
+    for row in backend_rows:
+        mine = places[row.id]
+        # Folders of this walk that another backend owns, and the other
+        # backends this one sits inside (with the path down to it).
+        owned_elsewhere = [p for o in places.values() if (p := mine.prefix_to(o)) is not None]
+        inside = [
+            (other_id, p) for other_id, o in places.items() if (p := o.prefix_to(mine)) is not None
+        ]
+        try:
+            backend = storage_backends_service.backend_for_id_sync(session, settings, row.id)
+            _reconcile_against_backend(
+                session, backend, row, now, counters, report, owned_elsewhere, inside
+            )
+        except Exception as exc:
+            exc.add_note(f"storage backend {row.name!r}")
+            raise
 
     scan_run.files_seen = counters["files_seen"]
     scan_run.files_hashed = counters["files_hashed"]
@@ -269,6 +297,8 @@ def _reconcile_against_backend(
     now: datetime,
     counters: dict[str, int],
     report: dict[str, object],
+    owned_elsewhere: list[str] | None = None,
+    inside: list[tuple[int, str]] | None = None,
 ) -> None:
     """One backend's full two-pass reconcile, mutating ``counters``/``report``
     in place (the caller -- ``run_scan``/``run_scan_all_backends`` -- owns
@@ -365,7 +395,24 @@ def _reconcile_against_backend(
             seen.add(entry.key)
             continue
 
+        # Never adopted, but a tracked path above is still reconciled, so
+        # skipping these can't turn a tracked file into a missing one.
+        if _is_ignored(entry.key) or entry.key.startswith(tuple(owned_elsewhere or ())):
+            continue
         deferred.append(entry)
+
+    # An enclosing backend's files show up here without its prefix.
+    for other_id, prefix in inside or ():
+        theirs = {
+            path[len(prefix) :]
+            for path in session.execute(
+                select(File.storage_path).where(
+                    File.backend_id == other_id,
+                    File.storage_path.startswith(prefix, autoescape=True),
+                )
+            ).scalars()
+        }
+        deferred = [e for e in deferred if e.key not in theirs]
 
     # The CONFIRMED-missing set: snapshot rows whose storage_path the full
     # walk never visited. Pass 2's relink may only claim rows out of this
@@ -435,6 +482,14 @@ def _reconcile_against_backend(
                 "model_slug": slug_by_file_id.get(file.id, "?"),
             }
         )
+
+
+def _is_ignored(key: str) -> bool:
+    """Recycle bins, hidden/system folders and the app's own staging files."""
+    *folders, name = key.split("/")
+    if name.startswith(".tdmm-") or ".tdmm-mv-" in name:
+        return True
+    return any(is_system_dir(f) for f in folders)
 
 
 def _slugs_for_files(session: Session, file_ids: list[int]) -> dict[int, str]:

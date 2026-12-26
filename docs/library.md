@@ -37,7 +37,7 @@ A post-processing script can send each slice to your library on its own.
 2. In OrcaSlicer or Bambu Studio, open **Process > Others > Post-processing scripts** and add `python3 /path/to/slicer_postprocess.py`.
 3. Set two environment variables where your slicer runs: `INTAKE_URL` to `https://models.example.com/api/slicer/intake`, and `INTAKE_TOKEN` to your token.
 
-Each slice is attached to a matching model or gets a new one. This sends plain `.gcode`, which is kept in your library but can't be sent to a printer.
+Each slice is added to your own model of the same name. If you don't have one, a new model is created. For an admin, it can be anyone's model. This sends plain `.gcode`, which is kept in your library but can't be sent to a printer.
 
 ### Follow saved collections
 
@@ -126,6 +126,6 @@ If you move or add files directly on your disk or share, press **Scan library**.
 - adds new folders as draft models for you to review
 - reports files that are missing
 
-A scan never deletes files or library entries. To scan on a schedule, set an interval under **Settings > General**. The first run comes one full interval after you turn it on.
+A scan never deletes files or library entries. It doesn't add anything from recycle bins, hidden folders or system folders. To scan on a schedule, set an interval under **Settings > General**. The first run comes one full interval after you turn it on.
 
 To change where files are stored, see [storage](configuration.md#storage). To protect them, see [backup](backup.md).

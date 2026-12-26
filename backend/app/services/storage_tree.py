@@ -28,10 +28,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import Settings
-from app.models.library import Blob, File, Model
+from app.models.library import Blob, File, Model, Revision
 from app.schemas.storage_tree import StorageTreeDirOut, StorageTreeFileOut, StorageTreeOut
-from app.services.layout import SNAPSHOT_PREFIX
-from app.services.library import _escape_like, build_model_summaries
+from app.services.library import _escape_like, build_model_summaries, user_file
 
 DEFAULT_FILE_LIMIT = 500
 
@@ -47,8 +46,15 @@ async def get_storage_tree(
     path = path.strip("/")
     prefix = "" if not path else path + "/"
 
+    # Files of trashed models are not part of the library.
+    live = File.revision_id.in_(
+        select(Revision.id)
+        .join(Model, Model.id == Revision.model_id)
+        .where(Model.deleted_at.is_(None))
+    )
     conditions = [
-        ~File.rel_path.like(f"{_escape_like(SNAPSHOT_PREFIX)}%", escape="\\"),
+        live,
+        user_file(),
         func.length(File.storage_path) > len(prefix),
     ]
     if prefix:
@@ -63,10 +69,10 @@ async def get_storage_tree(
             select(
                 child.label("name"),
                 func.count().label("file_count"),
-                func.count(func.distinct(func.split_part(File.storage_path, "/", 1))).label(
-                    "model_count"
-                ),
+                func.count(func.distinct(Revision.model_id)).label("model_count"),
             )
+            .select_from(File)
+            .join(Revision, Revision.id == File.revision_id)
             .where(*conditions, has_child)
             .group_by(child)
             .order_by(child)
@@ -97,8 +103,11 @@ async def get_storage_tree(
                 Blob.kind,
                 Blob.format,
                 rest.label("name"),
+                Model.slug.label("model_slug"),
             )
             .join(Blob, Blob.hash == File.blob_hash)
+            .join(Revision, Revision.id == File.revision_id)
+            .join(Model, Model.id == Revision.model_id)
             .where(*direct)
             .order_by(rest, File.id)
             .limit(limit)
@@ -113,7 +122,7 @@ async def get_storage_tree(
             size=row.size,
             kind=row.kind,
             format=row.format,
-            model_slug=row.storage_path.split("/", 1)[0],
+            model_slug=row.model_slug,
             blob_hash=row.blob_hash,
             revision_id=row.revision_id,
         )
@@ -123,10 +132,23 @@ async def get_storage_tree(
     model = None
     first_segment = path.split("/", 1)[0] if path else ""
     if first_segment:
+        # The model whose files sit in this folder (an adopted folder's name
+        # need not be its slug); an empty folder falls back to the slug.
+        under = File.storage_path.like(f"{_escape_like(first_segment)}/%", escape="\\")
+        owners = (
+            await db.scalars(
+                select(Revision.model_id)
+                .join(File, File.revision_id == Revision.id)
+                .where(under, live)
+                .distinct()
+                .limit(2)
+            )
+        ).all()
+        match = Model.id == owners[0] if len(owners) == 1 else Model.slug == first_segment
         model_row = (
             await db.execute(
                 select(Model)
-                .where(Model.slug == first_segment, Model.deleted_at.is_(None))
+                .where(match, Model.deleted_at.is_(None))
                 .options(selectinload(Model.tags), selectinload(Model.category))
             )
         ).scalar_one_or_none()
@@ -169,11 +191,10 @@ async def plan_folder_move(db: AsyncSession, src: str, dest_parent: str) -> str:
     if dest_parent == "/".join(s_parts[:-1]):
         raise FolderMoveError(422, "folder is already there")
     new_prefix = f"{dest_parent}/{s_parts[-1]}"
-    user_files = ~File.rel_path.like(f"{_escape_like(SNAPSHOT_PREFIX)}%", escape="\\")
     if not await db.scalar(
         select(func.count())
         .select_from(File)
-        .where(File.storage_path.like(f"{_escape_like(src)}/%", escape="\\"), user_files)
+        .where(File.storage_path.like(f"{_escape_like(src)}/%", escape="\\"), user_file())
     ):
         raise FolderMoveError(404, "folder not found")
     if await db.scalar(

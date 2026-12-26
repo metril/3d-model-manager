@@ -2,7 +2,7 @@ import type { AmsTray } from "@/api/types";
 import { normalizeHex } from "@/components/ui/filament-chip";
 
 export function unitLabel(id: number, model?: string | null): string {
-  return id >= 128 ? (model ?? "AMS HT") : `${model ?? "AMS"} ${id + 1}`;
+  return id >= 128 ? `${model ?? "AMS HT"} ${id - 127}` : `${model ?? "AMS"} ${id + 1}`;
 }
 
 /** Trays holding the same material + colour in more than one slot: the printer can fall back between them. */

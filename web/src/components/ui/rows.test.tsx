@@ -106,3 +106,9 @@ describe("SettingsRow + SaveBar", () => {
     expect(screen.queryByRole("region")).not.toBeInTheDocument();
   });
 });
+
+it("DenseRow `stack` gives the name its own line in a narrow list", () => {
+  const { container } = render(<DenseRow stack name="a.stl" meta="m" trailing="t" kebab={null} />);
+  expect(container.querySelector("[data-col=name]")).toHaveClass("@max-md/files:contents");
+  expect(container.querySelector("[data-col=trailing]")).toHaveClass("@max-md/files:order-3");
+});

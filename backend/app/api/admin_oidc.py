@@ -98,6 +98,13 @@ async def patch_provider(
     p = await _get(db, provider_id)
     data = body.model_dump(exclude_unset=True)
     secret = data.pop("client_secret", None)
+    # The client secret goes to the token endpoint the discovery URL names.
+    url = data.get("discovery_url")
+    if secret is None and url is not None and url != p.discovery_url:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "the discovery URL changed: enter the client secret again",
+        )
     # Non-nullable columns: an explicit null means "unchanged" except admin_group.
     for k, v in data.items():
         if v is None and k != "admin_group":

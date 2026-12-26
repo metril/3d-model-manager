@@ -8,6 +8,13 @@ import { TagManager } from "@/components/settings/tags/TagManager";
 import { filterAndSort } from "@/components/settings/tags/tagSort";
 
 // Radix Popover never reaches an interactive open state under jsdom (see CategoriesSection.test).
+// Permissions are mutable per test; default is allowed everything.
+const { auth } = vi.hoisted(() => ({ auth: { allowed: true } }));
+vi.mock("@/api/auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/api/auth")>()),
+  useAuth: () => ({ data: { id: 1 }, can: () => auth.allowed, canPrinter: () => auth.allowed }),
+}));
+
 vi.mock("@/components/ui/popover", () => ({
   Popover: ({ children }: { children?: ReactNode }) => <>{children}</>,
   PopoverTrigger: ({ children }: { children?: ReactNode }) => <>{children}</>,

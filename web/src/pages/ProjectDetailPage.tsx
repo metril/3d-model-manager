@@ -31,6 +31,7 @@ import {
   type ProjectItem,
   type ProjectStatus,
 } from "@/api/projects";
+import { canEditProject, ownsProject } from "@/components/projects/permissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Badge } from "@/components/ui/badge";
@@ -483,7 +484,19 @@ function TimelineCard({ projectId }: { projectId: number }) {
   );
 }
 
-function Header({ project, canWrite, canPrint }: { project: ProjectDetail; canWrite: boolean; canPrint: boolean }) {
+/** `canWrite` covers changes to this project (creator or admin); saving a
+ * copy as a template only needs `canCreate`. */
+function Header({
+  project,
+  canWrite,
+  canCreate,
+  canPrint,
+}: {
+  project: ProjectDetail;
+  canWrite: boolean;
+  canCreate: boolean;
+  canPrint: boolean;
+}) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const patch = usePatchProject(project.id);
@@ -535,15 +548,15 @@ function Header({ project, canWrite, canPrint }: { project: ProjectDetail; canWr
               ))}
             </div>
           </details>
+          {canCreate && (
+            <Button type="button" variant="outline" onClick={() => setTplOpen(true)}>
+              {t("projectDetail.saveTemplate")}
+            </Button>
+          )}
           {canWrite && (
-            <>
-              <Button type="button" variant="outline" onClick={() => setTplOpen(true)}>
-                {t("projectDetail.saveTemplate")}
-              </Button>
-              <Button type="button" variant="outline" onClick={() => setDelOpen(true)}>
-                <Trash2Icon /> {t("common.delete")}
-              </Button>
-            </>
+            <Button type="button" variant="outline" onClick={() => setDelOpen(true)}>
+              <Trash2Icon /> {t("common.delete")}
+            </Button>
           )}
         </div>
       </div>
@@ -661,11 +674,17 @@ export function ProjectDetailPage() {
   }
   if (!project.data) return <p className="text-sm text-muted-foreground">{t("projectDetail.notFound")}</p>;
   const p = project.data;
-  const canWrite = auth.can("library:write");
+  const canCreate = auth.can("library:write");
+  const canWrite = canEditProject(auth, p);
 
   return (
     <PageContainer width="default">
-      <Header project={p} canWrite={canWrite} canPrint={auth.can("printers:print")} />
+      <Header
+        project={p}
+        canWrite={canWrite}
+        canCreate={canCreate}
+        canPrint={auth.can("printers:print") && ownsProject(auth, p)}
+      />
       <Card>
         <CardContent className="grid gap-4 pt-6 sm:grid-cols-2">
           <div className="space-y-2">

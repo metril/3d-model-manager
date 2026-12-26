@@ -664,3 +664,27 @@ def test_printerd_moved_job_to_starting_first_still_gets_start_facts(
         job = s.get(PrintJob, job_id)
         assert job.starting_at is not None and job.print_error_at_send == 0
         assert job.subtask_name == "x"
+
+
+async def test_long_model_name_is_truncated(
+    authenticated_client,
+    printer_enabled,
+    library_root,
+    seed_file,
+    db_session,
+    redis_url,
+    fake_adapter,
+):
+    """A model name past printerd's 256-character limit must not fail the print."""
+    pid = await _make_printer(authenticated_client)
+    f = await _sliced_file(db_session, seed_file)
+    (await db_session.execute(select(Model))).scalar_one().name = "n" * 300
+    await db_session.commit()
+    _seed_state(redis_url, pid, "IDLE")
+    r = await authenticated_client.post(
+        f"/api/printers/{pid}/print", json={"file_id": f.id, "plate": 1}
+    )
+    job = await db_session.get(PrintJob, r.json()["id"])
+    await db_session.refresh(job)
+    assert job.state == PrintJobState.STARTING.value, job.printer_error
+    assert len(fake_adapter.uploaded[0].subtask_name) == 64

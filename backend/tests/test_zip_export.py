@@ -374,6 +374,9 @@ async def test_iter_model_zip_reads_files_one_at_a_time_not_all_upfront(
     await db_session.commit()
 
     class _FakeBackend:
+        def exists(self, key):
+            return True
+
         def __init__(self, tag: str) -> None:
             self._tag = tag
 

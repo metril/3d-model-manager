@@ -10,6 +10,7 @@ import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
+import { useAuth } from "@/api/auth";
 import { ApiError } from "@/api/client";
 import {
   useBulkDeleteTags,
@@ -46,6 +47,7 @@ const errMsg = (e: unknown, fallback: string) => (e instanceof ApiError ? e.deta
 export function TagManager() {
   const { t } = useTranslation();
   const tagsQuery = useTags();
+  const canWrite = useAuth().can("library:write");
   const deleteTag = useDeleteTag();
   // Single-row deletes hide the tag at once and DELETE after the Undo window.
   const undo = useUndoDelete<number>({
@@ -265,7 +267,7 @@ export function TagManager() {
                 aria-label={t("settings.tags.selectAll")}
                 checked={allVisibleSelected ? true : someVisibleSelected ? "indeterminate" : false}
                 onCheckedChange={toggleAllVisible}
-                disabled={visible.length === 0}
+                disabled={!canWrite || visible.length === 0}
               />
               {header("name", t("settings.tags.col.tag"), "text-left")}
               {COUNT_COLUMNS.map((key) => (
@@ -296,6 +298,7 @@ export function TagManager() {
                       <Checkbox
                         aria-label={t("settings.tags.selectRow", { name: tag.name })}
                         checked={isSel}
+                        disabled={!canWrite}
                         onCheckedChange={() => {}}
                         onClick={(e) => clickRow(vi.index, e.shiftKey)}
                       />
@@ -327,6 +330,7 @@ export function TagManager() {
                           size="icon-sm"
                           variant="ghost"
                           aria-label={`${t("settings.tags.edit")} ${tag.name}`}
+                          disabled={!canWrite}
                           onClick={() => setEditing(tag)}
                         >
                           <PencilIcon className="size-3.5" />
@@ -336,7 +340,7 @@ export function TagManager() {
                           options={all.filter((o) => o.id !== tag.id)}
                           onPick={(into) => setMerging({ source: tag, into: byId.get(into.id) ?? into })}
                           trigger={
-                            <Button type="button" size="sm" variant="ghost" aria-label={`${t("settings.tags.mergeInto")} ${tag.name}`}>
+                            <Button type="button" size="sm" variant="ghost" disabled={!canWrite} aria-label={`${t("settings.tags.mergeInto")} ${tag.name}`}>
                               {t("settings.tags.merge")}
                             </Button>
                           }
@@ -346,6 +350,7 @@ export function TagManager() {
                           size="icon-sm"
                           variant="ghost"
                           aria-label={`${t("settings.tags.delete")} ${tag.name}`}
+                          disabled={!canWrite}
                           onClick={() => undo.remove([tag.id], t("settings.tags.deletedToast", { name: tag.name }))}
                         >
                           <Trash2Icon className="size-3.5 text-destructive" />

@@ -46,7 +46,7 @@ from app.services import billing, ha_state, library, review
 from app.services import file_settings as file_settings_service
 from app.services.app_config import get_app_config
 from app.services.bed_fit import guard_plate_index, guard_recipe_fit
-from app.services.dispatcher import needs_slice
+from app.services.dispatcher import clone_values, link_clone_to_project, needs_slice
 from app.services.print_plan import estimate_item_sync
 from app.services.queue_filaments import details_for_entries
 from app.services.queue_position import QUEUE_POSITION_LOCK
@@ -64,6 +64,17 @@ SLICEABLE_FORMATS = (
     BlobFormat.STEP,
     BlobFormat.IGES,
 )
+
+# ``hold_reason`` set when the printer an entry was pinned to is deleted
+# (``app.api.printers``). Only choosing a printer releases it.
+HOLD_PRINTER_DELETED = "printer_deleted"
+PRINTER_DELETED_DETAIL = "The printer was deleted. Choose another printer first."
+
+
+def _require_printer_chosen(entry: PrintQueueEntry) -> None:
+    if entry.hold_reason == HOLD_PRINTER_DELETED:
+        raise HTTPException(status.HTTP_409_CONFLICT, PRINTER_DELETED_DETAIL)
+
 
 # Manual retry (`POST /queue/{id}/retry`) is only ever valid from a
 # terminal-ish failure state -- anything else (waiting/slicing/ready/
@@ -527,6 +538,10 @@ async def enqueue_file(
     """
     if payload.printer_id is not None:
         ctx.require_printer(payload.printer_id, "print")
+        if await db.get(Printer, payload.printer_id) is None:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, f"printer {payload.printer_id} not found"
+            )
 
     file = await library.get_live_file(db, payload.file_id)
     if file is None:
@@ -680,6 +695,7 @@ async def retry_entry(db: AsyncSession, settings: Settings, entry_id: int) -> Qu
     *current* profiles; a pre-sliced upload (no recipe) keeps its file.
     """
     entry = await _get_entry_or_404(db, entry_id)
+    _require_printer_chosen(entry)
     if entry.hold_reason == billing.HOLD_OVER_BUDGET:
         # P7: an over-budget hold sits independent of `state`/`attempts` --
         # retrying it just re-attempts the reservation against (possibly)
@@ -717,32 +733,16 @@ async def retry_entry(db: AsyncSession, settings: Settings, entry_id: int) -> Qu
     if already_charged:
         new_state = QueueState.WAITING if reslice else QueueState.READY
         position = await _append_position(db, front=False)
-        clone = PrintQueueEntry(
-            model_id=entry.model_id,
-            file_id=entry.file_id,
-            sliced_file_id=None if reslice else entry.sliced_file_id,
-            printer_id=entry.printer_id,
-            recipe_id=entry.recipe_id,
-            plate=entry.plate,
-            slice_options=entry.slice_options,
-            copies=entry.copies,
-            state=new_state,
-            position=position,
-            ams_mapping=entry.ams_mapping,
-            print_options=entry.print_options,
-            created_by_user_id=entry.created_by_user_id,
-            cost_center_id=entry.cost_center_id,
-            scheduled_at=entry.scheduled_at,
-            manual_start=entry.manual_start,
-            require_previous_success=entry.require_previous_success,
-            auto_off_after=entry.auto_off_after,
-            preheat_override=entry.preheat_override,
-            preheat_chamber_target=entry.preheat_chamber_target,
-            batch_id=entry.batch_id,
-        )
+        values = clone_values(entry)
+        # Same as the in-place retry below: slice again, and wait to be released.
+        values.update(released_at=None, released_by_user_id=None)
+        if reslice:
+            values["sliced_file_id"] = None
+        clone = PrintQueueEntry(**values, copies=entry.copies, state=new_state, position=position)
         db.add(clone)
         entry.state = QueueState.DONE
         await db.flush()
+        await db.run_sync(link_clone_to_project, entry.id, clone.id)
 
         cfg = await get_app_config(db, settings)
 
@@ -903,6 +903,8 @@ async def update_entry(
     explicit ``null`` clears), then reorder when ``position`` is given."""
     entry = await _get_entry_or_404(db, entry_id)
     sent = payload.model_fields_set
+    if "printer_id" in sent and payload.printer_id != entry.printer_id:
+        await _change_printer(db, settings, entry, payload.printer_id, ctx)
     for name in _SCHEDULING_FIELDS:
         if name not in sent:
             continue
@@ -919,11 +921,61 @@ async def update_entry(
     return await list_queue(db, settings, ctx)
 
 
+async def _change_printer(
+    db: AsyncSession,
+    settings: Settings,
+    entry: PrintQueueEntry,
+    printer_id: int | None,
+    ctx: AuthContext | None,
+) -> None:
+    """Choose a new printer for an entry whose printer was deleted, applying
+    the review and budget gates again for the new target."""
+    if entry.hold_reason != HOLD_PRINTER_DELETED:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "only an entry whose printer was deleted can be moved"
+        )
+    if ctx is None or printer_id is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, PRINTER_DELETED_DETAIL)
+    ctx.require_printer(printer_id, "print")
+    if await db.get(Printer, printer_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"printer {printer_id} not found")
+    entry.printer_id = printer_id
+    entry.assigned_printer_id = None
+    entry.ams_mapping = None  # mapped for the previous printer's trays
+    entry.hold_reason = None
+    entry.last_error = None
+    held = entry.state == QueueState.HELD  # a FAILED entry waits for a retry
+    if held:
+        entry.attempts = 0
+        entry.print_job_id = None
+        if needs_slice(entry):  # slice again, for the new printer
+            entry.sliced_file_id = None
+            entry.slice_task_id = None
+            entry.slicing_started_at = None
+        entry.state = QueueState.READY if entry.sliced_file_id else QueueState.WAITING
+    await db.flush()
+    cfg = await get_app_config(db, settings)
+
+    def _gates(sync_session) -> None:
+        current = sync_session.get(PrintQueueEntry, entry.id)
+        if review.needs_review(ctx, review.item_targets(sync_session, current)):
+            current.review_state = ReviewState.PENDING
+        if held and current.sliced_file_id is not None:
+            est = current.reserved_cost
+            if est is None:
+                found = estimate_item_sync(sync_session, settings, current)
+                est = Decimal(str(found)) if found is not None else None
+            billing.reserve(sync_session, cfg, current, est, user_id=current.created_by_user_id)
+
+    await db.run_sync(_gates)
+
+
 async def start_entry(
     db: AsyncSession, settings: Settings, entry_id: int, ctx: AuthContext
 ) -> QueueEntryOut:
     """Release a ``manual_start`` entry for dispatch."""
     entry = await _get_entry_or_404(db, entry_id)
+    _require_printer_chosen(entry)
     if entry.state not in (QueueState.WAITING, QueueState.READY, QueueState.HELD):
         raise HTTPException(status.HTTP_409_CONFLICT, f"cannot start a {entry.state.value} entry")
     entry.released_at = datetime.now(UTC)

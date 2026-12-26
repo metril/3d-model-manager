@@ -1,5 +1,7 @@
 import { useTranslation } from "react-i18next";
+import { useAuth } from "@/api/auth";
 import { usePatchModel } from "@/api/library";
+import { canEditModel } from "@/components/model-detail/permissions";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { InlineEdit } from "@/components/InlineEdit";
 import type { ModelDetail } from "@/api/types";
@@ -11,6 +13,7 @@ import type { ModelDetail } from "@/api/types";
 export function PrintTipsCard({ model }: { model: ModelDetail }) {
   const { t } = useTranslation();
   const patchModel = usePatchModel(model.slug);
+  const canEdit = canEditModel(useAuth(), model);
 
   return (
     <Card>
@@ -18,14 +21,16 @@ export function PrintTipsCard({ model }: { model: ModelDetail }) {
         <CardTitle>{t("mdTips.title")}</CardTitle>
       </CardHeader>
       <CardContent>
-        <InlineEdit
+        {!canEdit ? (
+          <p className="text-sm whitespace-pre-wrap text-muted-foreground">{model.print_tips || "—"}</p>
+        ) : <InlineEdit
           value={model.print_tips ?? ""}
           placeholder={t("mdTips.placeholder")}
           aria-label={t("mdTips.aria")}
           multiline
           onSave={(print_tips) => patchModel.mutate({ print_tips: print_tips || null })}
           displayClassName="text-sm text-muted-foreground"
-        />
+        />}
       </CardContent>
     </Card>
   );

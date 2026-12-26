@@ -685,13 +685,13 @@ def test_recipe_compatibility_reason_helper():
 
     from app.services.print_plan import recipe_compatibility_reason
 
-    printer = NS(id=1, name="Mini", model="A1 mini")
+    printer = NS(id=1, name="Mini", model="A1 mini", serial=None)
     recipe = NS(target_printer_id=None, target_printer_model=None)
     assert recipe_compatibility_reason(recipe, "Bambu Lab A1 mini", printer) is None
     assert recipe_compatibility_reason(recipe, "BAMBU LAB A1 MINI", printer) is None
     assert recipe_compatibility_reason(recipe, None, printer) is None
     assert recipe_compatibility_reason(recipe, "Bambu Lab X1 Carbon", printer) is not None
-    printer_nomodel = NS(id=1, name="Mini", model=None)
+    printer_nomodel = NS(id=1, name="Mini", model=None, serial=None)
     assert recipe_compatibility_reason(recipe, "Bambu Lab X1 Carbon", printer_nomodel) is None
     pinned = NS(target_printer_id=2, target_printer_model=None)
     assert recipe_compatibility_reason(pinned, None, printer, "Other") == "pinned to Other"

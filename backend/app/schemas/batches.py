@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
 from app.schemas.queue import PlanOptions
 from app.schemas.slice_overrides import SliceBase, SliceOverrides
@@ -14,7 +14,7 @@ from app.schemas.slice_overrides import SliceBase, SliceOverrides
 class _SchedulingIn(BaseModel):
     """Scheduling fields applied to every entry the batch creates."""
 
-    scheduled_at: datetime | None = None
+    scheduled_at: AwareDatetime | None = None
     manual_start: bool = False
     require_previous_success: bool = False
     auto_off_after: bool = False

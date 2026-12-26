@@ -144,6 +144,32 @@ export function createInteractionLod(restoreDelay: number, onChange: (interactin
   };
 }
 
+/**
+ * Camera pose that keeps the same relative view after the scene's box changes
+ * from `prev` to `next` (the explode slider): same direction, with distance (or
+ * ortho zoom) and pan following the box. Works from the current pose, so the
+ * user's own orbit, zoom and pan are kept. Null when there is nothing to follow.
+ */
+export function followBox(
+  pose: { position: Vec3Like; target: Vec3Like; zoom: number },
+  prev: BoxLike,
+  next: BoxLike,
+  ortho: boolean,
+): { position: Vec3Like; target: Vec3Like; zoom: number } | null {
+  const diagonal = (b: BoxLike) => Math.hypot(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z);
+  const ratio = diagonal(next) / diagonal(prev);
+  if (!Number.isFinite(ratio) || ratio <= 0) return null;
+  const move = (axis: "x" | "y" | "z") => (next.min[axis] + next.max[axis] - prev.min[axis] - prev.max[axis]) / 2;
+  const target = { x: pose.target.x + move("x"), y: pose.target.y + move("y"), z: pose.target.z + move("z") };
+  const dolly = ortho ? 1 : ratio;
+  const place = (axis: "x" | "y" | "z") => target[axis] + (pose.position[axis] - pose.target[axis]) * dolly;
+  return {
+    position: { x: place("x"), y: place("y"), z: place("z") },
+    target,
+    zoom: ortho ? pose.zoom / ratio : pose.zoom,
+  };
+}
+
 export const FIT_MARGIN = 1.2;
 
 /**

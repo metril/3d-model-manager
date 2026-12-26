@@ -68,3 +68,35 @@ describe("UsersCard", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Reset 2FA" })).toBeNull());
   });
 });
+
+describe("UsersCard email", () => {
+  beforeEach(() => {
+    getMock.mockReset().mockResolvedValue([bob]);
+    patchMock.mockReset().mockResolvedValue(bob);
+    postMock.mockReset().mockResolvedValue(bob);
+  });
+
+  it("sends the email when creating a user", async () => {
+    renderCard();
+    fireEvent.change(screen.getByLabelText("Username"), { target: { value: "amy" } });
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "amy@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add user" }));
+    await waitFor(() =>
+      expect(postMock).toHaveBeenCalledWith("/admin/users", expect.objectContaining({ email: "amy@example.com" })),
+    );
+  });
+
+  it("edits an existing user's email", async () => {
+    renderCard();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit email" }));
+    fireEvent.change(screen.getByLabelText("Email for bob"), { target: { value: "bob@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save email" }));
+    await waitFor(() => expect(patchMock).toHaveBeenCalledWith("/admin/users/2", { email: "bob@example.com" }));
+  });
+
+  it("warns that a password reset deletes that user's API keys", async () => {
+    renderCard();
+    fireEvent.click(await screen.findByRole("button", { name: "Reset password" }));
+    expect(screen.getByText(/also deletes bob's API keys/)).toBeInTheDocument();
+  });
+});

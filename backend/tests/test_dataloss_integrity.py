@@ -315,6 +315,22 @@ async def test_reaper_retries_pending_delete(
     assert await db_session.scalar(text("select count(*) from pending_storage_deletes")) == 0
 
 
+async def test_pending_delete_keeps_a_key_that_is_used_again(
+    authenticated_client: httpx.AsyncClient, db_session: AsyncSession, backend: LocalStorageBackend
+) -> None:
+    from app.services import pending_deletes
+
+    await _mk_model(authenticated_client, "Reused", upload=True)
+    key = await db_session.scalar(select(File.storage_path))
+    assert backend.exists(key)
+    db_session.add(PendingStorageDelete(backend_id=None, key=key))
+    await db_session.commit()
+    with base.sync_session() as s:
+        pending_deletes.retry_sync(s, get_settings())
+    assert backend.exists(key)
+    assert await db_session.scalar(text("select count(*) from pending_storage_deletes")) == 0
+
+
 async def test_scanner_does_not_adopt_pending_delete_key(
     db_session: AsyncSession, backend: LocalStorageBackend
 ) -> None:

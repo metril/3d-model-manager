@@ -329,9 +329,11 @@ async def combine_files(
             )
 
         stem = re.sub(r"[^\w .()-]", "", (payload.name or "").strip())[:120] or "combined"
-        taken = {f.rel_path for f in revision.files}
+        stem = stem.encode()[:200].decode(errors="ignore")  # a path segment holds 255 bytes
+        # Case-folded: a case-only twin would be refused.
+        taken = {f.rel_path.casefold() for f in revision.files}
         rel_path, n = f"{stem}.3mf", 1
-        while rel_path in taken:
+        while rel_path.casefold() in taken:
             n += 1
             rel_path = f"{stem} ({n}).3mf"
 

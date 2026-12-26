@@ -11,6 +11,7 @@ import { PlusIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { useMaterials } from "@/api/materials";
+import { useAuth } from "@/api/auth";
 import { useLogPrint, usePatchPrint, useDeletePrint, usePrints } from "@/api/prints";
 import { usePrinters } from "@/api/printers";
 import { useQueue, useRemoveQueueEntry } from "@/api/queue";
@@ -311,7 +312,9 @@ function PrintRow({
   isSaving,
   onSave,
   onDelete,
+  readOnly,
 }: {
+  readOnly: boolean;
   entry: PrintEntry;
   printers: PrinterOut[];
   materials: MaterialOut[];
@@ -402,14 +405,14 @@ function PrintRow({
         <span className={cn("col-span-full text-muted-foreground tabular-nums @min-[58rem]:col-span-1 @min-[58rem]:text-right", entry.total_cost == null && "hidden @min-[58rem]:block")}>
           {entry.total_cost != null ? t("mdPrints.estCost", { cost: formatCost(entry.total_cost) }) : EMPTY_VALUE}
         </span>
-        <div className="col-span-full flex gap-3 text-xs @min-[58rem]:col-span-1 @min-[58rem]:justify-end">
+        {readOnly ? null : <div className="col-span-full flex gap-3 text-xs @min-[58rem]:col-span-1 @min-[58rem]:justify-end">
           <button type="button" className="hover:underline" onClick={() => setEditing(true)}>
             {t("common.edit")}
           </button>
           <button type="button" className="hover:underline" onClick={() => undo.remove([entry.id], t("mdPrints.deleted"))}>
             {t("common.delete")}
           </button>
-        </div>
+        </div>}
       </div>
       {entry.notes ? <p className="mt-1 text-sm text-muted-foreground">{entry.notes}</p> : null}
     </li>
@@ -417,6 +420,8 @@ function PrintRow({
 }
 
 export function PrintsTab({ model }: { model: ModelDetail }) {
+  const auth = useAuth();
+  const canWrite = auth.can("library:write");
   const printsQuery = usePrints(model.id);
   const { t } = useTranslation();
   const printersQuery = usePrinters();
@@ -457,12 +462,14 @@ export function PrintsTab({ model }: { model: ModelDetail }) {
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
-        <Button type="button" variant="outline" size="sm" onClick={() => setComposerOpen((prev) => !prev)}>
-          <PlusIcon className="size-4" />
-          {t("mdPrints.logAPrint")}
-        </Button>
-      </div>
+      {canWrite ? (
+        <div className="flex justify-end">
+          <Button type="button" variant="outline" size="sm" onClick={() => setComposerOpen((prev) => !prev)}>
+            <PlusIcon className="size-4" />
+            {t("mdPrints.logAPrint")}
+          </Button>
+        </div>
+      ) : null}
 
       {composerOpen && (
         <PrintComposer
@@ -484,6 +491,7 @@ export function PrintsTab({ model }: { model: ModelDetail }) {
             <PrintRow
               key={entry.id}
               entry={entry}
+              readOnly={!canWrite || !(auth.can("admin") || (entry.created_by_user_id != null && entry.created_by_user_id === auth.data?.id))}
               printers={printers}
               materials={materials}
               isSaving={patchPrint.isPending}

@@ -560,8 +560,8 @@ class PrinterOverviewItem(BaseModel):
     can_control: bool
     # P6 Task 8: up to 3 non-terminal queue entries targeting THIS printer
     # (``printer_id == id`` or, once dispatched, ``assigned_printer_id ==
-    # id``) -- the top-level ``PrintersOverviewOut.up_next`` now only holds
-    # unassigned entries.
+    # id``) -- the top-level ``PrintersOverviewOut.up_next`` is the head of all
+    # of them and the unassigned ones.
     up_next: list[QueueEntryOut] = Field(default_factory=list)
     # P8 Task 7: this printer's currently-firing HA alert, if any
     # (``app.services.ha_state.read_alert``) -- ``ha_held`` is true iff that

@@ -776,11 +776,52 @@ def test_idle_creates_no_external_job(worker):
     assert _jobs(pid) == []
 
 
-def test_running_with_print_error_creates_no_external_job(worker):
+def test_running_with_print_error_is_one_live_external_job(worker):
     w, _adapter, pid, _ = worker
-    for _ in range(3):
-        w.handle_report({"gcode_state": "RUNNING", "print_error": 1234})
-    assert _jobs(pid) == []
+    for gcode in ("RUNNING", "RUNNING", "FINISH"):
+        w.handle_report({"gcode_state": gcode, "print_error": 1234})
+    assert [j.state for j in _jobs(pid)] == ["finished"]
+
+
+def test_pause_with_print_error_resumes_the_same_job(worker, monkeypatch):
+    notes = []
+    monkeypatch.setattr(printerd_module, "emit_bg", lambda e, p, d: notes.append(e))
+    w, _adapter, pid, _ = worker
+    job_id = _seed_active_job(pid)
+    w.handle_report({"gcode_state": "RUNNING"})
+    w.handle_report({"gcode_state": "PAUSE", "print_error": 50364420})
+    assert _state(job_id) == "paused"
+    w.handle_report({"gcode_state": "RUNNING", "print_error": 0})
+    assert _state(job_id) == "printing"
+    assert [j.id for j in _jobs(pid)] == [job_id]
+    assert "job_failed" not in notes
+
+
+def test_started_job_left_idle_is_failed_as_interrupted(worker):
+    w, _adapter, pid, _ = worker
+    job_id = _seed_active_job(pid)
+    w.handle_report({"gcode_state": "RUNNING", "mc_percent": 40})
+    w.handle_report({"gcode_state": "IDLE", "mc_percent": 0})
+    assert _state(job_id) == "printing"  # one report alone ends nothing
+    w._idle_timer.function()
+    job = _jobs(pid)[0]
+    assert (job.state, job.progress_pct) == ("failed", 40)
+    assert job.printer_error == printerd_module.INTERRUPTED_ERROR
+    assert _failed_at(pid) is not None
+
+
+def test_stale_idle_report_and_unstarted_job_are_left_alone(worker):
+    w, _adapter, pid, _ = worker
+    job_id = _seed_active_job(pid)
+    w.handle_report({"gcode_state": "IDLE"})
+    assert w._idle_timer is None  # sent, still waiting to start
+    w.handle_report({"gcode_state": "RUNNING"})
+    w.handle_report({"gcode_state": "IDLE"})
+    timer = w._idle_timer
+    w.handle_report({"gcode_state": "RUNNING"})
+    assert timer.finished.is_set() and w._idle_timer is None
+    timer.function()  # a callback already running when disarmed
+    assert _state(job_id) == "printing"
 
 
 def test_stale_stop_flag_cleared_when_next_job_starts(worker, monkeypatch):

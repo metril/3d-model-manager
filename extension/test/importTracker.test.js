@@ -7,6 +7,7 @@ import {
   listActiveImports,
   patchImport,
   readImport,
+  resolveModelSlug,
   runQueue,
   startSave,
   trackImport,
@@ -224,6 +225,27 @@ test("startSave: forwards save options, stores the record + url index, skips fai
     assert.equal(failed.ok, false);
     assert.equal(failed.importId, undefined);
     assert.equal(await findImportForUrl("https://x"), null);
+  } finally {
+    stub.uninstall();
+  }
+});
+
+test("a finished import keeps the model slug, and an older saved record gets it resolved", async () => {
+  const stub = install();
+  try {
+    const status = ok({ id: 7, state: "done", model_id: 42, model_slug: "cube" });
+    await seed(7);
+    const { deps } = makeDeps({ statuses: [status] });
+    assert.equal((await trackImport(7, deps)).modelSlug, "cube");
+
+    await seed(8, { state: "done", modelId: 42, finished: true });
+    assert.equal((await resolveModelSlug(8, deps.api)).modelSlug, "cube");
+
+    // A server that does not send a slug leaves the record as it was.
+    await seed(9, { state: "done", modelId: 42, finished: true });
+    const old = await resolveModelSlug(9, { getImportStatus: async () => ok({ id: 9, state: "done", model_id: 42 }) });
+    assert.equal(old.modelId, 42);
+    assert.equal(old.modelSlug, undefined);
   } finally {
     stub.uninstall();
   }

@@ -20,7 +20,9 @@ import { useEffect, useRef, useState } from "react";
 import { PlusIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
+import { useAuth } from "@/api/auth";
 import { usePatchModel } from "@/api/library";
+import { canEditModel } from "@/components/model-detail/permissions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -54,6 +56,7 @@ function objectFromRows(rows: Row[]): Record<string, string> {
 export function MetadataEditor({ model }: { model: ModelDetail }) {
   const patchModel = usePatchModel(model.slug);
   const { t } = useTranslation();
+  const canEdit = canEditModel(useAuth(), model);
   const [rows, setRows] = useState<Row[]>(() => rowsFromMetadata(model.metadata));
   // Per-row id counter, stable across renders -- avoids index-based keys so
   // deleting a row in the middle doesn't shift focus onto the row that
@@ -93,6 +96,21 @@ export function MetadataEditor({ model }: { model: ModelDetail }) {
   }
 
   const atCap = rows.length >= MAX_ROWS;
+
+  if (!canEdit) {
+    const entries = Object.entries(model.metadata ?? {});
+    return (
+      <div className="space-y-1 text-sm" data-testid="metadata-editor">
+        {entries.length === 0 ? <p className="text-muted-foreground">{t("mdMeta.empty")}</p> : null}
+        {entries.map(([key, value]) => (
+          <p key={key} className="[overflow-wrap:anywhere]">
+            <span className="text-muted-foreground">{key}: </span>
+            {value}
+          </p>
+        ))}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-3" data-testid="metadata-editor">

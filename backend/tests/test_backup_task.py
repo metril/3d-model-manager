@@ -11,7 +11,8 @@ import respx
 from sqlalchemy import select
 
 from app.config import get_settings
-from app.models import BackupRun, Setting
+from app.models import BackupRun, Setting, User
+from app.models.enums import UserRole
 from app.services import backup as svc
 from app.services import git_backup
 from app.services.storage_config import resolve_backend_sync
@@ -260,3 +261,30 @@ def test_failed_backups_back_off(fake_pg_dump):
         now = datetime.now(UTC)
         assert svc.due(s, get_settings(), now + timedelta(minutes=5)) is False
         assert svc.due(s, get_settings(), now + timedelta(minutes=20)) is True
+
+
+def test_restore_refuses_to_break_email_only_sign_in(fake_pg_dump):
+    on = {"smtp": {"host": "smtp.test", "from_addr": "a@test.local"}}
+    with base.sync_session() as s:
+        row = s.get(Setting, "server")
+        if row is None:
+            s.add(Setting(key="server", value={}))
+        else:
+            row.value = {}
+        s.commit()
+        run = BackupRun(kind="manual", status="running")
+        s.add(run)
+        s.commit()
+        run_id = run.id
+    backup_run(run_id)  # the backup has no SMTP
+    with base.sync_session() as s:
+        s.get(Setting, "server").value = on
+        user = User(username="mailonly", role=UserRole.MEMBER, email_otp_enabled=True)
+        s.add(user)
+        s.commit()
+        with pytest.raises(svc.BackupError, match="1 account"):
+            svc.restore_settings(s, get_settings(), s.get(BackupRun, run_id))
+        assert s.get(Setting, "server").value == on
+        user.email_otp_enabled = False
+        s.commit()
+        assert svc.restore_settings(s, get_settings(), s.get(BackupRun, run_id)) >= 1

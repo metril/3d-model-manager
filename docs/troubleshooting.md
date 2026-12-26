@@ -47,7 +47,7 @@ Two places to look first:
 
 ## Slicing
 
-**Slicing fails with "One of the plate is empty or has no object fully inside it".** The model isn't placed on the print bed. Open it in the plate editor, click **Auto-arrange**, then **Save & Slice**. See [arrange a plate](printing.md#arrange-a-plate).
+**Slicing fails with "One of the plate is empty or has no object fully inside it".** The model doesn't fit the bed, or the recipe has **Arrange** turned off. Set **Arrange** to **Automatic** in the recipe, or open the model in the plate editor, click **Auto-arrange**, then **Save & Slice**. See [arrange a plate](printing.md#arrange-a-plate).
 
 ## OrcaSlicer
 

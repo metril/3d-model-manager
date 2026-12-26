@@ -55,7 +55,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings, get_settings
 from app.models import File, FileLocation, Model, Revision
 from app.models.tag_links import model_file_tags
-from app.services import assembly_files, jobs
+from app.services import assembly_files, jobs, layout, pending_deletes
 from app.services.library import (
     _escape_like,
     file_store_pending_sync,
@@ -65,6 +65,7 @@ from app.services.library import (
 )
 from app.services.storage_backends import (
     backend_for_id_sync,
+    location_for_id_sync,
     resolve_default_backend_sync,
 )
 from app.services.storage_tree import rewrite_folder_path
@@ -215,64 +216,129 @@ def _relocate_one_file(
     storage_path = file.storage_path
     expected_hash = file.blob_hash
 
+    source_at = location_for_id_sync(s, settings, current_backend_id)
+    target_at = location_for_id_sync(s, settings, target_backend_id)
+    aliased = source_at.same(target_at)
+    if not aliased and source_at.overlaps(target_at):
+        raise RuntimeError(
+            "source and target storage overlap (one is inside the other); "
+            "give one of them a separate folder"
+        )
+
     location = s.get(FileLocation, (file.id, target_backend_id))
     needs_copy = location is None or location.verified_at is None
     s.commit()  # end the read transaction: no locks/snapshot held across the copy
-    if needs_copy:
-        # Same streaming-copy shape as `app.tasks.migrate`'s `_chunks`
-        # closure: `source_backend.read` is consumed lazily, one generator,
-        # fed straight into `dest.write`, which hashes (blake3) as it writes
-        # (`StorageBackend.write`'s own contract) and hands back that hash in
-        # `result.hash` -- no second read of either side needed. Unlike
-        # `migrate.py` (which only has two backends to compare against each
-        # other), a relocated file's KNOWN-GOOD hash is already sitting right
-        # there in `files.blob_hash`, so this checks against that instead of
-        # a second independently-computed source-side hash -- a strictly
-        # stronger check, since it also catches a source object that was
-        # already corrupt before this copy ever started.
-        def _chunks(source_backend=source_backend, storage_path=storage_path):
-            yield from source_backend.read(storage_path)
-
-        result = target_backend.write(storage_path, _chunks())
-        if result.hash != expected_hash:
-            # Aborts THIS file only -- the source is untouched (see
-            # module docstring) -- but propagates to fail the whole job
-            # (dead-letter/retry per `app.services.jobs`), same as
-            # `app.tasks.migrate`'s hash-mismatch handling. Files already
-            # relocated earlier in this loop stay relocated; a retry skips
-            # them (their `file_locations` row already verified) and
-            # resumes from here.
-            raise RuntimeError(f"hash mismatch relocating file {file.id} ({storage_path!r})")
-        now = datetime.now(UTC)
-        location = s.get(FileLocation, (file_id, target_backend_id))
-        if location is None:
-            s.add(FileLocation(file_id=file_id, backend_id=target_backend_id, verified_at=now))
-        else:
-            location.verified_at = now
-        s.commit()
-
-    if mode == "move":
-        # ONLY after the target copy verified and committed above: cut the
-        # primary pointer over and drop the source's bookkeeping row in ONE
-        # atomic commit, THEN physically delete the source object. A crash
-        # between the commit and the physical delete just leaves a harmless
-        # extra copy sitting on the source backend with no DB row pointing
-        # at it -- never a lost file, never a dangling reference.
-        #
-        # Take the locks now (none were held during the copy) and make sure
-        # nothing renamed/re-pointed the file during the copy before cutting
-        # over (else the target copy sits at a stale path; leave the source).
-        lock_model_row_sync(s, model_id)
-        s.refresh(file, with_for_update=True)
-        if file.storage_path != storage_path or file.backend_id != orig_backend_id:
-            s.rollback()
+    if not aliased and (needs_copy or mode == "move"):
+        aliased = pending_deletes.shares_folder(
+            target_backend, storage_path, source_backend, storage_path
+        )
+    if aliased:
+        # Both backends reach the same object: copying would rewrite it onto
+        # itself and deleting the "source" would destroy the only copy.
+        if mode == "replicate":
             return
-        file.backend_id = target_backend_id
-        source_location = s.get(FileLocation, (file.id, current_backend_id))
-        if source_location is not None:
-            s.delete(source_location)
-        s.commit()
-        source_backend.delete(storage_path)
+        queued = _cut_over(
+            s,
+            model_id,
+            file,
+            orig_backend_id,
+            current_backend_id,
+            target_backend_id,
+            storage_path,
+            aliased=True,
+        )
+    else:
+        # The target copy exists before the row that names it: no delete of
+        # that key may run in between.
+        with pending_deletes.holding([storage_path]):
+            if not needs_copy and mode == "move":
+                needs_copy = not layout.object_matches(target_backend, storage_path, expected_hash)
+            if needs_copy:
+                _copy_to_target(
+                    source_backend, target_backend, file_id, storage_path, expected_hash
+                )
+                _record_location(s, file_id, target_backend_id)
+                s.commit()
+            if mode != "move":
+                return
+            # Read the copy back before the source goes.
+            if not layout.object_matches(target_backend, storage_path, expected_hash):
+                raise RuntimeError(
+                    f"target copy of file {file_id} ({storage_path!r}) does not verify"
+                )
+            queued = _cut_over(
+                s,
+                model_id,
+                file,
+                orig_backend_id,
+                current_backend_id,
+                target_backend_id,
+                storage_path,
+                aliased=False,
+            )
+    pending_deletes.purge(settings, queued)
+
+
+def _cut_over(
+    s: Session,
+    model_id: int,
+    file: File,
+    orig_backend_id: int | None,
+    current_backend_id: int,
+    target_backend_id: int,
+    storage_path: str,
+    *,
+    aliased: bool,
+) -> list[int]:
+    """Point ``file``'s primary at the target and drop the source's location
+    row in one commit, queueing the source object's delete in it (none when
+    ``aliased``). A crash afterwards leaves at worst a stray source copy."""
+    # Take the locks now (none were held during the copy) and make sure
+    # nothing renamed/re-pointed the file during the copy (else the target
+    # copy sits at a stale path; leave the source).
+    lock_model_row_sync(s, model_id)
+    s.refresh(file, with_for_update=True)
+    if file.storage_path != storage_path or file.backend_id != orig_backend_id:
+        s.rollback()
+        return []
+    file.backend_id = target_backend_id
+    if aliased:
+        _record_location(s, file.id, target_backend_id)
+    source_location = s.get(FileLocation, (file.id, current_backend_id))
+    if source_location is not None:
+        s.delete(source_location)
+    queued = [] if aliased else pending_deletes.queue_sync(s, [(current_backend_id, storage_path)])
+    s.commit()
+    return queued
+
+
+def _copy_to_target(
+    source_backend: StorageBackend,
+    target_backend: StorageBackend,
+    file_id: int,
+    storage_path: str,
+    expected_hash: str,
+) -> None:
+    # Same streaming-copy shape as `app.tasks.migrate`'s `_chunks` closure:
+    # one pass, hashed by `write` itself. Checked against `files.blob_hash`,
+    # which also catches a source object that was already corrupt.
+    def _chunks():
+        yield from source_backend.read(storage_path)
+
+    result = target_backend.write(storage_path, _chunks())
+    if result.hash != expected_hash:
+        # Aborts THIS file only -- the source is untouched -- but fails the
+        # whole job. A retry resumes from here.
+        raise RuntimeError(f"hash mismatch relocating file {file_id} ({storage_path!r})")
+
+
+def _record_location(s: Session, file_id: int, backend_id: int) -> None:
+    now = datetime.now(UTC)
+    location = s.get(FileLocation, (file_id, backend_id))
+    if location is None:
+        s.add(FileLocation(file_id=file_id, backend_id=backend_id, verified_at=now))
+    else:
+        location.verified_at = now
 
 
 @celery_app.task(
@@ -346,11 +412,18 @@ def _move_file_to(s: Session, settings: Settings, file: File, new: str) -> None:
     else:
         primary_backend, primary_id = resolve_default_backend_sync(s, settings)
         holders.append((primary_backend, old))
+    places = [location_for_id_sync(s, settings, primary_id)]
+    holder_ids = [primary_id]
     for loc in s.execute(
         select(FileLocation).where(
             FileLocation.file_id == file.id, FileLocation.backend_id != primary_id
         )
     ).scalars():
+        place = location_for_id_sync(s, settings, loc.backend_id)
+        if any(place.same(p) for p in places):
+            continue  # same objects as a holder already listed
+        places.append(place)
+        holder_ids.append(loc.backend_id)
         holders.append((backend_for_id_sync(s, settings, loc.backend_id), old))
 
     case_only = old != new and old.casefold() == new.casefold()
@@ -367,9 +440,20 @@ def _move_file_to(s: Session, settings: Settings, file: File, new: str) -> None:
                 raise MoveRejected(f"target key {new!r} already holds an object")
 
     def _cleanup() -> None:
+        stray = []
         for b, key in written:
+            if key == new:
+                stray.append((holder_ids[[h for h, _ in holders].index(b)], key))
+                continue
             with contextlib.suppress(Exception):
-                b.delete(key)
+                pending_deletes.delete_temp(b, key)
+        if stray:
+            from app.tasks import base as tasks_base
+
+            with tasks_base.sync_session() as other:
+                queued = pending_deletes.queue_sync(other, stray)
+                other.commit()
+            pending_deletes.purge(settings, queued)
 
     def _copy(backend: StorageBackend, src: str, dst: str, *, track: bool) -> None:
         def _chunks():
@@ -382,41 +466,45 @@ def _move_file_to(s: Session, settings: Settings, file: File, new: str) -> None:
             raise RuntimeError(f"hash mismatch moving file {file.id} ({old!r})")
 
     old_rel = file.rel_path
-    model_id = s.scalar(select(Revision.model_id).where(Revision.id == file.revision_id))
     try:
+        # The copies exist before the row names them.
+        pending_deletes.lock_sync(s, [new])
         for backend, _ in holders:
             # The clash check guarantees no file lives at `new`, so an existing
             # object there means the backend folds case and it IS `old`.
             if case_only and backend.exists(new):
                 aliased.append(backend)
-                tmp = f"{new}.tdmm-mv-{uuid.uuid4().hex}"
+                tmp = f"{new.rsplit('/', 1)[0]}/.tdmm-mv-{uuid.uuid4().hex}"
                 _copy(backend, old, tmp, track=True)
                 _copy(backend, tmp, new, track=False)
-                backend.delete(tmp)
+                pending_deletes.delete_temp(backend, tmp)
                 written.remove((backend, tmp))
             else:
                 _copy(backend, old, new, track=True)
         file.storage_path = new
-        file.rel_path = new.split("/", 2)[2]
+        file.rel_path = "/".join(new.split("/")[_key_depth(old, old_rel) :])
         _rekey_file_tags(s, file, old_rel)
         assembly_files.rename_file(s, file.revision_id, old_rel, file.rel_path)
-        s.flush()
+        queued = pending_deletes.queue_sync(
+            s,
+            [
+                (holder_id, old)
+                for holder_id, (backend, _) in zip(holder_ids, holders, strict=True)
+                if backend not in aliased  # on a case-folding store `old` IS `new`
+            ],
+        )
         s.commit()
     except Exception:
         s.rollback()
         _cleanup()
         raise
-    # Re-take the model lock and confirm nothing (e.g. a concurrent upload)
-    # re-created a row at `old` since the commit before deleting its bytes.
-    lock_model_row_sync(s, model_id)
-    if s.scalar(select(File.id).where(File.storage_path == old).limit(1)) is not None:
-        logger.warning("move: %r is referenced again; leaving the old object", old)
-        s.rollback()
-        return
-    for backend, _ in holders:
-        if backend not in aliased:  # on a case-folding store `old` IS `new`
-            backend.delete(old)
-    s.rollback()  # release the lock
+    pending_deletes.purge(settings, queued)
+
+
+def _key_depth(key: str, rel_path: str) -> int:
+    """How many leading segments of ``key`` sit above ``rel_path``: two for a
+    library layout, fewer for a file the scanner adopted where it was dropped."""
+    return len(key.split("/")) - len(rel_path.split("/"))
 
 
 def _rekey_file_tags(s: Session, file: File, old_rel: str) -> None:
@@ -516,9 +604,9 @@ def move_model_files(self, job_id: str, model_id: int, moves: list[list]) -> Non
                     s.rollback()
                     rejected.append(str(exc))
                     continue
-                parts = file.storage_path.split("/", 2)
+                root = file.storage_path.split("/")[: _key_depth(file.storage_path, file.rel_path)]
                 try:
-                    _move_file_to(s, settings, file, f"{parts[0]}/{parts[1]}/{new_rel}")
+                    _move_file_to(s, settings, file, "/".join([*root, new_rel]))
                 except MoveRejected as exc:
                     s.rollback()
                     rejected.append(str(exc))

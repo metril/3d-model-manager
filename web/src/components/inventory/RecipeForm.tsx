@@ -31,6 +31,8 @@ import { DEFAULT_NOZZLE, modelKey, scopeMismatchReason } from "@/lib/profileScop
 const FALLBACK_BED_TYPES = ["Textured PEI Plate"];
 const FILAMENT_SLOTS = 4;
 const FANOUTS: Fanout[] = ["single", "spread", "first_n"];
+const ARRANGE = ["auto", "on", "off"] as const;
+type Arrange = (typeof ARRANGE)[number];
 
 function bedTypesFor(printerProfile: SlicerProfile | undefined): string[] {
   const raw = printerProfile?.data?.curr_bed_type;
@@ -97,6 +99,7 @@ function fieldsFor(recipe: PrintRecipe | undefined) {
       flow_cali: (recipe?.options?.flow_cali as boolean | undefined) ?? true,
       timelapse: (recipe?.options?.timelapse as boolean | undefined) ?? false,
     } satisfies PlanOptions,
+    arrange: (recipe?.options?.arrange == null ? "auto" : recipe.options.arrange ? "on" : "off") as Arrange,
     targetPrinterId: recipe?.target_printer_id ?? null,
     targetPrinterModel: recipe?.target_printer_model ?? "",
     fanout: recipe?.fanout ?? ("single" as Fanout),
@@ -196,6 +199,12 @@ export function RecipeForm({
     });
   }
 
+  /** Stored options this form doesn't edit survive a save; "auto" leaves `arrange` unset. */
+  function recipeOptions(): Record<string, unknown> {
+    const { arrange: _arrange, ...rest } = recipe?.options ?? {};
+    return { ...rest, ...fields.options, ...(fields.arrange === "auto" ? {} : { arrange: fields.arrange === "on" }) };
+  }
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (fields.printerProfileId == null || fields.processProfileId == null) return;
@@ -209,7 +218,7 @@ export function RecipeForm({
       process_profile_id: fields.processProfileId,
       filament_profile_ids: fields.filamentProfileIds,
       bed_type: fields.bedType || bedTypes[0] || FALLBACK_BED_TYPES[0],
-      options: fields.options,
+      options: recipeOptions(),
       target_printer_id: fields.targetPrinterId,
       target_printer_model: fields.targetPrinterModel.trim() || null,
       fanout: fields.fanout,
@@ -464,6 +473,22 @@ export function RecipeForm({
           {optionRow("bed_levelling", t("recipeForm.bedLevelling"))}
           {optionRow("flow_cali", t("recipeForm.flowCalibration"))}
           {optionRow("timelapse", t("recipeForm.timelapse"))}
+          <SettingsRow label={t("recipeForm.arrange")} {...track("arrange", (v) => t(`recipeForm.arrangeOpt.${v}`))}>
+            {(id) => (
+              <Select aria-label={t("recipeForm.arrange")} value={fields.arrange} onValueChange={(v) => setFields((f) => ({ ...f, arrange: v as Arrange }))}>
+                <SelectTrigger id={id} aria-label={t("recipeForm.arrange")} className="w-32">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {ARRANGE.map((a) => (
+                    <SelectItem key={a} value={a}>
+                      {t(`recipeForm.arrangeOpt.${a}`)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
+          </SettingsRow>
         </SettingsCard>
       </EditorGrid>
     </EditorPage>

@@ -22,6 +22,27 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol, runtime_checkable
 
+# NAS recycle bins, snapshot folders and OS metadata: never library content.
+_SYSTEM_DIRS = frozenset(
+    {
+        "#recycle",
+        "@recycle",
+        "recycler",
+        "$recycle.bin",
+        "#snapshot",
+        "~snapshot",
+        "@recently-snapshot",
+        "@eadir",
+        "@tmp",
+        "system volume information",
+        "lost+found",
+    }
+)
+
+
+def is_system_dir(name: str) -> bool:
+    return name.startswith(".") or name.casefold() in _SYSTEM_DIRS
+
 
 @dataclass(frozen=True, slots=True)
 class WriteResult:

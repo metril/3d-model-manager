@@ -547,11 +547,23 @@ class Blob(Base):
     derivatives: Mapped[list["Derivative"]] = relationship()
 
 
+def storage_name_fold_sql(column: str) -> str:
+    """SQL for the last segment of the key in ``column``, with case and Unicode
+    normalisation folded away. Both sides of a comparison go through it: Python
+    and Postgres disagree on letters such as ``İ`` and ``Σ``. Indexed on
+    ``files.storage_path``."""
+    name = f"regexp_replace(rtrim({column}, '/'), '^.*/', '')"
+    return f'lower(upper(lower(normalize({name}, NFC) COLLATE "und-x-icu")))'
+
+
 class File(Base):
     """A path within a revision snapshot, pointing at a blob (SPEC ``files``)."""
 
     __tablename__ = "files"
-    __table_args__ = (UniqueConstraint("revision_id", "rel_path"),)
+    __table_args__ = (
+        UniqueConstraint("revision_id", "rel_path"),
+        Index("ix_files_storage_name_fold", text(storage_name_fold_sql("storage_path"))),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     created_by_user_id: Mapped[int | None] = mapped_column(

@@ -211,12 +211,16 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(min_length=8)
 
 
-@protected_router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
+class ChangePasswordOut(BaseModel):
+    api_keys_removed: int
+
+
+@protected_router.post("/password", response_model=ChangePasswordOut)
 async def change_password(
     payload: ChangePasswordRequest,
     ctx: AuthContext = Depends(require_session),
     db: AsyncSession = Depends(get_db),
-) -> None:
+) -> ChangePasswordOut:
     """Change the authenticated user's password.
 
     ``current_password`` is checked against the stored hash with the same
@@ -246,9 +250,10 @@ async def change_password(
         )
     )
     # A credential change also kills bearer keys and pending pre-auth tokens.
-    await db.execute(delete(ApiToken).where(ApiToken.user_id == ctx.user.id))
+    keys = await db.execute(delete(ApiToken).where(ApiToken.user_id == ctx.user.id))
     await db.execute(delete(AuthEphemeralToken).where(AuthEphemeralToken.user_id == ctx.user.id))
     await db.commit()
+    return ChangePasswordOut(api_keys_removed=keys.rowcount)
 
 
 @protected_router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

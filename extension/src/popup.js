@@ -18,7 +18,7 @@ import { createClient } from "./api.js";
 import { getConfig, getState, isConfigured, setState } from "./config.js";
 import { isModelPage } from "./detect.js";
 import { execInTab } from "./exec.js";
-import { IMPORT_PREFIX, findImportForUrl, readImport } from "./importTracker.js";
+import { IMPORT_PREFIX, findImportForUrl, readImport, resolveModelSlug } from "./importTracker.js";
 import { SUPPORTED_SITES, importView, popupView } from "./popupLogic.js";
 import { buildSaveOptions, loadOptionLists, meCacheKey, normalizeTags, splitTagInput } from "./saveOptions.js";
 import { syncCollectionDetail, syncCollections } from "./syncFlow.js";
@@ -260,6 +260,8 @@ async function watchImport(id, config) {
   chrome.storage.onChanged.addListener(listener);
   unsubscribe = () => chrome.storage.onChanged.removeListener(listener);
   renderImport(await readImport(id), config);
+  // Best effort: a change to the record re-renders through the listener.
+  resolveModelSlug(id, createClient({ baseUrl: config.appBaseUrl, token: config.apiToken })).catch(() => {});
   queueButton.onclick = async () => {
     queueButton.disabled = true;
     const printerId = printerEl.hidden ? null : Number(printerEl.value);

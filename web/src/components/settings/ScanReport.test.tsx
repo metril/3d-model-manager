@@ -254,3 +254,11 @@ describe("ScanReport", () => {
     expect(await screen.findByText("Removed.")).toBeInTheDocument();
   });
 });
+
+describe("ScanReport failed run", () => {
+  it("shows why the scan failed", async () => {
+    mockGet([fakeScanRun({ state: "failed", report: { error: "library root is not mounted" } as ScanRunOut["report"] })]);
+    renderScanReport();
+    expect(await screen.findByRole("alert")).toHaveTextContent("library root is not mounted");
+  });
+});

@@ -130,7 +130,7 @@ For Keycloak, the groups claim is often `realm_access.roles`.
 
 ## Email
 
-Email is used for two-factor codes and print notifications. Go to **Settings > Server**, **Outgoing email (SMTP)**. Enter your mail server, save, then click **Send test email**.
+Email is used for two-factor codes and print notifications. Go to **Settings > Server**, **Outgoing email (SMTP)**. Enter your mail server, save, then click **Send test email**. You can't clear these settings while someone's only second factor is email codes.
 
 Once it works, each person can choose which print emails they get under **Settings > General**.
 
@@ -139,7 +139,7 @@ Once it works, each person can choose which print emails they get under **Settin
 Your files live in `./library` by default. To use a network share or S3 instead, go to **Settings > Storage** and click **Add backend**. You can pick SMB or S3-compatible storage. Click **Test** before you rely on it.
 
 - **Set default** sends new files to that backend.
-- **Move all here** also moves your existing files there. It copies and checks each one, then removes the original. Watch it on the background jobs page.
+- **Move all here** also moves your existing files there. It copies and checks each one, then removes the original. Two backends can't share a folder, and one can't sit inside the other. Watch it on the background jobs page.
 
 [Back up](backup.md) before you move a library.
 

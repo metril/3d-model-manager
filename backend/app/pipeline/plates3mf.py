@@ -496,6 +496,42 @@ def _build_item_object_ids(zf: zipfile.ZipFile) -> list[int | None]:
     return out
 
 
+def has_placement(path: Path, bed: tuple[float, float] | None) -> bool:
+    """Whether a 3MF's parts were already laid out on a plate, so auto-arrange
+    must leave them: it names plates, the plate editor wrote it, or every part
+    already sits on the bed. An unreadable file counts as placed."""
+    try:
+        with zipfile.ZipFile(path) as zf:
+            if parse_unsliced_plates(zf):
+                return True
+            model = slicedmeta.read_zip_member(zf, ROOT_MODEL) or b""
+        if b'<metadata name="Application">3d-model-manager</metadata>' in model:
+            return True
+        pieces = [p for item in meshload.load_3mf_build_pieces(path) for p in item]
+    except Exception:  # noqa: BLE001 -- leave the parts where they are
+        logger.warning("plates3mf: could not read placement of %s", path.name, exc_info=True)
+        return True
+    if not pieces:
+        return True
+    lo = np.vstack([p.bounds[0] for p in pieces]).min(axis=0)
+    hi = np.vstack([p.bounds[1] for p in pieces]).max(axis=0)
+    width, depth = bed or DEFAULT_BED
+    return bool(
+        lo[0] >= -_EDGE_TOL_MM
+        and lo[1] >= -_EDGE_TOL_MM
+        and hi[0] <= width + _EDGE_TOL_MM
+        and hi[1] <= depth + _EDGE_TOL_MM
+    )
+
+
+def build_item_count(path: Path) -> int | None:
+    try:
+        with zipfile.ZipFile(path) as zf:
+            return len(_build_item_object_ids(zf)) or None
+    except (zipfile.BadZipFile, OSError):
+        return None
+
+
 def plate_origin(index: int, n: int, bed: tuple[float, float]) -> tuple[float, float]:
     """Virtual-grid origin (bed corner) of 1-based plate ``index`` of ``n``."""
     cols = max(1, math.ceil(math.sqrt(n)))

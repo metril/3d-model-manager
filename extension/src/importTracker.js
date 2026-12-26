@@ -9,7 +9,7 @@
  * import runs; a long import outlives one `trackImport` run (`timeoutMs`),
  * and a 1-minute alarm (see background.js) resumes every unfinished record.
  *
- * Record: { id, url, tabId, state, error, modelId, startedAt, finished,
+ * Record: { id, url, tabId, state, error, modelId, modelSlug, startedAt, finished,
  *           queue: null | {printerId, unassigned?}, queueResult: null | {status, message?, count?} }
  */
 
@@ -87,6 +87,15 @@ async function badge(deps, rec, text, color) {
   }
 }
 
+/** Fills in the model slug on a finished record saved without one. */
+export async function resolveModelSlug(id, api) {
+  const rec = await readImport(id);
+  if (!rec || rec.modelId == null || rec.modelSlug) return rec;
+  const res = await api.getImportStatus(id);
+  const modelSlug = res.ok ? res.data?.model_slug : null;
+  return modelSlug ? patchImport(id, { modelSlug }) : rec;
+}
+
 /** Runs the queue step and badges the outcome. */
 export async function runQueue(id, deps) {
   const rec = await readImport(id);
@@ -144,7 +153,12 @@ export async function trackImport(id, deps) {
     now,
     onStatus: (data) => {
       writes = writes.then(() =>
-        patchImport(id, { state: data.state, modelId: data.model_id ?? null, error: data.error ?? null }),
+        patchImport(id, {
+          state: data.state,
+          modelId: data.model_id ?? null,
+          modelSlug: data.model_slug ?? null,
+          error: data.error ?? null,
+        }),
       );
     },
   });
@@ -193,6 +207,7 @@ export async function startSave({ url, tabId, options, queue = null }, deps) {
       state: data.state ?? "pending",
       error: null,
       modelId: data.model_id ?? null,
+      modelSlug: data.model_slug ?? null,
       startedAt: now(),
       finished: false,
       deduped: res.status !== 201,

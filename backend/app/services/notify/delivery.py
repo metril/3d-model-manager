@@ -39,10 +39,35 @@ def mask_config(kind: str, config: dict) -> dict:
     return {k: (MASK if k in secrets and v else v) for k, v in config.items()}
 
 
+# Config fields deciding where a provider's secrets are sent.
+_DESTINATION_FIELDS = {
+    "bark": ("server",),
+    "ntfy": ("server",),
+    "webhook": ("url",),
+    "email": ("host", "port", "security", "username", "use_server_smtp"),
+}
+
+
+class SecretReentryRequired(ValueError):
+    """A masked (stored) secret would be sent to a new destination."""
+
+
+def _destination(kind: str, config: dict) -> list[str]:
+    defaults = {f["name"]: f["default"] for f in PROVIDERS[kind].fields}
+    return [
+        str(config.get(n) or defaults.get(n) or "").strip().rstrip("/")
+        for n in _DESTINATION_FIELDS.get(kind, ())
+    ]
+
+
 def merge_config(kind: str, old: dict, new: dict) -> dict:
-    """Incoming config over stored; a secret sent back as the mask keeps its value."""
+    """Incoming config over stored; a secret sent back as the mask keeps its value,
+    unless the destination changed (``SecretReentryRequired``)."""
     secrets = secret_fields(kind)
     out = {k: v for k, v in new.items() if k in {f["name"] for f in PROVIDERS[kind].fields}}
+    kept = sorted(k for k in secrets if out.get(k) == MASK and old.get(k))
+    if kept and _destination(kind, old) != _destination(kind, out):
+        raise SecretReentryRequired(f"the destination changed: enter {', '.join(kept)} again")
     for k in secrets:
         if out.get(k) == MASK:
             if k in old:
@@ -57,12 +82,19 @@ def _hm(s: str) -> int:
     return int(h) * 60 + int(m)
 
 
+def _zone(name: str | None) -> ZoneInfo:
+    """``name``, or the app time zone when it is empty or unknown."""
+    try:
+        return ZoneInfo(name or default_name())
+    except Exception:  # noqa: BLE001 -- bad stored zone name
+        return ZoneInfo(default_name())
+
+
 def in_quiet_hours(quiet: dict | None, now: datetime | None = None) -> bool:
     if not quiet or not quiet.get("start") or not quiet.get("end"):
         return False
     try:
-        tz = ZoneInfo(quiet.get("tz") or default_name())
-        local = (now or datetime.now(UTC)).astimezone(tz)
+        local = (now or datetime.now(UTC)).astimezone(_zone(quiet.get("tz")))
         cur, start, end = local.hour * 60 + local.minute, _hm(quiet["start"]), _hm(quiet["end"])
     except Exception:
         return False
@@ -94,18 +126,15 @@ def _cron_sets(expr: str):
 def cron_due(expr: str, last: datetime, now: datetime, tz: str | None = None) -> bool:
     """True when a minute matching ``expr`` lies in ``(last, now]``.
 
-    Fields are evaluated in ``tz`` (an IANA name; the app time zone when empty,
-    UTC when invalid -- typically the channel's quiet-hours zone). Standard cron day semantics:
+    Fields are evaluated in ``tz`` (an IANA name; the app time zone when empty
+    or invalid -- typically the channel's quiet-hours zone). Standard cron day semantics:
     when BOTH day-of-month and day-of-week are restricted a day matches if
     EITHER does; if only one is restricted, that one decides. Lookback is
     capped at 2 days."""
     minute, hour, dom, month, dow = _cron_sets(expr)
     parts = expr.split()
     dom_star, dow_star = parts[2].startswith("*"), parts[4].startswith("*")
-    try:
-        zone = ZoneInfo(tz or default_name())
-    except Exception:  # noqa: BLE001 -- bad zone name: fall back to UTC
-        zone = UTC
+    zone = _zone(tz)
     t = max(last, now - timedelta(days=2)).replace(second=0, microsecond=0) + timedelta(minutes=1)
     while t <= now:
         lt = t.astimezone(zone)

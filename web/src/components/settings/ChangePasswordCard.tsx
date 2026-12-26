@@ -80,6 +80,7 @@ export function ChangePasswordCard() {
             onChange={(e) => setConfirm(e.target.value)}
           />
         </div>
+        <p className="text-xs text-muted-foreground">{t("settingsPassword.deletesKeys")}</p>
         <Button type="button" disabled={changePassword.isPending} onClick={submit}>
           {changePassword.isPending ? t("settingsPassword.updating") : t("settingsPassword.submit")}
         </Button>

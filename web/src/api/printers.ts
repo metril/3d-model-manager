@@ -91,10 +91,11 @@ export function useUpdatePrinter(id: number) {
   });
 }
 
-export function useDeletePrinter() {
+export function useDeletePrinter({ silentError = false }: { silentError?: boolean } = {}) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => api.delete<void>(`/printers/${id}`),
+    meta: { silentError },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["printers"] });
     },

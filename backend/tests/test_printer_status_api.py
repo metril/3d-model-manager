@@ -80,6 +80,7 @@ async def test_status_offline_when_state_corrupt(authenticated_client, printer_e
 async def test_pause_publishes_command(authenticated_client, printer_enabled, redis_url):
     pid = await _make_printer(authenticated_client)
     c = redis_lib.Redis.from_url(redis_url)
+    c.set(state_key(pid), json.dumps({"connected": True, "gcode_state": "RUNNING"}))
     ps = c.pubsub()
     ps.subscribe(command_channel(pid))
     while ps.get_message(timeout=0.1):
@@ -100,6 +101,7 @@ async def test_pause_publishes_command(authenticated_client, printer_enabled, re
 async def test_resume_publishes_command(authenticated_client, printer_enabled, redis_url):
     pid = await _make_printer(authenticated_client)
     c = redis_lib.Redis.from_url(redis_url)
+    c.set(state_key(pid), json.dumps({"connected": True, "gcode_state": "RUNNING"}))
     ps = c.pubsub()
     ps.subscribe(command_channel(pid))
     while ps.get_message(timeout=0.1):
@@ -120,6 +122,7 @@ async def test_resume_publishes_command(authenticated_client, printer_enabled, r
 async def test_stop_publishes_command(authenticated_client, printer_enabled, redis_url):
     pid = await _make_printer(authenticated_client)
     c = redis_lib.Redis.from_url(redis_url)
+    c.set(state_key(pid), json.dumps({"connected": True, "gcode_state": "RUNNING"}))
     ps = c.pubsub()
     ps.subscribe(command_channel(pid))
     while ps.get_message(timeout=0.1):
@@ -134,6 +137,18 @@ async def test_stop_publishes_command(authenticated_client, printer_enabled, red
             got = json.loads(msg["data"])
     assert got["command"] == "stop" and got["args"] == {} and got["request_id"]
     ps.close()
+    c.close()
+
+
+async def test_command_409_when_printer_offline(authenticated_client, printer_enabled, redis_url):
+    pid = await _make_printer(authenticated_client)
+    c = redis_lib.Redis.from_url(redis_url)
+    for state in (None, {"connected": False}):
+        if state:
+            c.set(state_key(pid), json.dumps(state))
+        for cmd in ("pause", "resume", "stop"):
+            r = await authenticated_client.post(f"/api/printers/{pid}/{cmd}")
+            assert r.status_code == 409 and r.json()["detail"] == "printer is offline"
     c.close()
 
 

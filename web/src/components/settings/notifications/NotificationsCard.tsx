@@ -4,6 +4,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
+import { ApiError } from "@/api/client";
+
 import {
   useChannels,
   useDeleteChannel,
@@ -48,7 +50,7 @@ function Row({ ch, kindLabel, onEdit }: { ch: NotificationChannel; kindLabel: st
     test.mutate(ch.id, {
       onSuccess: (r) =>
         r.ok ? toast.success(t("settingsNotifCard.testSent", { name: ch.name })) : toast.error(r.error ?? t("settingsNotifCard.testFailed")),
-      onError: () => toast.error(t("settingsNotifCard.testFailed")),
+      onError: (e) => toast.error(e instanceof ApiError ? e.detail : t("settingsNotifCard.testFailed")),
     });
   }
 
@@ -128,7 +130,7 @@ function HmsRenotify({ clearS, afterS }: { clearS: number; afterS: number }) {
           onClick={() =>
             save.mutate(
               { hms_renotify_clear_s: Number(clear), hms_renotify_after_s: Number(after) },
-              { onSuccess: () => toast.success(t("settingsNotifCard.saved")), onError: () => toast.error(t("settingsNotifCard.saveError")) },
+              { onSuccess: () => toast.success(t("settingsNotifCard.saved")), onError: (e) => toast.error(e instanceof ApiError ? e.detail : t("settingsNotifCard.saveError")) },
             )
           }
         >

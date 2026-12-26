@@ -21,7 +21,7 @@ import pyotp
 from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 from redis.exceptions import RedisError
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import Select, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -174,6 +174,23 @@ class Status:
     @property
     def enabled(self) -> bool:
         return self.totp or self.email
+
+
+def email_only_count() -> Select:
+    """Active accounts whose only second factor is emailed codes."""
+    totp = select(UserTotp.user_id).where(UserTotp.is_enabled.is_(True))
+    return (
+        select(func.count())
+        .select_from(User)
+        .where(User.is_active.is_(True), User.email_otp_enabled.is_(True), User.id.not_in(totp))
+    )
+
+
+def smtp_required_message(n: int) -> str:
+    return (
+        f"cannot turn off email: {n} account(s) sign in with emailed codes as their only "
+        "second factor. Have them add an authenticator app, or reset their 2FA, first."
+    )
 
 
 async def status_for(db: AsyncSession, user: User) -> Status:
@@ -348,7 +365,11 @@ async def send_email_otp(db: AsyncSession, user: User) -> Callable[[], None]:
     if not user.email:
         raise err(409, "no_email", "this account has no email address")
     if not await mailer.is_configured(db):
-        raise err(409, "smtp_not_configured", "server SMTP is not configured")
+        raise err(
+            409,
+            "smtp_not_configured",
+            "server email is not configured; use another method or ask an admin to reset your 2FA",
+        )
     recent = await db.scalar(
         select(func.count())
         .select_from(UserOtpCode)

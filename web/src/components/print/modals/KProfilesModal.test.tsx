@@ -61,7 +61,7 @@ describe("KProfilesModal", () => {
   it("lists profiles with used-by trays and current nozzle first", async () => {
     setup();
     expect(await screen.findByText("Generic PLA")).toBeInTheDocument();
-    expect(within(screen.getByTestId("kprofile-3")).getByText("A1-1")).toBeInTheDocument();
+    expect(within(screen.getByTestId("kprofile-3")).getByText("AMS 1-1")).toBeInTheDocument();
     expect(screen.getAllByRole("tab")[0]).toHaveTextContent("0.4 mm");
     expect(getMock).toHaveBeenCalledWith("/printers/1/kprofiles?nozzle=0.4");
   });
@@ -169,7 +169,7 @@ describe("KProfilesModal", () => {
     setup();
     fireEvent.click(within(await screen.findByTestId("kprofile-4")).getByText("Apply to tray…"));
     fireEvent.click(await screen.findByRole("combobox", { name: "Choose a tray" }));
-    fireEvent.click(await screen.findByRole("option", { name: /A1-2/ }));
+    fireEvent.click(await screen.findByRole("option", { name: /AMS 1-2/ }));
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() =>
       expect(postMock).toHaveBeenCalledWith("/printers/1/kprofiles/select", {

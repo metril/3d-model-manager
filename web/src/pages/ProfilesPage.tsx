@@ -13,6 +13,7 @@ import { CloudIcon, PencilIcon, PlusIcon, Trash2Icon, UploadIcon, WrenchIcon } f
 
 import { useAuth } from "@/api/auth";
 import { useSidebarPrefs } from "@/hooks/useSidebarPrefs";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 import { ApiError } from "@/api/client";
 import { useDeletePipeline, usePipelines, type SlicerPipeline } from "@/api/pipelines";
 import { useDeleteRecipe, useProfileList, useRecipes, useSlicerHealth, type ProfileScope } from "@/api/slicing";
@@ -94,7 +95,7 @@ function ProfilesTab({
             </Button>
           ))}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <SidecarHealthChip />
           <Button type="button" size="sm" variant="outline" onClick={() => setCloudOpen(true)}>
             <CloudIcon className="size-4" />
@@ -440,7 +441,8 @@ export function ProfilesPage() {
     all: search.all === 1,
   };
   const onAll = (all: boolean) => patchSearch({ all: all ? 1 : undefined });
-  const sidebarPrefs = useSidebarPrefs(`tdmm.profiles.sidebar.${me?.id ?? "anon"}`);
+  const narrow = useMediaQuery("(max-width: 639px)");
+  const sidebarPrefs = useSidebarPrefs(`tdmm.profiles.sidebar.${me?.id ?? "anon"}`, narrow);
   const showLayer = tab === "recipes" || (tab === "profiles" && kindFilter === "process");
 
   return (

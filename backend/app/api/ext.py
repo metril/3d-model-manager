@@ -18,6 +18,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field, StringConstraints
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -29,7 +30,7 @@ from app.api.deps import (
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.importers.registry import get_importer
-from app.models import ApiToken, User
+from app.models import ApiToken, Model, User
 from app.models.enums import ImportSite
 from app.models.system import Import
 from app.schemas.imports import ImportCreate, ImportOut, NonEmptyStr
@@ -74,8 +75,9 @@ class OkOut(BaseModel):
 
 class ImportStatusOut(BaseModel):
     """The token plane's read of an import -- deliberately just these three
-    fields plus ``model_id`` (so the extension can deep-link to the finished
-    model), a minimal payload: unlike the session-gated ``ImportOut``, this
+    fields plus ``model_id`` and ``model_slug`` (so the extension can deep-link
+    to the finished model; the slug is only set for the import's own user), a
+    minimal payload: unlike the session-gated ``ImportOut``, this
     omits ``url``/``site``/``external_id``/``meta`` on purpose, so a leaked extension token can't be
     turned into a data-exfiltration read surface over the library. Import
     ids ARE sequential and therefore walkable -- a valid token holder can
@@ -89,6 +91,7 @@ class ImportStatusOut(BaseModel):
     state: str
     error: str | None
     model_id: int | None = None
+    model_slug: str | None = None
 
 
 class ExtCollectionEntryIn(BaseModel):
@@ -213,7 +216,11 @@ async def create_import(
 
 
 @router.get("/imports/{import_id}", response_model=ImportStatusOut)
-async def get_import_status(import_id: int, db: AsyncSession = Depends(get_db)) -> ImportStatusOut:
+async def get_import_status(
+    import_id: int,
+    token: ApiToken = Depends(require_api_token),
+    db: AsyncSession = Depends(get_db),
+) -> ImportStatusOut:
     """Lets the popup poll for the real outcome of a save it just made via
     ``POST /ext/imports`` (import-health branch T4) -- the 201/200 from that
     call only means a row exists, not that the import finished or succeeded.
@@ -222,7 +229,14 @@ async def get_import_status(import_id: int, db: AsyncSession = Depends(get_db)) 
     imp = await db.get(Import, import_id)
     if imp is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"import {import_id} not found")
-    return ImportStatusOut(id=imp.id, state=imp.state, error=imp.error, model_id=imp.model_id)
+    slug = None
+    if imp.model_id is not None and imp.created_by_user_id == token.user_id:
+        slug = await db.scalar(
+            select(Model.slug).where(Model.id == imp.model_id, Model.deleted_at.is_(None))
+        )
+    return ImportStatusOut(
+        id=imp.id, state=imp.state, error=imp.error, model_id=imp.model_id, model_slug=slug
+    )
 
 
 async def _owner_has_settings_write(db: AsyncSession, token: ApiToken) -> bool:

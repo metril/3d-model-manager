@@ -31,7 +31,7 @@ from pathlib import Path, PurePosixPath
 
 from blake3 import blake3
 
-from app.storage.base import EntryInfo, StatResult, WriteResult
+from app.storage.base import EntryInfo, StatResult, WriteResult, is_system_dir
 from app.storage.errors import StorageError, StorageKeyNotFound
 
 _READ_CHUNK_SIZE = 1024 * 1024  # 1 MiB
@@ -117,9 +117,7 @@ class LocalStorageBackend:
         dest = self._resolve(key)
         dest.parent.mkdir(parents=True, exist_ok=True)
 
-        tmp_fd, tmp_name = tempfile.mkstemp(
-            dir=dest.parent, prefix=f"{_TMP_PREFIX}{dest.name}.", suffix=".tmp"
-        )
+        tmp_fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=_TMP_PREFIX, suffix=".tmp")
         tmp_path = Path(tmp_name)
         try:
             # `mkstemp` always creates the temp file mode 0600, ignoring
@@ -212,9 +210,7 @@ class LocalStorageBackend:
             raise StorageKeyNotFound(src)
         dst_path.parent.mkdir(parents=True, exist_ok=True)
 
-        tmp_fd, tmp_name = tempfile.mkstemp(
-            dir=dst_path.parent, prefix=f"{_TMP_PREFIX}{dst_path.name}.", suffix=".tmp"
-        )
+        tmp_fd, tmp_name = tempfile.mkstemp(dir=dst_path.parent, prefix=_TMP_PREFIX, suffix=".tmp")
         # See the matching comment in write(): mkstemp forces 0600 regardless
         # of umask; relax it back to 0644 before this temp file is published.
         os.fchmod(tmp_fd, 0o644)
@@ -261,7 +257,14 @@ class LocalStorageBackend:
     def _walk_dir(self, dir_path: Path) -> Iterator[EntryInfo]:
         if not dir_path.is_dir():
             return
-        for entry in self._scandir_sorted(dir_path):
+        try:
+            entries = self._scandir_sorted(dir_path)
+        except PermissionError:
+            # A locked-down system folder must not abort the whole walk.
+            if dir_path != self.root and is_system_dir(dir_path.name):
+                return
+            raise
+        for entry in entries:
             if entry.name.startswith(_TMP_PREFIX):
                 # In-flight write()/copy() staging file (or one left behind
                 # by a crash before cleanup ran) -- never a real key.

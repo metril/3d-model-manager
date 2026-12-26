@@ -291,6 +291,7 @@ export interface NoteOut {
   model_id: number;
   revision_id: number | null;
   body: string;
+  created_by_user_id?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -602,6 +603,8 @@ export interface ScanReport {
   missing: ScanMissing[];
   errors: ScanError[];
   verified: number;
+  /** Why the whole run failed. */
+  error?: string;
 }
 
 export interface ScanRunOut {
@@ -2665,6 +2668,8 @@ export interface BackupRun {
   size_bytes: number | null;
   location: string | null;
   git_pushed: boolean;
+  /** Pushed, but the database dump was too large and only settings went. */
+  git_dump_skipped?: boolean;
   error: string | null;
   created_by_user_id: number | null;
   created_at: string;
@@ -2680,6 +2685,7 @@ export interface OpsSettings {
   git_repo: string | null;
   git_branch: string;
   git_token_set: boolean;
+  git_push_dump?: boolean;
   update_check_enabled: boolean;
 }
 export type OpsSettingsIn = Partial<Omit<OpsSettings, "git_token_set">> & { git_token?: string };

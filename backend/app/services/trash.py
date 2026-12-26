@@ -11,9 +11,10 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 
+from billiard.exceptions import SoftTimeLimitExceeded
 from fastapi import HTTPException, status
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session as SyncSession
 
@@ -22,15 +23,9 @@ from app.config import Settings
 from app.models import AuditLog, User
 from app.models.enums import TRASH_HOLD, QueueState
 from app.models.library import Blob, File, Model, PrintQueueEntry, Revision
-from app.models.storage import FileLocation
 from app.schemas.trash import TrashItemOut, TrashListOut
 from app.services import assembly_views, layout, library, pending_deletes
 from app.services.app_config import get_app_config
-from app.services.storage_backends import (
-    backend_for_id_sync,
-    resolve_backend_for_file_sync,
-    resolve_default_backend_sync,
-)
 from app.storage.base import StorageBackend
 
 log = logging.getLogger(__name__)
@@ -179,7 +174,7 @@ async def list_trash(
         )
         .select_from(Revision)
         .join(Model, Model.id == Revision.model_id)
-        .join(File, File.revision_id == Revision.id)
+        .join(File, and_(File.revision_id == Revision.id, library.user_file()))
         .outerjoin(Blob, Blob.hash == File.blob_hash)
         .where(Model.deleted_at.is_not(None))  # only size the trashed models
         .group_by(Revision.model_id)
@@ -220,7 +215,9 @@ async def list_trash(
 # -- worker side -------------------------------------------------------------
 
 
-def purge_model_sync(session: SyncSession, settings: Settings, model: Model) -> bool:
+def purge_model_sync(
+    session: SyncSession, settings: Settings, model: Model, down: set[int] | None = None
+) -> bool:
     """Physically delete one trashed model: every file's object on its
     primary backend and each replica, the sidecar, then the row. Returns
     False (nothing touched) while any file still has a ``store_to_backend``
@@ -235,32 +232,15 @@ def purge_model_sync(session: SyncSession, settings: Settings, model: Model) -> 
     )
     if any(library.file_store_pending_sync(session, f) for f in files):
         return False
-    paths = {f.id: f.storage_path for f in files}
-    primary = {f.id: resolve_backend_for_file_sync(session, settings, f) for f in files}
-    locs = (
-        list(
-            session.execute(
-                select(FileLocation).where(FileLocation.file_id.in_(list(paths)))
-            ).scalars()
-        )
-        if paths
-        else []
-    )
-    loc_backends: dict[int, StorageBackend] = {}
-    for loc in locs:
-        if loc.backend_id not in loc_backends:
-            loc_backends[loc.backend_id] = backend_for_id_sync(session, settings, loc.backend_id)
-    default_backend, _ = resolve_default_backend_sync(session, settings)
-    fbid = {f.id: f.backend_id for f in files}
-    targets = [(primary[f.id], fbid[f.id], paths[f.id]) for f in files]
-    targets += [(loc_backends[loc.backend_id], loc.backend_id, paths[loc.file_id]) for loc in locs]
-    targets.append((default_backend, None, layout.sidecar_key(model.slug)))
+    targets = [t for f in files for t in pending_deletes.targets_sync(session, f)]
+    targets.append((None, layout.sidecar_key(model.slug)))
     revisions = list(session.scalars(select(Revision.id).where(Revision.model_id == model.id)))
     # Commit the DB delete first; storage cleanup is best-effort afterwards.
+    queued = pending_deletes.queue_sync(session, targets)
     session.execute(sa_delete(Model).where(Model.id == model.id))
     session.commit()
     assembly_views.remove_images(settings, revisions)
-    pending_deletes.record_sync(session, pending_deletes.delete_collecting(targets))
+    pending_deletes.purge(settings, queued, down)
     return True
 
 
@@ -279,13 +259,16 @@ def auto_purge_sync(session: SyncSession, settings: Settings) -> int:
         ).scalars()
     )
     purged: list[int] = []
+    down: set[int] = set()  # unreachable backends, tried once per run
     for m in models:
         mid, slug = m.id, m.slug
         try:
-            if purge_model_sync(session, settings, m):
+            if purge_model_sync(session, settings, m, down):
                 purged.append(mid)
             else:
                 log.info("trash auto-purge deferred for model %s (%s): files processing", mid, slug)
+        except SoftTimeLimitExceeded:
+            raise
         except Exception:
             session.rollback()
             log.exception("trash auto-purge failed for model %s (%s)", mid, slug)
