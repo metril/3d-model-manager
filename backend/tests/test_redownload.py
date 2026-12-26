@@ -26,7 +26,7 @@ from app.services import storage_backends as sb
 from app.tasks.importing import import_from_url, redownload_model
 from tests import corpus
 
-pytestmark = pytest.mark.usefixtures("library_root", "data_dir")
+pytestmark = pytest.mark.usefixtures("library_root", "data_dir", "redis_url")
 
 
 async def _seed_source_model(

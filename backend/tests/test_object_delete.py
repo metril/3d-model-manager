@@ -5,13 +5,15 @@ case-folding shares."""
 from __future__ import annotations
 
 import asyncio
+import errno
 import re
 import threading
-from datetime import UTC, datetime
+import unicodedata
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 
 from app.config import get_settings
 from app.models import File, FileLocation, PendingStorageDelete, Revision
@@ -21,6 +23,7 @@ from app.storage.config import LocalConfig
 from app.storage.local import LocalStorageBackend
 from app.tasks import base, ingest
 from app.tasks.importing import redownload_model
+from app.tasks.relocate import _relocate_one_file
 from tests import corpus
 from tests.test_redownload import _seed_redownload_job, _seed_source_model
 from tests.test_relocate import _make_backend, _seed_model_with_file
@@ -208,6 +211,126 @@ async def test_new_version_keeps_long_names_the_storage_holds(
 
     assert r.status_code == 201, r.text
     assert len(await _rows(db_session)) == 2
+
+
+@pytest.mark.parametrize(
+    "name", ["plain.stl", "İÇ PARÇA.stl", "ΒΑΣΗΣ v2.stl", "ÉÀ.stl", "a_b%c.stl"]
+)
+async def test_a_queued_delete_spares_an_object_in_use_whatever_its_name(
+    db_session, tmp_path, name
+) -> None:
+    a, sa = await _make_backend(db_session, tmp_path, "one", is_default=True)
+    _, rev, f = await _seed_model_with_file(db_session, sa, a.id)
+    key = f"m/r/{name}"
+    sa.write(key, [b"x"])
+    db_session.add(
+        File(
+            revision_id=rev.id,
+            blob_hash=f.blob_hash,
+            rel_path=name,
+            storage_path=key,
+            backend_id=a.id,
+            verified_at=f.verified_at,
+        )
+    )
+    db_session.add(PendingStorageDelete(backend_id=a.id, key=key))
+    await db_session.commit()
+
+    with base.sync_session() as s:
+        pending_deletes.retry_sync(s, get_settings())
+
+    assert sa.exists(key)
+
+
+@pytest.mark.parametrize(
+    ("row_name", "queued_name"),
+    [("\u00e9.stl", "e\u0301.stl"), ("ΒΑΣΗΣ.stl", "βασησ.stl")],
+)
+async def test_folding_share_twins_are_spared(
+    db_session, tmp_path, monkeypatch, row_name, queued_name
+) -> None:
+    def fold(key: str) -> str:
+        return unicodedata.normalize("NFC", key).casefold()
+
+    resolve = LocalStorageBackend._resolve
+    monkeypatch.setattr(LocalStorageBackend, "_resolve", lambda self, k: resolve(self, fold(k)))
+    a, sa = await _make_backend(db_session, tmp_path, "one", is_default=True)
+    _, rev, f = await _seed_model_with_file(db_session, sa, a.id)
+    sa.write(f"m/r/{row_name}", [b"x"])
+    db_session.add(
+        File(
+            revision_id=rev.id,
+            blob_hash=f.blob_hash,
+            rel_path=row_name,
+            storage_path=f"m/r/{row_name}",
+            backend_id=a.id,
+            verified_at=f.verified_at,
+        )
+    )
+    db_session.add(PendingStorageDelete(backend_id=a.id, key=f"m/r/{queued_name}"))
+    await db_session.commit()
+
+    with base.sync_session() as s:
+        pending_deletes.retry_sync(s, get_settings())
+
+    assert sa.exists(f"m/r/{row_name}")
+
+
+@pytest.mark.parametrize("full", [False, True])
+async def test_move_off_a_full_disk_frees_the_source(
+    db_session, tmp_path, monkeypatch, full
+) -> None:
+    a, sa = await _make_backend(db_session, tmp_path, "one", is_default=True)
+    b, target = await _make_backend(db_session, tmp_path, "two")
+    _, _, f = await _seed_model_with_file(db_session, sa, a.id)
+    key, file_id, target_id = f.storage_path, f.id, b.id
+    real = LocalStorageBackend.write
+
+    def write(self, k, chunks):
+        if full and self.root == sa.root:
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real(self, k, chunks)
+
+    monkeypatch.setattr(LocalStorageBackend, "write", write)
+    with base.sync_session() as s:
+        _relocate_one_file(s, get_settings(), file_id, target_id, target, "move")
+
+    assert target.exists(key) and not sa.exists(key)
+    left = [p.name for root in (sa.root, target.root) for p in root.rglob(".tdmm-*")]
+    assert not left
+
+
+async def test_an_offline_backend_keeps_the_delete_queued_for_thirty_days(
+    db_session, tmp_path, monkeypatch
+) -> None:
+    a, sa = await _make_backend(db_session, tmp_path, "one", is_default=True)
+    sa.write("m/r/a.stl", [b"x"])
+    row = PendingStorageDelete(backend_id=a.id, key="m/r/a.stl", attempts=1000)
+    db_session.add(row)
+    await db_session.commit()
+
+    def offline(self, key):
+        raise OSError(errno.EHOSTUNREACH, "no route to host")
+
+    monkeypatch.setattr(LocalStorageBackend, "exists", offline)
+    with base.sync_session() as s:
+        assert pending_deletes.retry_sync(s, get_settings()) == 0
+        s.execute(update(PendingStorageDelete).values(created_at=func.now() - timedelta(days=31)))
+        s.commit()
+        assert pending_deletes.retry_sync(s, get_settings()) == 1
+
+
+async def test_upload_blocked_by_a_delete_is_a_503(authenticated_client, monkeypatch) -> None:
+    monkeypatch.setattr(pending_deletes, "_WRITER_WAIT", "200ms")
+    m = (await authenticated_client.post("/api/models", json={"name": "Busy"})).json()
+    url = f"/api/uploads?model_id={m['id']}&revision_id={m['current_revision']['id']}"
+
+    with base.sync_session() as s:
+        s.execute(pending_deletes._EXCLUSIVE, {"name": pending_deletes._lock_name("a.stl")})
+        r = await authenticated_client.put(url + "&rel_path=a.stl", content=corpus.box_stl())
+
+    assert r.status_code == 503, r.text
+    assert "try again" in r.json()["detail"]
 
 
 def test_only_pending_deletes_deletes_library_objects() -> None:

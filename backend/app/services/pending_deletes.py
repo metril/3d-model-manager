@@ -23,15 +23,18 @@ import logging
 import unicodedata
 import uuid
 from collections.abc import Iterable, Iterator
+from datetime import timedelta
 from pathlib import PurePosixPath
 
 import anyio
-from sqlalchemy import delete, func, or_, select, text
+from fastapi import HTTPException, status
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.models.library import File, Model
+from app.models.library import File, Model, storage_name_fold_sql
 from app.models.storage import FileLocation, PendingStorageDelete
 from app.services import layout
 from app.services.storage_backends import (
@@ -46,9 +49,10 @@ from app.storage.s3 import S3StorageBackend
 from app.storage.smb import SmbStorageBackend
 
 log = logging.getLogger(__name__)
-MAX_ATTEMPTS = 50
+# A delete still failing after this long is dropped and its bytes left behind.
+GIVE_UP_AFTER = timedelta(days=30)
 # How long a writer waits for a delete in progress before giving up.
-_WRITER_WAIT = "120s"
+_WRITER_WAIT = "15s"
 _SHARED = text("SELECT pg_advisory_xact_lock_shared(hashtextextended(:name, 0))")
 _EXCLUSIVE = text("SELECT pg_try_advisory_xact_lock(hashtextextended(:name, 0))")
 
@@ -58,8 +62,13 @@ Target = tuple[int | None, str]  # (backend_id, key); None = the default backend
 # -- writers -----------------------------------------------------------------
 
 
+def _fold(name: str) -> str:
+    """``name`` without the differences some storage ignores."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFC", name).casefold())
+
+
 def _lock_name(key: str) -> str:
-    return "object:" + unicodedata.normalize("NFC", PurePosixPath(key).name).lower()
+    return "object:" + _fold(PurePosixPath(key).name)
 
 
 def _lock_steps(keys: Iterable[str]) -> list[tuple]:
@@ -70,15 +79,30 @@ def _lock_steps(keys: Iterable[str]) -> list[tuple]:
     ]
 
 
+@contextlib.contextmanager
+def _busy_as_503() -> Iterator[None]:
+    try:
+        yield
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) != "55P03":  # lock_not_available
+            raise
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "a file with this name is being deleted; try again in a moment",
+        ) from None
+
+
 def lock_sync(session: Session, keys: Iterable[str]) -> None:
     """Hold off deletes of ``keys`` until ``session``'s transaction ends."""
-    for stmt, params in _lock_steps(keys):
-        session.execute(stmt, params)
+    with _busy_as_503():
+        for stmt, params in _lock_steps(keys):
+            session.execute(stmt, params)
 
 
 async def lock_async(db: AsyncSession, keys: Iterable[str]) -> None:
-    for stmt, params in _lock_steps(keys):
-        await db.execute(stmt, params)
+    with _busy_as_503():
+        for stmt, params in _lock_steps(keys):
+            await db.execute(stmt, params)
 
 
 @contextlib.contextmanager
@@ -163,15 +187,19 @@ def delete_temp(backend: StorageBackend, key: str) -> None:
 
 
 def _folds(backend: StorageBackend, folder: str) -> bool:
-    """Whether names differing only in case are one object on ``backend``."""
+    """Whether names differing only in case or Unicode form are one object on
+    ``backend``."""
     if isinstance(backend, SmbStorageBackend):
         return True
     if isinstance(backend, S3StorageBackend):
         return False
-    name = f".tdmm-probe-{uuid.uuid4().hex}"
-    backend.write(folder + name, [b"tdmm-probe"])
+    name = f".tdmm-probe-{uuid.uuid4().hex}-\u00e9"
     try:
-        return backend.exists(folder + name.upper())
+        backend.write(folder + name, [b"tdmm-probe"])
+        return any(
+            backend.exists(folder + twin)
+            for twin in (name.upper(), unicodedata.normalize("NFD", name))
+        )
     finally:
         with contextlib.suppress(Exception):
             delete_temp(backend, folder + name)
@@ -186,8 +214,8 @@ def shares_folder(a: StorageBackend, key_a: str, b: StorageBackend, key_b: str) 
     ``key_b`` on ``b``: for aliases the configs can't reveal."""
     name = f".tdmm-probe-{uuid.uuid4().hex}"
     probe = _folder(key_a) + name
-    a.write(probe, [b"tdmm-probe"])
     try:
+        a.write(probe, [b"tdmm-probe"])
         return b.exists(_folder(key_b) + name)
     finally:
         with contextlib.suppress(Exception):
@@ -205,8 +233,8 @@ def _same_object(
 ) -> bool:
     a = PurePosixPath(key).parts
     b = PurePosixPath(other_key).parts
-    la = [p.lower() for p in a]
-    lb = [p.lower() for p in b]
+    la = [_fold(p) for p in a]
+    lb = [_fold(p) for p in b]
     n = min(len(la), len(lb))
     if la[-n:] != lb[-n:]:
         return False  # one physical object always means one key ends the other
@@ -216,12 +244,17 @@ def _same_object(
         full_a, full_b = [*mine.parts, *a], [*theirs.parts, *b]
         if full_a == full_b:
             return True
-        if [p.lower() for p in full_a] == [p.lower() for p in full_b]:
+        if [_fold(p) for p in full_a] == [_fold(p) for p in full_b]:
             return mine.fold or theirs.fold or _folds(backend, _folder(key))
     if mine.same(theirs):
         return False
     other = backend_for_id_sync(session, settings, other_id)
-    if not shares_folder(backend, key, other, other_key):
+    # Probe from the other side: the disk being emptied may have no room.
+    try:
+        shared = shares_folder(other, other_key, backend, key)
+    except Exception:
+        shared = shares_folder(backend, key, other, other_key)
+    if not shared:
         return False
     return a[-1] == b[-1] or _folds(backend, _folder(key))
 
@@ -234,13 +267,17 @@ def _in_use(
         return (
             session.scalar(select(Model.id).where(Model.slug == pure.parts[0]).limit(1)) is not None
         )
-    name = pure.name.lower()
-    path = func.rtrim(func.lower(File.storage_path), "/")
-    files = session.execute(
-        select(File.id, File.storage_path, File.backend_id).where(
-            or_(path == name, path.endswith("/" + name, autoescape=True))
-        )
-    ).all()
+    match = text(
+        f"{storage_name_fold_sql('files.storage_path')} = {storage_name_fold_sql(':key')}"
+    ).bindparams(key=key)
+    # One physical object always means one key ends the other.
+    mine = [_fold(p) for p in pure.parts]
+    files = []
+    for row in session.execute(select(File.id, File.storage_path, File.backend_id).where(match)):
+        theirs = [_fold(p) for p in PurePosixPath(row.storage_path).parts]
+        n = min(len(mine), len(theirs))
+        if mine[-n:] == theirs[-n:]:
+            files.append(row)
     if not files:
         return False
     replicas: dict[int, set[int]] = {}
@@ -253,7 +290,7 @@ def _in_use(
     default = get_default_backend_row_sync(session)
     for file_id, other_key, primary in files:
         # An unsettled row may be written to any backend.
-        if primary is None and PurePosixPath(other_key).as_posix().lower() == str(pure).lower():
+        if primary is None and _fold(PurePosixPath(other_key).as_posix()) == _fold(str(pure)):
             return True
         ids = {primary or (default.id if default else backend_id)} | replicas.get(file_id, set())
         if any(
@@ -293,10 +330,15 @@ def _purge_one(session: Session, settings: Settings, row_id: int) -> bool:
         log.warning("could not delete %s; kept for retry", key, exc_info=True)
         failed = [(row.backend_id, key)]
     if failed:
-        row.attempts += 1
-        if row.attempts < MAX_ATTEMPTS:
+        row.attempts += 1  # for the record: an absent NAS must not use up a quota
+        expired = session.scalar(
+            select(PendingStorageDelete.created_at < func.now() - GIVE_UP_AFTER).where(
+                PendingStorageDelete.id == row_id
+            )
+        )
+        if not expired:
             return False
-        log.error("giving up deleting %s after %d attempts", key, row.attempts)
+        log.error("giving up deleting %s after %d days", key, GIVE_UP_AFTER.days)
     session.execute(delete(PendingStorageDelete).where(PendingStorageDelete.id == row_id))
     return True
 
