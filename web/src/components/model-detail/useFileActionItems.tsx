@@ -10,13 +10,15 @@
  * down the dialog with it).
  */
 import { useState, type ReactNode } from "react";
-import { BoxesIcon, DownloadIcon, EyeIcon, LayoutGridIcon, ImageIcon, StarIcon, Trash2Icon } from "lucide-react";
+import { BoxesIcon, DownloadIcon, EyeIcon, LayoutGridIcon, ImageIcon, StarIcon, Trash2Icon, TriangleRightIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
+import { useCanEditSource } from "@/api/designSources";
 import { useDeleteFile, usePatchModel } from "@/api/library";
 import { canAddToSession, isOrcaSlicerOpenable, useOrcaSlicerEnabled, useOrcaSlicerSession } from "@/api/orcaslicer";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { DesignSourceDialog } from "@/components/model-detail/explorer/DesignSourceDialog";
 import type { OverflowItem } from "@/components/ui/overflow-menu";
 import { useOrcaSlicerLauncher } from "@/components/orcaslicer/useOrcaSlicerLauncher";
 import { usePrinterChoice } from "@/components/orcaslicer/usePrinterChoice";
@@ -48,6 +50,8 @@ export function useFileActionItems({
   const deleteFile = useDeleteFile(model.slug);
   const patchModel = usePatchModel(model.slug);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [sourceOpen, setSourceOpen] = useState(false);
+  const canEditSource = useCanEditSource(model);
   const { t } = useTranslation();
   const orcaslicerEnabled = useOrcaSlicerEnabled();
   const orcaslicer = useOrcaSlicerLauncher(model.slug, orcaslicerEnabled);
@@ -130,6 +134,15 @@ export function useFileActionItems({
         : { disabled: true, title: t("mdFileActions.processing") }),
     },
     {
+      id: "design-source",
+      label: t("designSource.menu"),
+      icon: TriangleRightIcon,
+      // Others only get it where there is something to read.
+      hidden: !canEditSource && !file.design_source_label,
+      ariaLabel: t("designSource.menuAria", { path: file.rel_path }),
+      onSelect: () => setSourceOpen(true),
+    },
+    {
       id: "cover",
       label: t("mdFileActions.setCover"),
       icon: ImageIcon,
@@ -161,6 +174,7 @@ export function useFileActionItems({
   const dialogs = (
     <>
       {orcaslicer.dialog}
+      {sourceOpen ? <DesignSourceDialog file={file} model={model} onClose={() => setSourceOpen(false)} /> : null}
       <ConfirmDialog
         open={confirmDeleteOpen}
         onOpenChange={setConfirmDeleteOpen}

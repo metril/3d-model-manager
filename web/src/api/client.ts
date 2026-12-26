@@ -42,6 +42,8 @@ interface JsonRequestInit extends Omit<RequestInit, "body"> {
  * `{ signal }` so react-query can cancel superseded requests). */
 export interface RequestOptions {
   signal?: AbortSignal;
+  /** Extra headers, e.g. `If-Match`. */
+  headers?: Record<string, string>;
 }
 
 let unauthorizedHandler: (() => void) | null = null;
@@ -168,7 +170,7 @@ async function requestForm<T>(path: string, formData: FormData, method: "POST" |
 export const api = {
   get: <T>(path: string, opts?: RequestOptions) => request<T>(path, { method: "GET", signal: opts?.signal }),
   post: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>(path, { method: "POST", body, signal: opts?.signal }),
-  put: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>(path, { method: "PUT", body, signal: opts?.signal }),
+  put: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>(path, { method: "PUT", body, signal: opts?.signal, headers: opts?.headers }),
   patch: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>(path, { method: "PATCH", body, signal: opts?.signal }),
   delete: <T>(path: string, opts?: RequestOptions) => request<T>(path, { method: "DELETE", signal: opts?.signal }),
   /** Fetch a binary body (CSV, PNG, PDF...) through the shared 401/error handling. */
