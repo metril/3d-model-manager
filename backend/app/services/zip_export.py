@@ -12,6 +12,7 @@ incremental, not "buffer it all, then zip it".
 
 from __future__ import annotations
 
+import errno
 import re
 from collections.abc import AsyncIterator, Sequence
 from pathlib import PurePosixPath
@@ -158,7 +159,9 @@ async def _add_model_entries(
 def _stored(backend: StorageBackend, key: str) -> bool:
     try:
         return backend.exists(key)
-    except OSError:  # e.g. a name too long to have ever been stored
+    except OSError as exc:
+        if exc.errno != errno.ENAMETOOLONG:  # too long to have ever been stored
+            raise  # storage that does not answer is not a missing file
         return False
 
 

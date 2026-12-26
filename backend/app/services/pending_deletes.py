@@ -213,6 +213,18 @@ def unreachable(exc: BaseException) -> bool:
     return isinstance(exc, ValueError) and str(exc).startswith("Failed to connect to ")
 
 
+def mark_down(down: set[int], backend_id: int, exc: BaseException) -> None:
+    """Record in ``down`` that a backend failed with an ``unreachable`` error.
+
+    EIO is what a timed-out network mount reports, but also one bad sector, so
+    it takes a second failure to skip the backend. The first is remembered as
+    the negated id."""
+    if getattr(exc, "errno", None) == errno.EIO and -backend_id not in down:
+        down.add(-backend_id)
+    else:
+        down.add(backend_id)
+
+
 class _Skipped(Exception):
     """A queued delete left for a later run: a backend it needs is down."""
 
@@ -360,7 +372,7 @@ def _same_object(
         if other is None or getattr(exc, "unreachable_backend", None) is not other:
             raise
         log.warning("backend %s is unreachable; deletes that need it wait", other_id, exc_info=True)
-        down.add(other_id)
+        mark_down(down, other_id, exc)
         raise _Skipped from None
     if not shared:
         return False
@@ -450,7 +462,7 @@ def _purge_one(session: Session, settings: Settings, row_id: int, down: set[int]
         failed = [(row.backend_id, key)]
     except Exception as exc:
         if unreachable(exc) and backend_id is not None:
-            down.add(backend_id)
+            mark_down(down, backend_id, exc)
         log.warning("could not delete %s; kept for retry", key, exc_info=True)
         failed = [(row.backend_id, key)]
     if failed:

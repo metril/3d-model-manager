@@ -164,7 +164,7 @@ def reap_unverified_files_sync(
             raise
         except Exception as exc:
             if pending_deletes.unreachable(exc) and backend_id is not None:
-                down.add(backend_id)
+                pending_deletes.mark_down(down, backend_id, exc)
             session.rollback()
             log.exception("could not check unverified file %s", fid)
             continue

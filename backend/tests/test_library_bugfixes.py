@@ -318,6 +318,23 @@ async def test_zip_lists_files_missing_from_storage(
     assert "a.stl" in zf.read(f"{model['slug']}/MISSING-FILES.txt").decode()
 
 
+def test_zip_does_not_call_an_unanswered_file_missing() -> None:
+    import errno
+
+    from app.services.zip_export import _stored
+
+    class Backend:
+        def __init__(self, code: int) -> None:
+            self.code = code
+
+        def exists(self, key: str) -> bool:
+            raise OSError(self.code, "failed")
+
+    assert _stored(Backend(errno.ENAMETOOLONG), "a.stl") is False
+    with pytest.raises(OSError):
+        _stored(Backend(errno.EHOSTUNREACH), "a.stl")
+
+
 # -- derivatives ------------------------------------------------------------
 
 

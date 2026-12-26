@@ -67,6 +67,36 @@ async def test_dead_backend_is_tried_once_and_others_still_run(db_session, tmp_p
     assert _left() == 10
 
 
+async def test_one_bad_object_does_not_hold_up_its_backend(db_session, tmp_path, monkeypatch):
+    _one, healthy = await _make_backend(db_session, tmp_path, "one", is_default=True)
+    keys = [f"m/r/{i}.stl" for i in range(5)]
+    for key in keys:
+        healthy.write(key, [b"x"])
+    real = LocalStorageBackend.exists
+
+    def exists(self, key):
+        if key == keys[0]:
+            raise OSError(errno.EIO, "input/output error")
+        return real(self, key)
+
+    monkeypatch.setattr(LocalStorageBackend, "exists", exists)
+    _queue([(_one.id, key) for key in keys])
+    with base.sync_session() as s:
+        assert pending_deletes.retry_sync(s, get_settings()) == 4
+    assert _left() == 1
+
+
+async def test_a_mount_that_only_reports_eio_is_skipped(db_session, tmp_path, monkeypatch):
+    _one, _healthy, nas, _dead, calls = await _two_backends(
+        db_session, tmp_path, monkeypatch, OSError(errno.EIO, "input/output error")
+    )
+    _queue([(nas, f"m/r/{i}.stl") for i in range(10)])
+    with base.sync_session() as s:
+        assert pending_deletes.retry_sync(s, get_settings()) == 0
+    assert len(calls) == 2
+    assert _left() == 10
+
+
 async def test_probe_of_a_dead_backend_is_tried_once(db_session, tmp_path, monkeypatch):
     """The dead backend is only the "other" side: a file there shares the name."""
     one, healthy, nas, dead, _ = await _two_backends(db_session, tmp_path, monkeypatch)
