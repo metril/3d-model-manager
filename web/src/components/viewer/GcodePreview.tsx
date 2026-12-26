@@ -17,8 +17,10 @@
  */
 import { useEffect, useRef, useState } from "react";
 import type { WebGLPreview } from "gcode-preview";
+import type * as THREE from "three";
 
 import { usePrinters, usePrinterStatus } from "@/api/printers";
+import { useContextRecovery } from "@/components/viewer/contextRecovery";
 import { countSliceLayers, layerZHeights, sliceLayerLabel } from "@/lib/gcodeLayerZ";
 import { isTooLarge, TOO_LARGE_TO_PREVIEW_BYTES } from "@/lib/gcodeLimits";
 import { useTranslation } from "react-i18next";
@@ -77,6 +79,26 @@ export function GcodePreview({
     volumeRef.current = resolvedBuildVolume;
   });
 
+  // A context lost for good gets a new canvas; layer and camera carry over.
+  const kept = useRef<{ layer: number; position: THREE.Vector3; target: THREE.Vector3 } | null>(null);
+  const { generation, failed, watch } = useContextRecovery(() => {
+    const preview = previewRef.current;
+    if (preview && status === "ready") {
+      kept.current = { layer, position: preview.camera.position.clone(), target: preview.controls.target.clone() };
+    }
+  });
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const unwatch = watch(canvas, () => previewRef.current?.renderer.getContext().isContextLost() ?? false);
+    const restored = () => previewRef.current?.render();
+    canvas.addEventListener("webglcontextrestored", restored);
+    return () => {
+      unwatch();
+      canvas.removeEventListener("webglcontextrestored", restored);
+    };
+  }, [generation, watch]);
+
   useEffect(() => {
     const controller = new AbortController();
     let cancelled = false;
@@ -111,13 +133,20 @@ export function GcodePreview({
           ...(colorRef.current ? { extrusionColor: colorRef.current } : {}),
         });
         preview.processGCode(text);
+        const view = kept.current;
+        kept.current = null;
+        if (view) {
+          preview.camera.position.copy(view.position);
+          preview.controls.target.copy(view.target);
+          preview.controls.update();
+        }
         preview.render();
         previewRef.current = preview;
         setSliceMeta({ sliceLayers: countSliceLayers(text), layerZ: layerZHeights(preview.layers) });
 
         const total = preview.maxLayerIndex + 1;
         setLayerCount(total);
-        setLayer(total);
+        setLayer(view ? Math.min(view.layer, total) : total);
         setStatus("ready");
       } catch {
         if (!cancelled) setStatus("error");
@@ -132,7 +161,7 @@ export function GcodePreview({
       previewRef.current = null;
     };
     // Colour is applied by the effect below without re-parsing.
-  }, [fileId, plate, resolvedBuildVolume.x, resolvedBuildVolume.y, resolvedBuildVolume.z]);
+  }, [fileId, plate, resolvedBuildVolume.x, resolvedBuildVolume.y, resolvedBuildVolume.z, generation]);
 
   useEffect(() => {
     const preview = previewRef.current;
@@ -177,7 +206,7 @@ export function GcodePreview({
 
   const shown = sliceLayerLabel(layer, layerCount, sliceMeta.sliceLayers);
 
-  if (status === "error") {
+  if (status === "error" || failed) {
     return <p className="py-8 text-center text-sm text-muted-foreground">{t("viewer.gcode.error")}</p>;
   }
 
@@ -192,7 +221,7 @@ export function GcodePreview({
   return (
     <div className="space-y-2">
       <div className="aspect-video w-full overflow-hidden rounded-lg border border-border bg-muted">
-        <canvas ref={canvasRef} className="h-full w-full" />
+        <canvas key={generation} ref={canvasRef} className="h-full w-full" />
       </div>
       {status === "loading" ? (
         <p className="text-center text-sm text-muted-foreground">{t("viewer.gcode.loading")}</p>
