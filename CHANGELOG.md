@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.43.0](https://github.com/metril/3d-model-manager/compare/v0.42.0...v0.43.0) (2026-12-26)
+
+
+### Features
+
+* **api:** library scope and model, version and file routes ([#456](https://github.com/metril/3d-model-manager/issues/456)) ([069aba7](https://github.com/metril/3d-model-manager/commit/069aba73035eb9418dfbe91544039db622d2ee49))
+* **library:** assembled and exploded preview images ([#463](https://github.com/metril/3d-model-manager/issues/463)) ([17a5b34](https://github.com/metril/3d-model-manager/commit/17a5b34ee98f9e4c5bf538c5cb552abc1307500c))
+* **library:** assemblies, exploded views and design sources ([#460](https://github.com/metril/3d-model-manager/issues/460)) ([44f6f88](https://github.com/metril/3d-model-manager/commit/44f6f88570cca07796d8cfc6032e6440179ec67a))
+* **mcp:** MCP server for the library API ([#462](https://github.com/metril/3d-model-manager/issues/462)) ([0cfd4ec](https://github.com/metril/3d-model-manager/commit/0cfd4ec13a02a85ae822eae7931f36530d051b70))
+* **pipeline:** keep parts of multi-part 3MF and STEP files ([#457](https://github.com/metril/3d-model-manager/issues/457)) ([d6920bd](https://github.com/metril/3d-model-manager/commit/d6920bdc4e7f6a09848a679d6e77ad6159a472bd))
+* **viewer:** show assemblies and saved exploded views ([#459](https://github.com/metril/3d-model-manager/issues/459)) ([3ade315](https://github.com/metril/3d-model-manager/commit/3ade3156c6bbe213b4e1123532d7859e77034fe3))
+* **web:** design source details, and docs ([#461](https://github.com/metril/3d-model-manager/issues/461)) ([d3b8b0f](https://github.com/metril/3d-model-manager/commit/d3b8b0fc7f41bb40575a118eb42517cc860c44ef))
+
+
+### Bug Fixes
+
+* **library:** assembly review fixes ([#464](https://github.com/metril/3d-model-manager/issues/464)) ([af8c13d](https://github.com/metril/3d-model-manager/commit/af8c13d6726dd6f55facdb9593d903373128bf7e))
+* **library:** keep files copied into a new version ([069aba7](https://github.com/metril/3d-model-manager/commit/069aba73035eb9418dfbe91544039db622d2ee49))
+
 ## [0.42.0](https://github.com/metril/3d-model-manager/compare/v0.41.0...v0.42.0) (2026-12-15)
 
 
