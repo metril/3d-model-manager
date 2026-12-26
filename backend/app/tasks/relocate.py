@@ -55,7 +55,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings, get_settings
 from app.models import File, FileLocation, Model, Revision
 from app.models.tag_links import model_file_tags
-from app.services import jobs
+from app.services import assembly_files, jobs
 from app.services.library import (
     _escape_like,
     file_store_pending_sync,
@@ -399,6 +399,7 @@ def _move_file_to(s: Session, settings: Settings, file: File, new: str) -> None:
         file.storage_path = new
         file.rel_path = new.split("/", 2)[2]
         _rekey_file_tags(s, file, old_rel)
+        assembly_files.rename_file(s, file.revision_id, old_rel, file.rel_path)
         s.flush()
         s.commit()
     except Exception:

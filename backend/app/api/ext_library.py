@@ -65,9 +65,10 @@ class LibraryRoute(APIRoute):
             except HTTPException as exc:
                 request.state.error = exc
                 code = getattr(exc, "code", None) or _CODES.get(exc.status_code, "error")
-                return JSONResponse(
-                    {"detail": str(exc.detail), "code": code}, exc.status_code, exc.headers
-                )
+                body = {"detail": str(exc.detail), "code": code}
+                if errors := getattr(exc, "errors", None):
+                    body["errors"] = errors
+                return JSONResponse(body, exc.status_code, exc.headers)
             except RequestValidationError as exc:
                 request.state.error = exc
                 errors = [{"loc": list(e["loc"]), "msg": e["msg"]} for e in exc.errors()]

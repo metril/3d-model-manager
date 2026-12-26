@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import Settings
-from app.models import ApiToken, Blob, Category, File, Job, Model, Revision, Tag, User
+from app.models import ApiToken, Blob, BlobParts, Category, File, Job, Model, Revision, Tag, User
 from app.models.enums import DerivativeKind, DerivativeStatus
 from app.models.library import model_tags
 from app.schemas.ext_library import (
@@ -39,8 +39,8 @@ from app.schemas.ext_library import (
 )
 from app.schemas.library import ModelCategoryOut
 from app.schemas.uploads import DuplicateUploadOut
+from app.services import blob_parts, layout, library
 from app.services import jobs as jobs_service
-from app.services import layout, library
 from app.services import tags as tags_svc
 from app.services.library import OpError
 from app.services.permissions import load_grants
@@ -443,6 +443,13 @@ async def _conversions(db: AsyncSession, files: Sequence[File]) -> dict[int, Con
         )
         job_states = dict(rows.tuples().all())
 
+    rows = await db.scalars(
+        select(BlobParts)
+        .where(BlobParts.blob_hash.in_(hashes))
+        .execution_options(populate_existing=True)
+    )
+    parts = {p.blob_hash: p.status.value for p in rows if p.version >= blob_parts.PARTS_VERSION}
+
     out = {}
     for f in files:
         blob = blobs[f.blob_hash]
@@ -460,6 +467,11 @@ async def _conversions(db: AsyncSession, files: Sequence[File]) -> dict[int, Con
             # Tool errors name server paths: keep only the file names.
             error = _DIRS.sub("", glb.error or "")
             out[f.id] = ConversionOut(state="failed", error=error[:300] or None)
+        out[f.id].parts = (
+            parts.get(f.blob_hash, "pending")
+            if blob_parts.is_multi_part_format(blob.format)
+            else "single"
+        )
     return out
 
 
@@ -472,6 +484,10 @@ async def get_version(
         key=lambda f: f.rel_path,
     )
     conversions = await _conversions(db, files)
+    # Local import: design_sources builds on this module.
+    from app.services import design_sources
+
+    sources = await design_sources.for_files(db, revision.id, files)
     return VersionDetail(
         **_version(revision, model.current_revision_id),
         model_id=model.id,
@@ -484,6 +500,7 @@ async def get_version(
                 hash=f.blob_hash,
                 format=f.blob.format,
                 conversion=conversions[f.id],
+                design_source=(sources[f.id].model_dump(mode="json") if f.id in sources else None),
             )
             for f in files
         ],

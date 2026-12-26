@@ -47,6 +47,7 @@ from app.api import (
     archive_gcode,
     archives,
     archives_extras,
+    assemblies,
     auth,
     batches,
     blobs,
@@ -58,6 +59,7 @@ from app.api import (
     events,
     ext,
     ext_library,
+    ext_library_assemblies,
     ext_v2,
     external_links,
     features,
@@ -124,6 +126,7 @@ api_router.include_router(oidc.public_router)
 api_router.include_router(ext.router)
 api_router.include_router(ext_v2.router)
 api_router.include_router(ext_library.router)
+api_router.include_router(ext_library_assemblies.router)
 api_router.include_router(events.router)
 api_router.include_router(slicer.router)
 api_router.include_router(metrics.router)
@@ -155,6 +158,7 @@ protected_router.include_router(combine.router)
 protected_router.include_router(trash.router)
 protected_router.include_router(blobs.router)
 protected_router.include_router(revisions.router)
+protected_router.include_router(assemblies.router)
 protected_router.include_router(files.router)
 protected_router.include_router(tags.router)
 protected_router.include_router(notes.router)
