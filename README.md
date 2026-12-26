@@ -675,6 +675,86 @@ finish; the difference becomes `prints.energy_kwh`, priced by
 is folded into `total_cost` and, when billing is on, the P7 cost-center
 charge.
 
+## Library API, MCP, assemblies and source files
+
+For scripts and AI assistants that manage your models. Everything here needs an
+API key with the **`library`** scope (**Settings → API keys**), which can be
+combined only with `read`; other keys, including `read` keys, get 403. Send it
+as `Authorization: Bearer <key>` or `X-API-Key: <key>`. A key can browse and
+download every model, but creates and edits only models its own user created
+(admins included). Nothing here prints, queues, controls a printer, deletes or
+overwrites. Requests count against the key's rate limit (429 when over) and
+writes are audit-logged.
+
+### Routes
+
+All under `/api/ext/v2/library`. Errors are `{"detail": …, "code": …}`.
+
+| Route | Purpose |
+|---|---|
+| `GET /models`, `POST /models` | search (`q`, `tag`, `category_id`, `mine`, `page`, `page_size`); create |
+| `GET`, `PATCH /models/{id}` | details; change name, description, category, tags, metadata |
+| `GET`, `POST /models/{id}/versions` | list; new version (`base_version_id`, `replace_paths`) |
+| `GET /versions/{id}` | files, design sources, conversion state |
+| `PUT /versions/{id}/files?path=` | upload a raw body to a new path of the current version |
+| `GET /files/{id}/content` | download |
+| `GET /files/{id}/parts` | parts of a 3MF or STEP file |
+| `GET`, `PUT /files/{id}/design-source` | design source details |
+| `GET`, `PUT /versions/{id}/assembly` | assembly and saved exploded views |
+| `GET /versions/{id}/assembly/image?view=` | 1024 px PNG; 202 with `Retry-After` while it renders |
+| `GET /categories`, `GET /tags` | id and name |
+
+Both `PUT`s of details replace the whole record and need `If-None-Match: *` to
+create or `If-Match: "v<n>"` to update (428 without, 412 if it changed). Only a
+model's current version can be written.
+
+**Changing a file** never overwrites: make a new version with the path in
+`replace_paths`, then upload that path to the new version. The old version stays
+as it was. Uploading an existing path gives 409.
+
+### MCP
+
+The app is an [MCP](https://modelcontextprotocol.io) server at `<app URL>/mcp`
+(streamable HTTP), with the same key and the same rules. For Claude Code:
+
+```bash
+claude mcp add --transport http 3d-model-manager https://models.example.com/mcp \
+  --header "Authorization: Bearer $TDMM_KEY"
+```
+
+Other clients need the URL and that header. **Clients that only offer OAuth
+sign-in do not work**: there is no OAuth on `/mcp`. When a public URL is set
+(**Settings → Server**), the request's `Host` must be that host or a loopback
+name, and an `Origin` header, if sent, must equal it.
+
+Tools: `search_models`, `get_model`, `list_versions`, `get_version`,
+`list_categories`, `list_tags`, `get_parts`, `get_assembly`,
+`get_design_source`, `get_assembly_image`, `create_model`, `create_version`,
+`update_model`, `set_assembly`, `set_design_source`,
+`get_upload_instructions`, `get_download_url`. File bytes do not go through MCP:
+the last two return an HTTP request for the client to send with its own key.
+
+### Assemblies and exploded views
+
+A version can hold one assembly: components that point at a file, or at one part
+of a multi-part 3MF or STEP file, with their placements, optional groups, and
+saved exploded views (a direction and distance per component, optionally
+numbered as steps). Lengths are millimetres with Z up, as in the source files.
+Assemblies are written through the API or MCP; the web viewer only displays them.
+A new version copies the assembly, and components whose file or part has since
+changed or gone are flagged `changed` or `missing`.
+
+### Source files
+
+Any file can be marked as the design source it came from (FreeCAD, OpenSCAD,
+Fusion, a cloud design by link, or anything else) with **Design source…** in the
+file's menu: CAD tool and version, design name, `https` link, units, key
+parameters, the files and parts made from it, notes and other details. The row
+then carries a "<tool> source" label. The app never opens the file and never
+fetches the link; units are information only. Only the model's owner or an admin
+can edit these in the web app. Details follow renames, moves and new versions;
+deleting the file removes them.
+
 ## Slicer integration (OrcaSlicer / Bambu Studio)
 
 **No plugin hook exists.** Neither OrcaSlicer nor Bambu Studio has a plugin SDK, and its
