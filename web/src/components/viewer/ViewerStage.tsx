@@ -64,7 +64,7 @@ export function PlaceholderCard({
   destructive?: boolean;
 }) {
   return (
-    <Card className="mx-auto mt-8 max-w-md">
+    <Card className="mx-auto mt-8 w-full max-w-md">
       <CardHeader className="items-center text-center">
         <CardTitle className={destructive ? "text-destructive" : undefined}>{title}</CardTitle>
         <CardDescription>{description}</CardDescription>

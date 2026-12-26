@@ -26,6 +26,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { readLastSlicer, SLICER_OPTIONS, type SlicerOption } from "@/lib/slicers";
 
 export function OpenInSlicerButton({
@@ -49,28 +50,48 @@ export function OpenInSlicerButton({
     await open(slicer);
   }
 
+  // The built-in OrcaSlicer also says "Open in OrcaSlicer", so the desktop one says where it opens.
+  const local = (slicer: SlicerOption) => slicer.id === "orcaslicer";
+  const openLabel = (slicer: SlicerOption) =>
+    t(local(slicer) ? "mdSlicer.openInLocal" : "mdSlicer.openIn", { slicer: slicer.label });
+
+  const main = (
+    <Button
+      type="button"
+      variant="outline"
+      size={size}
+      className="rounded-r-none"
+      disabled={pending}
+      aria-label={
+        onSlice
+          ? t("mdSlicer.slice")
+          : t(local(lastSlicer) ? "mdSlicer.openAriaLocal" : "mdSlicer.openAria", { path: file.rel_path, slicer: lastSlicer.label })
+      }
+      onClick={() => (onSlice ? onSlice() : void openIn(lastSlicer))}
+    >
+      {onSlice ? (
+        <>
+          <ScissorsIcon className="size-4" />
+          {t("mdSlicer.sliceEllipsis")}
+        </>
+      ) : size === "icon-sm" ? (
+        <ExternalLinkIcon className="size-4" />
+      ) : (
+        openLabel(lastSlicer)
+      )}
+    </Button>
+  );
+
   return (
     <div className="inline-flex">
-      <Button
-        type="button"
-        variant="outline"
-        size={size}
-        className="rounded-r-none"
-        disabled={pending}
-        aria-label={onSlice ? t("mdSlicer.slice") : t("mdSlicer.openAria", { path: file.rel_path, slicer: lastSlicer.label })}
-        onClick={() => (onSlice ? onSlice() : void openIn(lastSlicer))}
-      >
-        {onSlice ? (
-          <>
-            <ScissorsIcon className="size-4" />
-            {t("mdSlicer.sliceEllipsis")}
-          </>
-        ) : size === "icon-sm" ? (
-          <ExternalLinkIcon className="size-4" />
-        ) : (
-          t("mdSlicer.openIn", { slicer: lastSlicer.label })
-        )}
-      </Button>
+      {size === "icon-sm" ? (
+        <Tooltip>
+          <TooltipTrigger asChild>{main}</TooltipTrigger>
+          <TooltipContent>{openLabel(lastSlicer)}</TooltipContent>
+        </Tooltip>
+      ) : (
+        main
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button
@@ -87,7 +108,7 @@ export function OpenInSlicerButton({
         <DropdownMenuContent align="end">
           {SLICER_OPTIONS.map((slicer) => (
             <DropdownMenuItem key={slicer.id} onSelect={() => void openIn(slicer)}>
-              {onSlice ? t("mdSlicer.openIn", { slicer: slicer.label }) : slicer.label}
+              {onSlice ? openLabel(slicer) : slicer.label}
             </DropdownMenuItem>
           ))}
         </DropdownMenuContent>

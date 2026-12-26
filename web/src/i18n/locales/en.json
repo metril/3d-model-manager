@@ -1782,7 +1782,7 @@
     "endError": "Could not end the OrcaSlicer session",
     "tab": "Open in a tab",
     "window": "Open in a window",
-    "printer": "Printer",
+    "printer": "Load filaments from",
     "printerOption": "Printer: {{name}}",
     "printerOptionAria": "Open OrcaSlicer with {{name}}'s filaments",
     "disabled": "OrcaSlicer is not enabled. An admin can turn it on in Settings, Server.",
@@ -1798,6 +1798,7 @@
     "errGeneric": "Could not open the file in OrcaSlicer",
     "openFile": "Open {{path}} in OrcaSlicer",
     "options": "OrcaSlicer options",
+    "thisComputer": "On this computer",
     "saveHint": "Save project keeps settings (re-sliced on print). Export plate sliced file prints exactly this slice."
   },
   "smtp": {
@@ -5169,6 +5170,8 @@
     "openAria": "Open {{path}} in {{slicer}}",
     "sliceEllipsis": "Slice…",
     "openIn": "Open in {{slicer}}",
+    "openInLocal": "Open in {{slicer}} (this computer)",
+    "openAriaLocal": "Open {{path}} in {{slicer}} (this computer)",
     "choose": "Choose slicer"
   },
   "mdRail": {

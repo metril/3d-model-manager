@@ -11,7 +11,8 @@ import { FormatIcon } from "@/components/FormatIcon";
 import { CategoryPicker } from "@/components/gallery/CategoryPicker";
 import { OpenInSlicerButton } from "@/components/model-detail/OpenInSlicerButton";
 import { SendToPrinterButton } from "@/components/model-detail/SendToPrinterButton";
-import { OrcaSlicerSplitButton } from "@/components/orcaslicer/OrcaSlicerSplitButton";
+import { OrcaSlicerSplitButton, SlicerButtonPlaceholder } from "@/components/orcaslicer/OrcaSlicerSplitButton";
+import { useBuiltinSlicer } from "@/components/orcaslicer/useBuiltinSlicer";
 import { TagChip } from "@/components/tags/TagChip";
 import { TagPicker } from "@/components/tags/TagPicker";
 import { tagRefsOf } from "@/components/tags/tagRefs";
@@ -35,7 +36,7 @@ function Kv({ label, children }: { label: string; children: ReactNode }) {
  * actions. Fields come from the gallery summary plus the (cached) model detail query. */
 export function ModelPreviewPane({ model, onClose }: { model: ModelSummary; onClose: () => void }) {
   const { t } = useTranslation();
-  const detail = useModel(model.slug).data;
+  const { data: detail, isPending: detailPending } = useModel(model.slug);
   const patch = usePatchModel(model.slug);
   const setTags = useSetEntityTags();
   const [coverErrored, setCoverErrored] = useState(false);
@@ -55,6 +56,7 @@ export function ModelPreviewPane({ model, onClose }: { model: ModelSummary; onCl
   const slicerFile = pickBestSlicerFile(files) ?? model.best_slicer_file ?? undefined;
   const printFile = model.printable_file ?? model.best_slicer_file ?? undefined;
   const orcaFile = files.find((f) => f.verified_at && isOrcaSlicerOpenable(f));
+  const slicerButton = useBuiltinSlicer(orcaFile, detailPending);
   const tags = tagRefsOf(detail ?? model);
   const category = detail?.category ?? model.category ?? null;
   const showCover = model.cover !== null && !coverErrored;
@@ -143,10 +145,14 @@ export function ModelPreviewPane({ model, onClose }: { model: ModelSummary; onCl
           <StarIcon className={model.favorite ? "size-4 fill-warning text-warning" : "size-4"} />
         </Button>
         {printFile ? <SendToPrinterButton file={printFile} size="icon" variant="outline" /> : null}
-        {slicerFile ? <OpenInSlicerButton file={slicerFile} size="default" /> : null}
-        {orcaFile ? <OrcaSlicerSplitButton file={orcaFile} slug={model.slug} showLabel /> : null}
-        <span className="flex-1" />
-        <Button asChild>
+        {slicerButton === "builtin" ? (
+          <OrcaSlicerSplitButton file={orcaFile!} desktopFile={slicerFile} slug={model.slug} showLabel />
+        ) : slicerButton === "pending" ? (
+          slicerFile || orcaFile ? <SlicerButtonPlaceholder /> : null
+        ) : slicerFile ? (
+          <OpenInSlicerButton file={slicerFile} size="default" />
+        ) : null}
+        <Button asChild className="ml-auto">
           <Link to="/models/$slug" params={{ slug: model.slug }}>
             {t("library.preview.openPage")}
           </Link>
