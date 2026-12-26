@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.43.3](https://github.com/metril/3d-model-manager/compare/v0.43.2...v0.43.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* data loss, permissions, printing and layout bugs from a full review ([#473](https://github.com/metril/3d-model-manager/issues/473)) ([eb91dca](https://github.com/metril/3d-model-manager/commit/eb91dca3c56b7dfec30943a978e991715f28c847))
+
 ## [0.43.2](https://github.com/metril/3d-model-manager/compare/v0.43.1...v0.43.2) (2026-12-26)
 
 
