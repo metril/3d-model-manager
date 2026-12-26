@@ -1424,9 +1424,14 @@ async def build_revision_detail(
 
     embedded = await embedded_for_files(db, settings, sorted_files)
     parts, printed_in = await file_parts.for_files(db, [f.id for f in sorted_files])
+    # Local import: design_sources builds on this module.
+    from app.services import design_sources
+
+    source_labels = await design_sources.labels_for(db, revision.id)
     files = []
     for f in sorted_files:
         out = FileOut.from_model(f, enrichments.get(f.blob_hash))
+        out.design_source_label = source_labels.get(f.rel_path)
         out.tag_refs = file_refs.get(f.rel_path, [])
         out.embedded = embedded.get(f.id)
         out.parts = parts.get(f.id, [])

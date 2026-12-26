@@ -375,6 +375,8 @@ class FileOut(BaseModel):
     # Sliced prints: the parts on the plate. Part files: the prints (same revision) holding them.
     parts: list[FilePartOut] = []
     printed_in: list[int] = []
+    # "<tool> source" when the file is a design source; details have their own route.
+    design_source_label: str | None = None
 
     @classmethod
     def from_model(cls, file: File, enrichment: FileEnrichment | None = None) -> FileOut:

@@ -3,6 +3,7 @@ import { BoxesIcon, ChevronRightIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { canAddToSession, useOrcaSlicerEnabled, useOrcaSlicerSession } from "@/api/orcaslicer";
+import { DesignSourceChip } from "@/components/model-detail/explorer/DesignSourceChip";
 import { FileEntry, SELECT_CHECKBOX_CLASS, type FileEntryProps } from "@/components/model-detail/explorer/FileEntry";
 import { FileThumb } from "@/components/model-detail/explorer/FileThumb";
 import { fileMetaLine } from "@/components/model-detail/explorer/fileMeta";
@@ -123,6 +124,9 @@ export const FileGroupEntry = memo(function FileGroupEntry({
       />
     ) : null;
   const chips = files.map((file) => <FormatChip key={file.id} file={file} />);
+  // A collapsed group would otherwise hide that one of its files is the source.
+  const sourceLabel = files.find((file) => file.design_source_label)?.design_source_label;
+  const sourceChip = sourceLabel ? <DesignSourceChip label={sourceLabel} /> : null;
   const split = (
     <SplitButton
       fill={layout !== "grid"}
@@ -177,7 +181,7 @@ export const FileGroupEntry = memo(function FileGroupEntry({
           <FileThumb file={thumbFile} className="size-16 shrink-0" />
           <div className="min-w-0 flex-1 space-y-1">
             <MiddleTruncate text={groupLabel} className="font-mono text-xs" />
-            <span className="flex flex-wrap items-center gap-1">{chips}</span>
+            <span className="flex flex-wrap items-center gap-1">{chips}{sourceChip}</span>
             <div className="text-[11px] text-muted-foreground">
               {t("explorer.variant", { count: files.length })} · {humanizeBytes(total)}
             </div>
@@ -203,7 +207,7 @@ export const FileGroupEntry = memo(function FileGroupEntry({
       nameTitle={groupLabel}
       meta={
         <>
-          <span className="flex shrink-0 items-center gap-1">{chips}</span>
+          <span className="flex shrink-0 items-center gap-1">{chips}{sourceChip}</span>
           {meta ? <span className="truncate">{meta}</span> : null}
         </>
       }

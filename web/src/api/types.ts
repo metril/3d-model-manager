@@ -249,6 +249,8 @@ export interface FileOut {
   parts?: FilePartOut[];
   /** Part files: ids of the prints (same revision) that contain them. */
   printed_in?: number[];
+  /** "SolidCraft source" etc.; set when the file is a design source. */
+  design_source_label?: string | null;
 }
 
 export interface SourceMeta {
