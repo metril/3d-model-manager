@@ -407,21 +407,27 @@ def check(kind: ProfileKind, key: str, value: Any, current: Any, limits: Limits)
     return [_scalar(rule, key, v, limits) for v in values]
 
 
-def is_nil(value: Any) -> bool:
-    """ "nil" in every slot: the printer profile's value is used."""
+# A filament may leave these to the printer profile; any other setting needs a value.
+_NIL_KEYS = re.compile("^filament_(retract|deretract|long_retract|z_hop|wipe)")
+
+
+def is_nil(key: str, value: Any) -> bool:
+    """ "nil" in every slot, where that means the printer profile's value is used."""
+    if not _NIL_KEYS.match(key):
+        return False
     values = value if isinstance(value, list) else [value]
     return bool(values) and all(v == "nil" for v in values)
 
 
-def may_inherit(value: Any, shipped_value: Any) -> bool:
+def may_inherit(key: str, value: Any, shipped_value: Any) -> bool:
     """May reset or undo arrive at ``value`` without it passing ``check``?"""
-    return is_nil(value) or (shipped_value is not None and value == shipped_value)
+    return is_nil(key, value) or (shipped_value is not None and value == shipped_value)
 
 
 def judge(kind: ProfileKind, key: str, value: Any, limits: Limits) -> str | None:
     """``"outside"`` the limit, ``"no_limit"`` when there is none to hold the
     value against, or ``None`` when the AI could have set it."""
-    if is_nil(value):
+    if is_nil(key, value):
         return None
     rule = rule_for(kind, key)
     if rule is None or rule.type == "gcode":
@@ -443,7 +449,9 @@ def judge(kind: ProfileKind, key: str, value: Any, limits: Limits) -> str | None
         text = str(item).strip()
         low, high = (50, _WIDTH_PERCENT) if rule.type == "width" and "%" in text else (lo, hi)
         try:
-            if item != "nil" and not low <= _number(text.removesuffix("%")) <= high:
+            if item == "nil" and _NIL_KEYS.match(key):
+                continue
+            if not low <= _number(text.removesuffix("%")) <= high:
                 return "outside"
         except RuleError:
             verdict = "no_limit"

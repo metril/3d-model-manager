@@ -594,6 +594,16 @@ async def test_the_inherited_nil_can_be_reset_and_restored_to(app, world):  # no
     assert await world.data(mine.id) == {**before, **nil}
 
 
+async def test_nil_is_refused_where_a_value_is_needed(app, world):  # noqa: F811
+    await world.profile("Shipped", data=SHIPPED_FILAMENT, source=ProfileSource.SYNCED)
+    await world.profile("Parent", data={"inherits": "Shipped", "nozzle_temperature": ["nil"]})
+    mine = await world.profile("Child", data={"inherits": "Parent", "nozzle_temperature": ["220"]})
+    before = await world.data(mine.id)
+    async with connect(app, world.h) as client:
+        await _refused(client, "save_profile", source_id=mine.id, reset=["nozzle_temperature"])
+    assert await world.data(mine.id) == before
+
+
 async def test_a_copy_says_where_it_came_from_and_what_came_along(
     app,  # noqa: F811
     world,

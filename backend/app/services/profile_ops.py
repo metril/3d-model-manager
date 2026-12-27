@@ -596,7 +596,7 @@ async def _ai_values(
                     raise RuleError("there is no inherited value to go back to")
             # A parent can be anyone's profile: only the preset's own value is trusted.
             elif target != current and not setting_rules.may_inherit(
-                target, (limits.shipped or {}).get(key)
+                key, target, (limits.shipped or {}).get(key)
             ):
                 setting_rules.check(kind, key, target, current, limits)
         except RuleError as exc:
@@ -838,7 +838,7 @@ async def _check_restore(db: AsyncSession, profile: SlicerProfile, snap: dict) -
             elif new is None:
                 if rule.cls != "normal":
                     raise RuleError("would remove the value")
-            elif not setting_rules.may_inherit(new, (limits.shipped or {}).get(key)):
+            elif not setting_rules.may_inherit(key, new, (limits.shipped or {}).get(key)):
                 setting_rules.check(profile.kind, key, new, old, limits)
         except RuleError as exc:
             errors[key] = str(exc)
