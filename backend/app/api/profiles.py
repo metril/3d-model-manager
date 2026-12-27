@@ -49,9 +49,10 @@ from app.schemas.slicing import (
     RecipeUpdate,
     SlicerHealthOut,
 )
-from app.services import ownership
+from app.services import ownership, slicer_history
 from app.services import profile_settings as ps
 from app.services import queue as queue_service
+from app.services.mcp_guard import deny_over_mcp
 from app.services.print_plan import recipe_compatibility_reason, recipe_scope_reason
 from app.services.profile_scope import scope_for_printer
 from app.services.profile_sections import sections_payload
@@ -412,6 +413,7 @@ async def update_profile_settings(
         raise HTTPException(
             status.HTTP_409_CONFLICT, "system profiles are read-only; save as a new profile"
         )
+    before = slicer_history.snapshot(profile)
     profile.data = await _checked_edit(db, profile, payload)
     apply_meta(
         profile,
@@ -419,6 +421,7 @@ async def update_profile_settings(
             db, profile.kind, profile.name, profile.data, profile.printer_model, profile.nozzle_mm
         ),
     )
+    slicer_history.record(db, profile, before, ctx.user.id)
     await db.commit()
     await db.refresh(profile)
     return await _settings_out(db, ctx, profile)
@@ -537,6 +540,7 @@ async def update_profile(
     profile = await _get_profile_or_404(db, profile_id)
     ownership.require_profile_edit(ctx, profile, "edit")
     changes = payload.model_dump(exclude_unset=True)
+    before = slicer_history.snapshot(profile)
     for field, value in changes.items():
         setattr(profile, field, value)
     if changes.keys() & {"name", "data", "printer_model", "nozzle_mm"}:
@@ -553,6 +557,7 @@ async def update_profile(
         )
     if changes and profile.source is ProfileSource.SYNCED:
         profile.source = ProfileSource.BUILTIN  # user-edited: a re-sync must not overwrite it
+    slicer_history.record(db, profile, before, ctx.user.id)
     await db.commit()
     await db.refresh(profile)
     return await _profile_full(db, ctx, profile)
@@ -568,6 +573,7 @@ async def delete_profile(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> None:
+    deny_over_mcp()
     profile = await _get_profile_or_404(db, profile_id)
     ownership.require_profile_edit(ctx, profile, "delete")
 
@@ -1130,8 +1136,10 @@ async def update_recipe(
     target = ("target_printer_id", "target_printer_model", "printer_profile_id")
     if any(f in changes and changes[f] != getattr(recipe, f) for f in target):
         await queue_service.requeue_retargeted(db, recipe_id, ctx)
+    before = slicer_history.snapshot(recipe)
     for field, value in changes.items():
         setattr(recipe, field, value)
+    slicer_history.record(db, recipe, before, ctx.user.id)
     await db.commit()
     await db.refresh(recipe)
     return (await _recipe_outs(db, ctx, [recipe]))[0]
@@ -1147,6 +1155,7 @@ async def delete_recipe(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> None:
+    deny_over_mcp()
     recipe = await _get_recipe_or_404(db, recipe_id)
     ownership.require_edit(ctx, recipe.created_by_user_id, "recipe", "delete")
     used_by = await db.scalar(

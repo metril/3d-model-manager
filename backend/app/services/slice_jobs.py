@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from dataclasses import asdict
 
 import anyio
 from fastapi import HTTPException, status
@@ -23,6 +24,7 @@ from app.schemas.slicing import SliceJobIn, SliceJobOut
 from app.services import file_settings as file_settings_service
 from app.services import library
 from app.services.bed_fit import guard_plate_index, guard_recipe_fit
+from app.services.mcp_guard import current_origin
 from app.services.queue import SLICEABLE_FORMATS
 from app.services.server_config import get_server_config
 from app.services.slicer_client import client_from_config
@@ -113,6 +115,7 @@ async def create_job(
         state="queued",
         celery_id=str(job_id),
         created_by_user_id=user_id,
+        **asdict(current_origin()),
     )
     db.add(job)
     await db.commit()

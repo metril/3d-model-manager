@@ -10,6 +10,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     Float,
     ForeignKey,
     Identity,
@@ -168,6 +169,10 @@ class SliceJob(Base):
     created_by_user_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # Where the job came from (``app.services.mcp_guard.Origin``).
+    via: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'app'"))
+    via_id: Mapped[int | None] = mapped_column(BigInteger)
+    via_label: Mapped[str | None] = mapped_column(String)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         server_default=func.now(), onupdate=func.now(), nullable=False
@@ -197,3 +202,30 @@ class SlicerPipeline(Base):
     updated_at: Mapped[datetime] = mapped_column(
         server_default=func.now(), onupdate=func.now(), nullable=False
     )
+
+
+class SlicerVersion(Base):
+    """What one edit of a profile or recipe replaced (``slicer_history``)."""
+
+    __tablename__ = "slicer_versions"
+    __table_args__ = (
+        CheckConstraint(
+            "(profile_id IS NULL) <> (recipe_id IS NULL)", name="ck_slicer_versions_one_owner"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    profile_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("slicer_profiles.id", ondelete="CASCADE"), index=True
+    )
+    recipe_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("print_recipes.id", ondelete="CASCADE"), index=True
+    )
+    snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    user_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    via: Mapped[str] = mapped_column(String, nullable=False, server_default=text("'app'"))
+    via_id: Mapped[int | None] = mapped_column(BigInteger)
+    via_label: Mapped[str | None] = mapped_column(String)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)

@@ -29,6 +29,12 @@ class KeyAuth:
     key: ApiToken
     ctx: AuthContext
     owner_admin: bool
+    owner_perms: frozenset[str]
+
+    def has_scope(self, scope: str) -> bool:
+        """The key carries ``scope`` and its owner still has what it needs."""
+        needs = api_tokens.SCOPE_NEEDS.get(scope, frozenset())
+        return scope in (self.key.scopes or []) and needs <= self.owner_perms
 
     def allowed_printer(self, printer_id: int) -> bool:
         return not self.key.printer_ids or printer_id in self.key.printer_ids
@@ -72,7 +78,7 @@ async def authenticate(
     perms = (owner_perms & api_tokens.scope_perms(key.scopes)) - {"admin"}
     ctx = AuthContext(user=owner, session=None, perms=perms, printer_acl=acl, groups=groups)
 
-    return KeyAuth(key=key, ctx=ctx, owner_admin=owner_admin)
+    return KeyAuth(key=key, ctx=ctx, owner_admin=owner_admin, owner_perms=owner_perms)
 
 
 async def require_key(

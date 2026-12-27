@@ -36,6 +36,7 @@ from app.printers.base import cmd_reply_channel, command_channel
 from app.printers.capabilities import capabilities_for
 from app.printers.gcode3mf import printable_objects
 from app.services import drying, plate_guard
+from app.services.mcp_guard import deny_over_mcp
 from app.services.printer_state import hold_unacknowledged, read_state_async
 from app.services.redis_pool import get_async_redis
 from app.services.storage_backends import resolve_backend_for_file
@@ -156,6 +157,7 @@ async def run_command(
     *,
     audit_extra: dict | None = None,
 ) -> JSONResponse:
+    deny_over_mcp()
     try:
         clean = cmds.validate(command, args)
     except cmds.CommandError as e:

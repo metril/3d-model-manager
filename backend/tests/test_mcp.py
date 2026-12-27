@@ -19,9 +19,9 @@ from mcp.client.streamable_http import streamable_http_client
 from PIL import Image as PILImage
 from sqlalchemy import select
 
-from app import mcp_server
 from app.config import get_settings
 from app.main import create_app
+from app.mcp_tools import library as mcp_library
 from app.models import ApiToken, AuditLog
 from app.models.enums import DerivativeStatus
 from app.services.server_config import get_server_config, set_server_config
@@ -318,7 +318,7 @@ async def test_assembly_image(app, rest, make_key, db_session, monkeypatch):
 
         with monkeypatch.context() as patch:  # no worker takes the job
             patch.setattr(task.render, "apply_async", lambda **_: None)
-            patch.setattr(mcp_server, "_IMAGE_WAIT_S", 0)
+            patch.setattr(mcp_library, "_IMAGE_WAIT_S", 0)
             result = await client.call_tool("get_assembly_image", {"version_id": vid})
         assert not result.is_error
         assert "ask again in 3 s" in result.content[0].text
@@ -339,7 +339,7 @@ def test_large_picture_is_scaled_down():
     noise = PILImage.frombytes("RGB", (1024, 1024), random.randbytes(1024 * 1024 * 3))
     out = io.BytesIO()
     noise.save(out, format="PNG")
-    assert len(mcp_server._fit(out.getvalue())) <= mcp_server._MAX_IMAGE
+    assert len(mcp_library._fit(out.getvalue())) <= mcp_library._MAX_IMAGE
 
 
 async def test_each_write_is_refused_to_others(app, rest, make_key, db_session):

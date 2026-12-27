@@ -104,6 +104,7 @@ from app.services import camera_state as cs
 from app.services import firmware as fw
 from app.services import hms as hms_svc
 from app.services.app_config import get_app_config
+from app.services.mcp_guard import deny_over_mcp
 from app.services.permissions import can_print_async
 from app.services.print_plan import create_job
 from app.services.printer_overview import build_overview
@@ -420,6 +421,7 @@ async def _refile_live_files(settings: Settings, printer_id: int) -> None:
     dependencies=[Depends(require_perm("settings:write"))],
 )
 async def delete_printer(printer_id: int, db: AsyncSession = Depends(get_db)) -> None:
+    deny_over_mcp()
     printer = await _get_or_404(db, printer_id)
     # Locked: no job can be created on it between the in-progress check and the delete.
     await db.refresh(printer, with_for_update=True)
@@ -703,6 +705,7 @@ async def _publish_command(
 ) -> str:
     """Command envelope v2: ``{command, args, request_id}`` (printerd writes
     its result to ``cmd_result_key``). Returns the request id."""
+    deny_over_mcp()
     request_id = request_id or uuid.uuid4().hex
     client = get_async_redis(settings.redis_url)
     try:
@@ -880,6 +883,7 @@ async def firmware_upload(
 ) -> dict:
     """Stage the latest image on the printer's SD card. The flash itself is
     always triggered on the printer."""
+    deny_over_mcp()
     info = await printer_firmware(printer_id, db, settings)
     if not info.update_available or not info.download_available:
         raise HTTPException(status.HTTP_409_CONFLICT, "no firmware update available to stage")

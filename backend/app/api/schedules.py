@@ -13,6 +13,7 @@ from app.api.deps import require_perm
 from app.config import Settings, get_settings
 from app.services import schedules, tz
 from app.services import settings_store as store
+from app.services.mcp_guard import deny_over_mcp
 from app.tasks import base
 
 router = APIRouter(
@@ -204,6 +205,7 @@ def _check_runnable(job: schedules.Job) -> None:
 
 @router.post("/jobs/{job_id}/run", status_code=status.HTTP_202_ACCEPTED)
 async def run_job_now(job_id: str) -> dict:
+    deny_over_mcp()
     from app.tasks.schedules import is_running, send_run
 
     job = schedules.BY_ID.get(job_id)

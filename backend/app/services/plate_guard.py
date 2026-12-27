@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.models import AuditLog, Printer
 from app.services import hooks, printer_events
+from app.services.mcp_guard import deny_over_mcp
 from app.services.printer_state import failed_hold_reason
 from app.services.queue_settings import get_queue_config
 
@@ -41,6 +42,7 @@ async def direct_hold(db: AsyncSession, printer: Printer, state: dict | None) ->
 
 def acknowledge_plate(db: AsyncSession, ctx: AuthContext, printer: Printer) -> None:
     """Record the plate as cleared + audit (caller commits, then ``fire_cleared``)."""
+    deny_over_mcp()
     printer.awaiting_plate_clear = False
     printer.plate_cleared_at = datetime.now(UTC)
     db.add(
@@ -55,6 +57,7 @@ def acknowledge_plate(db: AsyncSession, ctx: AuthContext, printer: Printer) -> N
 
 
 async def fire_cleared(printer_id: int, ctx: AuthContext) -> None:
+    deny_over_mcp()
     await anyio.to_thread.run_sync(hooks.plate_cleared, printer_id, ctx.user.id)  # sync DB hook
     await printer_events.anotify_url(get_settings().redis_url, printer_id)  # status shows the flag
 

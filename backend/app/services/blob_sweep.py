@@ -31,6 +31,7 @@ from app.services import settings_store as store
 from app.services.archive import archive_path
 from app.services.archive_blobs import blob_ext, referenced_hashes
 from app.services.derivatives import _derivative_dir
+from app.services.mcp_guard import deny_over_mcp
 from app.services.redis_pool import get_sync_redis
 
 log = logging.getLogger(__name__)
@@ -168,6 +169,7 @@ def run_locked(
     """One sweep under a Redis lock; ``None`` when another is running (or Redis
     is unreachable: fail closed). Keeps records younger than ``keep`` (default:
     the configured keep time). Logs one summary line and records the stats."""
+    deny_over_mcp()
     if keep is None:
         keep = timedelta(hours=schedules.keep_hours(session, settings))
     try:

@@ -161,7 +161,9 @@ async def test_members_never_overtake(
             elif action == "unschedule":
                 r = await client.post(f"{url}/cancel-schedule")
             elif action == "approve":
-                r = await clients["admin"].post(f"{url}/review", json={"decision": "approve"})
+                r = await clients["admin"].post(f"{url}/review", json={"action": "approve"})
+                if e.review_state == ReviewState.PENDING:
+                    assert r.status_code == 200, r.text
             else:
                 retried = e.id if action == "retry" else None
                 r = await client.post(f"{url}/{action}")

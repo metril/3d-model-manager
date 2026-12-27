@@ -34,6 +34,7 @@ from sqlalchemy.orm import Session
 from app.models import CostCenter, GroupMember, LedgerEntry, Print, PrintQueueEntry, User
 from app.models.enums import LedgerKind
 from app.models.printing import PrintJob
+from app.services.mcp_guard import deny_over_mcp
 from app.services.tz import default_name, effective_tz
 
 HOLD_OVER_BUDGET = "over_budget"
@@ -318,6 +319,7 @@ def retry_over_budget(s: Session, cfg: Any, cc_id: int, *, now: datetime | None 
     so a monthly-cap hold can be tested as unholding "on the 1st" without
     waiting for the real calendar to turn over.
     """
+    deny_over_mcp()
     if not cfg.billing_enabled:
         return 0
     items = (

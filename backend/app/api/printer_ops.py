@@ -47,6 +47,7 @@ from app.schemas.printer_ops import (
     SdStorageOut,
 )
 from app.services import ams_backup, kprofiles, plate_guard, printer_events
+from app.services.mcp_guard import deny_over_mcp
 from app.services.printer_state import read_state_async
 from app.services.redis_pool import get_async_redis
 
@@ -208,6 +209,7 @@ async def post_ams_restore(
     ctx: AuthContext = Depends(require_session),
 ) -> AmsRestoreOut:
     """Re-apply the stored snapshot through ``ams_slot_configure`` (+ K-profile select)."""
+    deny_over_mcp()
     printer = await _get_or_404(db, printer_id)
     snap = await ams_backup.load(db, printer_id)
     if snap is None or not snap.get("slots"):
@@ -394,6 +396,7 @@ async def delete_sd(
     settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_session),
 ) -> None:
+    deny_over_mcp()
     norm = _norm(path)
     if norm == "/":
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "path must name a file")
@@ -421,6 +424,7 @@ async def print_sd(
 ) -> JSONResponse:
     """Start a print of ``.3mf`` / ``.gcode.3mf`` already on the SD card and
     record an EXTERNAL ``print_jobs`` row (no library file behind it)."""
+    deny_over_mcp()
     printer = await _get_enabled_or_404(db, printer_id)
     args = payload.model_dump(exclude={"plate_cleared"})
     try:

@@ -56,7 +56,15 @@ SCOPE_PERMS: dict[str, frozenset[str]] = {
     "queue": frozenset({"printers:print"}),
     "upload": frozenset({"library:write"}),
     "library": frozenset({"library:write"}),
+    "profiles": frozenset({"inventory:write"}),
+    "inventory": frozenset({"inventory:write"}),
+    "slice": frozenset(),
+    "files": frozenset({"library:write"}),
 }
+# What a scope's owner must hold although the key is never given it.
+SCOPE_NEEDS: dict[str, frozenset[str]] = {"slice": frozenset({"printers:print"})}
+# MCP areas: each adds tools to a ``library`` key and needs that scope with it.
+AREA_SCOPES = frozenset({"profiles", "inventory", "slice", "files"})
 SCOPES = tuple(SCOPE_PERMS)
 DEFAULT_RATE_LIMIT = 120  # requests / minute / key
 MAX_RATE_LIMIT = 6000
@@ -70,10 +78,12 @@ def scope_perms(scopes: list[str] | None) -> frozenset[str]:
 
 
 def scope_mix_error(scopes: list[str]) -> str | None:
-    """``library`` may only be combined with ``read``, so a library key can
-    never print, queue or control."""
-    if "library" in scopes and set(scopes) - {"library", "read"}:
-        return "the 'library' scope can only be combined with 'read'"
+    """``library`` may only be combined with ``read`` and the MCP areas, so a
+    library key can never print, queue or control. The areas need ``library``."""
+    if "library" in scopes and set(scopes) - {"library", "read"} - AREA_SCOPES:
+        return "the 'library' scope can only be combined with 'read' and the MCP areas"
+    if "library" not in scopes and set(scopes) & AREA_SCOPES:
+        return "these scopes need 'library': " + ", ".join(sorted(set(scopes) & AREA_SCOPES))
     return None
 
 
