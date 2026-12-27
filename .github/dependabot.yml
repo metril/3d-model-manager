@@ -11,6 +11,12 @@ updates:
     open-pull-requests-limit: 5
     groups:
       npm-minor-patch: { update-types: [minor, patch] }
+    ignore:
+      # postprocessing 6.x needs three < 0.188. Lift both when it supports it.
+      - dependency-name: three
+        versions: [">=0.188"]
+      - dependency-name: "@types/three"
+        versions: [">=0.188"]
   - package-ecosystem: uv
     directory: /backend
     schedule: { interval: weekly }
@@ -21,6 +27,9 @@ updates:
       # f3d 4.x wheel needs OPENSSL_3.2; CI (ubuntu-24.04) ships OpenSSL 3.0.
       - dependency-name: f3d
         versions: [">=4"]
+      # 10.x changes slugs for some names, and slugs are folder names on disk.
+      - dependency-name: python-slugify
+        versions: [">=10"]
   - package-ecosystem: uv
     directory: /slicer
     schedule: { interval: weekly }
