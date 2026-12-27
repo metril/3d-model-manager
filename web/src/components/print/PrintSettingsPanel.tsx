@@ -11,6 +11,7 @@
  * have fixed sizes; selected/overridden state only changes colour; the save
  * form is a popover, never an inserted block.
  */
+import type { TFunction } from "i18next";
 import { SaveIcon } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -533,14 +534,12 @@ function OptionEditor({
 
 // -- row model ----------------------------------------------------------------
 
-type T = (key: string, vars?: Record<string, unknown>) => string;
-
 interface RecipeState {
   data: RecipeSettings | null;
   loading: boolean;
 }
 
-function buildRows(p: PrintSettingsPanelProps, t: T, rec: RecipeState | null): Row[] {
+function buildRows(p: PrintSettingsPanelProps, t: TFunction, rec: RecipeState | null): Row[] {
   const { base, embedded, recipe, overrides: ov, onOverrides } = p;
   const s = embedded?.settings ?? null;
   const rows: Row[] = [];

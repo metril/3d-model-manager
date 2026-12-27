@@ -20,7 +20,8 @@ dependencies = [
     "celery",
     "blake3",
     "argon2-cffi",
-    "python-slugify",
+    # Slugs are folder names on disk: 10.x changes its output for some names.
+    "python-slugify>=9.2,<10",
     "anyio",
     "psycopg[binary]",
     "trimesh[easy]",

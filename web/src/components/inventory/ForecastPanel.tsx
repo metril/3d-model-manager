@@ -1,5 +1,6 @@
 /** Stock forecast: per-SKU runway, reorder points and queue demand. Used as the
  * Spools "Forecast" tab (`ForecastPanel`) and a Stats widget (`StockForecastWidget`). */
+import type { TFunction } from "i18next";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -31,7 +32,7 @@ const STATUS_VARIANT: Record<SkuStatus, "secondary" | "outline" | "destructive">
 const skuName = (s: Pick<ForecastSku, "material" | "brand" | "color">) =>
   [s.brand, s.material, s.color].filter(Boolean).join(" ");
 
-const days = (d: number | null, t: (k: string, o?: Record<string, unknown>) => string) =>
+const days = (d: number | null, t: TFunction) =>
   d == null ? EMPTY_VALUE : d >= 0 ? t("forecast.daysShort", { n: d }) : t("forecast.now");
 
 function StatusBadge({ sku }: { sku: ForecastSku }) {

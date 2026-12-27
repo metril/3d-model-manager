@@ -5,6 +5,7 @@
  * selected plate per blob (`useSelectedPlate`). No React-three here (viewer
  * math lives in pure modules), and no prop plumbing between those components.
  */
+import type { TFunction } from "i18next";
 import { useSyncExternalStore } from "react";
 
 import { GLB_CACHE_V, glbUrl } from "@/components/viewer/viewable";
@@ -20,11 +21,9 @@ export function selectablePlates(plates: PlateOut[] | null | undefined): PlateOu
 export const plateGlbUrl = (blobHash: string, plate: number) => `/api/blobs/${blobHash}/plates/${plate}/glb?v=${GLB_CACHE_V}`;
 export const plateThumbUrl = (blobHash: string, plate: number) => `/api/blobs/${blobHash}/plates/${plate}/thumb`;
 
-export type TFn = (k: string, o?: Record<string, unknown>) => string;
-
 /** "Plate 2 · Lid" (name omitted when empty or just the default "Plate N");
  * with `total`, "Plate 2/4 · Lid". The one label shared by chips, tiles, pickers. */
-export function plateLabel(plate: Pick<PlateOut, "index" | "name">, t: TFn, total?: number): string {
+export function plateLabel(plate: Pick<PlateOut, "index" | "name">, t: TFunction, total?: number): string {
   const base = total != null ? t("profiles.plateOf", { index: plate.index, total }) : t("profiles.plateN", { index: plate.index });
   const name = plate.name?.trim();
   return name && name.toLowerCase() !== `plate ${plate.index}` ? `${base} · ${name}` : base;
@@ -315,7 +314,7 @@ export function useSelectedPlate(blobHash: string | null | undefined): number | 
 }
 
 /** Plain-text tooltip for a plate chip. */
-export function plateTitle(plate: PlateOut, t: TFn): string | undefined {
+export function plateTitle(plate: PlateOut, t: TFunction): string | undefined {
   const parts: string[] = [];
   if (plate.fits === false) parts.push(t("profiles.tooFar"));
   const f = plate.filaments.map((x) => x.type ?? "").filter(Boolean);

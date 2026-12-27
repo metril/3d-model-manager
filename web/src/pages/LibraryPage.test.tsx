@@ -284,6 +284,9 @@ beforeEach(() => {
   resizeObserverCallbacks = [];
   resizeObserverTargets = [];
   window.localStorage.clear();
+  // Every test starts from an empty gallery; `useInfiniteQuery` cannot page
+  // an `undefined` response.
+  mockGalleryOkWithModels([]);
 });
 
 describe("LibraryPage", () => {
