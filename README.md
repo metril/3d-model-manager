@@ -45,7 +45,7 @@ You need an x86-64 Linux machine, Git, and Docker with Compose 2.24 or newer. [I
    <!-- x-release-please-start-version -->
 
    ```sh
-   git clone --branch v0.44.0 https://github.com/metril/3d-model-manager.git
+   git clone --branch v0.45.0 https://github.com/metril/3d-model-manager.git
    cd 3d-model-manager
    cp .env.example .env
    ```
@@ -58,7 +58,7 @@ You need an x86-64 Linux machine, Git, and Docker with Compose 2.24 or newer. [I
 
    ```sh
    COMPOSE_FILE=compose.yaml:compose.prod.yaml
-   IMAGE_TAG=0.44.0
+   IMAGE_TAG=0.45.0
    PUID=1000
    PGID=1000
    POSTGRES_PASSWORD=choose-a-password
