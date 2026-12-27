@@ -87,8 +87,8 @@ function Row({ connection: c, newest }: { connection: Connection; newest: boolea
               {t("mcpOAuth.connections.newest")}
             </Badge>
           ) : null}
-          {user ? <span className="font-normal text-muted-foreground"> · {t("mcpOAuth.connections.user", { user })}</span> : null}
         </p>
+        {user ? <p className="text-xs text-muted-foreground">{t("mcpOAuth.connections.user", { user })}</p> : null}
         {name ? (
           <p className="text-xs text-muted-foreground">
             {t("mcpOAuth.consent.callsItself")} “<bdi>{name}</bdi>”

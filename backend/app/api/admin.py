@@ -203,6 +203,7 @@ async def delete_user(
     if user.id == ctx.user.id:
         raise HTTPException(status.HTTP_409_CONFLICT, "cannot delete yourself")
     await oauth.lock_user(db, user.id)
+    await oauth.remove_user_grants(db, user.id)  # before the cascade, which can deadlock
     await db.delete(user)
     await db.flush()
     await _guard_last_admin(db)
