@@ -23,6 +23,14 @@ const { toastMock, importsBox, retryMock, dismissMock, dismissAllMock, failedBox
 
 vi.mock("sonner", () => ({ toast: toastMock }));
 
+const meBox = vi.hoisted(() => ({ current: { id: 1, role: "admin", permissions: [] as string[] } }));
+vi.mock("@/api/auth", () => ({
+  useAuth: () => ({
+    data: meBox.current,
+    can: (p: string) => meBox.current.role === "admin" || meBox.current.permissions.includes(p),
+  }),
+}));
+
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children, to, params, ...rest }: { children: React.ReactNode; to: string; params: { slug: string } }) => (
     <a href={to.replace("$slug", params.slug)} {...rest}>
@@ -53,6 +61,7 @@ function fakeImport(overrides: Partial<ImportOut> = {}): ImportOut {
     error: null,
     meta: null,
     dismissed_at: null,
+    created_by_user_id: null,
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
     ...overrides,
@@ -76,6 +85,7 @@ describe("ImportsPanel", () => {
     moreMock.mockReset();
     filterSpy.mockReset();
     failedBox.current = 0;
+    meBox.current = { id: 1, role: "admin", permissions: [] };
     importsBox.current = { data: [], isLoading: false };
   });
 
@@ -121,6 +131,25 @@ describe("ImportsPanel", () => {
     expect(badge).toHaveAttribute("data-variant", "destructive");
     expect(screen.getByText("Bambu session expired")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("offers a member Retry and Dismiss on their own failed imports only", () => {
+    meBox.current = { id: 2, role: "member", permissions: ["library:write"] };
+    importsBox.current = {
+      data: [
+        fakeImport({ id: 7, state: "failed", created_by_user_id: 2 }),
+        fakeImport({ id: 8, state: "failed", created_by_user_id: 3 }),
+        fakeImport({ id: 9, state: "failed", created_by_user_id: null }),
+      ],
+      isLoading: false,
+    };
+
+    renderPanel();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /Failures/ }));
+
+    expect(screen.getAllByRole("button", { name: "Dismiss" })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retryMock).toHaveBeenCalledWith(7);
   });
 
   it("POSTs to /imports/{id}/retry when Retry is clicked", () => {

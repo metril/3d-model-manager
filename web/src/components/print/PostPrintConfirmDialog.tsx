@@ -12,6 +12,7 @@ import type { ArchiveOut } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useNow } from "@/hooks/useNow";
+import { printerLabel } from "@/lib/format";
 
 const SNOOZE_KEY = "archive-confirm-snooze";
 
@@ -69,7 +70,7 @@ export function PostPrintConfirmDialog() {
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("archiveX.verdict.question")}</DialogTitle>
-          <DialogDescription>{t("archiveX.verdict.dialogDesc", { name, printer: pending.printer_name })}</DialogDescription>
+          <DialogDescription>{t("archiveX.verdict.dialogDesc", { name, printer: printerLabel(pending.printer_name, pending.printer_id == null) })}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button variant="ghost" onClick={snooze}>

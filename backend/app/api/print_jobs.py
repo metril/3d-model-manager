@@ -10,7 +10,13 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import AuthContext, require_printer_enabled, require_session, visible_printer_ids
+from app.api.deps import (
+    AuthContext,
+    can_see_job,
+    require_printer_enabled,
+    require_session,
+    visible_jobs,
+)
 from app.db import get_db
 from app.models import PrintJob
 from app.schemas.printers import PrintJobOut
@@ -33,9 +39,9 @@ async def list_print_jobs(
         .order_by(PrintJob.id.desc())
         .limit(limit)
     )
-    visible = visible_printer_ids(ctx)
+    visible = visible_jobs(ctx)
     if visible is not None:
-        stmt = stmt.where(PrintJob.printer_id.in_(visible))
+        stmt = stmt.where(visible)
     if printer_id is not None:
         stmt = stmt.where(PrintJob.printer_id == printer_id)
     rows = (await db.execute(stmt)).scalars()
@@ -49,7 +55,6 @@ async def get_print_job(
     ctx: AuthContext = Depends(require_session),
 ) -> PrintJobOut:
     job = await db.get(PrintJob, job_id)
-    visible = visible_printer_ids(ctx)
-    if job is None or (visible is not None and job.printer_id not in visible):
+    if job is None or not can_see_job(ctx, job):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "print job not found")
     return PrintJobOut.from_model(job)

@@ -43,6 +43,26 @@ async def job_out(db: AsyncSession, job: SliceJob) -> SliceJobOut:
     return out
 
 
+async def require_slice_access(
+    db: AsyncSession, file_id: int, *, user_id: int, is_admin: bool
+) -> None:
+    """A slice job adds its output to the model, so only the model's owner or
+    an admin may start one. Queueing and printing (which slice on dispatch)
+    don't come through here. An unknown file is left to ``create_job``'s 404."""
+    if is_admin:
+        return
+    file = await library.get_live_file(db, file_id)
+    if file is None:
+        return
+    revision = await library.get_revision_or_404(db, file.revision_id)
+    model = await db.get(Model, revision.model_id)
+    if model is None or model.created_by_user_id != user_id:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "only the model's owner or an admin can slice it; you can still print or queue it",
+        )
+
+
 async def create_job(
     db: AsyncSession,
     settings: Settings,

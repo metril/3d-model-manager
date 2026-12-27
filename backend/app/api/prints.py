@@ -18,7 +18,7 @@ from app.api.deps import (
     require_owner_or_admin,
     require_perm,
     require_session,
-    visible_printer_ids,
+    visible_jobs,
 )
 from app.config import Settings, get_settings
 from app.db import get_db
@@ -71,7 +71,7 @@ async def list_prints(
     ctx: AuthContext = Depends(require_session),
 ) -> list[PrintOut]:
     await library.get_model_by_id(db, model_id)  # raises 404 if unknown
-    return await prints_service.list_prints(db, model_id, visible_printer_ids(ctx))
+    return await prints_service.list_prints(db, model_id, visible_jobs(ctx))
 
 
 @router.patch(

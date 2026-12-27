@@ -101,7 +101,7 @@ def attach_snapshot(
     waiting briefly for a live frame when that copy is missing (e.g. the
     supervisor hadn't started a worker yet). Idempotent: a no-op once
     ``arc.snapshot_blob`` is already set."""
-    if arc.snapshot_blob:
+    if arc.snapshot_blob or job.printer_id is None:
         return
     frame = r.get(cs.job_frame_key(job.printer_id, job.id))
     if frame is None:
@@ -139,7 +139,7 @@ def fetch_timelapse_for(
             return "stored"
     elif arc.timelapse_blob is not None:
         return "stored"
-    printer = session.get(Printer, job.printer_id)
+    printer = session.get(Printer, job.printer_id) if job.printer_id is not None else None
     if printer is None:
         return "none"
     conn = connection_from_printer(settings, printer)

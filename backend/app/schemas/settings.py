@@ -143,9 +143,13 @@ class StorageBackendOut(BaseModel):
     is_default: bool
     config: dict  # secret fields masked -- see `app.storage.config.redacted`
     created_at: datetime
+    # Names of the other backends whose folder this one is, holds or sits in.
+    overlaps: list[str] = []
 
     @classmethod
-    def from_row(cls, row: StorageBackendRow, settings: Settings) -> StorageBackendOut:
+    def from_row(
+        cls, row: StorageBackendRow, settings: Settings, overlaps: list[str] | None = None
+    ) -> StorageBackendOut:
         from app.services.storage_config import decrypt_config_row
         from app.storage.config import parse_storage_config, redacted
 
@@ -158,6 +162,7 @@ class StorageBackendOut(BaseModel):
             is_default=row.is_default,
             config=redacted(parsed),
             created_at=row.created_at,
+            overlaps=overlaps or [],
         )
 
 

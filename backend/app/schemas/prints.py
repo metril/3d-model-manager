@@ -93,6 +93,7 @@ class PrintOut(BaseModel):
     created_by_user_id: int | None = None
     printed_at: datetime
     printer_name: str | None
+    printer_deleted: bool = False
     filament: str | None
     filament_g: float | None
     material_id: int | None = None
@@ -141,6 +142,10 @@ class PrintOut(BaseModel):
             created_by_user_id=row.created_by_user_id,
             printed_at=row.printed_at,
             printer_name=row.printer_name,
+            # Auto runs always name a printer; the id goes when it is deleted.
+            printer_deleted=row.source == PrintSource.AUTO
+            and row.printer_id is None
+            and row.printer_name is not None,
             filament=row.filament,
             filament_g=row.filament_g,
             material_id=row.material_id,

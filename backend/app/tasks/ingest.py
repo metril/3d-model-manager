@@ -22,7 +22,7 @@ from pathlib import Path
 
 from app.config import get_settings
 from app.models import File, FileLocation
-from app.services import jobs
+from app.services import jobs, pending_deletes
 from app.services.storage_backends import resolve_default_backend_sync
 from app.tasks import base, pipeline
 from app.tasks.celery_app import celery_app
@@ -68,6 +68,7 @@ def store_to_backend(job_id: str, file_id: int, spool_path: str) -> None:
             storage_path = file.storage_path
             expected_hash = file.blob_hash
 
+        pending_deletes.ensure_free([(default_backend_id, storage_path, expected_hash)], [file_id])
         result = backend.write(storage_path, _spool_chunks(path))
 
         if result.hash != expected_hash:

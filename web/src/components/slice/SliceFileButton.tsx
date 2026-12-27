@@ -9,6 +9,7 @@ import { ScissorsIcon } from "lucide-react";
 
 import { useAuth } from "@/api/auth";
 import { useFeatures } from "@/api/features";
+import { useQueuePipelines } from "@/api/pipelines";
 import type { FileOut } from "@/api/types";
 import { SliceDialog } from "@/components/slice/SliceDialog";
 import { isSliceable } from "@/components/slice/sliceable";
@@ -20,30 +21,35 @@ export function SliceFileButton({
   size = "icon-sm",
   modelSlug,
   initialPlate,
+  queueOnly = false,
 }: {
   file: Pick<FileOut, "id" | "rel_path" | "format" | "verified_at">;
   size?: "icon-sm" | "default";
   modelSlug?: string;
   initialPlate?: number | null;
+  /** For someone who can't slice this model: run a queue pipeline instead. */
+  queueOnly?: boolean;
 }) {
   const { t } = useTranslation();
   const features = useFeatures();
   const { can } = useAuth();
   const [open, setOpen] = useState(false);
-  if (!features.data?.slicer_configured || !can("printers:print") || !isSliceable(file)) return null;
+  const usable = !!features.data?.slicer_configured && can("printers:print") && isSliceable(file);
+  const queuePipelines = useQueuePipelines(queueOnly && usable);
+  if (!usable || (queueOnly && queuePipelines.length === 0)) return null;
   return (
     <>
       {size === "default" ? (
         <Button type="button" variant="outline" onClick={() => setOpen(true)}>
           <ScissorsIcon className="size-4" />
-          {t("sliceFile.slice")}
+          {t(queueOnly ? "sliceFile.queuePipeline" : "sliceFile.slice")}
         </Button>
       ) : (
         <Button type="button" variant="ghost" size="icon-sm" aria-label={t("sliceFile.sliceFile", { path: file.rel_path })} onClick={() => setOpen(true)}>
           <ScissorsIcon className="size-4" />
         </Button>
       )}
-      <SliceDialog open={open} onOpenChange={setOpen} file={file} modelSlug={modelSlug} initialPlate={initialPlate} />
+      <SliceDialog open={open} onOpenChange={setOpen} file={file} modelSlug={modelSlug} initialPlate={initialPlate} queueOnly={queueOnly} />
     </>
   );
 }

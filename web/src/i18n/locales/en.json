@@ -1,6 +1,7 @@
 {
   "common": {
     "moreActions": "More actions",
+    "deletedPrinter": "{{name}} (deleted)",
     "moreActionsFor": "More actions for {{name}}",
     "groupFile": "File",
     "groupOrganize": "Organize",
@@ -437,7 +438,8 @@
           "spoolman": "Spoolman",
           "home_assistant": "Home Assistant",
           "smtp": "Email (SMTP)",
-          "mqtt_relay": "MQTT relay"
+          "mqtt_relay": "MQTT relay",
+          "storage": "Storage locations"
         }
       },
       "vp": {
@@ -848,7 +850,7 @@
       "reconnectFailed": "Reconnect failed",
       "hours": "{{n}} h printed",
       "deleteTitle": "Delete {{name}}?",
-      "deleteDesc": "Waiting prints for this printer are put on hold, and its print job history is deleted. This cannot be undone."
+      "deleteDesc": "Waiting prints for this printer are put on hold. Its print history is kept. This cannot be undone."
     },
     "tools": {
       "label": "Printer tools",
@@ -3011,7 +3013,10 @@
     "plate": "Plate",
     "slicerDown": "The slicer sidecar is not reachable",
     "runPipeline": "Run pipeline",
-    "slice": "Slice"
+    "slice": "Slice",
+    "queueTitle": "Queue {{name}} with a pipeline",
+    "queueDescription": "The pipeline adds the file to the queue, where it slices and prints.",
+    "addToQueue": "Add to queue"
   },
   "sliceJobs": {
     "queued": "Slicing {{fileName}}: waiting for the slicer…",
@@ -5090,7 +5095,7 @@
     "test": "Test connection",
     "mqttDebug": "MQTT debug",
     "deleteTitle": "Delete {{name}}?",
-    "deleteDesc": "Waiting prints for this printer are put on hold, and its print job history is deleted. This cannot be undone.",
+    "deleteDesc": "Waiting prints for this printer are put on hold. Its print history is kept. This cannot be undone.",
     "checksFailed": "Connection checks failed",
     "back": "Back",
     "saveAnyway": "Save anyway",
@@ -5128,7 +5133,8 @@
   },
   "sliceFile": {
     "slice": "Slice…",
-    "sliceFile": "Slice {{path}}"
+    "sliceFile": "Slice {{path}}",
+    "queuePipeline": "Queue with pipeline…"
   },
   "settingsSlicer": {
     "title": "Slicer integration",
@@ -5182,6 +5188,7 @@
     "setDefault": "Set default",
     "moving": "Moving...",
     "moveAll": "Move all here",
+    "overlaps": "Shares folders with {{names}}. Move one of them to its own folder, bucket or prefix.",
     "moveTitle": "Move the whole library to \"{{name}}\"?",
     "moveDesc": "Makes this backend the default and moves every model's files onto it (copy, verify, then remove the source). Runs as a job you can watch on the Jobs page.",
     "deleting": "Deleting...",

@@ -6,7 +6,7 @@ import { DenseHeader, DenseRow, type DenseColumn } from "@/components/ui/dense-r
 import { Badge } from "@/components/ui/badge";
 import type { TFunction } from "i18next";
 import type { ArchiveRun } from "@/api/types";
-import { EMPTY_VALUE, formatCost, formatDateTime, humanizeDuration } from "@/lib/format";
+import { EMPTY_VALUE, formatCost, formatDateTime, humanizeDuration, printerLabel } from "@/lib/format";
 
 export function RunCountBadge({ count }: { count: number | undefined }) {
   const { t } = useTranslation();
@@ -16,6 +16,7 @@ export function RunCountBadge({ count }: { count: number | undefined }) {
 
 function runColumns(t: TFunction, r: ArchiveRun | null): DenseColumn[] {
   const label = (k: string) => t(`archiveX.runs.${k}`);
+  const printer = r ? printerLabel(r.printer_name, r.printer_id == null) : "";
   return [
     {
       key: "outcome",
@@ -30,7 +31,7 @@ function runColumns(t: TFunction, r: ArchiveRun | null): DenseColumn[] {
       className: "w-[4.5rem]",
     },
     // Printer and duration are a muted second line in narrow containers (`below`), columns when wide.
-    { key: "printer", label: label("printer"), node: r?.printer_name || EMPTY_VALUE, title: r?.printer_name ?? undefined, from: "xl", align: "start", className: "w-28" },
+    { key: "printer", label: label("printer"), node: printer || EMPTY_VALUE, title: printer || undefined, from: "xl", align: "start", className: "w-28" },
     { key: "duration", label: label("duration"), node: r?.duration_min != null ? humanizeDuration(r.duration_min * 60) : EMPTY_VALUE, from: "xl", className: "w-16" },
     { key: "cost", label: label("cost"), node: formatCost(r?.total_cost), from: "always", className: "w-16" },
   ];
@@ -57,7 +58,7 @@ export function ArchiveRuns({ archiveId }: { archiveId: number }) {
               below={
                 r.is_latest || r.printer_name || r.duration_min != null ? (
                   <div className="px-2 pb-1.5 text-xs text-muted-foreground @xl/files:hidden">
-                    {[r.is_latest ? t("archiveX.runs.latest") : null, r.printer_name, r.duration_min != null ? humanizeDuration(r.duration_min * 60) : null].filter(Boolean).join(" · ")}
+                    {[r.is_latest ? t("archiveX.runs.latest") : null, printerLabel(r.printer_name, r.printer_id == null), r.duration_min != null ? humanizeDuration(r.duration_min * 60) : null].filter(Boolean).join(" · ")}
                   </div>
                 ) : undefined
               }

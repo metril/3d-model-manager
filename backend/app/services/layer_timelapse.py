@@ -33,8 +33,12 @@ _MIN_STITCH_S = 120.0
 _MAX_STITCH_S = 780.0  # inside the task's own soft limit
 
 
+def printer_dir(settings: Settings, printer_id: int) -> Path:
+    return settings.data_dir / "layer_timelapse" / str(printer_id)
+
+
 def frames_dir(settings: Settings, printer_id: int, job_id: int) -> Path:
-    return settings.data_dir / "layer_timelapse" / str(printer_id) / str(job_id)
+    return printer_dir(settings, printer_id) / str(job_id)
 
 
 def last_key(printer_id: int, job_id: int) -> str:
@@ -135,6 +139,8 @@ def assemble_for(session: Session, settings: Settings, r, print_job_id: int) -> 
         return False
     if arc.print_job_id != job.id or arc.timelapse_blob:
         return True  # folded into a later run (media is the latest's), or done
+    if job.printer_id is None:
+        return False  # printer deleted: its frames went with it
     n = frame_count(settings, job.printer_id, job.id)
     if n == 0:
         return False

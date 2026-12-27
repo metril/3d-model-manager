@@ -25,7 +25,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Skeleton } from "@/components/ui/skeleton";
 import { DenseHeader, DenseRow, type DenseColumn } from "@/components/ui/dense-row";
 import { ratingLabel, resultBadge, runCol } from "@/components/print/runColumns";
-import { EMPTY_VALUE, formatCost, formatDateTime, humanizeDuration } from "@/lib/format";
+import { EMPTY_VALUE, formatCost, formatDateTime, humanizeDuration, printerLabel } from "@/lib/format";
 import type { TFunction } from "i18next";
 
 const RESULTS: ArchiveResult[] = ["completed", "failed", "canceled", "stopped"];
@@ -37,7 +37,7 @@ function historyColumns(t: TFunction, run: ArchiveOut | null, showPrinter: boole
   const cols: DenseColumn[] = [
     runCol("result", label("result"), run ? resultBadge(run.result, t(`resultStatus.${run.result}`, { defaultValue: run.result })) : null),
   ];
-  if (showPrinter) cols.push(runCol("printer", label("printer"), run?.printer_name || EMPTY_VALUE, { title: run?.printer_name || undefined }));
+  if (showPrinter) cols.push(runCol("printer", label("printer"), (run && printerLabel(run.printer_name, run.printer_id == null)) || EMPTY_VALUE, { title: (run && printerLabel(run.printer_name, run.printer_id == null)) || undefined }));
   cols.push(
     runCol("runs", label("runs"), run ? String(run.run_count ?? 1) : null),
     runCol("rating", label("rating"), run ? ratingLabel(t, run) : null),
@@ -101,7 +101,7 @@ function RunRow({
           {name}
         </button>
       }
-      nameTitle={showPrinter && run.printer_name ? `${name} · ${run.printer_name}` : name}
+      nameTitle={showPrinter && run.printer_name ? `${name} · ${printerLabel(run.printer_name, run.printer_id == null)}` : name}
       meta={
         run.tag_refs?.length ? (
           <span className="hidden items-center @2xl/files:flex">

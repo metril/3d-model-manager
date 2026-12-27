@@ -18,15 +18,17 @@ import contextlib
 import hashlib
 import ipaddress
 import json
+import logging
 import secrets
+import shutil
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import anyio
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
+from redis.exceptions import RedisError
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy import delete as sa_delete
 from sqlalchemy import update as sa_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -91,6 +93,7 @@ from app.schemas.printers import (
 from app.services import (
     camera_http,
     events,
+    layer_timelapse,
     maintenance,
     orcaslicer_proxy,
     printer_events,
@@ -115,6 +118,8 @@ from app.tasks import base
 _HT_UNITS = frozenset(range(128, 136))  # AMS-HT: single tray, slot 0 only
 _VALID_UNITS = frozenset({0, 1, 2, 3, spool_inventory.EXTERNAL_UNIT}) | _HT_UNITS
 _VALID_SLOTS = frozenset({0, 1, 2, 3})
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/printers", tags=["printers"], dependencies=[Depends(require_printer_enabled)]
@@ -397,6 +402,21 @@ async def _hold_pinned_work(db: AsyncSession, printer: Printer) -> None:
         batch.notes = f"On hold: {reason}. Choose a printer.\n{batch.notes or ''}".strip()
 
 
+async def _drop_live_files(settings: Settings, printer_id: int) -> None:
+    """A deleted printer's frame cache and timelapse working files. Archived
+    media lives elsewhere and stays. Best-effort: the delete is committed."""
+    frames = layer_timelapse.printer_dir(settings, printer_id)
+    await anyio.to_thread.run_sync(lambda: shutil.rmtree(frames, ignore_errors=True))
+    client = get_async_redis(settings.redis_url)
+    try:
+        async for key in client.scan_iter(match=f"printer:{printer_id}:*"):
+            await client.delete(key)
+    except RedisError:
+        logger.warning("could not clear live keys of printer %s", printer_id, exc_info=True)
+    finally:
+        await client.aclose()
+
+
 @router.delete(
     "/{printer_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -404,9 +424,15 @@ async def _hold_pinned_work(db: AsyncSession, printer: Printer) -> None:
 )
 async def delete_printer(printer_id: int, db: AsyncSession = Depends(get_db)) -> None:
     printer = await _get_or_404(db, printer_id)
+    # Locked: no job can be created on it between the in-progress check and the delete.
+    await db.refresh(printer, with_for_update=True)
     await _hold_pinned_work(db, printer)
-    # print_jobs FK printers.id -- remove this printer's history first.
-    await db.execute(sa_delete(PrintJob).where(PrintJob.printer_id == printer_id))
+    # History outlives the printer (the FK nulls ``printer_id``) under its name.
+    await db.execute(
+        sa_update(PrintJob)
+        .where(PrintJob.printer_id == printer_id)
+        .values(printer_name=printer.name)
+    )
     # Plugs survive (FK SET NULL) but must not keep acting on their own once
     # unlinked: switch off every automation; control becomes admin-only.
     await db.execute(
@@ -423,6 +449,7 @@ async def delete_printer(printer_id: int, db: AsyncSession = Depends(get_db)) ->
     )
     await db.delete(printer)
     await db.commit()
+    await _drop_live_files(get_settings(), printer_id)
     await orcaslicer_proxy.resync(db, get_settings())
     await events.publish_event(get_settings().redis_url, {"type": "orcaslicer.printers_changed"})
 

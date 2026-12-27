@@ -62,7 +62,7 @@ Over the rate limit you get `429` with a `Retry-After` header. Requests that cha
 | `POST /queue` | `queue` | Add to the queue |
 | `PATCH /queue/{id}` | `queue` | Move or reschedule an entry |
 | `DELETE /queue/{id}` | `queue` | Remove an entry |
-| `POST /files/{id}/slice` | `queue` | Start a slice job |
+| `POST /files/{id}/slice` | `queue` | Start a slice job on your own model (admins: any model) |
 
 The camera routes also need your account to have print access to that printer. You can change or remove only queue entries you created, unless you are an admin.
 

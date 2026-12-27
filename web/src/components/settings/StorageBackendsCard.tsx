@@ -201,7 +201,14 @@ function BackendRow({ backend }: { backend: StorageBackendOut }) {
 
   return (
     <TableRow>
-      <TableCell className="font-medium text-foreground">{backend.name}</TableCell>
+      <TableCell className="font-medium text-foreground">
+        {backend.name}
+        {backend.overlaps?.length ? (
+          <p role="alert" className="max-w-72 text-sm font-normal whitespace-normal text-destructive">
+            {t("settingsStorage.overlaps", { names: backend.overlaps.join(", ") })}
+          </p>
+        ) : null}
+      </TableCell>
       <TableCell className="text-muted-foreground">{backendLabels(t)[backend.scheme] ?? backend.scheme}</TableCell>
       <TableCell>{backend.is_default ? <Badge>{t("settingsStorage.default")}</Badge> : null}</TableCell>
       <TableCell className="whitespace-normal">

@@ -128,7 +128,11 @@ class PrintJob(Base):
     created_by_user_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    printer_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("printers.id"), nullable=False)
+    # NULL once the printer is deleted: the history stays, under ``printer_name``.
+    printer_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("printers.id", ondelete="SET NULL")
+    )
+    printer_name: Mapped[str | None] = mapped_column(Text)
     # NULL for an `external` job (a print the printer started on its own).
     file_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("files.id", ondelete="SET NULL"), nullable=True

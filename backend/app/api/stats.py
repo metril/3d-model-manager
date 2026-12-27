@@ -10,7 +10,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import AuthContext, require_session, visible_printer_ids
+from app.api.deps import AuthContext, require_session, visible_jobs
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.schemas.stats import (
@@ -57,7 +57,7 @@ async def get_filament_stats(
         settings,
         days=days,
         bucket=bucket,
-        visible=visible_printer_ids(ctx),
+        visible=visible_jobs(ctx),
         tz=parse_tz(tz).key,
     )
 
@@ -73,11 +73,11 @@ async def stats_dashboard(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> StatsDashboardOut:
-    return await w.dashboard(db, days=days, visible=visible_printer_ids(ctx), tz=parse_tz(tz))
+    return await w.dashboard(db, days=days, visible=visible_jobs(ctx), tz=parse_tz(tz))
 
 
 async def _rows(db: AsyncSession, ctx: AuthContext, days: int) -> list[w.Row]:
-    return await w.load_rows(db, days=days, visible=visible_printer_ids(ctx))
+    return await w.load_rows(db, days=days, visible=visible_jobs(ctx))
 
 
 @router.get("/stats/success-rate", response_model=SuccessRateOut)
@@ -141,4 +141,4 @@ async def stats_filament_trends(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> list[FilamentTrendPointOut]:
-    return await w.filament_trends(db, days=days, visible=visible_printer_ids(ctx))
+    return await w.filament_trends(db, days=days, visible=visible_jobs(ctx))

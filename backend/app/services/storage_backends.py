@@ -25,6 +25,8 @@ and ``app.services.storage_config`` already establish.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from fastapi import HTTPException, status
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -96,6 +98,21 @@ async def reject_overlapping_location(
 def _row_location(settings: Settings, row: StorageBackendRow) -> Location:
     data, _ = decrypt_config_row(settings, dict(row.config))
     return location_of(settings, parse_storage_config(data))
+
+
+def overlapping_backends(
+    settings: Settings, rows: Sequence[StorageBackendRow]
+) -> dict[int, list[str]]:
+    """For each row whose folder is, holds or sits inside another row's: the
+    other rows' names."""
+    if len(rows) < 2:
+        return {}
+    places = [(row, _row_location(settings, row)) for row in rows]
+    found = {
+        row.id: [o.name for o, there in places if o.id != row.id and here.overlaps(there)]
+        for row, here in places
+    }
+    return {i: names for i, names in found.items() if names}
 
 
 def location_for_id_sync(session: Session, settings: Settings, backend_id: int) -> Location:

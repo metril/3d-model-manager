@@ -14,7 +14,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -312,7 +312,7 @@ async def filament_stats(
     *,
     days: int,
     bucket: str,
-    visible: set[int] | None,
+    visible: ColumnElement[bool] | None,
     tz: str = "UTC",
 ) -> FilamentStatsOut:
     """``GET /stats/filament`` (P5 Task 8): per-material and per-spool
@@ -322,8 +322,8 @@ async def filament_stats(
     vary ``days``/``bucket`` per request, so a shared TTL cache would either
     thrash or serve the wrong window.
 
-    ``visible`` (``visible_printer_ids(ctx)``, ``None`` = admin/all) scopes
-    out usage tied to a print job on a printer the caller can't see, same
+    ``visible`` (``visible_jobs(ctx)``, ``None`` = admin/all) scopes
+    out usage tied to a print job the caller can't see, same
     as the archive routes; manual usage (no ``print_job_id``) is always
     visible, since it isn't tied to any printer.
     """
@@ -359,7 +359,7 @@ async def filament_stats(
         .order_by("bucket")
     )
     if visible is not None:
-        stmt = stmt.where(or_(SpoolUsage.print_job_id.is_(None), PrintJob.printer_id.in_(visible)))
+        stmt = stmt.where(or_(SpoolUsage.print_job_id.is_(None), visible))
     rows = (await db.execute(stmt)).all()
 
     by_material: dict[str, dict[str, Any]] = {}

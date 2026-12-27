@@ -48,8 +48,9 @@ export interface PipelineScope {
   q?: string;
 }
 
-export function usePipelines(scope?: PipelineScope) {
+export function usePipelines(scope?: PipelineScope, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: [...KEY, scope?.printerId ?? null, scope?.nozzle ?? null, scope?.q ?? ""] as const,
     queryFn: () => {
       const params = new URLSearchParams();
@@ -61,6 +62,13 @@ export function usePipelines(scope?: PipelineScope) {
     },
     placeholderData: keepPreviousData,
   });
+}
+
+/** Pipelines that end in the queue: the ones anyone allowed to print may run
+ * on any model. Empty while `enabled` is false. */
+export function useQueuePipelines(enabled: boolean) {
+  const { data } = usePipelines(undefined, enabled);
+  return enabled && Array.isArray(data) ? data.filter((p) => p.steps.some((s) => s.kind === "queue")) : [];
 }
 
 export function useSavePipeline() {

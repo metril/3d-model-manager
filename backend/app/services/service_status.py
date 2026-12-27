@@ -31,6 +31,7 @@ from app.services.launcher_token import launcher_headers
 from app.services.mqtt_relay_config import STATUS_KEY as RELAY_STATUS_KEY
 from app.services.mqtt_relay_config import get_relay_config
 from app.services.server_config import ServerConfig, get_server_config
+from app.services.storage_backends import list_backends, overlapping_backends
 from app.text import plural
 
 BEAT_KEY = "tdmm:hb:beat"
@@ -42,6 +43,7 @@ PROBE_TIMEOUT_S = 4.0
 BEAT_STALE_S = 90.0
 PRINTERD_STALE_S = 30.0
 
+OVERLAP_ADVICE = "move one of them to its own folder, bucket or prefix"
 State = Literal["ok", "warn", "down", "off"]
 ORDER = (
     "db",
@@ -58,6 +60,7 @@ ORDER = (
     "home_assistant",
     "mqtt_relay",
     "smtp",
+    "storage",
 )
 
 
@@ -327,6 +330,16 @@ async def _smtp(cfg: ServerConfig) -> dict[str, ServiceStatus]:
     return {"smtp": _st("ok" if ok else "down", detail)}
 
 
+async def _storage(db: AsyncSession, settings: Settings) -> dict[str, ServiceStatus]:
+    """Present only when storage locations overlap."""
+    rows = await list_backends(db)
+    found = overlapping_backends(settings, rows)
+    if not found:
+        return {}
+    names = ", ".join(sorted(r.name for r in rows if r.id in found))
+    return {"storage": _st("warn", f"{names} share folders: {OVERLAP_ADVICE}")}
+
+
 # -- orchestration --------------------------------------------------------
 
 
@@ -375,6 +388,8 @@ async def collect(db: AsyncSession, r: aioredis.Redis, settings: Settings) -> Ad
     results = await asyncio.gather(*(_guard(n, f) for n, f in jobs))
     now = time.time()
     merged: dict[str, ServiceStatus] = {}
+    # After the gather: it shares `db`, which takes one query at a time.
+    results.append(await _guard(("storage",), lambda: _storage(db, settings)))
     for part in results:
         merged.update(part)
     for s in merged.values():

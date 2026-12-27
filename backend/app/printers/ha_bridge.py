@@ -111,6 +111,7 @@ def _load_printers(session) -> list[dict]:
         for pid, result in session.execute(
             select(PrintJob.printer_id, PrintArchive.result)
             .join(PrintJob, PrintJob.id == PrintArchive.print_job_id)
+            .where(PrintJob.printer_id.is_not(None))
             .distinct(PrintJob.printer_id)
             .order_by(
                 PrintJob.printer_id,

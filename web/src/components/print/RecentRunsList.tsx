@@ -16,7 +16,7 @@ import { RunDetailSheet } from "@/components/print/RunDetailSheet";
 import { RATING_SLOT, RunRating } from "@/components/print/RunRating";
 import { Checkbox } from "@/components/ui/checkbox";
 import { StateBadge } from "@/components/ui/state-badge";
-import { EMPTY_VALUE, formatCost, formatDateTime } from "@/lib/format";
+import { EMPTY_VALUE, formatCost, formatDateTime, printerLabel } from "@/lib/format";
 import { DenseHeader, DenseRow, type DenseColumn } from "@/components/ui/dense-row";
 import { runCol } from "@/components/print/runColumns";
 import type { TFunction } from "i18next";
@@ -29,7 +29,7 @@ function recentColumns(t: TFunction, run: ArchiveOut | null): DenseColumn[] {
   const label = (k: string) => t(`printJobHistory.col.${k}`);
   const grams = run ? totalGrams(run) : null;
   return [
-    runCol("printer", label("printer"), run?.printer_name || EMPTY_VALUE, { from: "4xl", title: run?.printer_name || undefined }),
+    runCol("printer", label("printer"), (run && printerLabel(run.printer_name, run.printer_id == null)) || EMPTY_VALUE, { from: "4xl", title: (run && printerLabel(run.printer_name, run.printer_id == null)) || undefined }),
     runCol("runs", label("runs"), run ? String(run.run_count ?? 1) : null, { from: "4xl" }),
     runCol("filament", label("filament"), grams != null ? `${grams} g` : EMPTY_VALUE, { from: "md" }),
     runCol("cost", label("cost"), formatCost(run?.run?.total_cost), { from: "md" }),
@@ -61,7 +61,7 @@ function RunRow({
           <span className="truncate">{name}</span>
         </button>
       }
-      nameTitle={run.printer_name ? `${name} · ${run.printer_name}` : name}
+      nameTitle={run.printer_name ? `${name} · ${printerLabel(run.printer_name, run.printer_id == null)}` : name}
       columns={recentColumns(t, run)}
       trailingWidth={RATING_SLOT}
       trailing={<RunRating archive={run} />}

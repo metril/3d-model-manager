@@ -40,8 +40,14 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.archives import _get_visible, archive_out, archive_select, require_writer
-from app.api.deps import AuthContext, require_perm, require_session, visible_printer_ids
+from app.api.archives import (
+    _get_visible,
+    archive_out,
+    archive_select,
+    require_print_access,
+    require_writer,
+)
+from app.api.deps import AuthContext, require_perm, require_session, visible_jobs
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.models import AuditLog, PrintArchive, PrintJob
@@ -151,9 +157,9 @@ async def compare_archives(
     if not 2 <= len(uniq) <= 5:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "compare takes 2 to 5 ids")
     stmt = archive_select().where(PrintArchive.id.in_(uniq))
-    visible = visible_printer_ids(ctx)
+    visible = visible_jobs(ctx)
     if visible is not None:
-        stmt = stmt.where(PrintJob.printer_id.in_(visible))
+        stmt = stmt.where(visible)
     rows = {r[0].id: r for r in (await db.execute(stmt)).all()}
     if len(rows) != len(uniq):
         raise HTTPException(status.HTTP_404_NOT_FOUND, "archive not found")
@@ -175,7 +181,7 @@ async def compare_archives(
             .where(PrintArchive.model_id.in_(model_ids))
         )
         if visible is not None:
-            pstmt = pstmt.where(PrintJob.printer_id.in_(visible))
+            pstmt = pstmt.where(visible)
         for a in (await db.execute(pstmt)).scalars():
             peers[a.id] = a
     correlation: list[CorrelationOut] = []
@@ -235,9 +241,9 @@ async def calendar(
             Print.printed_at < end,
         )
     )
-    visible = visible_printer_ids(ctx)
+    visible = visible_jobs(ctx)
     if visible is not None:
-        stmt = stmt.where(PrintJob.printer_id.in_(visible))
+        stmt = stmt.where(visible)
     days: dict[str, dict[str, float]] = {}
     for printed_at, res, minutes in (await db.execute(stmt)).all():
         d = days.setdefault(
@@ -460,7 +466,7 @@ _FFPROBE_TIMEOUT = 30
 
 async def _timelapse(db: AsyncSession, ctx: AuthContext, settings: Settings, aid: int) -> tuple:
     row = await _get_visible(db, ctx, aid)
-    ctx.require_printer(row[2].id, "print")
+    require_print_access(ctx, row[1])
     arc = row[0]
     blob = await db.get(Blob, arc.timelapse_blob) if arc.timelapse_blob else None
     if blob is None:
@@ -646,7 +652,7 @@ async def timelapse_job(
     settings: Settings = Depends(get_settings),
 ) -> TimelapseJobStateOut:
     row = await _get_visible(db, ctx, archive_id)
-    ctx.require_printer(row[2].id, "print")
+    require_print_access(ctx, row[1])
     client = get_async_redis(settings.redis_url)
     try:
         raw = await client.get(job_key(job_id))
@@ -725,7 +731,7 @@ async def upload_photo(
     settings: Settings = Depends(get_settings),
 ) -> PhotoOut:
     arc, job, printer, _m, _r = await _get_visible(db, ctx, archive_id)
-    require_writer(ctx, job, printer)
+    require_writer(ctx, job)
     data = await file.read(MAX_PHOTO_BYTES + 1)
     if len(data) > MAX_PHOTO_BYTES:
         raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "photo exceeds 15 MB")
@@ -792,7 +798,7 @@ async def delete_photo(
     settings: Settings = Depends(get_settings),
 ) -> Response:
     arc, job, printer, _m, _r = await _get_visible(db, ctx, archive_id)
-    require_writer(ctx, job, printer)
+    require_writer(ctx, job)
     await db.refresh(arc, with_for_update=True)
     item = _find_photo(arc, filename)
     arc.photos = [p for p in arc.photos if p.get("filename") != filename]
@@ -893,7 +899,7 @@ def _register_source_slot(slot: str) -> None:
         settings: Settings = Depends(get_settings),
     ) -> ArchiveOut:
         _arc, job, printer, _m, _r = await _get_visible(db, ctx, archive_id)
-        require_writer(ctx, job, printer)
+        require_writer(ctx, job)
         staged = await _stage_upload(file, settings)
         await db.rollback()  # release the read tx before the worker-thread write
         await anyio.to_thread.run_sync(
@@ -909,7 +915,7 @@ def _register_source_slot(slot: str) -> None:
         settings: Settings = Depends(get_settings),
     ) -> ArchiveOut:
         _arc, job, printer, _m, _r = await _get_visible(db, ctx, archive_id)
-        require_writer(ctx, job, printer)
+        require_writer(ctx, job)
         await db.rollback()
         await anyio.to_thread.run_sync(lambda: _slot_mutation(archive_id, slot, settings, None, ""))
         return archive_out(await _get_visible(db, ctx, archive_id))
@@ -939,7 +945,7 @@ async def link_sources_from_model(
     """Fill empty source slots from the archive's library model (never from a
     trashed one). 404 when nothing could be linked."""
     arc, job, printer, _m, _r = await _get_visible(db, ctx, archive_id)
-    require_writer(ctx, job, printer)
+    require_writer(ctx, job)
     await db.rollback()
     filled = await anyio.to_thread.run_sync(lambda: _relink(archive_id, settings))
     if not filled:

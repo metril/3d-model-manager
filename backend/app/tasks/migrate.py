@@ -21,6 +21,7 @@ import blake3
 
 from app.config import get_settings
 from app.services import jobs, storage_config
+from app.services.storage_backends import list_backends_sync, location_for_id_sync
 from app.services.storage_config import resolve_backend_sync, set_active_config_sync
 from app.storage.config import parse_storage_config
 from app.storage.location import location_of
@@ -55,6 +56,16 @@ def migrate_storage(job_id: str, target: dict) -> None:
             raise RuntimeError(
                 "the new location overlaps the current one (one is inside the other)"
             )
+        # The copy must not land on another backend's files.
+        if not there.same(here):
+            with base.sync_session() as s:
+                for row in list_backends_sync(s):
+                    other = location_for_id_sync(s, settings, row.id)
+                    if not row.is_default and there.overlaps(other) and not other.same(here):
+                        raise RuntimeError(
+                            f"the new location overlaps storage backend {row.name!r}; "
+                            "choose a separate folder, bucket or prefix"
+                        )
         # Same folder: nothing to copy, only the saved settings change.
         for entry in [] if there.same(here) else source.walk(""):
             # One streaming pass: hash the source bytes WHILE feeding them to

@@ -29,7 +29,7 @@ The connection to the printer is encrypted, but its certificate is not verified,
 
 If the test fails, **Run diagnostic** shows which check did not pass. See [troubleshooting](troubleshooting.md).
 
-If you delete a printer later, its print job history goes with it. Prints waiting for it are held until you choose another printer. You can't delete a printer while it is printing.
+If you delete a printer later, its print history is kept and shows the printer's name with "(deleted)". Only admins and the person who started a print can see those entries. Prints waiting for it are held until you choose another printer. You can't delete a printer while it is printing.
 
 ## Watch and control it
 
@@ -50,6 +50,8 @@ When a print finishes, its snapshot and timelapse are attached to the history en
 Open a model and choose **Print** on a file, or **Print…** for the model. The dialog walks you through the file, plate, profile, filament and send steps. Pick the AMS slot or spool for each color, and whether to use bed levelling, flow calibration and timelapse.
 
 A sliced `.gcode.3mf` can go straight to the printer. Other files (3MF, STL, STEP, OBJ) are sliced first with a recipe. A bare `.gcode` file can't be sent.
+
+**Slice…** on its own adds the sliced file to the model, so only the model's owner or an admin sees it. Anyone allowed to print can still print or queue the model, and the app slices it on the way. On someone else's model, **Queue with pipeline…** runs a pipeline that ends in the queue.
 
 The printer must be idle or finished with its last job. If the plate may still have a part on it, you are asked to confirm it is clear before the print starts.
 

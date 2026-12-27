@@ -18,7 +18,7 @@ import { toast } from "sonner";
 
 import { useAuth } from "@/api/auth";
 import { useFeatures } from "@/api/features";
-import { canEditModel } from "@/components/model-detail/permissions";
+import { canEditModel, canSliceModel } from "@/components/model-detail/permissions";
 import { useCanPrintModel } from "@/components/model-detail/useCanPrintModel";
 import { useRestoreTrash } from "@/api/trash";
 import { useArchiveModel, useDeleteModel, usePatchModel, useRedownloadModel } from "@/api/library";
@@ -194,7 +194,7 @@ export function ModelHeader({
   // The plate picked in the model viewer seeds the dialogs (only when it is this file's profile).
   const viewerPlate = useSelectedPlate(viewerBlob);
   const dialogPlate = sliceableFile && viewerBlob === sliceableFile.blob_hash ? viewerPlate : null;
-  const canSlice = !!sliceableFile && !!features.data?.slicer_configured && can("printers:print");
+  const canSlice = !!sliceableFile && !!features.data?.slicer_configured && canSliceModel(auth, model);
 
   return (
     <div className="space-y-3 border-b border-border pb-4">
@@ -276,7 +276,7 @@ export function ModelHeader({
           {slicerButton === "builtin" ? (
             <>
               <OrcaSlicerSplitButton file={orcaFile!} desktopFile={slicerFile} slug={model.slug} showLabel />
-              {sliceableFile ? <SliceFileButton file={sliceableFile} size="default" modelSlug={model.slug} initialPlate={dialogPlate} /> : null}
+              {sliceableFile ? <SliceFileButton queueOnly={!canSlice} file={sliceableFile} size="default" modelSlug={model.slug} initialPlate={dialogPlate} /> : null}
             </>
           ) : slicerButton === "pending" ? (
             slicerFile || orcaFile ? <SlicerButtonPlaceholder /> : null
@@ -288,7 +288,7 @@ export function ModelHeader({
             </>
           ) : (
             <>
-              {sliceableFile ? <SliceFileButton file={sliceableFile} size="default" modelSlug={model.slug} initialPlate={dialogPlate} /> : null}
+              {sliceableFile ? <SliceFileButton queueOnly={!canSlice} file={sliceableFile} size="default" modelSlug={model.slug} initialPlate={dialogPlate} /> : null}
               {slicerFile ? <OpenInSlicerButton file={slicerFile} size="default" /> : null}
             </>
           )}

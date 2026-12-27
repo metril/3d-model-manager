@@ -34,6 +34,7 @@ class ImportOut(BaseModel):
     error: str | None
     meta: dict | None
     dismissed_at: datetime | None = None
+    created_by_user_id: int | None = None
     # Set by the list endpoint only (one batched lookup) so Done rows can link.
     model_slug: str | None = None
     created_at: datetime
@@ -51,6 +52,7 @@ class ImportOut(BaseModel):
             error=imp.error,
             meta=imp.meta,
             dismissed_at=imp.dismissed_at,
+            created_by_user_id=imp.created_by_user_id,
             created_at=imp.created_at,
             updated_at=imp.updated_at,
         )

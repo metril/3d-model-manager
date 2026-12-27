@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import ColumnElement, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session as SyncSession
 from sqlalchemy.orm import selectinload
@@ -89,18 +89,14 @@ async def create_print(
 
 
 async def list_prints(
-    db: AsyncSession, model_id: int, visible_printer_ids: set[int] | None = None
+    db: AsyncSession, model_id: int, visible: ColumnElement[bool] | None = None
 ) -> list[PrintOut]:
     """Reverse-chronological by ``printed_at``, ``id`` desc as a tiebreak for
     rows sharing the same (possibly explicitly-set) ``printed_at``.
 
-    ``visible_printer_ids`` (P3 Task 2) scopes out auto-archived runs on a
-    printer the caller has no ACL row for -- never a manually-logged row
-    (``source == manual``) and never a legacy auto row with no resolvable
-    ``print_job_id``/printer (``visible is None`` here means "no printer
-    behind this row to check", not "admin sees everything" -- that's
-    ``visible_printer_ids=None`` at the call site, which skips the whole
-    filter instead).
+    ``visible`` (``visible_jobs(ctx)``, ``None`` = all) scopes out
+    auto-archived runs of jobs the caller can't see -- never a manually-logged
+    row (``source == manual``) and never an auto row with no job behind it.
     """
     stmt = (
         select(Print)
@@ -109,13 +105,9 @@ async def list_prints(
         .options(selectinload(Print.material))
         .order_by(Print.printed_at.desc(), Print.id.desc())
     )
-    if visible_printer_ids is not None:
+    if visible is not None:
         stmt = stmt.where(
-            or_(
-                Print.source == PrintSource.MANUAL,
-                PrintJob.printer_id.is_(None),
-                PrintJob.printer_id.in_(visible_printer_ids),
-            )
+            or_(Print.source == PrintSource.MANUAL, Print.print_job_id.is_(None), visible)
         )
     rows = (await db.execute(stmt)).scalars().all()
     return [PrintOut.from_model(row) for row in rows]

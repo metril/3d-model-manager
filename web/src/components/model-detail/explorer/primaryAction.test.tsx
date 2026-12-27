@@ -7,7 +7,7 @@ import type { FileOut } from "@/api/types";
 
 const f = (format: string, kind: string, over: Partial<FileOut> = {}) =>
   ({ id: 1, rel_path: `x.${format}`, format, kind, verified_at: "2026-01-01T00:00:00Z", ...over }) as FileOut;
-const gates = { canPrint: true, canSlice: true };
+const gates = { canPrint: true, canSlice: true, canPrintSource: true };
 
 describe("primaryActionKind", () => {
   it("leads with Print for sliced output, Slice for sources, Preview for docs", () => {
@@ -19,9 +19,13 @@ describe("primaryActionKind", () => {
     expect(primaryActionKind(f("md", "doc"), gates)).toBe("preview");
   });
 
+  it("leads a source with Print for someone who can't slice this model", () => {
+    expect(primaryActionKind(f("stl", "mesh"), { ...gates, canSlice: false })).toBe("print");
+  });
+
   it("has no lead action when the viewer can't do it or nothing fits", () => {
     expect(primaryActionKind(f("gcode_3mf", "sliced"), { ...gates, canPrint: false })).toBeNull();
-    expect(primaryActionKind(f("stl", "mesh"), { ...gates, canSlice: false })).toBeNull();
+    expect(primaryActionKind(f("stl", "mesh"), { ...gates, canSlice: false, canPrintSource: false })).toBeNull();
     expect(primaryActionKind(f("stl", "mesh", { verified_at: null }), gates)).toBeNull();
     expect(primaryActionKind(f("png", "image"), gates)).toBeNull();
   });

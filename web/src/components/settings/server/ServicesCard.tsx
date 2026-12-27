@@ -48,7 +48,7 @@ export function ServicesCard() {
                   className={cn("size-2.5 shrink-0 rounded-full", stateDotClass[s.state])}
                 />
                 <span className="w-44 shrink-0 font-medium">{t(`settings.server.services.names.${id}`, { defaultValue: id })}</span>
-                <span className="min-w-0 flex-1 truncate text-muted-foreground">{s.detail}</span>
+                <span className={cn("min-w-0 flex-1 text-muted-foreground", id !== "storage" && "truncate")}>{s.detail}</span>
                 {s.version ? <span className="shrink-0 font-mono text-xs text-muted-foreground">{s.version.slice(0, 12)}</span> : null}
               </li>
             ))}

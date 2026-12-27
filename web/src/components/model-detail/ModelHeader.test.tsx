@@ -541,4 +541,49 @@ describe("ModelHeader permissions", () => {
     expect(await screen.findByRole("button", { name: "Add to queue" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit details" })).not.toBeInTheDocument();
   });
+
+  it.each([
+    [1, true],
+    [2, false],
+  ])("offers Print on a source file, and Slice only on your own (creator %i)", async (creator, slice) => {
+    denied.add("admin");
+    getMock.mockImplementation(async (url: string) => (url.includes("features") ? { slicer_configured: true } : []));
+    const file = { id: 5, revision_id: 1, rel_path: "part.stl", blob_hash: "h", size: 1, format: "stl", kind: "mesh", verified_at: "2026-06-01T12:00:00Z" };
+    const model = { ...MODEL, created_by_user_id: creator, current_revision: { id: 1, model_id: 1, number: 1, dir_name: "rev-1", files: [file], notes: [] } } as unknown as ModelDetail;
+    renderHeader(false, vi.fn(), model);
+    expect(await screen.findByRole("button", { name: "Print…" })).toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: /^slice\b/i }).length > 0).toBe(slice);
+    getMock.mockImplementation(async () => []);
+  });
+
+  it.each([
+    ["a non-owner", 2, [] as string[], true, true],
+    ["a non-owner with no queue pipeline", 2, [], false, false],
+    ["the owner", 1, [], true, false],
+    ["a user without printers:print", 2, ["printers:print"], true, false],
+  ])("offers 'Queue with pipeline' to %s only when it applies", async (_, creator, without, hasQueue, shown) => {
+    for (const p of ["admin", ...without]) denied.add(p);
+    const pipelines = [
+      { id: 1, name: "Slice only", recipe_id: 1, recipe_name: "r", steps: [] },
+      ...(hasQueue ? [{ id: 2, name: "To queue", recipe_id: 1, recipe_name: "r", steps: [{ kind: "queue" }] }] : []),
+    ];
+    getMock.mockImplementation(async (url: string) =>
+      url.includes("features") ? { slicer_configured: true } : url.includes("slicer-pipelines") ? pipelines : [],
+    );
+    const file = { id: 5, revision_id: 1, rel_path: "part.stl", blob_hash: "h", size: 1, format: "stl", kind: "mesh", verified_at: "2026-06-01T12:00:00Z" };
+    const model = { ...MODEL, created_by_user_id: creator, current_revision: { id: 1, model_id: 1, number: 1, dir_name: "rev-1", files: [file], notes: [] } } as unknown as ModelDetail;
+    renderHeader(false, vi.fn(), model);
+    await screen.findByText("Articulated Dragon");
+    const name = "Queue with pipeline…";
+    if (shown) {
+      fireEvent.click(await screen.findByRole("button", { name }));
+      expect(await screen.findByText("To queue")).toBeInTheDocument();
+      expect(screen.queryByText("Slice only")).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Add to queue" })).toBeInTheDocument();
+    } else {
+      await new Promise((r) => setTimeout(r, 100));
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    getMock.mockImplementation(async () => []);
+  });
 });
