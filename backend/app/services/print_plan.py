@@ -48,6 +48,7 @@ from app.services.printer_state import (
     read_state_sync,
     read_states_async,
 )
+from app.text import noun, plural
 
 
 def _spool_label(s) -> str:
@@ -360,9 +361,11 @@ async def build_plan(
             )
         )
     if needs_slot:
-        warnings.append(f"{needs_slot} filament(s) need a slot")
+        warnings.append(
+            f"{plural(needs_slot, 'filament')} {noun(needs_slot, 'needs', 'need')} a slot"
+        )
     if type_mismatch:
-        warnings.append(f"{type_mismatch} filament(s) assigned to the wrong material type")
+        warnings.append(f"{plural(type_mismatch, 'filament')} assigned to the wrong material type")
 
     if printer_id is not None:
         state = states.get(printer_id)

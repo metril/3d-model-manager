@@ -184,7 +184,7 @@ function SliceDialogBody({
               {list.map((r) => (
                 <div key={r.id} className="flex items-center gap-2">
                   <RadioGroupItem value={String(r.id)} id={`slice-recipe-${r.id}`} disabled={r.compatible === false} />
-                  <Label htmlFor={`slice-recipe-${r.id}`} className="font-normal">
+                  <Label htmlFor={`slice-recipe-${r.id}`} className="block min-w-0 font-normal leading-snug wrap-anywhere">
                     {r.name}
                     {r.compatible === false && r.incompatible_reason ? (
                       <span className="ml-1 text-xs text-muted-foreground">({r.incompatible_reason})</span>
@@ -200,6 +200,7 @@ function SliceDialogBody({
 
   return (
     <FormDialog
+      className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
       open={open}
       onOpenChange={(next) => {
         onOpenChange(next);
@@ -220,7 +221,7 @@ function SliceDialogBody({
       busy={start.isPending || runPipeline.isPending}
     >
       <DialogHeader>
-        <DialogTitle>{t("sliceDialog.title", { name })}</DialogTitle>
+        <DialogTitle className="pr-8 leading-snug wrap-anywhere">{t("sliceDialog.title", { name })}</DialogTitle>
         <DialogDescription>
           {t("sliceDialog.description")}
         </DialogDescription>
@@ -307,7 +308,7 @@ function SliceDialogBody({
         </div>
       ) : null}
       {plates.length >= 2 ? (
-        <div className="grid gap-1.5">
+        <div className="grid grid-cols-1 gap-1.5">
           <Label>{t("sliceDialog.plate")}</Label>
           <PlatePicker
             blobHash={filePlatesQ.data?.blob_hash}

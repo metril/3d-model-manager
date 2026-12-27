@@ -30,6 +30,7 @@ from app.models import AuthEphemeralToken, Setting, User, UserOtpCode, UserTotp
 from app.security import hash_password, verify_password
 from app.services import mailer
 from app.services.redis_pool import get_async_redis
+from app.text import noun, plural
 
 PRE_AUTH = "pre_auth"
 TOTP_SETUP = "totp_setup"
@@ -188,8 +189,10 @@ def email_only_count() -> Select:
 
 def smtp_required_message(n: int) -> str:
     return (
-        f"cannot turn off email: {n} account(s) sign in with emailed codes as their only "
-        "second factor. Have them add an authenticator app, or reset their 2FA, first."
+        f"cannot turn off email: {plural(n, 'account')} {noun(n, 'signs', 'sign')} in with emailed "
+        f"codes as {noun(n, 'its', 'their')} only second factor. Have "
+        f"{noun(n, 'that user', 'them')} "
+        "add an authenticator app, or reset their 2FA, first."
     )
 
 

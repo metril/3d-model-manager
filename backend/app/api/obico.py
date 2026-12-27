@@ -35,6 +35,7 @@ from app.services.obico import ObicoConfig, PrinterDetection
 from app.services.obico_ml import MlError, score_frame
 from app.services.redis_pool import get_async_redis, get_sync_redis
 from app.services.url_safety import is_safe_url
+from app.text import plural
 
 settings_router = APIRouter(
     prefix="/settings/obico",
@@ -257,7 +258,7 @@ async def _run_checks(redis: aioredis.Redis, url: str, callback: str) -> list[Ch
     detections = body.get("detections") if isinstance(body, dict) else None
     if isinstance(detections, list):
         inference = CheckOut(
-            name="inference", ok=True, detail=f"{len(detections)} detection(s) in {ms} ms"
+            name="inference", ok=True, detail=f"{plural(len(detections), 'detection')} in {ms} ms"
         )
     elif not fetched:
         inference = CheckOut(name="inference", ok=False, detail=err or "skipped: no frame fetched")

@@ -30,6 +30,7 @@ from app.schemas.queue import QueueEnqueueIn
 from app.services import library
 from app.services import queue as queue_service
 from app.services import tags as tags_svc
+from app.text import plural
 
 _TERMINAL = (QueueState.DONE, QueueState.FAILED, QueueState.SKIPPED)
 MAX_ATTACHMENT = 50 * 1024 * 1024
@@ -717,7 +718,9 @@ async def add_models(
         pos += 1
         added.append(mid)
     if added:
-        await log(db, ctx, p, "models_add", f"Added {len(added)} model(s)", {"model_ids": added})
+        await log(
+            db, ctx, p, "models_add", f"Added {plural(len(added), 'model')}", {"model_ids": added}
+        )
         p.updated_at = datetime.now(UTC)
     await db.commit()
     return len(added)
@@ -840,7 +843,7 @@ async def link_archives(
             ctx,
             p,
             "archives_unlink" if unlink else "archives_link",
-            f"{'Unlinked' if unlink else 'Linked'} {n} archive(s)",
+            f"{'Unlinked' if unlink else 'Linked'} {plural(n, 'archive')}",
             {"archive_ids": [a.id for a in arcs]},
         )
         p.updated_at = datetime.now(UTC)
@@ -1116,7 +1119,7 @@ async def queue_remaining(
             ctx,
             p,
             "queue",
-            f"Queued {sum(e['copies'] for e in enqueued)} outstanding print(s)",
+            f"Queued {plural(sum(e['copies'] for e in enqueued), 'outstanding print')}",
             {"entries": [e["queue_id"] for e in enqueued]},
         )
         p.updated_at = datetime.now(UTC)

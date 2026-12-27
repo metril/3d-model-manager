@@ -20,6 +20,7 @@ from app.config import Settings, get_settings
 from app.db import get_db
 from app.services import bambu_auth, cloud_presets, orca_cloud
 from app.tasks import base
+from app.text import noun
 
 router = APIRouter(prefix="/cloud-presets", tags=["cloud-presets"])
 
@@ -376,7 +377,7 @@ async def sync_presets(
         if unknown:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND,
-                f"cloud preset(s) not found: {', '.join(sorted(unknown))}",
+                f"cloud {noun(len(unknown), 'preset')} not found: {', '.join(sorted(unknown))}",
             )
     result = cloud_presets.SyncResult()
     user_id = ctx.user.id

@@ -141,6 +141,8 @@ export function PlateBeds({ beds, scaleFactor }: { beds: PlateBed[]; scaleFactor
         beds.map((bed) => (
           <Html
             key={`l${bed.index}`}
+            // drei's default reaches z 16777271, which paints over dialogs.
+            zIndexRange={[5, 0]}
             position={[
               (bed.offset[0] + bed.size[0] / 2) * scaleFactor,
               0,

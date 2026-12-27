@@ -12,6 +12,8 @@ from typing import Literal
 
 from pydantic import BaseModel, model_validator
 
+from app.text import noun
+
 
 class DuplicateFileOut(BaseModel):
     """``model_archived`` (Branch 4 fix-review F4): storage is per-file, so an
@@ -79,7 +81,8 @@ class DuplicatesResolveIn(BaseModel):
             seen.add(choice.blob_hash)
         if duplicated:
             raise ValueError(
-                f"duplicate keep choices for group(s): {', '.join(sorted(duplicated))}"
+                f"duplicate keep choices for {noun(len(duplicated), 'group')}: "
+                f"{', '.join(sorted(duplicated))}"
             )
         return self
 

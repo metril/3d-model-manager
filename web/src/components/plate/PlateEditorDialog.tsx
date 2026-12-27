@@ -652,7 +652,7 @@ export function PlateEditorDialog({
               <p className="p-4 text-sm text-muted-foreground">{t("plate.loading")}</p>
             )}
 
-            <div className="absolute top-2 left-2 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-1 rounded-md bg-background/80 p-1 backdrop-blur max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:[&>*]:shrink-0">
+            <div className="absolute top-2 left-2 flex max-w-[calc(100%-1rem)] flex-wrap items-center gap-1 rounded-md bg-background/80 p-1 backdrop-blur">
               {modes.map(({ id, label, key, Icon }) => (
                 <Button
                   key={id}

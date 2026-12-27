@@ -145,8 +145,8 @@ export function SpoolmanCard() {
         {sync.data && (
           <p className="text-sm text-muted-foreground">
             {t("settingsSpoolman.synced", {
-              pulled: sync.data.pulled,
-              errors: sync.data.errors ? t("settingsSpoolman.syncedErrors", { errors: sync.data.errors }) : "",
+              count: sync.data.pulled,
+              errors: sync.data.errors ? t("settingsSpoolman.syncedErrors", { count: sync.data.errors }) : "",
             })}
           </p>
         )}

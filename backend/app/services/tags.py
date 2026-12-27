@@ -24,6 +24,7 @@ from app.models.tag_links import (
     project_tags,
 )
 from app.schemas.library import TagCounts, TagCreate, TagOut, TagRef, TagUpdate
+from app.text import noun
 
 TagMode = Literal["any", "all"]
 Kind = Literal["model", "project", "attachment", "archive", "collection"]
@@ -255,7 +256,9 @@ async def _validate_tag_ids(db: AsyncSession, tag_ids: Iterable[int]) -> list[in
         found = set((await db.execute(select(Tag.id).where(Tag.id.in_(ids)))).scalars())
         missing = [i for i in ids if i not in found]
         if missing:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, f"tag(s) not found: {missing}")
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND, f"{noun(len(missing), 'tag')} not found: {missing}"
+            )
     return ids
 
 

@@ -45,6 +45,7 @@ from app.services.ha_entities import fetch_ha, filter_entities
 from app.services.housekeeping import load_default_catalog, name_key
 from app.services.library import _escape_like
 from app.services.server_config import get_server_config
+from app.text import noun
 
 _write = Depends(require_perm_on_write("inventory:write"))
 
@@ -292,7 +293,9 @@ async def location_labels(
     }
     missing = [i for i in ids if i not in locs]
     if missing:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"location(s) not found: {missing}")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, f"{noun(len(missing), 'location')} not found: {missing}"
+        )
     cfg = await get_server_config(db)
     base = (cfg.public_url or str(request.base_url)).rstrip("/")
     items = [

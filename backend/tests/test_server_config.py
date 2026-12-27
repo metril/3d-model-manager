@@ -588,7 +588,7 @@ async def test_api_put_keeps_smtp_while_email_is_the_only_second_factor(
     admin_user.email_otp_enabled = True
     await db_session.commit()
     r = await authenticated_client.put("/api/settings/server", json=off)
-    assert r.status_code == 409 and "1 account(s)" in r.json()["detail"]
+    assert r.status_code == 409 and "1 account signs in" in r.json()["detail"]
     admin_user.email_otp_enabled = False
     await db_session.commit()
     assert (await authenticated_client.put("/api/settings/server", json=off)).status_code == 200

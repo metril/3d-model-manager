@@ -55,7 +55,7 @@ function Form({ data }: { data: MqttRelay }) {
     : !st
       ? t("settings.server.relay.statusNone")
       : st.connected
-        ? t("settings.server.relay.statusOk", { n: st.published })
+        ? t("settings.server.relay.statusOk", { count: st.published })
         : t("settings.server.relay.statusDown", { error: st.error ?? "" });
 
   return (

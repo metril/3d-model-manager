@@ -122,7 +122,7 @@ describe("BatchesPanel", () => {
     renderPanel();
     fireEvent.click(await screen.findByRole("button", { name: "Dispatch" }));
     const dlg = await screen.findByRole("dialog");
-    expect(within(dlg).getByText(/1 of 1 parts don't fit the bed: big\.stl/)).toBeInTheDocument();
+    expect(within(dlg).getByText(/Parts that don't fit the bed: 1 of 1 \(big\.stl\)/)).toBeInTheDocument();
     fireEvent.click(within(dlg).getByRole("button", { name: "Queue anyway" }));
     await waitFor(() => expect(postMock).toHaveBeenLastCalledWith("/batches/1/dispatch", { force: true }));
   });

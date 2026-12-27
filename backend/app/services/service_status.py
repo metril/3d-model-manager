@@ -31,6 +31,7 @@ from app.services.launcher_token import launcher_headers
 from app.services.mqtt_relay_config import STATUS_KEY as RELAY_STATUS_KEY
 from app.services.mqtt_relay_config import get_relay_config
 from app.services.server_config import ServerConfig, get_server_config
+from app.text import plural
 
 BEAT_KEY = "tdmm:hb:beat"
 PRINTERD_KEY = "tdmm:hb:printerd"
@@ -146,7 +147,7 @@ async def _workers() -> dict[str, ServiceStatus]:
     for key, queue in (("worker_io", "io"), ("worker_cpu", "cpu")):
         n = sum(1 for qs in workers.values() if queue in qs)
         out[key] = (
-            _st("ok", f"{n} worker(s) consuming '{queue}'")
+            _st("ok", f"{plural(n, 'worker')} consuming '{queue}'")
             if n
             else _st("down", f"no worker answered for queue '{queue}'")
         )
@@ -172,7 +173,7 @@ async def _printerd(r: aioredis.Redis, printers_on: bool) -> dict[str, ServiceSt
                 "down", "no heartbeat" if age is None else f"last heartbeat {int(age)}s ago"
             )
         }
-    return {"printerd": _st("ok", f"{body.get('workers', 0)} printer worker(s)")}
+    return {"printerd": _st("ok", plural(body.get("workers", 0), "printer worker"))}
 
 
 async def _slicer(cfg: ServerConfig) -> dict[str, ServiceStatus]:
@@ -244,7 +245,7 @@ async def _obico(
         if isinstance(body, dict) and (body.get("paused") or body.get("last_error")):
             bad += 1
     if bad:
-        return {"obico": _st("warn", f"{bad} printer watcher(s) failing", ver)}
+        return {"obico": _st("warn", f"{plural(bad, 'printer watcher')} failing", ver)}
     return {"obico": _st("ok", "ok", ver)}
 
 

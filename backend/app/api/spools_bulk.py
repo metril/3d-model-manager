@@ -50,6 +50,7 @@ from app.services import spool_csv, spool_labels
 from app.services.housekeeping import spool_suppliers
 from app.services.redis_pool import get_async_redis
 from app.services.server_config import get_server_config
+from app.text import noun
 
 router = APIRouter(prefix="/spools", tags=["spools"])
 _write = Depends(require_perm("inventory:write"))
@@ -85,7 +86,8 @@ async def replace_spool_suppliers(
         have = set((await db.execute(select(Supplier.id).where(Supplier.id.in_(sids)))).scalars())
         if missing := set(sids) - have:
             raise HTTPException(
-                status.HTTP_404_NOT_FOUND, f"supplier(s) not found: {sorted(missing)}"
+                status.HTTP_404_NOT_FOUND,
+                f"{noun(len(missing), 'supplier')} not found: {sorted(missing)}",
             )
     for old in (
         await db.execute(select(SpoolSupplier).where(SpoolSupplier.spool_id == spool_id))
@@ -313,7 +315,9 @@ async def _label_items(
         raise HTTPException(422, "no spools selected")
     found, missing = await _load(db, ids)
     if missing:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"spool(s) not found: {missing}")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, f"{noun(len(missing), 'spool')} not found: {missing}"
+        )
     cfg = await get_server_config(db)
     base = (cfg.public_url or request_base).rstrip("/")
     return [

@@ -35,6 +35,7 @@ from app.services.redis_pool import get_sync_redis
 from app.services.server_config import get_server_config_sync
 from app.tasks import base
 from app.tasks.celery_app import celery_app
+from app.text import plural
 
 log = logging.getLogger(__name__)
 
@@ -242,7 +243,9 @@ def digest(now: datetime | None = None) -> int:
                     f"- {row.sent_at:%H:%M} {(row.payload or {}).get('_title', row.event)}"
                     for row in rows
                 ]
-                msg = Message(f"Digest: {len(rows)} notifications", "\n".join(lines), "digest")
+                msg = Message(
+                    f"Digest: {plural(len(rows), 'notification')}", "\n".join(lines), "digest"
+                )
                 try:
                     send_message(ch, msg)
                 except ProviderError as exc:

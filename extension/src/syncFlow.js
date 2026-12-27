@@ -675,7 +675,7 @@ export async function syncCollections({ tabId, url, exec, api, report, page }) {
   const diagnosticSuffix = firstUnreadableDiagnostic ? ` ${firstUnreadableDiagnostic}` : "";
   const clean = shouldPersistHash({ unreadable: unreadableTitles, failed: failedTitles, partial: partialTitles });
   report(
-    `Synced ${entries.length} collections (${totalItems} items${suffixes}).${diagnosticSuffix}`,
+    `Synced ${plural(entries.length, "collection")} (${plural(totalItems, "item")}${suffixes}).${diagnosticSuffix}`,
     clean ? "ok" : "warn",
   );
   return {

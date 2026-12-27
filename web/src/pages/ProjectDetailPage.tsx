@@ -602,7 +602,10 @@ function Header({
         open={delOpen}
         onOpenChange={setDelOpen}
         title={t("projectDetail.deleteTitle", { name: project.name })}
-        description={t("projectDetail.deleteDesc", { items: project.items.length, attachments: project.attachments.length })}
+        description={t("projectDetail.deleteDesc", {
+          items: t("projectDetail.bomItems", { count: project.items.length }),
+          attachments: t("projectDetail.attachmentCount", { count: project.attachments.length }),
+        })}
         confirmLabel={t("projectDetail.deleteConfirm")}
         destructive
         onConfirm={() =>
@@ -693,10 +696,10 @@ export function ProjectDetailPage() {
               {t("projectDetail.progress", {
                 percent: p.progress.percent,
                 done: p.progress.parts_done,
-                total: p.progress.parts_total,
+                count: p.progress.parts_total,
               })}
               {p.progress.purchased_total > 0 &&
-                ` · ${t("projectDetail.acquired", { done: p.progress.purchased_acquired, total: p.progress.purchased_total })}`}
+                ` · ${t("projectDetail.acquired", { done: p.progress.purchased_acquired, count: p.progress.purchased_total })}`}
             </p>
           </div>
           <dl className="grid grid-cols-2 gap-x-4 text-sm">

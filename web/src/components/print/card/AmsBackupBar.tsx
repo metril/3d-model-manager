@@ -19,7 +19,7 @@ export function AmsBackupBar({ printerId, busy }: { printerId: number; busy: boo
   async function doRestore() {
     try {
       const r = await restore.mutateAsync();
-      if (r.failed > 0) toast.warning(t("printerOps.ams.restorePartial", { ok: r.restored + r.pending, failed: r.failed }));
+      if (r.failed > 0) toast.warning(t("printerOps.ams.restorePartial", { count: r.restored + r.pending, failed: r.failed }));
       else toast.success(t("printerOps.ams.restoreDone", { count: r.restored + r.pending }));
     } catch {
       /* toasted by the hook */
