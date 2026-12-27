@@ -161,3 +161,14 @@ def test_every_release_please_file_is_known():
     extra = {f["path"] for f in config["packages"]["."]["extra-files"]}
     known = ci_skip.TEXT_FILES | ci_skip.JSON_FILES | ci_skip.TOML_FILES
     assert extra == known - {ci_skip.MANIFEST}
+
+
+def test_jobs_after_the_tests_survive_a_skipped_suite():
+    """GitHub skips every job downstream of a skipped one unless its own ``if`` says
+    otherwise, which would silently stop the images or the release files."""
+    jobs = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]
+    before = {"verified", *jobs["tests"]["needs"]}
+    after = set(jobs) - before - {"tests"}
+    assert jobs["release-please"]["needs"] == "tests"
+    for name in after:
+        assert any(f in jobs[name]["if"] for f in ("!cancelled()", "always()")), name

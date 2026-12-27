@@ -81,13 +81,16 @@ jobs:
               - 'slicer/**'
               - 'docs/**'
               - 'scripts/**'
+              - 'release-please-config.json'
               - '.github/workflows/ci.yml'
+              - '.github/workflows/release.yml'
             web:
               - 'web/**'
               - '.github/workflows/ci.yml'
             extension:
               - 'extension/**'
               - '.github/workflows/ci.yml'
+              - '.github/workflows/release.yml'
             slicer:
               - 'slicer/**'
               - '.github/workflows/ci.yml'
@@ -234,10 +237,9 @@ jobs:
         # timeout, a classic source of "flaky on a cold runner". Images match
         # backend/tests/conftest.py and backend/tests/storage_containers.py.
         run: |
-          docker pull postgres:16-alpine
-          docker pull redis:7-alpine
-          docker pull bitnamilegacy/minio:2025.5.24
-          docker pull bluenviron/mediamtx:latest-ffmpeg
+          scripts/ci-pull-images.sh postgres:16-alpine redis:7-alpine \
+            bitnamilegacy/minio:2025.5.24 dperson/samba:latest \
+            bluenviron/mediamtx:latest-ffmpeg testcontainers/ryuk:0.8.1
       - name: pytest
         working-directory: backend
         # Hang cap: a stuck shard fails here at 15 min (green shards take ~5),
@@ -312,8 +314,7 @@ jobs:
           cache-dependency-glob: backend/uv.lock
       - name: Pre-pull testcontainer images
         run: |
-          docker pull postgres:16-alpine
-          docker pull redis:7-alpine
+          scripts/ci-pull-images.sh postgres:16-alpine redis:7-alpine testcontainers/ryuk:0.8.1
       - name: pytest -m perf
         working-directory: backend
         run: uv run pytest -q --durations=0 -m 'perf and not e2e and not live_importer'
