@@ -73,6 +73,6 @@ For 401, 403, 404, 405, 421 and 429 errors, see the [MCP error table](mcp.md#err
 
 **"2 of your slices are still running" or "at most 20 slices an hour".** Wait for one to finish, or ask the tool to cancel one. You can always slice in the app.
 
-**"An unfinished print, batch or slice uses it", "prints are waiting on this recipe" or "a queued print uses this file".** The app won't let a tool change what is waiting to print. Let the print finish or take it off the queue, or have the tool work on a copy.
+**"An unfinished print, batch or slice uses it", "prints are waiting on this recipe" or "a queued print uses this file".** The app won't let a tool change what is waiting to print. Let the print finish or take it off the queue (failed and skipped prints count too), or have the tool work on a copy.
 
 **"The only sliced files were made by a tool".** The app does not print those by itself. Choose the file in the model's file list, or slice it yourself.

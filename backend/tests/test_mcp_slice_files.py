@@ -490,7 +490,7 @@ async def test_recipes_are_listed_with_either_area(app, person, db_session, area
         assert err["code"] == "missing_scope", err
 
 
-@pytest.mark.parametrize("waiting", ["whole_model", "batch"])
+@pytest.mark.parametrize("waiting", ["whole_model", "failed", "skipped", "batch"])
 async def test_a_new_version_cannot_drop_what_waits_to_print(
     app,  # noqa: F811
     rest,  # noqa: F811
@@ -508,7 +508,8 @@ async def test_a_new_version_cannot_drop_what_waits_to_print(
     if waiting == "batch":
         db_session.add(PrintBatch(model_id=mid, name="b", quantity=1))
     else:
-        db_session.add(PrintQueueEntry(model_id=mid, position=1))
+        state = "waiting" if waiting == "whole_model" else waiting  # failed: can be retried
+        db_session.add(PrintQueueEntry(model_id=mid, position=1, state=state))
     await db_session.commit()
     body = {"base_version_id": vid, "replace_paths": ["good.gcode.3mf"]}
     async with connect(app, h) as client:

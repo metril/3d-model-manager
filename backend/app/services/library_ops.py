@@ -443,9 +443,9 @@ async def refuse_in_use(db: AsyncSession, model: Model, file_ids: Sequence[int])
     if takes_newest:
         queued.append(and_(PrintQueueEntry.model_id == model.id, PrintQueueEntry.file_id.is_(None)))
         batched.append(and_(PrintBatch.model_id == model.id, PrintBatch.file_id.is_(None)))
-    finished = (QueueState.DONE, QueueState.SKIPPED, QueueState.FAILED)
     for stmt in (
-        select(PrintQueueEntry.id).where(or_(*queued), PrintQueueEntry.state.not_in(finished)),
+        # Failed and skipped prints count: a person can retry or resume them.
+        select(PrintQueueEntry.id).where(or_(*queued), PrintQueueEntry.state != QueueState.DONE),
         # An active batch's prints are queue entries; only an undispatched one still picks.
         select(PrintBatch.id).where(or_(*batched), PrintBatch.status.in_(("draft", "dispatching"))),
         select(SliceJob.id).where(

@@ -284,6 +284,7 @@ async def test_an_admin_gets_no_bypass(app, make_user, login_as, db_session, wor
 USES = [
     "queue",
     "failed",
+    "skipped",
     "file_settings",
     "slot_override",
     "batch",
@@ -308,8 +309,8 @@ async def test_in_use_means_copy_and_the_queued_print_is_unchanged(
     recipe = await world.recipe(filament=mine.id, owner=other.id if use == "their_recipe" else None)
     if use == "queue":
         await world.queued(recipe)
-    elif use == "failed":
-        await world.queued(recipe, state="failed")
+    elif use in ("failed", "skipped"):  # a person can retry or resume them
+        await world.queued(recipe, state=use)
     elif use == "file_settings":
         await world.queued(slice_options={"base": "file"})
     elif use == "slot_override":
@@ -336,7 +337,7 @@ async def test_in_use_means_copy_and_the_queued_print_is_unchanged(
         )
         row = await world.db.get(PrintRecipe, recipe.id, populate_existing=True)
         assert row.filament_profile_ids == [mine.id]
-        if use in ("queue", "failed", "batch", "pipeline", "slice_job"):
+        if use in ("queue", "failed", "skipped", "batch", "pipeline", "slice_job"):
             edit = await _ok(client, "save_recipe", source_id=recipe.id, bed_type="cool_plate")
             assert edit["saved_as_copy"] and edit["id"] != recipe.id
             row = await world.db.get(PrintRecipe, recipe.id, populate_existing=True)

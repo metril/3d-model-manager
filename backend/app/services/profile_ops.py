@@ -70,7 +70,8 @@ _LOCK_WAIT_S = 3.0
 _RISKY = re.compile("temp|speed|accel|jerk|flow|volumetric|machine_")
 # Tables whose writers wait while the AI decides whether something is in use.
 _USERS = "print_recipes, slicer_pipelines, print_batches, print_queue, slice_jobs"
-_FINISHED = (QueueState.DONE, QueueState.SKIPPED)
+# Failed and skipped prints aren't finished: a person can retry or resume them.
+_FINISHED = (QueueState.DONE,)
 
 
 def _unprocessable(detail: str) -> HTTPException:

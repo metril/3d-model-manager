@@ -61,25 +61,34 @@ function Changes({ changes }: { changes: HistoryEntry["changes"] }) {
   );
 }
 
+const KEYS_SHOWN = 6;
+
 function CopiedFrom({ source }: { source: NonNullable<HistoryEntry["copied_from"]> }) {
   const { t } = useTranslation();
+  const [all, setAll] = useState(false);
   const owner = source.system ? t("slicerHistory.systemPreset") : (source.owner ?? t("slicerHistory.someone"));
+  const lists = [
+    { label: "slicerHistory.cameGcode", keys: source.gcode ?? [], more: 0 },
+    { label: "slicerHistory.cameOutside", keys: source.outside_limits ?? [], more: 0 },
+    { label: "slicerHistory.cameNoLimit", keys: source.no_limit ?? [], more: source.no_limit_more ?? 0 },
+  ].filter((l) => l.keys.length);
   return (
-    <div className="flex flex-col text-xs break-words text-muted-foreground">
+    <div className="flex flex-col gap-1 text-xs break-words text-muted-foreground">
       <span>{t("slicerHistory.copiedFrom", { name: source.name, owner })}</span>
-      {source.gcode?.length ? (
-        <span>{t("slicerHistory.cameGcode", { keys: source.gcode.join(", ") })}</span>
-      ) : null}
-      {source.outside_limits?.length ? (
-        <span>{t("slicerHistory.cameOutside", { keys: source.outside_limits.join(", ") })}</span>
-      ) : null}
-      {source.no_limit?.length ? (
-        <span>
-          {t("slicerHistory.cameNoLimit", { keys: source.no_limit.join(", ") })}
-          {source.no_limit_more ? ` (+${source.no_limit_more})` : null}
-        </span>
-      ) : null}
       {source.no_preset ? <span>{t("slicerHistory.noPreset")}</span> : null}
+      {lists.length ? <span className="font-medium text-foreground">{t("slicerHistory.checkFirst")}</span> : null}
+      {lists.map((l) => (
+        <span key={l.label}>
+          {t(l.label, { keys: (all ? l.keys : l.keys.slice(0, KEYS_SHOWN)).join(", ") })}
+          {!all && l.keys.length > KEYS_SHOWN ? "…" : null}
+          {l.more && all ? ` ${t("slicerHistory.more", { n: l.more })}` : null}
+        </span>
+      ))}
+      {lists.some((l) => l.keys.length > KEYS_SHOWN) ? (
+        <Button type="button" size="xs" variant="ghost" className="self-start" onClick={() => setAll(!all)}>
+          {all ? t("slicerHistory.showLess") : t("slicerHistory.showAll")}
+        </Button>
+      ) : null}
     </div>
   );
 }

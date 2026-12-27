@@ -58,7 +58,7 @@ describe("HistoryDialog", () => {
     getMock.mockResolvedValue([entry(2, { changes }), entry(1, { created: true, changes: [], copied_from: source })]);
     show();
     expect(await screen.findByText("Copied from PLA Basic (kim)")).toBeInTheDocument();
-    expect(screen.getByText("G-code that came along: filament_end_gcode")).toBeInTheDocument();
+    expect(screen.getByText("Copied G-code: filament_end_gcode")).toBeInTheDocument();
     expect(screen.queryByText("k11")).not.toBeInTheDocument();
     fireEvent.click(screen.getByText("Show all"));
     expect(screen.getByText("k11")).toBeInTheDocument();
@@ -72,9 +72,18 @@ describe("HistoryDialog", () => {
     ]);
     show();
     expect(await screen.findByText("Several edits")).toBeInTheDocument();
-    expect(screen.getByText("Some versions in between were removed.")).toBeInTheDocument();
-    expect(screen.getByText("No AI limit: nozzle_temperature")).toBeInTheDocument();
-    expect(screen.getByText("No system preset to compare with")).toBeInTheDocument();
+    expect(screen.getByText("Some history was removed here, so these changes may be from more than one edit.")).toBeInTheDocument();
+    expect(screen.getByText("AI can't check: nozzle_temperature")).toBeInTheDocument();
+    expect(screen.getByText("Not based on a system preset, so there is nothing to compare with.")).toBeInTheDocument();
+  });
+
+  it("cuts a copy's long lists until asked, then says how many more there are", async () => {
+    const no_limit = Array.from({ length: 10 }, (_, i) => `k${i}`);
+    getMock.mockResolvedValue([entry(1, { created: true, changes: [], copied_from: { name: "x", owner: "kim", no_limit, no_limit_more: 3 } })]);
+    show();
+    expect(await screen.findByText("AI can't check: k0, k1, k2, k3, k4, k5…")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Show all"));
+    expect(screen.getByText(/k9 and 3 more not listed/)).toBeInTheDocument();
   });
 
   it("badges only AI changes", () => {

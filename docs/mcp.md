@@ -265,7 +265,7 @@ A move or copy is refused if the path is taken, the extension changes, or the fi
 **Copies instead of changes.** A tool saves a copy, with "AI" in the name, rather than change:
 
 - a system preset, or another person's profile or recipe;
-- anything a waiting print, unfinished slice, saved pipeline or open batch uses;
+- anything a waiting print, unfinished slice, saved pipeline or open batch uses. Failed and skipped prints count until you remove them from the queue, because you can still retry or resume them;
 - a profile that another person's profile or recipe builds on.
 
 The original stays as it was. A copy never carries post-processing scripts or printer connection settings. It can carry other G-code and values from the source. The tool is told which of those differ from the vendor preset and are G-code, beyond the limits below or without a limit, or that there is no preset to compare with.
