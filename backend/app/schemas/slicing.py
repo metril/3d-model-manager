@@ -276,6 +276,16 @@ class HistoryChange(BaseModel):
     after: Any = None
 
 
+class CopiedFromOut(BaseModel):
+    """Where a copy the AI made came from, and what came with it unchecked."""
+
+    name: str
+    owner: str | None = None
+    system: bool = False
+    outside_limits: list[str] = []
+    gcode: list[str] = []
+
+
 class HistoryEntryOut(BaseModel):
     """One edit of a profile or recipe; restoring ``version`` undoes it and
     every later one."""
@@ -286,4 +296,5 @@ class HistoryEntryOut(BaseModel):
     by_ai: bool = False
     via_label: str | None = None
     created: bool = False  # the row was made by this; nothing to restore
+    copied_from: CopiedFromOut | None = None
     changes: list[HistoryChange] = []

@@ -116,11 +116,13 @@ function useModelSourceFiles(modelId: number | null, formats: BlobFormat[]) {
     queryFn: () => api.get<FileOut[]>(`/models/${modelId}/files`),
     enabled: modelId != null,
   });
-  const files = useMemo(
+  const matching = useMemo(
     () => (Array.isArray(current.data) ? current.data : []).filter((f) => formats.includes(f.format)),
     [current.data, formats],
   );
-  return { files, isLoading: current.isLoading };
+  // Files sliced by AI are printed only from their own row in the file list.
+  const files = useMemo(() => matching.filter((f) => !f.source_meta?.ai_made), [matching]);
+  return { files, aiOnly: files.length === 0 && matching.length > 0, isLoading: current.isLoading };
 }
 
 function Rail({ step, onStep }: { step: number; onStep: (i: number) => void }) {
@@ -1008,7 +1010,13 @@ function PrintDialogBody({
                         </li>
                       ))}
                     </ul>
+                    {gcodeFiles.aiOnly ? (
+                      <p className="text-sm text-muted-foreground" data-testid="only-ai-sliced">
+                        {t("printDialog.onlyAiSliced")}
+                      </p>
+                    ) : null}
                     {modelIdForFiles != null &&
+                    !(gcodeFiles.aiOnly && profileMode !== "recipe") &&
                     !gcodeFiles.isLoading &&
                     !sourceFiles.isLoading &&
                     slicedFiles.files.length === 0 ? (

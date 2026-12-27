@@ -90,6 +90,7 @@ async def receive_upload(
     allow_duplicate: bool,
     user_id: int,
     new_path_only: bool = False,
+    by_tool: bool = False,
     before_finalize: Callable[[], Awaitable[None]] | None = None,
 ) -> UploadResult | DuplicateUploadOut:
     """Spool the request body and record it as ``rel_path`` of ``revision``.
@@ -140,6 +141,7 @@ async def receive_upload(
             replace=replace,
             created_by_user_id=user_id,
             new_path_only=new_path_only,
+            by_tool=by_tool,
             job_id=token,
             replaced_ids=replaced_ids,
         )

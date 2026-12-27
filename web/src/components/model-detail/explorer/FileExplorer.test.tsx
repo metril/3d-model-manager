@@ -353,6 +353,16 @@ describe("FileExplorer", () => {
     expect(screen.getByText(docFile.rel_path)).toBeInTheDocument();
   });
 
+  it("marks a file sliced by AI, and no other", () => {
+    const sliced = (id: number, rel_path: string, ai: boolean): FileOut => ({
+      ...VERIFIED_FILE, id, rel_path, format: "gcode_3mf", kind: "sliced", source_meta: ai ? { ai_made: true } : null,
+    });
+    renderExplorer([sliced(1, "mine.gcode.3mf", false), sliced(2, "other.gcode.3mf", true)]);
+
+    expect(screen.getAllByText("Sliced by AI")).toHaveLength(1);
+    expect(screen.getByText("Sliced by AI").closest("li")).toHaveTextContent("other");
+  });
+
   it("hides the Print button for a sliced file when the printer feature is off (default mock)", async () => {
     const slicedFile: FileOut = { ...VERIFIED_FILE, format: "gcode_3mf", kind: "sliced" };
     renderExplorer([slicedFile]);

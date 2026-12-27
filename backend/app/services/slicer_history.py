@@ -1,6 +1,6 @@
 """History of slicer profiles and print recipes: one row per edit, holding
 what the edit replaced, who made it and how it arrived. Host settings and
-scripts are never stored, and only the newest ``KEEP`` versions stay."""
+scripts are never stored. About ``KEEP`` versions stay (see ``_prune``)."""
 
 from __future__ import annotations
 
@@ -64,9 +64,18 @@ def record(
     _add(session, row, before, user_id)
 
 
-def record_created(session: Session, row: SlicerProfile | PrintRecipe, user_id: int | None) -> None:
-    """Note who made a new row over MCP: a version with nothing before it."""
-    _add(session, row, {}, user_id)
+def record_created(
+    session: Session,
+    row: SlicerProfile | PrintRecipe,
+    user_id: int | None,
+    copied_from: dict | None = None,
+) -> None:
+    """Note who made a new row over MCP, and from what: nothing came before it."""
+    _add(session, row, {"copied_from": copied_from} if copied_from else {}, user_id)
+
+
+def _is_creation(snap: dict) -> bool:
+    return not snap or "copied_from" in snap
 
 
 def _add(
@@ -87,7 +96,34 @@ def _add(
             via_label=origin.via_label,
         )
     )
-    session.execute(delete(SlicerVersion).where(mine, SlicerVersion.version <= version - KEEP))
+    _prune(session, mine)
+
+
+def _prune(session: Session, mine) -> None:
+    """Down to ``KEEP``, never losing the person's undo to AI edits: the first
+    AI version stays for good. An AI edit only pushes out AI edits that follow
+    another one (so what a person had before each run of them stays, even past
+    ``KEEP``); a person's edit pushes those out first, then the oldest."""
+    rows = session.execute(
+        select(SlicerVersion.version, SlicerVersion.via).where(mine).order_by(SlicerVersion.version)
+    ).all()
+    excess = len(rows) - KEEP
+    if excess <= 0:
+        return
+    by_ai = rows[-1].via != "app"
+    first_ai = next((v for v, via in rows if via != "app"), None)
+    repeats, others = [], []
+    after_ai = False
+    for version, via in rows[:-1]:
+        is_ai = via != "app"
+        if version != first_ai:
+            if is_ai and after_ai:
+                repeats.append(version)
+            elif not by_ai:
+                others.append(version)
+        after_ai = is_ai
+    drop = (repeats + others)[:excess]
+    session.execute(delete(SlicerVersion).where(mine, SlicerVersion.version.in_(drop)))
 
 
 async def stamp(db: AsyncSession, owner, pairs: list[tuple[object, int]]) -> None:
@@ -118,7 +154,7 @@ async def version_of(db: AsyncSession, owner, row_id: int, version: int) -> dict
     )
     if found is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "version not found")
-    if not found:
+    if _is_creation(found):
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "nothing came before this version"
         )
@@ -142,7 +178,7 @@ def _changes(before: dict, after: dict) -> list[dict]:
 
 
 async def entries(
-    db: AsyncSession, row: SlicerProfile | PrintRecipe, *, limit: int = KEEP
+    db: AsyncSession, row: SlicerProfile | PrintRecipe, *, limit: int | None = None
 ) -> list[dict]:
     """Newest first: who changed what. ``version`` is what a restore takes."""
     owner = SlicerVersion.profile_id if isinstance(row, SlicerProfile) else SlicerVersion.recipe_id
@@ -165,8 +201,9 @@ async def entries(
                 "by": names.get(v.user_id),
                 "by_ai": v.via != "app",
                 "via_label": v.via_label,
-                "created": not v.snapshot,
-                "changes": _changes(v.snapshot, after)[:20] if v.snapshot else [],
+                "created": _is_creation(v.snapshot),
+                "copied_from": v.snapshot.get("copied_from"),
+                "changes": [] if _is_creation(v.snapshot) else _changes(v.snapshot, after),
             }
         )
         after = v.snapshot

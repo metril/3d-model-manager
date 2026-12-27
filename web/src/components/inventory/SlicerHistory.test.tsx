@@ -52,6 +52,18 @@ describe("HistoryDialog", () => {
     expect(screen.queryByText("Undo")).not.toBeInTheDocument();
   });
 
+  it("shows every change and long value on demand, and a copy's source", async () => {
+    const changes = Array.from({ length: 12 }, (_, i) => ({ key: `k${i}`, before: "a", after: "b" }));
+    const source = { name: "PLA Basic", owner: "kim", gcode: ["filament_end_gcode"] };
+    getMock.mockResolvedValue([entry(2, { changes }), entry(1, { created: true, changes: [], copied_from: source })]);
+    show();
+    expect(await screen.findByText("Copied from PLA Basic (kim)")).toBeInTheDocument();
+    expect(screen.getByText("G-code that came along: filament_end_gcode")).toBeInTheDocument();
+    expect(screen.queryByText("k11")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText("Show all"));
+    expect(screen.getByText("k11")).toBeInTheDocument();
+  });
+
   it("badges only AI changes", () => {
     render(<AiBadge row={{ changed_by_ai: false, changed_by: "sam" }} />);
     expect(screen.queryByText("Changed by AI")).not.toBeInTheDocument();

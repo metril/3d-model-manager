@@ -1106,6 +1106,7 @@ async def _gallery_aggregates(
                 BlobMeta.dims_mm,
                 BlobMeta.volume_cm3,
                 Derivative.id,
+                File.source_meta,
             )
             .join(Blob, Blob.hash == File.blob_hash)
             .outerjoin(BlobMeta, BlobMeta.blob_hash == File.blob_hash)
@@ -1135,6 +1136,7 @@ async def _gallery_aggregates(
         dims_mm,
         volume_cm3,
         thumb_ok_id,
+        source_meta,
     ) in rows:
         bucket = buckets.setdefault(
             revision_id,
@@ -1154,11 +1156,13 @@ async def _gallery_aggregates(
             continue
         bucket["file_ids"].add(file_id)
         bucket["formats"].add(fmt)
-        if print_time_s is not None:
+        by_ai = is_ai_made(source_meta)
+        if print_time_s is not None and not by_ai:
             bucket["print_times"].append(print_time_s)
         bucket["thumb_files"].append((rel_path, blob_hash, thumb_ok_id is not None))
 
         file_row = {
+            "by_ai": by_ai,
             "id": file_id,
             "revision_id": revision_id,
             "rel_path": rel_path,
@@ -1173,7 +1177,7 @@ async def _gallery_aggregates(
         }
         if verified_at is not None and fmt in _SLICER_FORMAT_PRIORITY:
             bucket["slicer_candidates"].append(file_row)
-        if fmt == BlobFormat.GCODE_3MF:
+        if fmt == BlobFormat.GCODE_3MF and not by_ai:
             bucket["printable_candidates"].append(file_row)
         if kind == BlobKind.MESH and dims_mm is not None:
             bucket["mesh_candidates"].append((volume_cm3 or 0.0, file_row))
@@ -1215,7 +1219,7 @@ async def _gallery_aggregates(
         if bucket["slicer_candidates"]:
             best_slicer_row = min(
                 bucket["slicer_candidates"],
-                key=lambda r: (_SLICER_FORMAT_PRIORITY[r["format"]], r["rel_path"]),
+                key=lambda r: (r["by_ai"], _SLICER_FORMAT_PRIORITY[r["format"]], r["rel_path"]),
             )
             pick_blob_hashes.add(best_slicer_row["blob_hash"])
         best_slicer_by_revision[revision_id] = best_slicer_row
@@ -1475,6 +1479,7 @@ async def list_models(
             exists()
             .where(File.revision_id == Model.current_revision_id)
             .where(BlobMeta.blob_hash == File.blob_hash, BlobMeta.print_time_s.is_not(None))
+            .where(may_pick_automatically())
         )
         stmt = stmt.where(has_sliced_file if has_sliced else ~has_sliced_file)
     if collection is not None:
@@ -1601,6 +1606,38 @@ async def build_revision_detail(
     )
 
 
+# -- files made by AI tools -----------------------------------------------------
+
+# ``File.source_meta`` key of a file that a tool made (slice, copy, tool upload).
+# Such a sliced file is never picked automatically: only a person choosing that
+# very file uses it, and a person's source file wins over a tool's.
+AI_MADE = "ai_made"
+ONLY_AI_MADE = (
+    "the only sliced files were made by AI: choose one in the model's file list, "
+    "or slice it yourself"
+)
+
+
+def is_ai_made(source_meta: dict | None) -> bool:
+    return bool(isinstance(source_meta, dict) and source_meta.get(AI_MADE))
+
+
+def may_pick_automatically():
+    """The SQL twin of ``not is_ai_made``: every query that chooses a sliced
+    file by itself filters with this."""
+    return func.coalesce(File.source_meta[AI_MADE].as_boolean(), False).is_(False)
+
+
+async def ai_sliced_revisions(db: AsyncSession, revision_ids: Sequence[int]) -> set[int]:
+    """Which of ``revision_ids`` hold a sliced file made by AI."""
+    rows = await db.scalars(
+        select(File.revision_id)
+        .where(File.revision_id.in_(revision_ids), ~may_pick_automatically())
+        .distinct()
+    )
+    return set(rows)
+
+
 async def newest_printable_files(
     db: AsyncSession, settings: Settings, revision_ids: Sequence[int]
 ) -> dict[int, FileOut]:
@@ -1629,6 +1666,7 @@ async def newest_printable_files(
             File.revision_id.in_(revision_ids),
             Blob.format == BlobFormat.GCODE_3MF,
             Model.deleted_at.is_(None),
+            may_pick_automatically(),
         )
         .options(
             selectinload(File.blob).selectinload(Blob.meta),
@@ -1953,6 +1991,7 @@ async def create_revision(
             # The copy succeeded and no store job will ever settle this
             # row: unverified, the reaper would take it for an orphan.
             verified_at=now,
+            source_meta={AI_MADE: True} if is_ai_made(old_file.source_meta) else None,
             backend_id=old_file_backend_id[old_file.id],
             created_by_user_id=created_by_user_id,
         )
@@ -2187,6 +2226,7 @@ async def finalize_upload(
     replace: bool,
     after_blob_flush: Callable[[], None] | None = None,
     created_by_user_id: int | None = None,
+    by_tool: bool = False,
     job_id: uuid.UUID | None = None,
     replaced_ids: list[int] | None = None,
     new_path_only: bool = False,
@@ -2302,6 +2342,7 @@ async def finalize_upload(
         storage_path=storage_path,
         verified_at=None,
         replaces_hash=replaces_hash,
+        source_meta={AI_MADE: True} if by_tool else None,
         created_by_user_id=created_by_user_id,
     )
     db.add(file)

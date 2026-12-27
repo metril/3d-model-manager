@@ -60,6 +60,7 @@ from app.models import File, FileLocation, Model, Revision
 from app.models.tag_links import model_file_tags
 from app.services import assembly_files, jobs, layout, pending_deletes, spool
 from app.services.library import (
+    AI_MADE,
     _escape_like,
     file_store_pending_sync,
     get_live_file_sync,
@@ -706,6 +707,28 @@ def _copy_model_file(
         blob_hash, key = source.blob_hash, source.storage_path
         kind, format_ = source.blob.kind, source.blob.format
         backend = resolve_backend_for_file_sync(s, settings, source)
+    with base.sync_session() as s:
+        done = s.scalar(
+            select(File.id).where(
+                File.revision_id == revision_id,
+                File.rel_path == path,
+                File.blob_hash == blob_hash,
+            )
+        )
+        if done is not None:
+            return  # a redelivered task: already copied
+        target = s.get(Revision, revision_id)
+        model = s.get(Model, target.model_id) if target is not None else None
+        if model is None:
+            raise ValueError("the model changed meanwhile: nothing was copied")
+        destination = layout.file_key(model.slug, target.dir_name, path)
+        new_backend, _ = resolve_default_backend_sync(s, settings)
+    # A file nobody recorded sits there: the store would pick another name.
+    if new_backend.exists(destination):
+        raise ValueError(
+            f"a file the library does not know is already at {path!r}: nothing was copied; "
+            "choose another name"
+        )
     spool.ensure_space(settings)
     hasher, size = blake3(), 0
     with staged_path.open("wb") as fh:
@@ -755,6 +778,7 @@ def _copy_model_file(
                 format_=format_,
             ),
             exact=True,
+            source_meta={AI_MADE: True},  # only tools copy this way
             created_by_user_id=user_id,
             created=created,
         )

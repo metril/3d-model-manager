@@ -8,20 +8,26 @@ step: nobody can queue, save a recipe or start a slice in between."""
 
 from __future__ import annotations
 
+import asyncio
 import copy
+import json
+import time
 from typing import Any
 
 from fastapi import HTTPException, status
-from sqlalchemy import select, text
+from sqlalchemy import null, or_, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.api.deps import AuthContext, visible_printer_ids
 from app.config import Settings
 from app.models import (
+    File,
     PrintBatch,
     PrintQueueEntry,
     PrintRecipe,
+    Revision,
     SliceJob,
     SlicerPipeline,
     SlicerProfile,
@@ -39,9 +45,9 @@ from app.schemas.slicing import (
     ProfileSettingsPatch,
     ProfileUpdate,
 )
-from app.services import ownership, setting_rules, slicer_history
+from app.services import file_settings, ownership, setting_rules, slicer_history
 from app.services import profile_settings as ps
-from app.services.profile_names import ai_name
+from app.services.profile_names import ai_name, has_hidden, without_hidden
 from app.services.profile_scope import scope_for_printer
 from app.services.profile_sections import KNOWN_KEYS, section_for, sections_payload
 from app.services.redis_pool import get_async_redis
@@ -57,6 +63,8 @@ from app.services.slicer_profiles import (
 MAX_CHANGES = 40
 PAGE = 40
 _MAX_VALUE = 1500
+_MAX_ANSWER = 30_000
+_LOCK_WAIT_S = 3.0
 # Tables whose writers wait while the AI decides whether something is in use.
 _USERS = "print_recipes, slicer_pipelines, print_batches, print_queue, slice_jobs"
 _FINISHED = (QueueState.DONE, QueueState.SKIPPED)
@@ -384,28 +392,33 @@ async def update(
 # -- is something that could still print reading it? -----------------------
 
 
-async def lock_usage(db: AsyncSession) -> None:
-    """Until commit: nobody else queues, slices or saves a recipe, a batch or a
-    pipeline. Take it before reading the row that is to change."""
-    try:
-        await db.execute(text("SET LOCAL lock_timeout = '5s'"))
-        await db.execute(text(f"LOCK TABLE {_USERS} IN SHARE ROW EXCLUSIVE MODE"))
-    except DBAPIError:
-        await db.rollback()
-        raise _conflict("the library is busy; try again in a moment") from None
+async def lock_usage[T](db: AsyncSession, model: type[T], row_id: int) -> T:
+    """The row and every table that can use it, locked until commit: nobody else
+    edits it, queues, slices or saves a recipe, a batch or a pipeline.
 
-
-async def locked[T](db: AsyncSession, model: type[T], row_id: int) -> T:
-    """The row as it is now, locked against every other writer until commit."""
-    try:
-        row = await db.get(model, row_id, with_for_update=True, populate_existing=True)
-    except DBAPIError:
-        await db.rollback()
-        raise _conflict("the library is busy; try again in a moment") from None
-    if row is None:
-        what = "recipe" if model is PrintRecipe else "profile"
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"{what} not found")
-    return row
+    Nothing is waited for while something is held (``NOWAIT``, then everything is
+    let go and tried again), so this is never part of a deadlock and nobody
+    lines up behind it; a busy library means 409 here, never for a person."""
+    deadline = time.monotonic() + _LOCK_WAIT_S
+    while True:
+        try:
+            async with db.begin_nested():
+                row = await db.get(
+                    model,
+                    row_id,
+                    with_for_update={"nowait": True, "key_share": True},
+                    populate_existing=True,
+                )
+                if row is None:
+                    what = "recipe" if model is PrintRecipe else "profile"
+                    raise HTTPException(status.HTTP_404_NOT_FOUND, f"{what} not found")
+                await db.execute(text(f"LOCK TABLE {_USERS} IN SHARE ROW EXCLUSIVE MODE NOWAIT"))
+            return row
+        except DBAPIError:
+            if time.monotonic() >= deadline:
+                await db.rollback()
+                raise _conflict("the library is busy; try again in a moment") from None
+            await asyncio.sleep(0.05)
 
 
 async def _unfinished(db: AsyncSession) -> list[tuple[int | None, dict]]:
@@ -519,10 +532,9 @@ async def limits_of(db: AsyncSession, profile: SlicerProfile) -> Limits:
                 )
             )
         ).all()
-        # One unknown printer and its limits are unknown, so none are assumed.
-        if names and len(rows) == len(names):
-            for row in rows:
-                printers.append(ps.resolved_pair(row, await ps.parent_chain(db, row))[0])
+        # A listed printer that isn't imported can't be printed on from here.
+        for row in rows:
+            printers.append(ps.resolved_pair(row, await ps.parent_chain(db, row))[0])
     return Limits(shipped, printers, min(nozzles) if nozzles else None)
 
 
@@ -575,9 +587,8 @@ async def _ai_values(
             if rule.type == "gcode":
                 raise RuleError("G-code can only gain lines; a person can reset it in the app")
             target = (parent_eff or {}).get(key)
-            if target is not None:
-                setting_rules.check(kind, key, target, current, limits)
-            elif rule.cls != "normal":
+            # The inherited value is fine as it is ("nil" included).
+            if target is None and rule.cls != "normal":
                 raise RuleError("there is no inherited value to go back to")
         except RuleError as exc:
             errors[key] = str(exc)
@@ -590,15 +601,100 @@ async def _ai_values(
     return values, resets, parent_eff, changes
 
 
-async def _free_name(db: AsyncSession, kind: ProfileKind, wanted: str) -> str:
+async def _awaited_names(db: AsyncSession, settings: Settings) -> set[str]:
+    """Profile names that waiting prints with their file's own settings look up."""
+    queued = PrintQueueEntry.state.not_in(_FINISHED)
+    open_batch = PrintBatch.status.in_(("draft", "active", "dispatching"))
+    running = SliceJob.state.in_(("queued", "running"))
+    refs = []
+    for columns, where in (
+        (
+            (
+                PrintQueueEntry.file_id,
+                PrintQueueEntry.model_id,
+                PrintQueueEntry.recipe_id,
+                PrintQueueEntry.slice_options,
+            ),
+            queued,
+        ),
+        (
+            (PrintBatch.file_id, PrintBatch.model_id, PrintBatch.recipe_id, PrintBatch.options),
+            open_batch,
+        ),
+        ((SliceJob.file_id, null(), SliceJob.recipe_id, SliceJob.options), running),
+    ):
+        refs += (await db.execute(select(*columns).where(where))).all()
+    recipe_options = dict((await db.execute(select(PrintRecipe.id, PrintRecipe.options))).all())
+    files, models = set(), set()
+    for file_id, model_id, recipe_id, options in refs:
+        merged = {**(recipe_options.get(recipe_id) or {}), **(options or {})}
+        if not (merged.get("file_settings") or merged.get("base") == "file"):
+            continue
+        if file_id is not None:
+            files.add(file_id)
+        elif model_id is not None:
+            models.add(model_id)
+    if not files and not models:
+        return set()
+    rows = await db.scalars(
+        select(File)
+        .join(Revision, Revision.id == File.revision_id)
+        .where(or_(File.id.in_(files), Revision.model_id.in_(models)))
+        .options(selectinload(File.blob))
+    )
+    names: set[str] = set()
+    for embedded in (await file_settings.embedded_for_files(db, settings, rows.all())).values():
+        if not embedded:
+            continue
+        names.add(embedded.get("printer_settings_id"))
+        names |= {f.get("settings_id") for f in embedded.get("filaments") or []}
+    return names - {None}
+
+
+async def _free_name(db: AsyncSession, kind: ProfileKind, wanted: str, awaited: set[str]) -> str:
+    wanted = without_hidden(wanted)
     n = 1
-    while await _name_taken(db, kind, name := ai_name(wanted, n)):
+    while (name := ai_name(wanted, n)) in awaited or await _name_taken(db, kind, name):
         n += 1
     return name
 
 
+async def _owner_name(db: AsyncSession, user_id: int | None) -> str | None:
+    return (await ownership.usernames(db, [user_id])).get(user_id)
+
+
+async def _came_along(
+    db: AsyncSession, row: SlicerProfile, chosen: set[str]
+) -> dict[str, list[str]]:
+    """What a copy holds that the AI could not have set itself: G-code and
+    values beyond the limits, as far as they differ from the shipped preset."""
+    limits = await limits_of(db, row)
+    effective = ps.resolved_pair(row, await ps.parent_chain(db, row))[0]
+    shipped = limits.shipped or {}
+    gcode, outside = [], []
+    for key, value in sorted(effective.items()):
+        if key in chosen or not _visible_key(key) or value == shipped.get(key):
+            continue
+        if key.endswith("_gcode"):
+            if value not in ("", [], [""], None):
+                gcode.append(key)
+        elif setting_rules.outside(row.kind, key, value, limits):
+            outside.append(key)
+    return {"outside_limits": outside[:MAX_CHANGES], "gcode": gcode[:MAX_CHANGES]}
+
+
+def check_new_name(name: str) -> str:
+    """``name`` trimmed, or 422."""
+    if has_hidden(name) or not 0 < len(name.strip()) <= 120:
+        raise _unprocessable(
+            "name must be 1 to 120 characters, without line breaks or invisible characters"
+        )
+    return name.strip()
+
+
 async def ai_save(
     db: AsyncSession,
+    settings: Settings,
     user_id: int,
     source_id: int,
     set_: dict[str, Any],
@@ -607,13 +703,20 @@ async def ai_save(
 ) -> dict:
     """Edit ``source_id`` in place, or copy it (``name`` given, or an edit
     isn't allowed there)."""
+    if name is None and not set_ and not reset:
+        raise _unprocessable("give settings to change, or a name for a copy")
+    if name is not None:
+        name = check_new_name(name)
+    src = await get_or_404(db, source_id)
+    # Read before any lock: it opens files.
+    awaited = set() if src.kind is ProfileKind.PROCESS else await _awaited_names(db, settings)
     reason = None
     if name is None:
-        if not set_ and not reset:
-            raise _unprocessable("give settings to change, or a name for a copy")
-        await lock_usage(db)
-        src = await locked(db, SlicerProfile, source_id)
-        reason = not_own(src, user_id) or await profile_in_use(db, src, user_id)
+        # A system preset or another person's always ends in a copy: no lock for that.
+        reason = not_own(src, user_id)
+        if reason is None:
+            src = await lock_usage(db, SlicerProfile, source_id)
+            reason = not_own(src, user_id) or await profile_in_use(db, src, user_id)
         if reason is None:
             values, resets, parent_eff, changes = await _ai_values(db, src, set_, reset)
             if changes:
@@ -623,35 +726,50 @@ async def ai_save(
                 await db.run_sync(slicer_history.record, src, before, user_id)
             await db.commit()
             return {"id": src.id, "name": src.name, "saved_as_copy": False, "changed": changes}
-    else:
-        src = await get_or_404(db, source_id)
-        name = name.strip()
-        if not name or len(name) > 120:
-            raise _unprocessable("name must be 1 to 120 characters")
-        if await _name_taken(db, src.kind, ai_name(name)):
-            raise _conflict(f"a profile named {ai_name(name)!r} exists; choose another name")
-    new_name = ai_name(name) if name else await _free_name(db, src.kind, src.name)
+    elif await _name_taken(db, src.kind, ai_name(name)):
+        raise _conflict(f"a profile named {ai_name(name)!r} exists; choose another name")
+    elif ai_name(name) in awaited:
+        raise _conflict(
+            f"a waiting print picks a profile named {ai_name(name)!r}; choose another name"
+        )
+    # Kept as plain values: a rollback expires the row.
+    source_name, source_owner = src.name, ownership.profile_owner(src)
+    new_name = ai_name(name) if name else await _free_name(db, src.kind, source_name, awaited)
     base, _ = await _copy_base(db, src, new_name)
     # A copy carries no scripts, hosts or app bookkeeping.
     removed = sorted(k for k in base if k in UNSAFE_KEYS and base[k] not in ("", [], [""], None))
     base = {k: v for k, v in base.items() if k not in UNSAFE_KEYS and not k.startswith("tdmm_")}
+    system = ps.is_system(src)
     row = _new_row(src, new_name, base, user_id)
     await refresh_meta(db, row)
     values, resets, parent_eff, changes = await _ai_values(db, row, set_, reset)
     if reason is not None and not changes:
         await db.rollback()
-        return {"id": source_id, "name": src.name, "saved_as_copy": False, "changed": []}
+        return {"id": source_id, "name": source_name, "saved_as_copy": False, "changed": []}
     row.data = ps.apply_edit(base, parent_eff, values, resets)
     await refresh_meta(db, row)
+    copied_from = {
+        "id": source_id,
+        "name": source_name,
+        "owner": None if system else await _owner_name(db, source_owner),
+        "system": system,
+        **await _came_along(db, row, set(values) | set(resets)),
+    }
     db.add(row)
     try:
         await db.flush()
     except IntegrityError:
         await db.rollback()
         raise _conflict("a profile with that name exists; choose another name") from None
-    await db.run_sync(slicer_history.record_created, row, user_id)
+    await db.run_sync(slicer_history.record_created, row, user_id, copied_from)
     await db.commit()
-    out = {"id": row.id, "name": row.name, "saved_as_copy": True, "changed": changes}
+    out = {
+        "id": row.id,
+        "name": row.name,
+        "saved_as_copy": True,
+        "changed": changes,
+        "copied_from": copied_from,
+    }
     if reason:
         out["reason"] = f"{reason}, so the original is unchanged"
     if removed:
@@ -693,7 +811,8 @@ async def _check_restore(db: AsyncSession, profile: SlicerProfile, snap: dict) -
         try:
             if rule is None:
                 raise RuleError(setting_rules.refusal(key))
-            if old == new:
+            inherited = (parent_eff or {}).get(key)
+            if old == new or (rule.type != "gcode" and new is not None and new == inherited):
                 continue
             if rule.type == "gcode":
                 if not (
@@ -734,10 +853,13 @@ async def restore(
 
 
 async def ai_restore(db: AsyncSession, user_id: int, profile_id: int, version: int) -> dict:
-    await lock_usage(db)
-    profile = await locked(db, SlicerProfile, profile_id)
-    if reason := not_own(profile, user_id):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, f"{reason}: you can't restore it")
+    def theirs(row: SlicerProfile) -> None:
+        if reason := not_own(row, user_id):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, f"{reason}: you can't restore it")
+
+    theirs(await get_or_404(db, profile_id))
+    profile = await lock_usage(db, SlicerProfile, profile_id)
+    theirs(profile)
     if reason := await profile_in_use(db, profile, user_id):
         raise _conflict(f"{reason}: save a copy with save_profile instead")
     await restore(db, user_id, profile, version, ai=True)
@@ -762,12 +884,24 @@ def _visible_key(key: str) -> bool:
     return key not in ps.META_KEYS and key not in UNSAFE_KEYS and not key.startswith("tdmm_")
 
 
-def short(value: Any) -> Any:
-    if isinstance(value, str) and len(value) > _MAX_VALUE:
-        return value[:_MAX_VALUE] + "… (cut)"
+def short(value: Any, limit: int = _MAX_VALUE) -> Any:
+    """``value`` with every long string in it cut."""
+    if isinstance(value, str) and len(value) > limit:
+        return value[:limit] + "… (cut)"
     if isinstance(value, list):
-        return [short(v) for v in value]
+        return [short(v, limit) for v in value]
+    if isinstance(value, dict):
+        return {k: short(v, limit) for k, v in value.items()}
     return value
+
+
+def fit(answer: dict) -> dict:
+    """``answer`` under about 30 KB: long values are cut harder until it is."""
+    for limit in (_MAX_VALUE, 400, 150, 60):
+        out = short(answer, limit)
+        if len(json.dumps(out, ensure_ascii=False, default=str).encode()) <= _MAX_ANSWER:
+            break
+    return out
 
 
 async def ai_find(
@@ -871,14 +1005,17 @@ async def ai_detail(
         "settings": rows[(page - 1) * PAGE : page * PAGE],
     }
     if history:
-        out["history"] = await slicer_history.entries(db, profile, limit=10)
+        out["history"] = [
+            {**e, "changes": e["changes"][:10], "more_changes": max(len(e["changes"]) - 10, 0)}
+            for e in await slicer_history.entries(db, profile, limit=5)
+        ]
     return out
 
 
 async def ai_compare(db: AsyncSession, ids: list[int], page: int) -> dict:
     profiles = await load_many(db, ids)
     rows = [
-        {"key": r["key"], "values": {str(i): short(v) for i, v in r["values"].items()}}
+        {"key": r["key"], "values": {str(i): v for i, v in r["values"].items()}}
         for r in await compare_rows(db, profiles)
         if not r["all_equal"] and _visible_key(r["key"])
     ]

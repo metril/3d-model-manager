@@ -21,6 +21,27 @@ from app.services import api_tokens, mcp_guard
 MODULES = (library, inventory, slicing, files, profiles)
 
 
+# Values of these keys are one line; others (notes, descriptions) may have more.
+_ONE_LINE = {"name", "path", "brand", "color_name", "vendor", "kind", "material_type", "q"}
+
+
+def _bad_text(value: object, key: str = "") -> str | None:
+    """Why ``value`` holds a control character that must not be stored."""
+    if isinstance(value, str):
+        allowed = "" if key in _ONE_LINE else "\t\n\r"
+        if any((ord(c) < 32 or ord(c) == 127) and c not in allowed for c in value):
+            return f"{key or 'a value'} holds a control character: send plain text"
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            if reason := _bad_text(k, "name") or _bad_text(v, str(k)):
+                return reason
+    elif isinstance(value, list):
+        for v in value:
+            if reason := _bad_text(v, key):
+                return reason
+    return None
+
+
 class ScopedServer(MCPServer):
     """An ``MCPServer`` whose tools each belong to a key scope."""
 
@@ -88,6 +109,8 @@ class ScopedServer(MCPServer):
                     db, auth, auth.ctx.user.id, "api_key:denied", tool=name, reason=reason
                 )
             raise ToolError(json.dumps({"status": 403, "code": "missing_scope", "detail": reason}))
+        if reason := _bad_text(arguments):
+            raise ToolError(json.dumps({"status": 422, "code": "invalid", "detail": reason}))
         token = tool_scope.set(self.tool_scopes.get(name, ""))
         try:
             return await super().call_tool(name, arguments, context)

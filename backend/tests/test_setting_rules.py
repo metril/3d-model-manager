@@ -191,3 +191,13 @@ def test_ai_names():
     assert ai_name("PLA (AI)") == "PLA (AI)"
     assert ai_name("PLA (AI)", 2) == "PLA (AI 2)"
     assert is_ai_name("x (AI 3)") and not is_ai_name("x (AIR)")
+
+
+def test_layer_and_width_stop_at_the_nozzle():
+    limits = sr.Limits(nozzle_mm=0.4)
+    assert sr.check(P, "layer_height", 0.3, "0.2", limits) == "0.3"
+    assert sr.check(P, "line_width", 0.8, "0.4", limits) == "0.8"
+    assert sr.check(P, "line_width", "200%", "0.4", limits) == "200%"
+    for key, value in [("layer_height", 0.31), ("line_width", 0.81), ("line_width", "201%")]:
+        with pytest.raises(sr.RuleError):
+            sr.check(P, key, value, "0.2", limits)

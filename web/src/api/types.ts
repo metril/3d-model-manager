@@ -255,6 +255,8 @@ export interface FileOut {
 }
 
 export interface SourceMeta {
+  /** Sliced over MCP: never picked automatically. */
+  ai_made?: boolean;
   profile_id?: number | null;
   instance_id?: number | null;
   title?: string | null;

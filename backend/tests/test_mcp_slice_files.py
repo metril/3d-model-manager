@@ -12,9 +12,11 @@ import anyio
 import pytest
 from sqlalchemy import func, select
 
-from app.models import File, Model, PrintQueueEntry, SliceJob
-from app.models.inventory import Spool
-from app.services import slice_jobs
+from app.mcp_tools import files as mcp_files
+from app.mcp_tools import inventory as mcp_inventory
+from app.models import File, Job, Model, PrintQueueEntry, SliceJob
+from app.models.inventory import Spool, SpoolSlot
+from app.services import file_ops, jobs, library, slice_jobs, spool
 from app.tasks import slicing
 from tests.assembly_helpers import BASE, file_id, make_model, upload
 from tests.server_helpers import set_server
@@ -338,3 +340,133 @@ async def test_cover_only_from_the_models_images(app, rest, person, db_session):
     model = await db_session.get(Model, mid, populate_existing=True)
     assert model.cover_blob_hash == (await db_session.get(File, image)).blob_hash
     assert await _files(db_session) == before
+
+
+async def test_copies_are_limited_and_need_room(app, rest, person, db_session, monkeypatch):  # noqa: F811
+    _, h = await person()
+    _, vid, fid = await _model(rest, db_session, h)
+    monkeypatch.setattr(file_ops, "MAX_COPIES_PER_HOUR", 2)
+    async with connect(app, h) as client:
+        monkeypatch.setattr(spool, "free_above_reserve", lambda s: 0)
+        _, err = await call(client, "copy_file", file_id=fid, path="full.stl")
+        assert err["status"] == 507
+        monkeypatch.undo()
+        monkeypatch.setattr(file_ops, "MAX_COPIES_PER_HOUR", 2)
+
+        waiting = await db_session.get(File, fid)
+        job = Job(
+            type="store_to_backend",
+            subject_type="file",
+            subject_id=waiting.id,
+            state="queued",
+            error=jobs.WAITING_FOR_STORAGE + "gone",
+        )
+        db_session.add(job)
+        await db_session.commit()
+        _, err = await call(client, "copy_file", file_id=fid, path="wait.stl")
+        assert err["status"] == 507 and "waiting" in err["detail"]
+        await db_session.delete(job)
+        await db_session.commit()
+
+        out = await asyncio.gather(
+            *(call(client, "copy_file", file_id=fid, path=f"c{i}.stl") for i in range(5))
+        )
+    assert sum(e is None for _, e in out) == 2
+    assert {e["status"] for _, e in out if e} == {429}
+
+
+async def test_sliced_files_are_not_copied_and_copies_are_marked(app, rest, person, db_session):  # noqa: F811
+    _, h = await person()
+    _, vid, fid = await _model(rest, db_session, h)
+    _, _, printable = await _model(rest, db_session, h, "p.gcode.3mf")
+    async with connect(app, h) as client:
+        for new in ("q.gcode.3mf", "q.3mf"):
+            _, err = await call(client, "copy_file", file_id=printable, path=new)
+            assert err["code"] == "not_allowed", err
+        _, err = await call(client, "copy_file", file_id=fid, path="second.stl")
+        assert err is None, err
+    row = await db_session.get(File, await file_id(db_session, vid, "second.stl"))
+    assert library.is_ai_made(row.source_meta)
+
+
+async def test_the_extension_stays_and_queued_files_stay_put(app, rest, person, db_session):  # noqa: F811
+    _, h = await person()
+    mid, _, fid = await _model(rest, db_session, h)
+    async with connect(app, h) as client:
+        for tool, args in (
+            ("move_files", {"moves": [{"file_id": fid, "path": "full.txt"}]}),
+            ("copy_file", {"file_id": fid, "path": "full.3mf"}),
+        ):
+            _, err = await call(client, tool, **args)
+            assert err["code"] == "extension_changed", err
+        db_session.add(PrintQueueEntry(model_id=mid, file_id=fid, position=1))
+        await db_session.commit()
+        _, err = await call(client, "move_files", moves=[{"file_id": fid, "path": "moved.stl"}])
+        assert err["status"] == 409 and err["code"] == "queued", err
+
+
+async def test_a_copy_never_takes_another_name(app, rest, person, db_session, library_root):  # noqa: F811
+    _, h = await person()
+    _, vid, fid = await _model(rest, db_session, h)
+    source = await db_session.get(File, fid)
+    (library_root / source.storage_path).with_name("rogue.stl").write_bytes(b"not ours")
+    async with connect(app, h) as client:
+        out, err = await call(client, "copy_file", file_id=fid, path="rogue.stl")
+        assert err is None, err
+    job = await db_session.get(Job, uuid.UUID(out["job_id"]))
+    assert job.state == "failed" and "already at 'rogue.stl'" in job.error
+    paths = await db_session.scalars(select(File.rel_path).where(File.revision_id == vid))
+    assert not [p for p in paths if p.startswith("rogue")]
+
+
+async def test_bad_text_and_too_long_text_are_refused(app, rest, person, db_session):  # noqa: F811
+    _, h = await person()
+    _, _, fid = await _model(rest, db_session, h)
+    async with connect(app, h) as client:
+        for tool, args in (
+            ("copy_file", {"file_id": fid, "path": "a\u0000.stl"}),
+            ("move_files", {"moves": [{"file_id": fid, "path": "a\n.stl"}]}),
+            ("save_spool", {"spool": {"material_type": "PL\u0000A"}}),
+            ("create_material", {"material": {"name": "m", "notes": "a\u0000"}}),
+            ("create_category", {"category": {"name": "c\u0007"}}),
+        ):
+            _, err = await call(client, tool, **args)
+            assert err["status"] == 422 and "control character" in err["detail"], (tool, err)
+        for tool, args in (
+            ("create_material", {"material": {"name": "m", "notes": "n" * 4001}}),
+            ("create_category", {"category": {"name": "c" * 101}}),
+        ):
+            _, err = await call(client, tool, **args)
+            assert err["status"] == 422, (tool, err)
+    r = await rest.post("/api/materials", json={"name": "n" * 129}, headers=h)
+    assert r.status_code in (401, 422)
+
+
+async def test_new_shared_entries_are_limited(app, person, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(mcp_files, "MAX_NEW_PER_HOUR", 1)
+    monkeypatch.setattr(mcp_inventory, "MAX_NEW_PER_HOUR", 1)
+    _, h = await person()
+    async with connect(app, h) as client:
+        for tool, key in (("create_material", "material"), ("create_category", "category")):
+            _, err = await call(client, tool, **{key: {"name": f"{tool}-a"}})
+            assert err is None, err
+            _, err = await call(client, tool, **{key: {"name": f"{tool}-b"}})
+            assert err["status"] == 429, err
+        out, err = await call(client, "list_materials", page=2)
+        assert out == {"items": [], "total": 1}
+
+
+async def test_a_loaded_spool_keeps_its_material(app, person, db_session, printer_row):  # noqa: F811
+    _, h = await person()
+    async with connect(app, h) as client:
+        out, err = await call(client, "save_spool", spool={"material_type": "PLA"})
+        assert err is None, err
+        db_session.add(SpoolSlot(spool_id=out["id"], printer_id=printer_row.id, ams_unit=0, slot=0))
+        await db_session.commit()
+        _, err = await call(
+            client, "save_spool", spool_id=out["id"], spool={"material_type": "PETG"}
+        )
+        assert err["code"] == "loaded", err
+        same = {"material_type": "PLA", "color_hex": "#112233"}
+        _, err = await call(client, "save_spool", spool_id=out["id"], spool=same)
+        assert err is None, err

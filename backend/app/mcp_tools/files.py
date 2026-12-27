@@ -21,6 +21,7 @@ from app.services import assemblies, categories, file_ops
 from app.services.library_ops import Actor, OpError, require_write
 
 SCOPE = "files"
+MAX_NEW_PER_HOUR = 30
 
 
 class Move(BaseModel):
@@ -32,8 +33,8 @@ def register(tool: Callable, app: FastAPI) -> None:
     @tool(
         "Rename or move files of the current version of one of your own models. path is the "
         "new path in the version ('folder/name.stl' puts it in a folder). Refused: a path any "
-        "file already has in any letter case, and files still being stored. Runs in the "
-        "background: check with get_version.",
+        "file already has in any letter case, a changed extension, files still being stored "
+        "and files a queued print uses. Runs in the background: check with get_version.",
         idempotent=False,
     )
     async def move_files(ctx: Context, moves: list[Move]) -> dict[str, Any]:
@@ -45,13 +46,14 @@ def register(tool: Callable, app: FastAPI) -> None:
 
     @tool(
         "Copy a file of one of your own models to a new path in that model's current "
-        "version. The path must be free in any letter case. Runs in the background: check "
-        "with get_version.",
+        "version. The path must be free in any letter case and keep the extension. Sliced "
+        "files and G-code are not copied. At most 50 an hour. "
+        "Runs in the background: check with get_version.",
         idempotent=False,
     )
     async def copy_file(ctx: Context, file_id: int, path: str) -> dict[str, Any]:
         async def op(db: AsyncSession, settings: Settings, actor: Actor) -> dict[str, Any]:
-            job, model = await file_ops.copy_file(db, actor, file_id, path)
+            job, model = await file_ops.copy_file(db, settings, actor, file_id, path)
             return {"job_id": str(job.id), "model_id": model.id, "path": path}
 
         return await write(app, ctx, "copy_file", op)
@@ -70,7 +72,7 @@ def register(tool: Callable, app: FastAPI) -> None:
 
     @tool(
         "Add a category to the shared list; assign it with update_model. Check "
-        "list_categories first: an existing name is refused.",
+        "list_categories first: an existing name is refused. At most 30 an hour.",
         idempotent=False,
     )
     async def create_category(ctx: Context, category: body_param(CategoryCreate)) -> NamedOut:
@@ -82,6 +84,13 @@ def register(tool: Callable, app: FastAPI) -> None:
             )
             if taken is not None:
                 raise OpError(409, "exists", f"category {taken!r} already exists: use it")
+            await file_ops.count_hourly(
+                settings,
+                "category",
+                actor.user_id,
+                MAX_NEW_PER_HOUR,
+                f"at most {MAX_NEW_PER_HOUR} new categories an hour: try again later",
+            )
             out = await categories.create_category(db, name=body.name, color=body.color)
             return NamedOut(id=out.id, name=out.name)
 

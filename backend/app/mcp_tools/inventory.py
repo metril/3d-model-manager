@@ -18,12 +18,13 @@ from app.models.inventory import Spool, SpoolSlot
 from app.models.library import Material
 from app.schemas.inventory import MAX_GRAMS, SpoolCreate
 from app.schemas.materials import MaterialCreate, MaterialOut
-from app.services import assemblies, library, materials, spool_ops, spoolman
+from app.services import assemblies, file_ops, library, materials, spool_ops, spoolman
 from app.services.library_ops import Actor, OpError
 from app.services.spool_inventory import is_low_stock, remaining_g
 
 SCOPE = "inventory"
 _PAGE = 100
+MAX_NEW_PER_HOUR = 30
 _Grams = Field(None, ge=0, le=MAX_GRAMS, allow_inf_nan=False)
 _TRAY_FIELDS = {
     "tray_uuid",
@@ -118,6 +119,15 @@ async def _save(
             "spoolman_owns_weight",
             "this spool's used weight comes from Spoolman: change it there",
         )
+    if data.get("material_type", spool.material_type) != spool.material_type and (
+        await spool_ops.slot_printer_ids(db, spool.id)
+    ):
+        raise OpError(
+            409,
+            "loaded",
+            "this spool is loaded in a printer: change its material_type in the app "
+            "(colour may be changed here)",
+        )
     return await spool_ops.update(db, settings, spool, data)
 
 
@@ -170,7 +180,8 @@ def register(tool: Callable, app: FastAPI) -> None:
         "Add a spool of your own (leave spool_id out; needs material_type), or change one you "
         "added: only the fields given. Weights are grams; to record filament used, set "
         "weight_used_g to the new total. Refused: others' spools, tray and slicer preset "
-        "fields, nozzle temperatures and loading into a printer.",
+        "fields, nozzle temperatures, loading into a printer and changing a loaded spool's "
+        "material_type.",
         idempotent=False,
     )
     async def save_spool(
@@ -183,13 +194,20 @@ def register(tool: Callable, app: FastAPI) -> None:
 
         return await write(app, ctx, "save_spool", op)
 
-    @tool("The shared material list.", read_only=True)
-    async def list_materials(ctx: Context) -> list[MaterialOut]:
-        return await read(app, ctx, lambda db, s, a: materials.list_materials(db))
+    @tool(f"The shared material list, {_PAGE} per page.", read_only=True)
+    async def list_materials(ctx: Context, page: int = 1) -> dict[str, Any]:
+        async def op(db: AsyncSession, settings: Settings, actor: Actor) -> dict[str, Any]:
+            if not 1 <= page <= 1_000_000:
+                raise OpError(422, "invalid", "page must be 1 or more")
+            rows = await materials.list_materials(db)  # a short catalog: paged here
+            items = rows[(page - 1) * _PAGE : page * _PAGE]
+            return {"items": [m.model_dump() for m in items], "total": len(rows)}
+
+        return await read(app, ctx, op)
 
     @tool(
         "Add a material to the shared list. Check list_materials first: an existing name is "
-        "refused, and entries are never changed here.",
+        "refused, and entries are never changed here. At most 30 an hour.",
         idempotent=False,
     )
     async def create_material(ctx: Context, material: body_param(MaterialCreate)) -> MaterialOut:
@@ -200,6 +218,13 @@ def register(tool: Callable, app: FastAPI) -> None:
             )
             if taken is not None:
                 raise OpError(409, "exists", f"material {taken!r} already exists: use it")
+            await file_ops.count_hourly(
+                settings,
+                "material",
+                actor.user_id,
+                MAX_NEW_PER_HOUR,
+                f"at most {MAX_NEW_PER_HOUR} new materials an hour: try again later",
+            )
             return await materials.create_material(db, **body.model_dump())
 
         return await write(app, ctx, "create_material", op)

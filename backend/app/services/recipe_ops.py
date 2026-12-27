@@ -20,7 +20,7 @@ from app.schemas.slicing import RecipeIn, RecipeOut, RecipeUpdate
 from app.services import ownership, profile_ops, slicer_history
 from app.services import queue as queue_service
 from app.services.print_plan import recipe_compatibility_reason, recipe_scope_reason
-from app.services.profile_names import ai_name
+from app.services.profile_names import ai_name, without_hidden
 
 # What a recipe option may be over MCP (all on/off), and the plates the slicer knows.
 OPTIONS = ("auto_orient", "arrange", "bed_levelling", "flow_cali", "timelapse")
@@ -238,12 +238,15 @@ async def in_use(db: AsyncSession, recipe: PrintRecipe, user_id: int) -> str | N
 
 
 async def ai_restore(db: AsyncSession, ctx: AuthContext, recipe_id: int, version: int) -> dict:
-    await profile_ops.lock_usage(db)
-    recipe = await profile_ops.locked(db, PrintRecipe, recipe_id)
-    if recipe.created_by_user_id != ctx.user.id:
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, "it is another person's recipe: you can't restore it"
-        )
+    def theirs(row: PrintRecipe) -> None:
+        if row.created_by_user_id != ctx.user.id:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN, "it is another person's recipe: you can't restore it"
+            )
+
+    theirs(await get_or_404(db, recipe_id))
+    recipe = await profile_ops.lock_usage(db, PrintRecipe, recipe_id)
+    theirs(recipe)
     if reason := await profile_ops.recipes_in_use(db, {recipe.id}):
         raise HTTPException(
             status.HTTP_409_CONFLICT, f"{reason}: save a copy with save_recipe instead"
@@ -269,12 +272,10 @@ def _check_ai_fields(fields: dict[str, Any]) -> None:
             raise bad("options may only be true/false for " + ", ".join(OPTIONS))
     if len(fields.get("filament_profile_ids") or []) > 32:
         raise bad("at most 32 filament slots")
-    name = fields.get("name")
-    if name is not None and not 0 < len(name) <= 120:
-        raise bad("name must be 1 to 120 characters")
 
 
 async def _free_name(db: AsyncSession, wanted: str) -> str:
+    wanted = without_hidden(wanted)
     n = 1
     while await db.scalar(
         select(PrintRecipe.id).where(PrintRecipe.name == (name := ai_name(wanted, n)))
@@ -289,7 +290,7 @@ async def ai_save(
     """Create (no ``source_id``), copy (``name`` given) or edit a recipe."""
     fields = dict(fields)
     if "name" in fields:
-        fields["name"] = fields["name"].strip()
+        fields["name"] = profile_ops.check_new_name(fields["name"])
     _check_ai_fields(fields)
     user_id = ctx.user.id
     name = fields.pop("name", None)
@@ -308,18 +309,18 @@ async def ai_save(
             **fields,
         }
     else:
-        if name is None:
-            await profile_ops.lock_usage(db)
-            source = await profile_ops.locked(db, PrintRecipe, source_id)
-        else:
-            source = await get_or_404(db, source_id)
+        source = await get_or_404(db, source_id)
+        # Another person's recipe always ends in a copy: no lock for that.
+        if name is None and source.created_by_user_id == user_id:
+            source = await profile_ops.lock_usage(db, PrintRecipe, source_id)
         if "options" in fields:
             fields["options"] = {**(source.options or {}), **fields["options"]}
         if name is None:
             changes = {k: v for k, v in fields.items() if v != getattr(source, k)}
             if not changes:
-                await db.rollback()
-                return {"id": source.id, "name": source.name, "saved_as_copy": False}
+                unchanged = {"id": source.id, "name": source.name, "saved_as_copy": False}
+                await db.rollback()  # expires the row
+                return unchanged
             reason = await in_use(db, source, user_id)
             if reason is None:
                 changed = sorted(changes)
@@ -350,9 +351,19 @@ async def ai_save(
     except IntegrityError:
         await db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "recipe_name_taken") from None
-    await db.run_sync(slicer_history.record_created, recipe, user_id)
+    copied_from = None
+    if source is not None:
+        owner = await ownership.usernames(db, [source.created_by_user_id])
+        copied_from = {
+            "id": source.id,
+            "name": source.name,
+            "owner": owner.get(source.created_by_user_id),
+        }
+    await db.run_sync(slicer_history.record_created, recipe, user_id, copied_from)
     await db.commit()
     result = {"id": recipe.id, "name": wanted, "saved_as_copy": source_id is not None}
+    if copied_from:
+        result["copied_from"] = copied_from
     if reason:
         result["reason"] = f"{reason}, so the original is unchanged"
     return result

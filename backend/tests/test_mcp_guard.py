@@ -336,7 +336,7 @@ _EXEMPT: dict[str, str] = {
         services.queue:_change_printer
         services.queue:_move_among_own
         services.queue:_send_to_back
-        services.slicer_history:_add
+        services.slicer_history:_prune
         services.tags:_merge_into
         services.tags:_replace
         services.trash:_hold_queue_entries

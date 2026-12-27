@@ -563,6 +563,7 @@ async def upload_file(
         allow_duplicate=allow_duplicate,
         user_id=actor.user_id,
         new_path_only=True,
+        by_tool=True,  # the key API is what tools upload through
         before_finalize=recheck,
     )
     if isinstance(result, DuplicateUploadOut):

@@ -44,10 +44,10 @@ class SpoolSlotOut(BaseModel):
 
 class SpoolCreate(BaseModel):
     material_id: int | None = None
-    material_type: str
-    brand: str | None = None
+    material_type: str = Field(max_length=64)
+    brand: str | None = Field(default=None, max_length=128)
     color_hex: str | None = None
-    color_name: str | None = None
+    color_name: str | None = Field(default=None, max_length=128)
     label_weight_g: float = 1000
     empty_weight_g: float | None = None
     weight_used_g: float = 0
@@ -68,10 +68,10 @@ class SpoolCreate(BaseModel):
 
 class SpoolUpdate(BaseModel):
     material_id: int | None = None
-    material_type: str | None = None
-    brand: str | None = None
+    material_type: str | None = Field(default=None, max_length=64)
+    brand: str | None = Field(default=None, max_length=128)
     color_hex: str | None = None
-    color_name: str | None = None
+    color_name: str | None = Field(default=None, max_length=128)
     label_weight_g: float | None = None
     empty_weight_g: float | None = None
     weight_used_g: float | None = None

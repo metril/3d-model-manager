@@ -4,6 +4,9 @@ change, own items only, limits that don't creep, exact undo."""
 from __future__ import annotations
 
 import asyncio
+import io
+import json
+import zipfile
 
 import pytest
 from sqlalchemy import select
@@ -17,7 +20,7 @@ from app.models import (
     SlicerProfile,
     SlicerVersion,
 )
-from app.models.enums import ProfileKind, ProfileSource
+from app.models.enums import BlobFormat, ProfileKind, ProfileSource
 from app.services import file_settings
 from tests.test_mcp import app, audits, call, connect, rest  # noqa: F401 (fixtures)
 from tests.test_queue_api import _model_and_revision
@@ -451,3 +454,236 @@ async def test_an_ai_printer_copy_is_picked_last(world):
 
     found = await world.db.run_sync(file_settings.resolve_printer_profile, Printer(), None)
     assert found.name == "Box"
+
+
+# -- review fixes ----------------------------------------------------------
+
+
+async def test_ai_edits_never_push_out_what_the_person_had(app, world):  # noqa: F811
+    mine = await world.mine()
+
+    async def person(value):
+        r = await world.web.patch(
+            f"/api/profiles/{mine.id}/settings", json={"set": {"nozzle_temperature": [value]}}
+        )
+        assert r.status_code == 200, r.text
+
+    await person("215")
+    before_ai = await world.data(mine.id)
+    async with connect(app, world.h) as client:
+        for i in range(52):
+            await _ok(
+                client,
+                "save_profile",
+                source_id=mine.id,
+                set={"nozzle_temperature": 221 + i % 2},
+            )
+    rows = await world.db.scalars(select(SlicerVersion).order_by(SlicerVersion.version))
+    versions = [v.version for v in rows]
+    assert len(versions) == 50 and versions[:2] == [1, 2]  # the person's, the first AI one
+    r = await world.web.post(f"/api/profiles/{mine.id}/history/2/restore")
+    assert r.status_code == 200, r.text
+    assert await world.data(mine.id) == before_ai
+
+
+@pytest.mark.parametrize("tool", ["save_recipe", "restore_version"])
+async def test_a_persons_saves_never_fail_because_of_the_ai(app, world, tool):  # noqa: F811
+    recipe = await world.recipe()
+    plates = ["cool_plate", "textured_plate", "engineering_plate"]
+
+    async def person(offset):
+        codes = []
+        for i in range(12):
+            r = await world.web.patch(
+                f"/api/recipes/{recipe.id}",
+                json={"bed_type": plates[(i + offset) % 3], "target_printer_model": f"m{i}"},
+            )
+            codes.append(r.status_code)
+        return codes
+
+    async with connect(app, world.h) as client:
+        await _ok(client, "save_recipe", source_id=recipe.id, bed_type="high_temp_plate")
+
+        async def ai():
+            for i in range(12):
+                args = (
+                    {"source_id": recipe.id, "bed_type": plates[i % 3]}
+                    if tool == "save_recipe"
+                    else {"kind": "recipe", "id": recipe.id, "version": 1}
+                )
+                _, error = await call(client, tool, **args)
+                assert error is None or error["status"] == 409, error
+
+        *codes, _ = await asyncio.gather(person(0), person(1), person(2), ai())
+    assert {c for run in codes for c in run} == {200}
+
+
+async def test_a_busy_library_answers_the_ai_and_copies_need_no_lock(app, world):  # noqa: F811
+    mine = await world.mine()
+    shipped = await world.db.scalar(select(SlicerProfile.id).where(SlicerProfile.name == "PLA"))
+    recipe = await world.recipe()
+    model, _ = await _model_and_revision(world.db, "busy")
+    world.db.add(PrintQueueEntry(model_id=model.id, recipe_id=recipe.id, position=1))
+    await world.db.flush()  # holds the queue
+    async with connect(app, world.h) as client:
+        start = asyncio.get_running_loop().time()
+        why = await _refused(
+            client, "save_profile", source_id=mine.id, set={"nozzle_temperature": 200}
+        )
+        assert "409" in why and asyncio.get_running_loop().time() - start < 6
+        out = await _ok(client, "save_profile", source_id=shipped, set={"nozzle_temperature": 200})
+        assert out["saved_as_copy"]
+    await world.db.rollback()
+
+
+async def test_edits_that_change_nothing(app, world, make_user):  # noqa: F811
+    mine = await world.mine()
+    recipe = await world.recipe()
+    other = await make_user("member")
+    theirs = await world.profile("Theirs", owner=other.id, data={"inherits": "PLA"})
+    async with connect(app, world.h) as client:
+        for source in (mine.id, theirs.id):
+            out = await _ok(
+                client, "save_profile", source_id=source, set={"nozzle_temperature": 220}
+            )
+            assert out == {
+                "id": source,
+                "name": out["name"],
+                "saved_as_copy": False,
+                "changed": [],
+            }
+        out = await _ok(client, "save_recipe", source_id=recipe.id, bed_type="textured_plate")
+        assert out == {"id": recipe.id, "name": "R", "saved_as_copy": False}
+
+
+async def test_speed_limits_come_from_the_listed_printers_that_exist(app, world):  # noqa: F811
+    for name, top in (("Fast", "500"), ("Slow", "300")):
+        await world.profile(
+            name,
+            ProfileKind.PRINTER,
+            data={"machine_max_speed_x": [top], "machine_max_speed_y": [top]},
+            source=ProfileSource.SYNCED,
+        )
+    proc = await world.profile(
+        "Proc",
+        ProfileKind.PROCESS,
+        data={"compatible_printers": ["Fast", "Slow", "Not imported"]},
+    )
+    async with connect(app, world.h) as client:
+        await _ok(client, "save_profile", source_id=proc.id, set={"outer_wall_speed": 300})
+        await _refused(client, "save_profile", source_id=proc.id, set={"outer_wall_speed": 301})
+        why = await _refused(
+            client, "save_profile", source_id=proc.id, set={"compatible_printers": ["X"]}
+        )
+        assert "that printer's preset" in why
+
+
+async def test_the_inherited_nil_can_be_reset_and_restored_to(app, world):  # noqa: F811
+    nil = {"filament_retraction_length": ["nil"], "filament_z_hop": ["nil"]}
+    await world.profile("Base", data={**SHIPPED_FILAMENT, **nil}, source=ProfileSource.SYNCED)
+    mine = await world.profile("Child", data={"inherits": "Base"})
+    before = await world.data(mine.id)
+    values = {"filament_retraction_length": 1, "filament_z_hop": 0.4}
+    async with connect(app, world.h) as client:
+        await _ok(client, "save_profile", source_id=mine.id, set=values)
+        await _ok(client, "restore_version", kind="profile", id=mine.id, version=1)
+        assert await world.data(mine.id) == before
+        await _ok(client, "save_profile", source_id=mine.id, set=values)
+        await _ok(client, "save_profile", source_id=mine.id, reset=list(values))
+    assert await world.data(mine.id) == {**before, **nil}
+
+
+async def test_a_copy_says_where_it_came_from_and_what_came_along(
+    app,  # noqa: F811
+    world,
+    make_user,
+):
+    await world.mine()
+    other = await make_user("member")
+    src = await world.profile(
+        "Theirs",
+        owner=other.id,
+        data={
+            **SHIPPED_FILAMENT,
+            "inherits": "PLA",
+            "nozzle_temperature": ["300"],
+            "filament_end_gcode": ["G28\n"],
+        },
+    )
+    expected = {
+        "id": src.id,
+        "name": "Theirs",
+        "owner": other.username,
+        "system": False,
+        "outside_limits": ["nozzle_temperature"],
+        "gcode": ["filament_end_gcode"],
+    }
+    async with connect(app, world.h) as client:
+        out = await _ok(client, "save_profile", source_id=src.id, name="Copy")
+        assert out["copied_from"] == expected
+        read = await _ok(client, "get_profile", profile_id=out["id"], history=True)
+        assert read["history"][0]["copied_from"] == expected
+        assert "422" in await _refused(
+            client, "restore_version", kind="profile", id=out["id"], version=1
+        )
+    r = await world.web.get(f"/api/profiles/{out['id']}/history")
+    assert r.json()[0]["created"] is True
+    assert r.json()[0]["copied_from"]["gcode"] == ["filament_end_gcode"]
+
+
+async def test_answers_stay_small(app, world):  # noqa: F811
+    long = "M117 x\n" * 3000
+    keys = {f"note_{i}": long for i in range(60)}
+    big = [await world.profile(f"Big{i}", data={**keys, "n": f"{i}" + long}) for i in range(8)]
+    recipe = await world.recipe()
+    for i in range(30):
+        await world.add(
+            PrintRecipe(
+                name=f"r{i:02}",
+                printer_profile_id=recipe.printer_profile_id,
+                process_profile_id=recipe.process_profile_id,
+                filament_profile_ids=[None] * 32,
+                bed_type="textured_plate",
+                options={},
+            )
+        )
+    async with connect(app, world.h) as client:
+        for answer in (
+            await _ok(client, "get_profile", profile_id=big[0].id),
+            await _ok(client, "compare_profiles", profile_ids=[p.id for p in big]),
+            await _ok(client, "list_recipes"),
+        ):
+            assert len(json.dumps(answer)) < 33_000
+        page = await _ok(client, "list_recipes", page=2)
+        assert page["total"] == 31 and len(page["items"]) == 1
+
+
+@pytest.mark.parametrize("name", ["a\nb", "a\n", "x\u202ey", "a\u200bb", "a\tb"])
+async def test_names_with_hidden_characters_are_refused(app, world, name):  # noqa: F811
+    mine = await world.mine()
+    recipe = await world.recipe()
+    async with connect(app, world.h) as client:
+        for tool, source in (("save_profile", mine.id), ("save_recipe", recipe.id)):
+            assert "422" in await _refused(client, tool, source_id=source, name=name)
+
+
+async def test_a_name_a_waiting_print_looks_for_is_not_taken(
+    app,  # noqa: F811
+    world,
+    seed_file,
+):
+    mine = await world.mine()
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(
+            "Metadata/project_settings.config",
+            json.dumps({"layer_height": "0.2", "filament_settings_id": ["Wanted (AI)"]}),
+        )
+        zf.writestr("3D/3dmodel.model", "<model/>")
+    model, revision = await _model_and_revision(world.db, "w")
+    file = await seed_file(model, revision, "a.3mf", buf.getvalue(), blob_format=BlobFormat.THREEMF)
+    await world.queued(file_id=file.id, slice_options={"base": "file"})
+    async with connect(app, world.h) as client:
+        why = await _refused(client, "save_profile", source_id=mine.id, name="Wanted")
+        assert "waiting print" in why
+        await _ok(client, "save_profile", source_id=mine.id, name="Other")

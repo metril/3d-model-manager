@@ -121,6 +121,7 @@ _PATH_PARAM_VALUES = {
     # P6: slicer profiles + print recipes.
     "profile_id": "1",
     "recipe_id": "1",
+    "version": "1",
     "pipeline_id": "1",
     "source": "orca",
     "preset_id": "p1",

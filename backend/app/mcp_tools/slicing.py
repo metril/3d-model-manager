@@ -90,7 +90,8 @@ def register(tool: Callable, app: FastAPI) -> None:
         "recipe_id; base 'file' keeps the 3MF's own settings. overrides changes single "
         "settings for this slice only. Returns the job id at once: poll get_slice. Refused: "
         "others' models, a part that does not fit the printer, over 2 running or 20 slices "
-        "an hour. Nothing is queued or printed.",
+        "an hour. Nothing is queued or printed, and the result is "
+        "only printed when a person picks that file.",
         idempotent=False,
     )
     async def start_slice(

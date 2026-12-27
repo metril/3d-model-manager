@@ -15,13 +15,17 @@ from typing import Any
 
 from app.models.enums import ProfileKind
 from app.pipeline.sanitize3mf import UNSAFE_KEYS
+from app.schemas.slice_overrides import MAX_LAYER_NOZZLE_RATIO
 from app.services.profile_settings import META_KEYS
+from app.text import plural
 
 MAX_GCODE_ADDED = 10
 MAX_GCODE_CHARS = 4000
 _TEMP_MARGIN = 10
 _ABSOLUTE_MAX_TEMP = 350
 _FLOW_HEADROOM = 1.2
+_WIDTH_NOZZLE_RATIO = 2.0
+_WIDTH_PERCENT = 200  # of the nozzle
 
 
 class RuleError(ValueError):
@@ -336,7 +340,9 @@ def bounds(rule: Rule, key: str, limits: Limits) -> tuple[float, float]:
         which = "travel" if key == "travel_acceleration" else "extruding"
         hi = min(hi, _machine_limit(limits, f"machine_max_acceleration_{which}"))
     elif rule.cls == "layer" and limits.nozzle_mm:
-        hi = min(hi, round(0.8 * limits.nozzle_mm, 3))
+        hi = min(hi, round(MAX_LAYER_NOZZLE_RATIO * limits.nozzle_mm, 3))
+    elif rule.type == "width" and limits.nozzle_mm:
+        hi = min(hi, round(_WIDTH_NOZZLE_RATIO * limits.nozzle_mm, 3))
     return lo, hi
 
 
@@ -351,7 +357,7 @@ def describe(rule: Rule, key: str, limits: Limits) -> str:
             return "lines to append: M117 text, G4 wait, M400, M106/M107 fan, temperature in range"
         lo, hi = bounds(rule, key, limits)
         if rule.type == "width":
-            return f"{_format(lo)}-{_format(hi)} mm or 50%-300%"
+            return f"{_format(lo)}-{_format(hi)} mm or 50%-{_WIDTH_PERCENT}%"
         return f"{_format(lo)}-{_format(hi)}"
     except RuleError as exc:
         return str(exc)
@@ -373,7 +379,7 @@ def _scalar(rule: Rule, key: str, value: Any, limits: Limits) -> str:
         raise RuleError("expected a number, not a percentage")
     n = _number(text[:-1] if percent else text)
     if rule.type == "width" and percent:
-        lo, hi = 50, 300
+        lo, hi = 50, _WIDTH_PERCENT
     if rule.type == "int" and n != int(n):
         raise RuleError("expected a whole number")
     if not lo <= n <= hi:
@@ -397,11 +403,36 @@ def check(kind: ProfileKind, key: str, value: Any, current: Any, limits: Limits)
     size = len(current) if isinstance(current, list) and current else 1
     values = value if isinstance(value, list) else [value] * size
     if len(values) != size:
-        raise RuleError(f"expected {size} value(s)")
+        raise RuleError(f"expected {plural(size, 'value')}")
     return [_scalar(rule, key, v, limits) for v in values]
 
 
+def outside(kind: ProfileKind, key: str, value: Any, limits: Limits) -> bool:
+    """Is a value that has a measurable limit beyond it?"""
+    rule = rule_for(kind, key)
+    if rule is None or rule.type not in ("float", "int", "percent", "width"):
+        return False
+    try:
+        lo, hi = bounds(rule, key, limits)
+    except RuleError:
+        return False
+    for item in value if isinstance(value, list) else [value]:
+        text = str(item).strip()
+        low, high = (50, _WIDTH_PERCENT) if rule.type == "width" and "%" in text else (lo, hi)
+        try:
+            if not low <= _number(text.removesuffix("%")) <= high:
+                return True
+        except RuleError:
+            continue
+    return False
+
+
 def refusal(key: str) -> str:
+    if key.startswith("compatible_") or key in ("printer_model", "printer_settings_id"):
+        return (
+            "never editable by AI: for another printer, copy that printer's preset with "
+            "save_profile and set what differs"
+        )
     if never_editable(key):
         return "never editable by AI; a person can change it in the app"
     return "readable only: AI has no rule for this setting"

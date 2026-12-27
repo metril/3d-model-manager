@@ -1,9 +1,15 @@
 /** "Changed by AI" badge and the history dialog of a profile or recipe. */
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { ApiError } from "@/api/client";
-import { useRestoreVersion, useSlicerHistory, type HistoryOwner } from "@/api/slicerHistory";
+import {
+  useRestoreVersion,
+  useSlicerHistory,
+  type HistoryEntry,
+  type HistoryOwner,
+} from "@/api/slicerHistory";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -20,11 +26,55 @@ export function AiBadge({ row }: { row: { changed_by_ai?: boolean; changed_by?: 
   );
 }
 
+const SHOWN = 8;
+const CUT = 120;
+
 function text(value: unknown): string {
   if (value == null || value === "") return "—";
   if (Array.isArray(value)) return value.map(text).join(", ");
-  const out = typeof value === "object" ? JSON.stringify(value) : String(value);
-  return out.length > 120 ? `${out.slice(0, 120)}…` : out;
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
+function Changes({ changes }: { changes: HistoryEntry["changes"] }) {
+  const { t } = useTranslation();
+  const [all, setAll] = useState(false);
+  const long = changes.length > SHOWN || changes.some((c) => Math.max(text(c.before).length, text(c.after).length) > CUT);
+  const value = (v: unknown) => {
+    const out = text(v);
+    return !all && out.length > CUT ? `${out.slice(0, CUT)}…` : out;
+  };
+  return (
+    <>
+      <ul className="text-xs break-all whitespace-pre-wrap text-muted-foreground">
+        {(all ? changes : changes.slice(0, SHOWN)).map((c) => (
+          <li key={c.key}>
+            <span className="font-mono text-foreground">{c.key}</span>: {value(c.before)} → {value(c.after)}
+          </li>
+        ))}
+      </ul>
+      {long ? (
+        <Button type="button" size="xs" variant="ghost" className="self-start" onClick={() => setAll(!all)}>
+          {all ? t("slicerHistory.showLess") : t("slicerHistory.showAll")}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
+function CopiedFrom({ source }: { source: NonNullable<HistoryEntry["copied_from"]> }) {
+  const { t } = useTranslation();
+  const owner = source.system ? t("slicerHistory.systemPreset") : (source.owner ?? t("slicerHistory.someone"));
+  return (
+    <div className="flex flex-col text-xs break-words text-muted-foreground">
+      <span>{t("slicerHistory.copiedFrom", { name: source.name, owner })}</span>
+      {source.gcode?.length ? (
+        <span>{t("slicerHistory.cameGcode", { keys: source.gcode.join(", ") })}</span>
+      ) : null}
+      {source.outside_limits?.length ? (
+        <span>{t("slicerHistory.cameOutside", { keys: source.outside_limits.join(", ") })}</span>
+      ) : null}
+    </div>
+  );
 }
 
 export function HistoryDialog({
@@ -97,16 +147,12 @@ export function HistoryDialog({
                     </Button>
                   ) : null}
                 </div>
-                {entry.created ? (
-                  <span className="text-muted-foreground">{t("slicerHistory.created")}</span>
+                {!entry.created ? (
+                  <Changes changes={entry.changes} />
+                ) : entry.copied_from ? (
+                  <CopiedFrom source={entry.copied_from} />
                 ) : (
-                  <ul className="text-xs break-all text-muted-foreground">
-                    {entry.changes.map((c) => (
-                      <li key={c.key}>
-                        <span className="font-mono text-foreground">{c.key}</span>: {text(c.before)} → {text(c.after)}
-                      </li>
-                    ))}
-                  </ul>
+                  <span className="text-muted-foreground">{t("slicerHistory.created")}</span>
                 )}
               </li>
             ))}

@@ -75,6 +75,12 @@ def ensure_space(settings: Settings) -> None:
         )
 
 
+def free_above_reserve(settings: Settings) -> int:
+    """Bytes the data volume can still take before the reserve. Blocking."""
+    usage = shutil.disk_usage(ensure_spool_dir(settings))
+    return usage.free - min(RESERVE_BYTES, usage.total // 20)
+
+
 def spool_path(settings: Settings, token: uuid.UUID | str) -> Path:
     """The path a given upload token's spool file lives (or would live) at."""
     return spool_dir(settings) / str(token)

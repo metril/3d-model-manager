@@ -41,6 +41,8 @@ export const SLICER_FORMAT_PRIORITY: readonly BlobFormat[] = ["3mf", "step", "ob
 export function pickBestSlicerFile(files: FileOut[]): FileOut | undefined {
   const eligible = files.filter((file) => file.verified_at && isSlicerEligible(file));
   return eligible.sort((a, b) => {
+    const byAi = Number(!!a.source_meta?.ai_made) - Number(!!b.source_meta?.ai_made);
+    if (byAi !== 0) return byAi; // a person's file wins over an AI tool's
     const rank = SLICER_FORMAT_PRIORITY.indexOf(a.format) - SLICER_FORMAT_PRIORITY.indexOf(b.format);
     return rank !== 0 ? rank : a.rel_path.localeCompare(b.rel_path);
   })[0];

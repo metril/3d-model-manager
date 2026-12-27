@@ -13,6 +13,14 @@ export interface HistoryEntry {
   via_label: string | null;
   /** The row was made by this entry, so there is nothing to restore. */
   created: boolean;
+  /** Set on a copy the AI made: its source and what came along unchecked. */
+  copied_from?: {
+    name: string;
+    owner: string | null;
+    system?: boolean;
+    outside_limits?: string[];
+    gcode?: string[];
+  } | null;
   changes: { key: string; before: unknown; after: unknown }[];
 }
 

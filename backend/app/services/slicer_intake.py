@@ -281,6 +281,16 @@ def resolve_and_attach_sync(
             )
         )
         if same is not None:
+            # A person sent these bytes from their slicer: no longer only AI's.
+            for f in session.scalars(
+                select(File).where(
+                    File.revision_id == revision.id,
+                    File.blob_hash == staged.blob_hash,
+                    ~library.may_pick_automatically(),
+                )
+            ):
+                f.source_meta = {k: v for k, v in f.source_meta.items() if k != library.AI_MADE}
+            session.commit()
             staged.spool_path.unlink(missing_ok=True)
             return IntakeResult(
                 model_id=model.id,
