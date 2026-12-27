@@ -1044,7 +1044,7 @@ def _escape_like(value: str) -> str:
 
 
 # Phase 6: `best_slicer_file` priority -- lower wins; ties broken by
-# `rel_path` (see `_gallery_aggregates`).
+# newest id, never by name (see `_gallery_aggregates`).
 _SLICER_FORMAT_PRIORITY = {
     BlobFormat.THREEMF: 0,
     BlobFormat.STEP: 1,
@@ -1219,7 +1219,7 @@ async def _gallery_aggregates(
         if bucket["slicer_candidates"]:
             best_slicer_row = min(
                 bucket["slicer_candidates"],
-                key=lambda r: (r["by_ai"], _SLICER_FORMAT_PRIORITY[r["format"]], r["rel_path"]),
+                key=lambda r: (r["by_ai"], _SLICER_FORMAT_PRIORITY[r["format"]], -r["id"]),
             )
             pick_blob_hashes.add(best_slicer_row["blob_hash"])
         best_slicer_by_revision[revision_id] = best_slicer_row
@@ -1608,12 +1608,13 @@ async def build_revision_detail(
 
 # -- files made by AI tools -----------------------------------------------------
 
-# ``File.source_meta`` key of a file that a tool made (slice, copy, tool upload).
+# ``File.source_meta`` key of a file that a tool made; its value says how:
+# "slice" (sliced over MCP), "upload" (library key or ticket) or "copy".
 # Such a sliced file is never picked automatically: only a person choosing that
 # very file uses it, and a person's source file wins over a tool's.
 AI_MADE = "ai_made"
 ONLY_AI_MADE = (
-    "the only sliced files were made by AI: choose one in the model's file list, "
+    "the only sliced files were made by a tool: choose one in the model's file list, "
     "or slice it yourself"
 )
 
@@ -1625,7 +1626,7 @@ def is_ai_made(source_meta: dict | None) -> bool:
 def may_pick_automatically():
     """The SQL twin of ``not is_ai_made``: every query that chooses a sliced
     file by itself filters with this."""
-    return func.coalesce(File.source_meta[AI_MADE].as_boolean(), False).is_(False)
+    return File.source_meta[AI_MADE].as_string().is_(None)
 
 
 async def ai_sliced_revisions(db: AsyncSession, revision_ids: Sequence[int]) -> set[int]:
@@ -1871,7 +1872,11 @@ async def create_revision(
     if model.current_revision_id is not None:
         old_files = list(
             (
-                await db.execute(select(File).where(File.revision_id == model.current_revision_id))
+                await db.execute(
+                    select(File)
+                    .where(File.revision_id == model.current_revision_id)
+                    .order_by(File.id)
+                )
             ).scalars()
         )
 
@@ -1991,7 +1996,9 @@ async def create_revision(
             # The copy succeeded and no store job will ever settle this
             # row: unverified, the reaper would take it for an orphan.
             verified_at=now,
-            source_meta={AI_MADE: True} if is_ai_made(old_file.source_meta) else None,
+            source_meta={AI_MADE: old_file.source_meta[AI_MADE]}
+            if is_ai_made(old_file.source_meta)
+            else None,
             backend_id=old_file_backend_id[old_file.id],
             created_by_user_id=created_by_user_id,
         )
@@ -2342,7 +2349,7 @@ async def finalize_upload(
         storage_path=storage_path,
         verified_at=None,
         replaces_hash=replaces_hash,
-        source_meta={AI_MADE: True} if by_tool else None,
+        source_meta={AI_MADE: "upload"} if by_tool else None,
         created_by_user_id=created_by_user_id,
     )
     db.add(file)

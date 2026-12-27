@@ -778,7 +778,7 @@ def _copy_model_file(
                 format_=format_,
             ),
             exact=True,
-            source_meta={AI_MADE: True},  # only tools copy this way
+            source_meta={AI_MADE: "copy"},  # only tools copy this way
             created_by_user_id=user_id,
             created=created,
         )

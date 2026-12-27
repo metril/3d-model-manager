@@ -20,7 +20,7 @@ import { Button } from "@/components/ui/button";
 import { formatDate, humanizeDuration } from "@/lib/format";
 import { FORMAT_LABELS } from "@/lib/formatMeta";
 import { siteLabel } from "@/lib/importSites";
-import { pickBestSlicerFile } from "@/lib/slicers";
+import { byPickOrder, pickBestSlicerFile } from "@/lib/slicers";
 
 function Kv({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -55,7 +55,7 @@ export function ModelPreviewPane({ model, onClose }: { model: ModelSummary; onCl
 
   const slicerFile = pickBestSlicerFile(files) ?? model.best_slicer_file ?? undefined;
   const printFile = model.printable_file ?? model.best_slicer_file ?? undefined;
-  const orcaFile = files.find((f) => f.verified_at && isOrcaSlicerOpenable(f));
+  const orcaFile = [...files].sort(byPickOrder).find((f) => f.verified_at && isOrcaSlicerOpenable(f));
   const slicerButton = useBuiltinSlicer(orcaFile, detailPending);
   const tags = tagRefsOf(detail ?? model);
   const category = detail?.category ?? model.category ?? null;

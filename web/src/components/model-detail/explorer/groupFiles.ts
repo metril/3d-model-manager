@@ -1,4 +1,5 @@
 import { isOrcaSlicerOpenable } from "@/api/orcaslicer";
+import { byPickOrder } from "@/lib/slicers";
 import { baseName, dirName } from "@/components/model-detail/explorer/tree";
 import type { FileOut } from "@/api/types";
 
@@ -94,7 +95,7 @@ const MESH_VARIANT_ORDER = ["step", "stp", "stl", "obj"];
 /** The one variant OrcaSlicer acts on for a group: the 3MF project if it is openable, otherwise
  * the mesh/CAD file (STEP, STL, OBJ in that order). Sliced output and images never qualify. */
 export function pickOrcaVariant(files: FileOut[]): FileOut | null {
-  const openable = files.filter((file) => !!file.verified_at && isOrcaSlicerOpenable(file));
+  const openable = files.filter((file) => !!file.verified_at && isOrcaSlicerOpenable(file)).sort(byPickOrder);
   return (
     openable.find((file) => file.format === "3mf") ??
     MESH_VARIANT_ORDER.map((format) => openable.find((file) => file.format === format)).find(Boolean) ??

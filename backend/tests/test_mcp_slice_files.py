@@ -65,7 +65,7 @@ async def _count(db, table) -> int:
 async def test_each_scope_lists_its_own_tools(app, person):  # noqa: F811
     expected = {
         "inventory": {"list_spools", "save_spool", "list_materials", "create_material"},
-        "slice": {"start_slice", "get_slice", "cancel_slice", "compare_slices"},
+        "slice": {"start_slice", "get_slice", "cancel_slice", "compare_slices", "list_recipes"},
         "files": {"move_files", "copy_file", "set_cover", "create_category"},
     }
     for scope, tools in expected.items():
@@ -470,3 +470,21 @@ async def test_a_loaded_spool_keeps_its_material(app, person, db_session, printe
         same = {"material_type": "PLA", "color_hex": "#112233"}
         _, err = await call(client, "save_spool", spool_id=out["id"], spool=same)
         assert err is None, err
+
+
+@pytest.mark.parametrize(
+    ("areas", "listed"),
+    [((), False), (("profiles",), True), (("slice",), True), (("profiles", "slice"), True)],
+)
+async def test_recipes_are_listed_with_either_area(app, person, db_session, areas, listed):  # noqa: F811
+    _, h = await person(scopes=["library", *areas])
+    await _recipe(db_session)
+    async with connect(app, h) as client:
+        names = {t.name for t in (await client.list_tools()).tools}
+        assert ("list_recipes" in names) == listed
+        assert ("save_recipe" in names) == ("profiles" in areas)
+        out, err = await call(client, "list_recipes")
+    if listed:
+        assert err is None and out["total"] == 1, err
+    else:
+        assert err["code"] == "missing_scope", err

@@ -7,9 +7,11 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select
 
-from app.models import AuditLog, OAuthGrant
+from app.mcp_tools import inventory as mcp_inventory
+from app.models import AuditLog, File, OAuthGrant, SliceJob
 from app.models.enums import UserRole
-from app.services import mcp_guard, transfer_tickets
+from app.services import file_ops, mcp_guard, slice_jobs, transfer_tickets
+from app.tasks import slicing
 from tests.assembly_helpers import BASE
 from tests.oauth_helpers import (  # noqa: F401  (fixtures)
     ORIGIN,
@@ -18,7 +20,9 @@ from tests.oauth_helpers import (  # noqa: F401  (fixtures)
     make_flow,
     public_url,
 )
+from tests.server_helpers import set_server
 from tests.test_mcp import READ_TOOLS, WRITE_TOOLS, app, call, connect  # noqa: F401
+from tests.test_queue_api import _recipe
 
 pytestmark = pytest.mark.usefixtures("library_root", "data_dir")
 
@@ -69,6 +73,8 @@ async def test_connection_uses_the_tools_and_transfers(
         r = await anon.put(how["url"], content=b"cube(1);", headers=how["headers"])
         assert r.status_code == 201, r.text
         fid = r.json()["file_id"]
+        # Marked like a key's upload.
+        assert (await db_session.get(File, fid)).source_meta == {"ai_made": "upload"}
         r = await anon.put(how["url"], content=b"cube(2);", headers=how["headers"])
         assert r.status_code == 409  # a reused ticket cannot overwrite
 
@@ -145,3 +151,61 @@ async def test_rate_limit_is_per_connection(app, make_flow, monkeypatch):
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
     codes = [(await flow.anon.post("/mcp", json=body, headers=h)).status_code for _ in range(2)]
     assert codes == [200, 429]
+
+
+async def test_an_existing_connection_gains_no_area(app, make_flow, mcp_url):
+    _, flow = await make_flow()
+    tokens = await flow.connect()
+    wider = "library profiles inventory slice files"
+    r = await flow.refresh(tokens["refresh_token"], scope=wider)
+    assert r.status_code == 400 and r.json()["error"] == "invalid_scope"
+    r = await flow.refresh(tokens["refresh_token"])
+    assert r.status_code == 200 and r.json()["scope"] == "library"
+    async with connect(app, {"Authorization": f"Bearer {r.json()['access_token']}"}) as client:
+        names = {t.name for t in (await client.list_tools()).tools}
+    assert names == READ_TOOLS | set(WRITE_TOOLS) and len(names) == 17
+
+
+async def test_keys_and_connections_share_the_limits_and_name_the_tool(
+    app, make_flow, mcp_url, db_session, monkeypatch
+):
+    monkeypatch.setattr(mcp_inventory, "MAX_NEW_PER_HOUR", 1)
+    monkeypatch.setattr(file_ops, "MAX_COPIES_PER_HOUR", 1)
+    monkeypatch.setattr(slice_jobs, "MCP_MAX_ACTIVE", 1)
+    monkeypatch.setattr(slicing.slice_job, "apply_async", lambda *a, **k: None)
+    await set_server(slicer_enabled=True, slicer_url="http://s:1")
+    scopes = ("library", "inventory", "slice", "files")
+    user, flow = await make_flow()
+    tokens = await flow.connect(scopes=scopes, scope=" ".join(scopes))
+    by_connection = {"Authorization": f"Bearer {tokens['access_token']}"}
+    made = await flow.browser.post(
+        "/api/settings/api-keys", json={"label": "k", "scopes": list(scopes)}
+    )
+    by_key = {"X-API-Key": made.json()["key"]}
+    recipe = await _recipe(db_session)
+
+    async with connect(app, by_connection) as client:
+        model, _ = await call(client, "create_model", model={"name": "Both"})
+        how, _ = await call(
+            client, "get_upload_instructions", version_id=model["current_version_id"], path="a.stl"
+        )
+        r = await flow.anon.put(how["url"], content=b"solid a", headers=how["headers"])
+        fid = r.json()["file_id"]
+        slicing_args = {"file_id": fid, "recipe_id": recipe.id}
+        _, err = await call(client, "start_slice", **slicing_args)
+        assert err is None, err
+        _, err = await call(client, "create_material", material={"name": "one"})
+        assert err is None, err
+        _, err = await call(client, "copy_file", file_id=fid, path="b.stl")
+        assert err is None, err
+    job = await db_session.scalar(select(SliceJob))
+    assert (job.via, job.via_label) == ("connection", "client.example")
+
+    async with connect(app, by_key) as client:
+        for tool, args in (
+            ("start_slice", slicing_args),
+            ("create_material", {"material": {"name": "two"}}),
+            ("copy_file", {"file_id": fid, "path": "c.stl"}),
+        ):
+            _, err = await call(client, tool, **args)
+            assert err["status"] == 429, (tool, err)

@@ -12,6 +12,7 @@ import { RevealContext } from "@/components/model-detail/explorer/explorerContex
 import { checkState, fileKey } from "@/components/model-detail/explorer/selection";
 import { useFileRowActions } from "@/components/model-detail/explorer/useFileRowActions";
 import { baseName } from "@/components/model-detail/explorer/tree";
+import { byPickOrder } from "@/lib/slicers";
 import { pickSliceableFile } from "@/components/slice/sliceable";
 import { useOrcaSlicerLauncher } from "@/components/orcaslicer/useOrcaSlicerLauncher";
 import { Button } from "@/components/ui/button";
@@ -75,9 +76,9 @@ export const FileGroupEntry = memo(function FileGroupEntry({
   // The newest, by id: renaming changes nothing.
   const sliced = files
     .filter((file) => file.format === "gcode_3mf" && !file.source_meta?.ai_made)
-    .sort((a, b) => b.id - a.id)[0];
+    .sort(byPickOrder)[0];
   // The group's one primary action follows its most advanced member: sliced -> Print, else Slice.
-  const leadFile = sliced ?? pickSliceableFile(files) ?? files.find((file) => !file.source_meta?.ai_made) ?? files[0];
+  const leadFile = sliced ?? pickSliceableFile(files) ?? [...files].sort(byPickOrder)[0];
   const lead = useFileRowActions({
     file: leadFile,
     model,

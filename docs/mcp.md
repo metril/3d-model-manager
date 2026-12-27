@@ -1,6 +1,6 @@
 # Use your library from AI tools (MCP)
 
-Connect an AI tool to your model library, then ask it to find, organize and add models.
+Connect an AI tool to your model library, then ask it to find, organize and add models. If you allow it, it can also change print settings, edit your spools, slice and tidy your files.
 
 The app has an [MCP](https://modelcontextprotocol.io) server built in. There is nothing extra to install or switch on.
 
@@ -8,7 +8,7 @@ The app has an [MCP](https://modelcontextprotocol.io) server built in. There is 
 
 Connect by signing in. Your AI tool opens the app in your browser, and you choose what it may do. There is no key to copy.
 
-Sign-in has been built to the MCP specification, but of the tools on this page only Claude Code has been tried with it, on the same computer as the app. If yours does not work, [use an API key](#use-an-api-key).
+Sign-in has been built to the MCP specification, but of the tools on this page only Claude Code has been tried with it, on the same computer as the app and through an HTTPS proxy. If yours does not work, [use an API key](#use-an-api-key).
 
 ### 1. Check that sign-in is available
 
@@ -36,7 +36,7 @@ Your browser opens the app. Sign in if asked. The page shows:
 
 - The address of the tool that is asking. The name it gives itself can be anything, so go by the address.
 - Where it sends you back to, and which account you are using.
-- A switch for each thing the tool asks to do, all on at the start. **Manage your models** is always on.
+- A switch for each thing the tool asks to do, all on at the start. **Manage your models** is always on; the rest are [areas](#what-you-can-allow).
 
 Choose **Allow** or **Deny**. If the page warns that the tool is a program on this computer, allow it only if you just started connecting it yourself.
 
@@ -57,13 +57,15 @@ A connection also ends when:
 - It is not used for 90 days.
 - The tool signs out, or an old sign-in token of its is used again, which can mean it was copied.
 
-It stops working while sign-in is switched off, or after the Public URL changes. To let a tool do more than you first allowed, connect it again.
+It stops working while sign-in is switched off, or while the Public URL differs from the one you connected with. It stays in the list and works again if you change back, so remove it if you don't want that.
+
+A connection never gains anything on its own. To allow more, connect the tool again.
 
 ## Use an API key
 
 Use a key for tools that cannot sign in, such as Gemini CLI, and for scripts.
 
-Open **Settings > API** and create a key. Tick the **Manage your models** scope (`library`). You can also add **Read status** (`read`).
+Open **Settings > API** and create a key. Tick the **Manage your models** scope (`library`). You can also add [areas](#what-you-can-allow) under it, and **Read status** (`read`). An existing key never gains an area: to allow more, make a new key.
 
 Copy the key right away. It is shown only once. Then put it in an environment variable:
 
@@ -83,7 +85,7 @@ If you set a **Public URL**, you have to use that hostname. See [Errors](#errors
 
 Any client works if it speaks streamable HTTP, and either signs in or lets you send a header.
 
-Claude Code is tested with this app, with a key and with sign-in. All other setups follow each vendor's documentation and are untested.
+Claude Code is tested with this app: with a key, and with sign-in on the same computer and through an HTTPS proxy. All other setups follow each vendor's documentation and are untested.
 
 ### Claude Code
 
@@ -214,6 +216,87 @@ Use a key. In `~/.gemini/settings.json`:
 }
 ```
 
+## What you can allow
+
+**Manage your models** lets a tool search and download every model, create models and edit your own. Each area below adds to it. You choose areas when you allow a tool, or when you make a key.
+
+An area is only available if your account may do the same in the app. **Slice your models** needs the right to print, although a tool never prints.
+
+### Change print settings
+
+Read slicer profiles and print recipes, compare them, change or copy them, and undo changes.
+
+- "Which of my filament profiles differ from the vendor PETG preset?"
+- "Make a copy of my 0.2 mm process profile with 4 walls."
+- "Lower the nozzle temperature of my PLA profile by 5 degrees."
+
+### Edit your spools
+
+List spools, add your own, update the ones you added, and add materials to the shared list.
+
+- "How much black PLA do I have left?"
+- "Add a new 1 kg spool of red PETG."
+- "I used 120 g from my white spool. Update it."
+
+A tool can't load a spool into a printer, or change the tray and slicer preset fields or nozzle temperatures. It can't change the material type of a loaded spool. If Spoolman owns a spool's used weight, change it there.
+
+### Slice your models
+
+Slice a file of your own model, watch the job, see the time, filament and a picture of the plate, and compare results.
+
+- "Slice `bracket.stl` with my PETG recipe and tell me the print time."
+- "Slice it again with 40% infill and compare the two."
+
+A tool with only **Slice your models** can list your print recipes to choose one, but cannot change them.
+
+### Rename, move and copy your files
+
+Rename, move and copy files in your own models, pick a cover from a model's images, and add categories.
+
+- "Move all the STL files in my Lamp model into a `parts` folder."
+- "Use `front.jpg` as the cover of the Storage box model."
+
+A move or copy is refused if the path is taken, the extension changes, or the file isn't stored yet. A file that a queued print uses is not moved. Sliced files and G-code are not copied.
+
+## Limits
+
+**Your own things only.** A tool slices and moves files only in your models, and changes only spools you added. Being an admin makes no difference. It can read other people's profiles and recipes, but a change to one becomes your copy.
+
+**Copies instead of changes.** A tool saves a copy, with "AI" in the name, rather than change:
+
+- a system preset, or another person's profile or recipe;
+- anything a waiting print, unfinished slice, saved pipeline or open batch uses;
+- a profile that another person's profile or recipe builds on.
+
+The original stays as it was. A copy never carries post-processing scripts or printer connection settings. It can carry other G-code and values from the source, and the tool is told which.
+
+**Temperatures, speeds and G-code.**
+
+- Nozzle temperature stays within the range of the vendor preset the profile comes from. Bed and chamber stay within 10 °C of that preset. Volumetric flow stays at or below 120% of it. Without such a preset, these can't be changed.
+- Speeds and accelerations stay within the printer profile's machine limits.
+- G-code can only gain lines: messages, short waits, fan and, for filaments, temperature commands. This works for filament start and end and layer change G-code. Existing lines are never changed.
+- Machine start and end G-code, machine limits, bed size, clearances and scripts can't be changed at all.
+- At most 40 settings at a time. If one is refused, nothing is saved.
+
+**Rates.** These count per person, across all your keys and connections:
+
+| What | Limit |
+|---|---|
+| Slices running or waiting | 2 |
+| Slices started | 20 an hour |
+| File copies | 50 an hour |
+| New materials, new categories | 30 an hour each |
+
+## History and Undo
+
+Profiles and recipes keep a history, and one a tool changed is marked **Changed by AI**. Open **History** under **Inventory > Profiles & recipes**, or in the profile editor, to see each change and undo it. The app keeps the last 50 versions, and always what you had before the first AI change.
+
+A tool can also undo, but only on your own profile or recipe that nothing is using, and only to values it could set itself.
+
+## Sliced by AI
+
+A file a tool sliced is marked **Sliced by AI**. The app never picks it to print by itself, for example when you print a whole model, a project or a batch. To print one, choose it in the model's file list. Slicing in the app is not affected.
+
 ## Things to ask
 
 - "Do I already have a cable clip? Show me the files."
@@ -227,6 +310,8 @@ Use a key. In `~/.gemini/settings.json`:
 Uploading a file from your computer needs a tool that can read local files and send HTTP requests, such as a coding agent.
 
 ## Tools
+
+A tool only sees the tools of what you allowed. These come with **Manage your models**.
 
 Read:
 
@@ -257,22 +342,25 @@ Write:
 
 See [your library](library.md) for what versions, assemblies and design sources are.
 
-## What the AI can and cannot do
+Areas add these:
 
-It can:
+| Area | Tools |
+|---|---|
+| Change print settings | `find_profiles`, `get_profile`, `compare_profiles`, `save_profile`, `list_recipes`, `save_recipe`, `restore_version` |
+| Edit your spools | `list_spools`, `save_spool`, `list_materials`, `create_material` |
+| Slice your models | `start_slice`, `get_slice`, `cancel_slice`, `compare_slices`, `list_recipes` |
+| Rename, move and copy your files | `move_files`, `copy_file`, `set_cover`, `create_category` |
 
-- See and download every model in the library, including other users' models.
-- Create models. They belong to the user who made the key or allowed the tool.
-- Edit that user's own models. This applies to admins too.
+## What the AI can't do
 
-It cannot:
+Whatever you allow, a tool can't:
 
-- Print, queue, slice or control a printer.
-- Delete anything.
-- Overwrite a file. A changed file goes into a new version, and the old version stays.
-- Create or change anything if that user has lost permission to edit the library.
+- print, or add anything to the queue;
+- control a printer;
+- delete or replace files, models, profiles or recipes. A changed file goes into a new version, and the old one stays;
+- change scripts.
 
-It can rename models, change their details, replace a model's tags, and replace an assembly or design source record. Ask it to show you the change first if that matters to you.
+It can rename models, change their details, replace a model's tags, and replace an assembly or design source record. Ask it to show you the change first if that matters to you. If you lose the right to do something in the app, your tools lose it too.
 
 Writes are recorded in the audit log. You can revoke a key or remove a connected tool under **Settings > API** at any time, and it stops working at once. Changing your password removes all your keys and connections.
 
@@ -298,15 +386,16 @@ The upload size limit is 4 GiB unless you changed **Max upload (MB)** under **Se
 | Error | Cause | Fix |
 |---|---|---|
 | 401 | Missing, wrong, expired or revoked key or sign-in, or a disabled user | With a key, check the header and the environment variable. Otherwise connect the tool again |
-| 403 `missing_scope` | The key lacks the `library` scope | Create a key with **Manage your models** |
+| 403 `missing_scope` | The key or connection does not have the area for that tool | Connect the tool again, or make a new key |
 | 404 on a `/.well-known/` address | Sign-in is off or not available | See [Check that sign-in is available](#1-check-that-sign-in-is-available) |
 | 403 `no_permission` | The key's user may no longer edit the library | Ask an admin to check the user's role |
-| 403 `not_owner` | The model belongs to someone else | Only its creator's key can change it |
+| 403 `not_owner` | The model or spool belongs to someone else | Only its creator can change it this way |
+| 409 or 422 on a change | The change is not allowed, and the message says why | See [troubleshooting](troubleshooting.md#api-and-ai-tools) |
 | 403 `Origin not allowed` | The request has an `Origin` header that does not match the **Public URL** | Use a client that sends no `Origin`, or set **Public URL** to that origin |
 | 405 | There is a slash after `/mcp` | Remove it |
 | 404 | Wrong address, or no such model, version or file | Check the address and the ID |
 | 421 `unexpected Host` | A **Public URL** is set and you used another hostname or a LAN IP | Connect with the **Public URL** hostname. Behind a reverse proxy, pass the `Host` header through |
-| 429 | Over the rate limit: 120 requests a minute for a connected tool, or the key's own limit | Wait for the time in `Retry-After`. For a key, you can set a higher limit |
+| 429 | Over the rate limit: 120 requests a minute for a connected tool, the key's own limit, or one of the [limits](#limits) | Wait for the time in `Retry-After`. For a key, you can set a higher limit |
 
 Without a **Public URL**, any hostname works, but every request with an `Origin` header is refused.
 

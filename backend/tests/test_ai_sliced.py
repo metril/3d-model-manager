@@ -20,7 +20,7 @@ from tests.test_slice_jobs import FakeClient, _setup
 
 pytestmark = pytest.mark.usefixtures("library_root", "data_dir")
 
-AI = {library.AI_MADE: True}
+AI = {library.AI_MADE: "slice"}
 SLICED = {"blob_format": BlobFormat.GCODE_3MF, "blob_kind": BlobKind.SLICED}
 
 
@@ -162,4 +162,22 @@ async def test_a_tool_upload_is_marked(authenticated_client, db_session, seed_fi
     )
     assert r.status_code < 300, r.text
     row = await db_session.get(File, r.json()["file_id"])
-    assert library.is_ai_made(row.source_meta)
+    assert row.source_meta == {library.AI_MADE: "upload"}
+
+
+async def test_source_picks_ignore_names(authenticated_client, db_session, seed_file):
+    client = authenticated_client
+    model, source, _ = await _setup(db_session, seed_file, "names")
+    revision = await db_session.get(library.Revision, source.revision_id)
+    model.current_revision_id = revision.id
+    newer = await seed_file(model, revision, "zzz.stl", b"newer")
+    await db_session.commit()
+
+    async def pick() -> int:
+        items = (await client.get("/api/models")).json()["items"]
+        return next(m for m in items if m["id"] == model.id)["best_slicer_file"]["id"]
+
+    assert await pick() == newer.id
+    newer.rel_path = "000.stl"
+    await db_session.commit()
+    assert await pick() == newer.id

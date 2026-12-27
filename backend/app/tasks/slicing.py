@@ -787,7 +787,7 @@ def slice_source(
             format_=BlobFormat.GCODE_3MF,
         )
         if by_ai:
-            truth[library.AI_MADE] = True
+            truth[library.AI_MADE] = "slice"
         new_file = library.store_imported_file_sync(
             session, model=model, revision=revision, staged=staged, source_meta=truth or None
         )

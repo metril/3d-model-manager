@@ -66,3 +66,13 @@ For 401, 403, 404, 405, 421 and 429 errors, see the [MCP error table](mcp.md#err
 **The sign-in page says the request has expired.** A request lasts 15 minutes. Start connecting again from the tool.
 
 **The tool stopped working.** Look under **Settings > API**, **Connected tools**. If it is gone, connect it again. See [when a connection ends](mcp.md#connected-tools).
+
+**The AI saved a copy instead of changing my profile or recipe.** The message ends with "so the original is unchanged" and says why: a system preset, someone else's, or something a waiting print, pipeline or batch uses. Use the copy, or change the original yourself. See [limits](mcp.md#limits).
+
+**The AI's change was refused.** "Nothing was saved" lists each setting and why, such as a value outside the allowed range, or a setting an AI can never change. Ask for a value in range, or change it yourself.
+
+**"2 of your slices are still running" or "at most 20 slices an hour".** Wait for one to finish, or ask the tool to cancel one. You can always slice in the app.
+
+**"An unfinished print, batch or slice uses it", "prints are waiting on this recipe" or "a queued print uses this file".** The app won't let a tool change what is waiting to print. Let the print finish or take it off the queue, or have the tool work on a copy.
+
+**"The only sliced files were made by AI".** The app does not print those by itself. Choose the file in the model's file list, or slice it yourself.

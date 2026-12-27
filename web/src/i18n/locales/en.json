@@ -2025,6 +2025,7 @@
   },
   "explorer": {
     "slicedByAi": "Sliced by AI",
+    "uploadedByTool": "Uploaded by a tool",
     "root": "Files",
     "folders": "Folders",
     "path": "Folder path",
@@ -3137,7 +3138,7 @@
     "slicedDirect": "Sliced .gcode.3mf files send directly; other models are sliced with a recipe first.",
     "onlySliced": "Only sliced .gcode.3mf files can be printed (slicing needs the slicer sidecar).",
     "recentModels": "Recent models",
-    "onlyAiSliced": "The only sliced files were made by AI. To print one, choose it in the model's file list.",
+    "onlyAiSliced": "The only sliced files were made by a tool. To print one, choose it in the model's file list.",
     "noSliceable": "This model has no sliceable files (3mf, stl, step, obj).",
     "noSlicedNoSliceable": "This model has no sliced .gcode.3mf and no sliceable file (3mf, stl, step, obj). A recipe is needed to slice.",
     "noSlicedNoSidecar": "This model has no sliced .gcode.3mf file. Only .gcode.3mf can be printed; slicing 3mf/stl/step/obj needs the slicer (see Settings > Server).",

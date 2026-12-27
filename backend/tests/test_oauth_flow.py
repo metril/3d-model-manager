@@ -56,7 +56,7 @@ async def test_discovery(make_flow, monkeypatch):
     assert r.status_code == 401
     assert r.headers["www-authenticate"] == (
         f'Bearer resource_metadata="{ORIGIN}/.well-known/oauth-protected-resource/mcp", '
-        'scope="library"'
+        'scope="library profiles inventory slice files"'
     )
     r = await flow.anon.post("/mcp", json={}, headers={"Authorization": "Bearer tdmm_at_nope"})
     assert r.status_code == 401 and 'error="invalid_token"' in r.headers["www-authenticate"]

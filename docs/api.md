@@ -22,9 +22,13 @@ A key acts as you. It never gets more rights than you have, and never gets admin
 | `control` | **Control printers** | Pause, resume, stop, temperature, fan, light, speed, home, air duct, clear errors |
 | `queue` | **Manage queue** | Add, reorder and cancel queue entries, start prints, start slice jobs |
 | `upload` | **Upload / import** | Create models and revisions, upload files, import from a URL |
-| `library` | **Manage your models** | The [library API](#library-api) |
+| `library` | **Manage your models** | The [library API](#library-api), and [AI tools](mcp.md) |
+| `profiles` | **Change print settings** | AI tools only: profiles and recipes |
+| `inventory` | **Edit your spools** | AI tools only: spools and materials |
+| `slice` | **Slice your models** | AI tools only: slice your own models. Needs the right to print, but the key can't print |
+| `files` | **Rename, move and copy your files** | AI tools only: files in your own models |
 
-`library` can only be combined with `read`.
+`profiles`, `inventory`, `slice` and `files` need `library`, and work only on `/mcp`. `library` can't be combined with `control`, `queue` or `upload`. Existing keys don't gain them: make a new key. See [what you can allow](mcp.md#what-you-can-allow).
 
 The browser extension uses a different kind of token, which does not work here.
 

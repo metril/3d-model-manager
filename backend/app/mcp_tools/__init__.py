@@ -46,7 +46,7 @@ class ScopedServer(MCPServer):
     """An ``MCPServer`` whose tools each belong to a key scope."""
 
     def __init__(self, app: FastAPI, *args: Any, **kwargs: Any) -> None:
-        self.tool_scopes: dict[str, str] = {}
+        self.tool_scopes: dict[str, tuple[str, ...]] = {}
         super().__init__(*args, **kwargs)
         self.app = app
         self.middleware.append(self._guard)
@@ -54,7 +54,8 @@ class ScopedServer(MCPServer):
             module.register(self._registrar(module.SCOPE), app)
 
     def add_tool(self, fn, name: str | None = None, **kwargs: Any) -> None:
-        if self.tool_scopes.get(name or fn.__name__) not in api_tokens.SCOPE_PERMS:
+        scopes = self.tool_scopes.get(name or fn.__name__)
+        if not scopes or not set(scopes) <= set(api_tokens.SCOPE_PERMS):
             raise ValueError(f"tool {name or fn.__name__} has no key scope: register it by scope")
         super().add_tool(fn, name=name, **kwargs)
 
@@ -65,7 +66,9 @@ class ScopedServer(MCPServer):
             read_only: bool = False,
             idempotent: bool | None = None,
             structured: bool | None = None,
+            also: tuple[str, ...] = (),
         ):
+            """``also``: further scopes, any one of which opens the tool."""
             register = self.tool(
                 description=description,
                 structured_output=structured,
@@ -78,7 +81,7 @@ class ScopedServer(MCPServer):
             )
 
             def add(fn):
-                self.tool_scopes[fn.__name__] = scope
+                self.tool_scopes[fn.__name__] = (scope, *also)
                 return register(fn)
 
             return add
@@ -95,15 +98,18 @@ class ScopedServer(MCPServer):
             result["tools"] = [t for t in result["tools"] if self._open(auth, t["name"])]
         return result
 
+    def _scope(self, auth, name: str) -> str | None:
+        """The first of the tool's scopes that is open to ``auth``."""
+        return next((s for s in self.tool_scopes.get(name, ()) if auth.has_scope(s)), None)
+
     def _open(self, auth, name: str) -> bool:
-        scope = self.tool_scopes.get(name)
-        return scope is not None and auth.has_scope(scope)
+        return self._scope(auth, name) is not None
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Context | None = None):
         auth = request_state(context)["mcp_auth"]
         known = name in {t.name for t in await self.list_tools()}
         if known and not self._open(auth, name):
-            reason = f"missing scope: {self.tool_scopes.get(name)}"
+            reason = f"missing scope: {' or '.join(self.tool_scopes.get(name, ()))}"
             async with session(self.app) as (db, _):
                 await audit_call(
                     db, auth, auth.ctx.user.id, "api_key:denied", tool=name, reason=reason
@@ -111,7 +117,7 @@ class ScopedServer(MCPServer):
             raise ToolError(json.dumps({"status": 403, "code": "missing_scope", "detail": reason}))
         if reason := _bad_text(arguments):
             raise ToolError(json.dumps({"status": 422, "code": "invalid", "detail": reason}))
-        token = tool_scope.set(self.tool_scopes.get(name, ""))
+        token = tool_scope.set(self._scope(auth, name) or "")
         try:
             return await super().call_tool(name, arguments, context)
         finally:

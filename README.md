@@ -87,7 +87,7 @@ Then [set up a backup](docs/backup.md).
 
 ## Connect an AI tool
 
-The app has an MCP server built in, so tools like Claude Code can search and organize your library. Set an `https://` **Public URL** under **Settings > Server**, then add the server and sign in:
+The app has an MCP server built in, so tools like Claude Code can search and organize your library. Set an `https://` **Public URL** under **Settings > Server**, then add the server and sign in. If you allow it, a tool can also change print settings, edit your spools, slice your models and tidy your files, but it can't print:
 
 ```sh
 claude mcp add --transport http --scope user 3d-models https://models.example.com/mcp
