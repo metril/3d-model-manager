@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { PortalContainerContext } from "@/lib/portalContainer";
 import { RelocateContext, createRelocateEmitter } from "@/lib/windowRelocate";
 
@@ -126,5 +127,36 @@ describe("overlays hosted in a pop-out window", () => {
     await p.q.findByRole("menuitem", { name: "Alpha" });
     act(() => emitter.emit());
     await waitFor(() => expect(p.q.queryByRole("menuitem")).toBeNull());
+  });
+
+  // The patched @radix-ui/react-tooltip must listen on the trigger's window.
+  it.each([
+    [
+      "the pointer leaves the trigger",
+      (p: ReturnType<typeof popout>, trigger: HTMLElement) => {
+        fireEvent.pointerLeave(trigger, { clientX: 0, clientY: 0 });
+        fireEvent.pointerMove(p.outside, { clientX: 500, clientY: 500 });
+      },
+    ],
+    ["the pop-out scrolls", (p: ReturnType<typeof popout>) => fireEvent.scroll(p.body.ownerDocument)],
+    [
+      "the pointer leaves the window",
+      (p: ReturnType<typeof popout>) => fireEvent.pointerOut(p.outside, { relatedTarget: null }),
+    ],
+  ])("tooltip closes when %s", async (_, leave) => {
+    const p = popout(
+      <TooltipProvider delayDuration={0}>
+        <Tooltip>
+          <TooltipTrigger>hover me</TooltipTrigger>
+          <TooltipContent>Tip</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>,
+    );
+    const trigger = p.q.getByRole("button", { name: "hover me" });
+    fireEvent.pointerMove(trigger, { pointerType: "mouse" });
+    expect(await p.q.findByRole("tooltip")).toBeInTheDocument();
+    await tick();
+    act(() => void leave(p, trigger));
+    await waitFor(() => expect(p.q.queryByRole("tooltip")).toBeNull());
   });
 });

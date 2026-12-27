@@ -28,6 +28,7 @@ from app.schemas.reports import (
     SkippedCopyOut,
 )
 from app.services.library import try_delete_duplicate_copy, user_file
+from app.text import noun
 
 
 @dataclass(slots=True)
@@ -153,7 +154,8 @@ async def resolve_duplicates(
     if unknown_hashes:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND,
-            f"duplicate group(s) not found: {', '.join(unknown_hashes)}",
+            f"duplicate {noun(len(unknown_hashes), 'group')} not found: "
+            f"{', '.join(unknown_hashes)}",
         )
 
     for choice in keep:

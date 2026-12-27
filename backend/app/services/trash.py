@@ -27,6 +27,7 @@ from app.schemas.trash import TrashItemOut, TrashListOut
 from app.services import assembly_views, layout, library, pending_deletes
 from app.services.app_config import get_app_config
 from app.storage.base import StorageBackend
+from app.text import noun
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +44,9 @@ async def _load(db: AsyncSession, ids: list[int], *, trashed: bool) -> list[Mode
     }
     bad = [i for i in unique if i not in rows or (rows[i].deleted_at is not None) != trashed]
     if bad:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"model(s) not found: {sorted(bad)}")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, f"{noun(len(bad), 'model')} not found: {sorted(bad)}"
+        )
     return [rows[i] for i in unique]
 
 

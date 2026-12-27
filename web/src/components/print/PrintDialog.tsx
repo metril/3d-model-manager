@@ -895,7 +895,7 @@ function PrintDialogBody({
             id={`print-dialog-profile-recipe-${r.id}`}
             disabled={r.compatible === false}
           />
-          <Label htmlFor={`print-dialog-profile-recipe-${r.id}`} className="font-normal">
+          <Label htmlFor={`print-dialog-profile-recipe-${r.id}`} className="block min-w-0 font-normal leading-snug wrap-anywhere">
             {r.name}
             <RecipeProcessLine recipe={r} embedded={embedded} />
           </Label>

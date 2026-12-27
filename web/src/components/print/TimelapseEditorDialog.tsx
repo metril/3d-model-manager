@@ -73,7 +73,10 @@ function Editor({ archive, onDone, onState }: { archive: ArchiveOut; onDone: () 
       />
       {info.data?.frames ? (
         <p className="text-xs text-muted-foreground" data-testid="layer-info">
-          {t("archiveX.timelapse.layerInfo", { frames: info.data.frames, layers: info.data.layers ?? info.data.frames })}
+          {t("archiveX.timelapse.layerInfo", {
+            frames: t("archiveX.timelapse.frameCount", { count: info.data.frames }),
+            layers: t("archiveX.timelapse.layerCount", { count: info.data.layers ?? info.data.frames }),
+          })}
         </p>
       ) : null}
       {thumbs.data?.frames.length ? (

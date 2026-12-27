@@ -63,7 +63,7 @@ function ProjectCard({ project, onUse }: { project: ProjectSummary; onUse?: () =
             <Progress value={p.percent} aria-label={t("projectsPage.percentComplete", { percent: p.percent })} />
             <div className="flex justify-between text-xs text-muted-foreground">
               <span>
-                {t("projectsPage.parts", { done: p.parts_done, total: p.parts_total, percent: p.percent })}
+                {t("projectsPage.parts", { done: p.parts_done, count: p.parts_total, percent: p.percent })}
               </span>
               <span>{formatCost(project.cost.total_cost)}</span>
             </div>

@@ -119,6 +119,22 @@ test("syncCollections: pushes the list, then each collection's items from its da
   ]);
 });
 
+test("syncCollections: the summary agrees in number with 0, 1 and 2", async () => {
+  for (const [ids, text] of [
+    [[], "Synced 1 collection (0 items;"],
+    [[10], "Synced 1 collection (1 item)"],
+    [[10, 11], "Synced 1 collection (2 items)"],
+  ]) {
+    const { exec } = routedExec({
+      page: listPage([LIST[0]]),
+      routes: { "/en/collections/1-one": route({ designs: ids.map((id) => design(id)) }) },
+    });
+    const { report, calls } = reporter();
+    await syncCollections({ tabId: 1, url: LIST_URL, exec, api: stubApi().api, report });
+    assert.ok(calls.at(-1).text.startsWith(text), calls.at(-1).text);
+  }
+});
+
 test("syncCollections: an anchor pathname is tried first; a 404 anchor falls back to the constructed one", async () => {
   const { exec, calls } = routedExec({
     page: listPage([LIST[0]]),

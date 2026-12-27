@@ -386,7 +386,7 @@ function KeyRow({ apiKey, onRotated }: { apiKey: ApiKeyOut; onRotated: (v: Minte
         <p className="text-xs text-muted-foreground">
           {apiKey.scopes.join(", ")}
           {" · "}
-          {apiKey.printer_ids ? t("apiKeys.printersCount", { n: apiKey.printer_ids.length }) : t("apiKeys.allPrinters")} ·{" "}
+          {apiKey.printer_ids ? t("apiKeys.printersCount", { count: apiKey.printer_ids.length }) : t("apiKeys.allPrinters")} ·{" "}
           {t("apiKeys.perMin", { n: apiKey.rate_limit_per_min })}
         </p>
         <p className="text-xs text-muted-foreground">

@@ -12,6 +12,15 @@ describe("pluralProblems", () => {
   it("fails on {{count}} without plural forms", () => {
     expect(pluralProblems({ g: { n: "{{count}} xs" } })).toEqual(["g.n: {{count}} without _one/_other"]);
   });
+  it('rejects "(s)" but not the seconds unit', () => {
+    expect(pluralProblems({ a: "{{count}} file(s)", b: "Soak (s)" })).toContain('a: "(s)" instead of _one/_other');
+    expect(pluralProblems({ b: "Soak (s)" })).toEqual([]);
+  });
+  it("rejects a count before a noun under another name", () => {
+    expect(pluralProblems({ n: "{{n}} messages published" })).toHaveLength(1);
+    expect(pluralProblems({ n: "{{done}}/{{total}} parts" })).toHaveLength(1);
+    expect(pluralProblems({ n: "{{n}} selected" })).toEqual([]);
+  });
   it("ignores strings without count", () => {
     expect(pluralProblems({ n: "hello" })).toEqual([]);
   });

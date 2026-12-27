@@ -86,7 +86,7 @@ export function CombineDialog({
       { ...request, name: name.trim() || null },
       {
         onSuccess: (res) => {
-          toast.success(t("mdCombine.created", { name: res.file ? baseName(res.file.rel_path) : t("mdCombine.combinedPlate"), n: total }));
+          toast.success(t("mdCombine.created", { name: res.file ? baseName(res.file.rel_path) : t("mdCombine.combinedPlate"), count: total }));
           onOpenChange(false);
           reset();
         },

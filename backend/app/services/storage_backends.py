@@ -38,6 +38,7 @@ from app.storage.base import StorageBackend
 from app.storage.config import StorageConfig, parse_storage_config
 from app.storage.location import Location, location_of
 from app.storage.registry import get_backend
+from app.text import noun, plural
 
 # -- async: API-side ---------------------------------------------------
 
@@ -164,7 +165,8 @@ async def delete_backend(db: AsyncSession, backend_id: int) -> None:
     if in_use:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            f"storage backend {backend_id} still holds {in_use} file(s); relocate them first",
+            f"storage backend {backend_id} still holds {plural(in_use, 'file')}; "
+            f"relocate {noun(in_use, 'it', 'them')} first",
         )
     await db.delete(row)
     await db.commit()
@@ -353,7 +355,8 @@ def delete_backend_sync(session: Session, backend_id: int) -> None:
     if in_use:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            f"storage backend {backend_id} still holds {in_use} file(s); relocate them first",
+            f"storage backend {backend_id} still holds {plural(in_use, 'file')}; "
+            f"relocate {noun(in_use, 'it', 'them')} first",
         )
     session.delete(row)
     session.commit()

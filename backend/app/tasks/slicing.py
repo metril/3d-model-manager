@@ -71,6 +71,7 @@ from app.services.slicer_client import (
 )
 from app.tasks import base
 from app.tasks.celery_app import celery_app
+from app.text import noun, plural
 
 logger = logging.getLogger(__name__)
 
@@ -386,7 +387,8 @@ def _guard_arrange_spill(src_path: Path, out_path: Path, meta, plate: int | None
     if wanted and got is not None and got < wanted:
         raise ValueError(
             f"auto-arrange could not fit all {wanted} parts of plate {plate} on one plate "
-            f"({got} were sliced); the rest would be dropped. Turn off auto-arrange or use a "
+            f"({got} {noun(got, 'was', 'were')} sliced); the rest would be dropped. Turn off "
+            "auto-arrange or use a "
             "larger bed."
         )
 
@@ -601,7 +603,7 @@ def slice_source(
             if slot >= len(recipe_filament_ids):
                 raise ValueError(
                     f"filament override slot {slot} is beyond the recipe's "
-                    f"{len(recipe_filament_ids)} filament slot(s)"
+                    f"{plural(len(recipe_filament_ids), 'filament slot')}"
                 )
             override = session.get(SlicerProfile, pid)
             if override is None or override.kind != ProfileKind.FILAMENT:

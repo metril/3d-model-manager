@@ -258,11 +258,11 @@ export function HistoryStats() {
           <CardContent className="space-y-2 text-sm">
             <p>
               <span className="font-semibold tabular-nums">{stats.recent.models_added_7d}</span>{" "}
-              <span className="text-muted-foreground">{t("histStats.modelsAdded")}</span>
+              <span className="text-muted-foreground">{t("histStats.modelsAdded", { count: stats.recent.models_added_7d })}</span>
             </p>
             <p>
               <span className="font-semibold tabular-nums">{stats.recent.prints_7d}</span>{" "}
-              <span className="text-muted-foreground">{t("histStats.printsLogged")}</span>
+              <span className="text-muted-foreground">{t("histStats.printsLogged", { count: stats.recent.prints_7d })}</span>
             </p>
           </CardContent>
         </Card>
@@ -402,7 +402,7 @@ export function HistoryStats() {
                 label={t("histStats.materialRow", {
                   name: entry.name,
                   g: Math.round(entry.grams),
-                  prints: entry.prints,
+                  count: entry.prints,
                 })}
                 value={entry.grams}
                 max={maxMaterialGrams}

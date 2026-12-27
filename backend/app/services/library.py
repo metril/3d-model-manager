@@ -86,6 +86,7 @@ from app.services.storage_backends import (
 )
 from app.storage.base import StorageBackend
 from app.storage.errors import StorageKeyNotFound
+from app.text import noun
 
 if TYPE_CHECKING:
     # Avoids a runtime import cycle (app.importers.download doesn't import
@@ -805,7 +806,9 @@ async def bulk_hard_delete_models(
     }
     missing = [i for i in unique_ids if i not in models_by_id]
     if missing:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"model(s) not found: {sorted(missing)}")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, f"{noun(len(missing), 'model')} not found: {sorted(missing)}"
+        )
 
     files_with_model_id = (
         await db.execute(
@@ -819,7 +822,8 @@ async def bulk_hard_delete_models(
     if blocked:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
-            f"model(s) have files still processing: {sorted(blocked)}",
+            f"{noun(len(blocked), 'model has', 'models have')} files still processing: "
+            f"{sorted(blocked)}",
         )
 
     down: set[int] = set()  # one request waits once for an unreachable backend
@@ -895,7 +899,9 @@ async def bulk_update_models(
     }
     missing = [i for i in unique_ids if i not in models_by_id]
     if missing:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"model(s) not found: {missing}")
+        raise HTTPException(
+            status.HTTP_404_NOT_FOUND, f"{noun(len(missing), 'model')} not found: {missing}"
+        )
 
     touched_ids: set[int] = set()
 
