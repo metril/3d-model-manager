@@ -323,11 +323,15 @@ def store_to_backend(job_id: str, file_id: int, spool_path: str, wait: bool = Tr
         _ensure_sidecar(backend, model_id)
     except Exception as exc:
         # No free place is as temporary as no storage: try again later.
-        later = isinstance(exc, _NoPlace) or pending_deletes.unreachable(exc)
+        full = pending_deletes.storage_full(exc)
+        later = full or isinstance(exc, _NoPlace) or pending_deletes.unreachable(exc)
         if wait and later and path.is_file():
             logger.warning("store job %s waits for storage: %s", job_id, exc)
             with base.sync_session() as session:
-                jobs.mark_waiting(session, job_id, str(exc))
+                why = (
+                    f"the storage drive is full; free up space on it ({exc})" if full else str(exc)
+                )
+                jobs.mark_waiting(session, job_id, why)
             return  # The reaper queues it again once the storage is back.
         with base.sync_session() as session:
             jobs.mark_failed(session, job_id, str(exc))

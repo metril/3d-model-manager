@@ -371,6 +371,16 @@ def mark_waiting(session: SyncSession, job_id: str, error: str) -> None:
     _publish(job)
 
 
+def unstored_jobs():
+    """Select the ids of the store jobs whose file is still there and not yet
+    stored: their spool files are the only copy."""
+    return (
+        select(Job.id)
+        .join(File, File.id == Job.subject_id)
+        .where(Job.subject_type == "file", Job.type == "store_to_backend", Job.state != STATE_DONE)
+    )
+
+
 def waiting_store_jobs(*columns):
     """Select (``columns`` of) the store jobs that wait for storage."""
     return select(*columns or (Job,)).where(

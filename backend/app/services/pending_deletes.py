@@ -37,8 +37,8 @@ from pathlib import PurePosixPath
 
 import anyio
 from billiard.exceptions import SoftTimeLimitExceeded
+from botocore.exceptions import ClientError, HTTPClientError
 from botocore.exceptions import ConnectionError as BotoConnectionError
-from botocore.exceptions import HTTPClientError
 from fastapi import HTTPException, status
 from smbprotocol.exceptions import SMBException, SMBOSError
 from sqlalchemy import delete, func, select, text
@@ -202,20 +202,32 @@ def targets_sync(session: Session, file: File) -> list[Target]:
     return [(i, file.storage_path) for i in ids]
 
 
-def _rows(targets: Iterable[Target]) -> list[PendingStorageDelete]:
-    return [PendingStorageDelete(backend_id=b, key=k) for b, k in dict.fromkeys(targets)]
+def _stored_hashes(targets: list[Target]):
+    """What is stored at the keys of ``targets``, asked while the rows are there."""
+    return select(File.storage_path, File.blob_hash).where(
+        File.storage_path.in_([k for _, k in targets]), File.verified_at.is_not(None)
+    )
+
+
+def _rows(targets: list[Target], hashes: dict[str, str]) -> list[PendingStorageDelete]:
+    return [
+        PendingStorageDelete(backend_id=b, key=k, blob_hash=hashes.get(k))
+        for b, k in dict.fromkeys(targets)
+    ]
 
 
 def queue_sync(session: Session, targets: Iterable[Target]) -> list[int]:
     """Record ``targets`` in the caller's transaction; ``purge`` after commit."""
-    rows = _rows(targets)
+    targets = list(targets)
+    rows = _rows(targets, dict(session.execute(_stored_hashes(targets)).all()))
     session.add_all(rows)
     session.flush()
     return [r.id for r in rows]
 
 
 async def queue_async(db: AsyncSession, targets: Iterable[Target]) -> list[int]:
-    rows = _rows(targets)
+    targets = list(targets)
+    rows = _rows(targets, dict((await db.execute(_stored_hashes(targets))).all()))
     db.add_all(rows)
     await db.flush()
     return [r.id for r in rows]
@@ -247,6 +259,20 @@ def unreachable(exc: BaseException) -> bool:
         return not isinstance(exc, SMBOSError)
     # smbprotocol reports a failed connect as a bare ValueError.
     return isinstance(exc, ValueError) and str(exc).startswith("Failed to connect to ")
+
+
+# STATUS_DISK_FULL, STATUS_QUOTA_EXCEEDED
+_SMB_FULL = (0xC000007F, 0xC0000044)
+_S3_FULL = ("XMinioStorageFull", "XMinioAdminBucketQuotaExceeded", "QuotaExceeded")
+
+
+def storage_full(exc: BaseException) -> bool:
+    """Whether a write failed because the storage, or a quota on it, is full."""
+    if isinstance(exc, ClientError):
+        return exc.response.get("Error", {}).get("Code") in _S3_FULL
+    if getattr(exc, "ntstatus", None) in _SMB_FULL:
+        return True
+    return isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT)
 
 
 def mark_down(down: set[int], backend_id: int, exc: BaseException) -> None:

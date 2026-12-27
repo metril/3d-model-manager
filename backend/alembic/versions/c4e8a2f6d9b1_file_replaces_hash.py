@@ -17,7 +17,9 @@ depends_on = None
 
 def upgrade() -> None:
     op.add_column("files", sa.Column("replaces_hash", sa.CHAR(64), nullable=True))
+    op.add_column("pending_storage_deletes", sa.Column("blob_hash", sa.CHAR(64), nullable=True))
 
 
 def downgrade() -> None:
+    op.drop_column("pending_storage_deletes", "blob_hash")
     op.drop_column("files", "replaces_hash")

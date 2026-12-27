@@ -557,7 +557,8 @@ def store_imported_file_sync(
         taken.append(rel_path)  # another file's object: try the next name
     else:
         raise pending_deletes.SharedObject
-    session.execute(_forget_pending_deletes(storage_path))
+    gone = session.scalars(_forget_pending_deletes(storage_path)).all()
+    replaces_hash = replaces_hash or next(filter(None, gone), None)
     file = File(
         revision_id=revision.id,
         blob_hash=staged.blob_hash,
@@ -628,8 +629,13 @@ def _fold(rel_path: str) -> str:
 
 
 def _forget_pending_deletes(storage_path: str):
-    """Drop queued retries for a key that is about to be written again."""
-    return sa_delete(PendingStorageDelete).where(PendingStorageDelete.key == storage_path)
+    """Drop queued retries for a key that is about to be written again. Returns
+    the hashes of what they would have removed: the write may replace those."""
+    return (
+        sa_delete(PendingStorageDelete)
+        .where(PendingStorageDelete.key == storage_path)
+        .returning(PendingStorageDelete.blob_hash)
+    )
 
 
 async def get_model_by_id(db: AsyncSession, model_id: int) -> Model:
@@ -2277,7 +2283,8 @@ async def finalize_upload(
     storage_path = layout.file_key(model.slug, revision.dir_name, rel_path)
     await pending_deletes.lock_async(db, [storage_path])
     await pending_deletes.ensure_free_async([(None, storage_path, blob_hash)], old_ids)
-    await db.execute(_forget_pending_deletes(storage_path))
+    gone = (await db.scalars(_forget_pending_deletes(storage_path))).all()
+    replaces_hash = replaces_hash or next(filter(None, gone), None)
     file = File(
         revision_id=revision.id,
         blob_hash=blob_hash,

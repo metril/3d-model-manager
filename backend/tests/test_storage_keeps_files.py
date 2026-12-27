@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
+import os
 import random
+import shutil
 import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -21,7 +26,7 @@ from app.models import File, Job, Model, Revision
 from app.models.assemblies import RevisionAssembly
 from app.models.library import BlobFormat, BlobKind, Tag
 from app.models.tag_links import model_file_tags
-from app.services import layout, library, spool
+from app.services import file_reaper, layout, library, pending_deletes, spool
 from app.services import storage_backends as sb
 from app.storage import local
 from app.storage.errors import StorageKeyExists
@@ -534,3 +539,169 @@ async def test_an_accepted_upload_is_not_reaped_while_it_can_still_be_stored(
     file = await db_session.get(File, r.json()["file_id"])
     # Kept, and either still spooled or (the waiting job ran again) stored.
     assert file is not None and (Path(held[0][2]).is_file() or file.verified_at is not None)
+
+
+# -- the data volume ---------------------------------------------------------
+
+
+def _spool_files() -> set[str]:
+    return {p.name for p in spool.spool_dir(get_settings()).iterdir()}
+
+
+async def _failed_upload(client, model, monkeypatch, rel: str, data: bytes) -> tuple[int, str]:
+    """An accepted upload whose store job failed: its spool file is kept."""
+    held: list[list] = []
+    with monkeypatch.context() as m:
+        m.setattr(store_to_backend, "apply_async", lambda args, **k: held.append(args))
+        r = await client.put(_url(model, rel) + "&allow_duplicate=true", content=data)
+        assert r.status_code == 201, r.text
+        m.setattr(LocalStorageBackend, "write_new", _boom)
+        with contextlib.suppress(RuntimeError):
+            store_to_backend(*held[0])
+    return r.json()["file_id"], held[0][0]
+
+
+def _boom(*a, **k):
+    raise RuntimeError("boom")
+
+
+@pytest.mark.parametrize("code", [errno.ENOSPC, errno.EDQUOT], ids=["full", "quota"])
+async def test_a_full_drive_is_waited_for(
+    authenticated_client, db_session, drive, monkeypatch, code
+):
+    model = await _model(authenticated_client, "benchy")
+
+    def full(*a, **k):
+        raise OSError(code, "no room")
+
+    with monkeypatch.context() as m:
+        m.setattr(LocalStorageBackend, "write_new", full)
+        r = await authenticated_client.put(_url(model), content=_stl("mine"))
+    assert r.status_code == 201, r.text
+    job = await db_session.scalar(select(Job).where(Job.type == "store_to_backend"))
+    assert job.state == "queued" and "drive is full" in job.error, job.error
+    _reap()
+    await _stored(db_session, r.json()["file_id"], drive.root)
+
+
+async def test_failed_uploads_hold_the_data_volume_reserve_until_deleted(
+    authenticated_client, db_session, drive, monkeypatch
+):
+    model = await _model(authenticated_client, "benchy")
+    file_id, job_id = await _failed_upload(
+        authenticated_client, model, monkeypatch, "a.stl", _stl("a")
+    )
+    total, free = 10 * 2**30, 2**20
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(total, total - free, free)
+    )
+    r = await authenticated_client.put(_url(model, "b.stl"), content=_stl("b"))
+    assert r.status_code == 507, r.text
+
+    assert (await authenticated_client.delete(f"/api/files/{file_id}")).status_code == 204
+    _reap()
+
+    assert job_id not in _spool_files()
+    r = await authenticated_client.put(_url(model, "b.stl"), content=_stl("b"))
+    assert r.status_code == 201, r.text
+
+
+@pytest.mark.parametrize("how", ["file", "model", "trash", "duplicates"])
+async def test_deleting_a_failed_upload_frees_its_space(
+    authenticated_client, db_session, drive, monkeypatch, how
+):
+    client = authenticated_client
+    model = await _model(client, "benchy")
+    file_id, job_id = await _failed_upload(client, model, monkeypatch, "a.stl", _stl("a"))
+    _reap()
+    assert job_id in _spool_files()  # still the only copy
+
+    if how == "file":
+        r = await client.delete(f"/api/files/{file_id}")
+    elif how == "duplicates":
+        other = await _model(client, "other")
+        keep, _ = await _failed_upload(client, other, monkeypatch, "a.stl", _stl("a"))
+        choice = {"blob_hash": blake3(_stl("a")).hexdigest(), "file_id": keep}
+        r = await client.post("/api/reports/duplicates/resolve", json={"keep": [choice]})
+    else:  # into the trash, then delete that model for good or empty the trash
+        r = await client.post("/api/models/bulk-delete", json={"ids": [model["id"]]})
+        assert r.is_success, r.text
+        _reap()
+        assert job_id in _spool_files()  # in the trash it can still be restored
+        if how == "model":
+            r = await client.post("/api/trash/purge", json={"ids": [model["id"]]})
+        else:
+            r = await client.post("/api/trash/purge-all")
+    assert r.is_success, r.text
+    _reap()
+
+    assert job_id not in _spool_files()
+
+
+@pytest.mark.parametrize("seed", range(5))
+async def test_the_sweep_never_removes_a_spool_file_still_needed(
+    authenticated_client, db_session, drive, seed
+):
+    rng = random.Random(seed)
+    model = await _model(authenticated_client, "benchy")
+    r = await authenticated_client.put(_url(model), content=_stl("x"))
+    base_file = await db_session.get(File, r.json()["file_id"])
+    spool.ensure_spool_dir(get_settings())
+    needed, old_junk, fresh = set(), set(), set()
+    for n in range(40):
+        token = uuid.uuid4()
+        path = spool.spool_path(get_settings(), token)
+        path.write_bytes(b"x")
+        hours = rng.choice([0, 2, 10])
+        then = time.time() - hours * 3600
+        os.utime(path, (then, then))
+        state = rng.choice(["queued", "running", "failed", "dead", "done", "no job"])
+        has_file = rng.random() < 0.6
+        if state != "no job":
+            subject = base_file.id if has_file else 10**9 + n
+            db_session.add(
+                Job(
+                    id=token,
+                    celery_id=str(token),
+                    type="store_to_backend",
+                    subject_type="file",
+                    subject_id=subject,
+                    state=state,
+                )
+            )
+        name = str(token)
+        if state not in ("done", "no job") and has_file:
+            needed.add(name)
+        elif hours == 0 or (state == "no job" and hours < 6):
+            fresh.add(name)
+        else:
+            old_junk.add(name)
+    await db_session.commit()
+
+    with base.sync_session() as s:
+        file_reaper._sweep_spool(s, get_settings(), datetime.now(UTC))
+
+    left = _spool_files()
+    assert needed | fresh <= left
+    assert not old_junk & left
+
+
+async def test_a_name_reused_before_the_delete_ran_replaces_the_deleted_bytes(
+    authenticated_client, db_session, drive, monkeypatch
+):
+    model = await _model(authenticated_client, "benchy")
+    r = await authenticated_client.put(_url(model), content=_stl("old"))
+    with monkeypatch.context() as m:  # the delete is queued and does not run yet
+        m.setattr(pending_deletes, "purge_async", _nothing)
+        gone = await authenticated_client.delete(f"/api/files/{r.json()['file_id']}")
+    assert gone.status_code == 204 and (drive.root / KEY).read_bytes() == _stl("old")
+
+    r = await authenticated_client.put(_url(model), content=_stl("new"))
+    file, data = await _stored(db_session, r.json()["file_id"], drive.root)
+
+    assert (file.rel_path, data) == ("part.stl", _stl("new"))
+    assert sorted(_files(drive.root)) == ["benchy/.3dmm.json", KEY]
+
+
+async def _nothing(*a, **k):
+    return None

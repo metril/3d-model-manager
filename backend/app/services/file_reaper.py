@@ -21,6 +21,7 @@ from __future__ import annotations
 import errno
 import logging
 import re
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from billiard.exceptions import SoftTimeLimitExceeded
@@ -38,10 +39,14 @@ from app.services.storage_backends import (
     resolve_backend_for_file_sync,
     resolve_default_backend_sync,
 )
+from app.tasks.celery_app import LONG_TIME_LIMIT_S
 
 log = logging.getLogger(__name__)
 
 REAP_AFTER = timedelta(minutes=60)
+# Longer than any task runs.
+_STAGING_MAX_AGE = REAP_AFTER + timedelta(seconds=LONG_TIME_LIMIT_S)
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 # Exactly what an upload-replace appends; a user's own name may contain less.
 _TOMBSTONE = r"\.replaced-[0-9a-f]{32}$"
 
@@ -166,11 +171,35 @@ def _requeue_waiting(session: SyncSession, settings: Settings) -> None:
             jobs_service.mark_waiting(session, str(job_id), "could not queue the store")
 
 
+def _sweep_spool(session: SyncSession, settings: Settings, now: datetime) -> None:
+    """Remove the spool files nothing needs any more: one rule, whichever way
+    their row went."""
+    root = spool.spool_dir(settings)
+    if not root.is_dir():
+        return
+    entries = [p for p in root.iterdir() if p.is_file()]
+    ids = [uuid.UUID(p.name) for p in entries if _UUID.fullmatch(p.name)]
+    known = {str(i) for i in session.scalars(select(Job.id).where(Job.id.in_(ids)))}
+    needed = {str(i) for i in session.scalars(jobs_service.unstored_jobs().where(Job.id.in_(ids)))}
+    for path in entries:
+        # Without a job it may belong to a task still staging its files.
+        age = REAP_AFTER if path.name in known else _STAGING_MAX_AGE
+        try:
+            idle = now.timestamp() - path.stat().st_mtime
+            if path.name not in needed and idle > age.total_seconds():
+                path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            log.warning("could not remove spool file %s", path, exc_info=True)
+
+
 def reap_unverified_files_sync(
     session: SyncSession, settings: Settings, now: datetime | None = None
 ) -> int:
     down: set[int] = set()  # backends that did not answer in this run
     _requeue_waiting(session, settings)
+    _sweep_spool(session, settings, now or datetime.now(UTC))
     pending_deletes.retry_sync(session, settings, down)
     default = get_default_backend_row_sync(session)
     default_id = default.id if default else None

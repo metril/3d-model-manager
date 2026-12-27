@@ -19,6 +19,7 @@ from pathlib import Path
 import anyio
 from blake3 import blake3
 from fastapi import HTTPException, Request, status
+from sqlalchemy import or_
 
 from app.config import Settings
 from app.models.system import Job
@@ -44,27 +45,33 @@ def ensure_spool_dir(settings: Settings) -> Path:
     return directory
 
 
-# Kept free on the data volume while files wait there (the database and Redis
-# live there too): this much, or 5% of a small volume.
+# Kept free on the data volume while files are held there (the database and
+# Redis live there too): this much, or 5% of a small volume.
 RESERVE_BYTES = 1024**3
 
 
 def ensure_space(settings: Settings) -> None:
-    """507 before taking a file in when files waiting for their storage have
-    nearly filled the data volume. Blocking."""
+    """507 before taking a file in when files not yet stored have nearly filled
+    the data volume. Blocking."""
     from app.services import jobs  # local: these import this module
     from app.tasks import base
 
     spool_root = ensure_spool_dir(settings)
     with base.sync_session() as session:
-        if session.scalar(jobs.waiting_store_jobs(Job.id).limit(1)) is None:
+        held = jobs.unstored_jobs().where(
+            or_(
+                Job.state.in_((jobs.STATE_FAILED, jobs.STATE_DEAD)),
+                Job.error.startswith(jobs.WAITING_FOR_STORAGE),
+            )
+        )
+        if session.scalar(held.limit(1)) is None:
             return
     usage = shutil.disk_usage(spool_root)
     if usage.free < min(RESERVE_BYTES, usage.total // 20):
         raise HTTPException(
             status.HTTP_507_INSUFFICIENT_STORAGE,
-            "The data volume is nearly full. Reconnect the storage that files are waiting "
-            "for, or free up space, then try again.",
+            "The data volume is nearly full. Reconnect or free up the storage that files "
+            "are waiting for, or delete failed uploads, then try again.",
         )
 
 
