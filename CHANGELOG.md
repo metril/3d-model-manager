@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.43.4](https://github.com/metril/3d-model-manager/compare/v0.43.3...v0.43.4) (2026-12-27)
+
+
+### Bug Fixes
+
+* let only admins change shared tags and categories ([#475](https://github.com/metril/3d-model-manager/issues/475)) ([32160c2](https://github.com/metril/3d-model-manager/commit/32160c2969f39e6242b702c6c67c790de2bf0e7e))
+* tooltips in pop-outs, dialog widths and plurals ([#481](https://github.com/metril/3d-model-manager/issues/481)) ([34ad82a](https://github.com/metril/3d-model-manager/commit/34ad82accb74d86a453171195b19287007762b4b))
+
 ## [0.43.3](https://github.com/metril/3d-model-manager/compare/v0.43.2...v0.43.3) (2026-12-26)
 
 
