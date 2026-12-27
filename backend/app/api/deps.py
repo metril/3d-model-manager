@@ -10,12 +10,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from fastapi import Cookie, Depends, Header, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.models import ApiToken, Group, Session, User
+from app.models import ApiToken, Group, PrintJob, Session, User
 from app.services import api_tokens, two_factor
 from app.services.app_config import get_app_config
 from app.services.permissions import PERMS, Perm, PrinterAcl, load_grants
@@ -206,6 +206,26 @@ def visible_printer_ids(ctx: AuthContext) -> set[int] | None:
     if ctx.is_admin:
         return None
     return set(ctx.printer_acl)
+
+
+def visible_jobs(ctx: AuthContext) -> ColumnElement[bool] | None:
+    """SQL filter for the print jobs ``ctx`` may see (``None`` = all): those on a
+    printer in their ACL, plus their own on a printer since deleted."""
+    if ctx.is_admin:
+        return None
+    return or_(
+        PrintJob.printer_id.in_(set(ctx.printer_acl)),
+        and_(PrintJob.printer_id.is_(None), PrintJob.created_by_user_id == ctx.user.id),
+    )
+
+
+def can_see_job(ctx: AuthContext, job: PrintJob) -> bool:
+    """``visible_jobs`` for a row already loaded."""
+    if ctx.is_admin:
+        return True
+    if job.printer_id is None:
+        return job.created_by_user_id == ctx.user.id
+    return job.printer_id in ctx.printer_acl
 
 
 def _unauthenticated_bearer() -> HTTPException:

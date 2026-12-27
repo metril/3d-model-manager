@@ -18,6 +18,7 @@ import contextlib
 import hashlib
 import ipaddress
 import json
+import logging
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -25,8 +26,8 @@ from datetime import UTC, datetime, timedelta
 import anyio
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
+from redis.exceptions import RedisError
 from sqlalchemy import and_, func, or_, select
-from sqlalchemy import delete as sa_delete
 from sqlalchemy import update as sa_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -91,6 +92,7 @@ from app.schemas.printers import (
 from app.services import (
     camera_http,
     events,
+    layer_timelapse,
     maintenance,
     orcaslicer_proxy,
     printer_events,
@@ -107,7 +109,7 @@ from app.services.print_plan import create_job
 from app.services.printer_overview import build_overview
 from app.services.printer_state import read_state_async
 from app.services.printer_status import build_status, fill_tray_spools
-from app.services.redis_pool import get_async_redis
+from app.services.redis_pool import get_async_redis, get_sync_redis
 from app.tasks import base
 
 # AMS slot coordinates: unit 0-3 (a real AMS unit) or the 255/254
@@ -115,6 +117,8 @@ from app.tasks import base
 _HT_UNITS = frozenset(range(128, 136))  # AMS-HT: single tray, slot 0 only
 _VALID_UNITS = frozenset({0, 1, 2, 3, spool_inventory.EXTERNAL_UNIT}) | _HT_UNITS
 _VALID_SLOTS = frozenset({0, 1, 2, 3})
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/printers", tags=["printers"], dependencies=[Depends(require_printer_enabled)]
@@ -397,6 +401,19 @@ async def _hold_pinned_work(db: AsyncSession, printer: Printer) -> None:
         batch.notes = f"On hold: {reason}. Choose a printer.\n{batch.notes or ''}".strip()
 
 
+async def _refile_live_files(settings: Settings, printer_id: int) -> None:
+    """Drop a deleted printer's live state, keeping finished jobs' frames for
+    the archive tasks still to run. Best-effort: the delete is committed."""
+
+    def refile() -> None:
+        layer_timelapse.keep_for_history(get_sync_redis(settings.redis_url), settings, printer_id)
+
+    try:
+        await anyio.to_thread.run_sync(refile)
+    except (OSError, RedisError):
+        logger.warning("could not tidy live files of printer %s", printer_id, exc_info=True)
+
+
 @router.delete(
     "/{printer_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -404,9 +421,15 @@ async def _hold_pinned_work(db: AsyncSession, printer: Printer) -> None:
 )
 async def delete_printer(printer_id: int, db: AsyncSession = Depends(get_db)) -> None:
     printer = await _get_or_404(db, printer_id)
+    # Locked: no job can be created on it between the in-progress check and the delete.
+    await db.refresh(printer, with_for_update=True)
     await _hold_pinned_work(db, printer)
-    # print_jobs FK printers.id -- remove this printer's history first.
-    await db.execute(sa_delete(PrintJob).where(PrintJob.printer_id == printer_id))
+    # History outlives the printer (the FK nulls ``printer_id``) under its name.
+    await db.execute(
+        sa_update(PrintJob)
+        .where(PrintJob.printer_id == printer_id)
+        .values(printer_name=printer.name)
+    )
     # Plugs survive (FK SET NULL) but must not keep acting on their own once
     # unlinked: switch off every automation; control becomes admin-only.
     await db.execute(
@@ -423,6 +446,7 @@ async def delete_printer(printer_id: int, db: AsyncSession = Depends(get_db)) ->
     )
     await db.delete(printer)
     await db.commit()
+    await _refile_live_files(get_settings(), printer_id)
     await orcaslicer_proxy.resync(db, get_settings())
     await events.publish_event(get_settings().redis_url, {"type": "orcaslicer.printers_changed"})
 

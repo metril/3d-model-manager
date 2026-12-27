@@ -230,7 +230,12 @@ async def _thumbnail_existence(settings: Settings, blob_hash: str, plates: list[
 
 
 async def build_plan(
-    db: AsyncSession, settings: Settings, redis: aioredis.Redis, ctx: AuthContext, body: PlanIn
+    db: AsyncSession,
+    settings: Settings,
+    redis: aioredis.Redis,
+    ctx: AuthContext,
+    body: PlanIn,
+    auto_pick: bool = True,
 ) -> PlanOut:
     from app.api.deps import visible_printer_ids
 
@@ -280,7 +285,7 @@ async def build_plan(
         )
 
     printer_id = body.printer_id
-    if printer_id is None:
+    if printer_id is None and auto_pick:
         pick = next((pp for pp in printers if pp.idle and pp.compatible), None)
         printer_id = pick.id if pick is not None else None
 

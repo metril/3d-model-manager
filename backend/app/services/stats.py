@@ -14,7 +14,7 @@ import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -42,6 +42,7 @@ from app.schemas.stats import (
 )
 from app.services.app_config import get_app_config
 from app.services.library import build_model_summaries, user_file
+from app.services.prints import visible_prints
 
 VALID_BUCKETS = ("day", "week", "month")
 
@@ -191,7 +192,7 @@ async def _recent_models(db: AsyncSession, settings: Settings) -> list[ModelSumm
     return await build_model_summaries(db, settings, models)
 
 
-async def _recent_prints(db: AsyncSession) -> list[PrintOut]:
+async def _recent_prints(db: AsyncSession, visible: ColumnElement[bool] | None) -> list[PrintOut]:
     """The 10 most recent print log entries (R13c dashboard), with the
     parent model's slug/name joined in (`PrintOut.model_slug`/`model_name`,
     populated only here -- the per-model listing already scopes to one
@@ -203,6 +204,10 @@ async def _recent_prints(db: AsyncSession) -> list[PrintOut]:
         .order_by(Print.printed_at.desc(), Print.id.desc())
         .limit(10)
     )
+    if visible is not None:
+        stmt = stmt.outerjoin(PrintJob, PrintJob.id == Print.print_job_id).where(
+            visible_prints(visible)
+        )
     rows = (await db.execute(stmt)).all()
     return [
         PrintOut.from_model(print_row, model_slug=slug, model_name=name)
@@ -312,7 +317,7 @@ async def filament_stats(
     *,
     days: int,
     bucket: str,
-    visible: set[int] | None,
+    visible: ColumnElement[bool] | None,
     tz: str = "UTC",
 ) -> FilamentStatsOut:
     """``GET /stats/filament`` (P5 Task 8): per-material and per-spool
@@ -322,8 +327,8 @@ async def filament_stats(
     vary ``days``/``bucket`` per request, so a shared TTL cache would either
     thrash or serve the wrong window.
 
-    ``visible`` (``visible_printer_ids(ctx)``, ``None`` = admin/all) scopes
-    out usage tied to a print job on a printer the caller can't see, same
+    ``visible`` (``visible_jobs(ctx)``, ``None`` = admin/all) scopes
+    out usage tied to a print job the caller can't see, same
     as the archive routes; manual usage (no ``print_job_id``) is always
     visible, since it isn't tied to any printer.
     """
@@ -359,7 +364,7 @@ async def filament_stats(
         .order_by("bucket")
     )
     if visible is not None:
-        stmt = stmt.where(or_(SpoolUsage.print_job_id.is_(None), PrintJob.printer_id.in_(visible)))
+        stmt = stmt.where(or_(SpoolUsage.print_job_id.is_(None), visible))
     rows = (await db.execute(stmt)).all()
 
     by_material: dict[str, dict[str, Any]] = {}
@@ -430,7 +435,6 @@ async def _compute_stats(db: AsyncSession, settings: Settings) -> StatsOut:
     recent = await _recent_stats(db)
     jobs = await _jobs_stats(db)
     recent_models = await _recent_models(db, settings)
-    recent_prints = await _recent_prints(db)
     material_usage = await _material_usage(db)
 
     return StatsOut(
@@ -442,18 +446,20 @@ async def _compute_stats(db: AsyncSession, settings: Settings) -> StatsOut:
         recent=recent,
         jobs=jobs,
         recent_models=recent_models,
-        recent_prints=recent_prints,
         material_usage=material_usage,
     )
 
 
-async def get_stats(db: AsyncSession, settings: Settings) -> StatsOut:
-    """Cached dashboard stats -- recomputed at most once every
-    ``CACHE_TTL_S`` seconds process-wide."""
+async def get_stats(
+    db: AsyncSession, settings: Settings, visible: ColumnElement[bool] | None = None
+) -> StatsOut:
+    """Dashboard stats. The totals are cached process-wide for ``CACHE_TTL_S``
+    seconds; ``recent_prints`` names printers, so it is read per caller."""
     global _cache
     now = time.monotonic()
     if _cache is not None and now - _cache[1] < CACHE_TTL_S:
-        return _cache[0]
-    stats = await _compute_stats(db, settings)
-    _cache = (stats, now)
-    return stats
+        stats = _cache[0]
+    else:
+        stats = await _compute_stats(db, settings)
+        _cache = (stats, now)
+    return stats.model_copy(update={"recent_prints": await _recent_prints(db, visible)})

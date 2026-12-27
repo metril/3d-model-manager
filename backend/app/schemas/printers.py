@@ -499,7 +499,8 @@ class PrintRequest(BaseModel):
 
 class PrintJobOut(BaseModel):
     id: int
-    printer_id: int
+    printer_id: int | None  # None once the printer is deleted
+    printer_name: str | None = None  # kept for a deleted printer
     file_id: int | None
     origin: PrintJobOrigin
     subtask_name: str | None
@@ -518,6 +519,7 @@ class PrintJobOut(BaseModel):
         return cls(
             id=j.id,
             printer_id=j.printer_id,
+            printer_name=j.printer_name,
             file_id=j.file_id,
             origin=j.origin,
             subtask_name=j.subtask_name,

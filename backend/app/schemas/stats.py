@@ -114,7 +114,7 @@ class SuccessRateOut(BaseModel):
 
 class TimeAccuracyPointOut(BaseModel):
     archive_id: int
-    printer_id: int
+    printer_id: int | None  # None: deleted printer
     estimated_s: int
     actual_s: int
     delta_pct: float  # (actual - estimated) / estimated * 100
@@ -164,7 +164,7 @@ class RecordEntryOut(BaseModel):
     archive_id: int
     name: str | None
     value: float
-    printer_id: int
+    printer_id: int | None  # None: deleted printer
 
 
 class BusiestDayOut(BaseModel):
@@ -179,7 +179,7 @@ class RecordsOut(BaseModel):
 
 
 class PrinterStatsOut(BaseModel):
-    printer_id: int
+    printer_id: int | None  # None: deleted printer
     name: str
     hours: float
     jobs: int

@@ -6,6 +6,12 @@ import { useEffect, useState } from "react";
 
 import i18n from "@/i18n";
 
+/** A job's printer as shown in history: a deleted one keeps its saved name. */
+export function printerLabel(name: string | null | undefined, deleted: boolean): string {
+  if (!name) return "";
+  return deleted ? i18n.t("common.deletedPrinter", { name }) : name;
+}
+
 const SIZE_UNITS = ["B", "KB", "MB", "GB", "TB"] as const;
 
 /** Humanize a byte count, e.g. `1536` -> `"1.5 KB"`. Rounds before choosing

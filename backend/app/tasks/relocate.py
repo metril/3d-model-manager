@@ -250,32 +250,36 @@ def _relocate_one_file(
     else:
         # The target copy exists before the row that names it: no delete of
         # that key may run in between.
+        # Released before the cutover: an upload takes the model row and then
+        # the name lock, so the name lock must not be held while taking the row.
+        # The location row committed here guards the copy from then on.
         with pending_deletes.holding([storage_path]):
             if not needs_copy and mode == "move":
                 needs_copy = not layout.object_matches(target_backend, storage_path, expected_hash)
             if needs_copy:
+                pending_deletes.ensure_free(
+                    [(target_backend_id, storage_path, expected_hash)], [file_id]
+                )
                 _copy_to_target(
                     source_backend, target_backend, file_id, storage_path, expected_hash
                 )
                 _record_location(s, file_id, target_backend_id)
                 s.commit()
-            if mode != "move":
-                return
-            # Read the copy back before the source goes.
-            if not layout.object_matches(target_backend, storage_path, expected_hash):
-                raise RuntimeError(
-                    f"target copy of file {file_id} ({storage_path!r}) does not verify"
-                )
-            queued = _cut_over(
-                s,
-                model_id,
-                file,
-                orig_backend_id,
-                current_backend_id,
-                target_backend_id,
-                storage_path,
-                aliased=False,
-            )
+        if mode != "move":
+            return
+        # Read the copy back before the source goes.
+        if not layout.object_matches(target_backend, storage_path, expected_hash):
+            raise RuntimeError(f"target copy of file {file_id} ({storage_path!r}) does not verify")
+        queued = _cut_over(
+            s,
+            model_id,
+            file,
+            orig_backend_id,
+            current_backend_id,
+            target_backend_id,
+            storage_path,
+            aliased=False,
+        )
     pending_deletes.purge(settings, queued)
 
 
@@ -469,6 +473,7 @@ def _move_file_to(s: Session, settings: Settings, file: File, new: str) -> None:
     try:
         # The copies exist before the row names them.
         pending_deletes.lock_sync(s, [new])
+        pending_deletes.ensure_free([(i, new, expected) for i in holder_ids], [file.id])
         for backend, _ in holders:
             # The clash check guarantees no file lives at `new`, so an existing
             # object there means the backend folds case and it IS `old`.

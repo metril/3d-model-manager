@@ -124,7 +124,7 @@ def _fetch_ftps(settings: Settings, printer: Printer, job: PrintJob, tmp: Path) 
 
 
 def _locate(
-    session: Session, settings: Settings, printer: Printer, job: PrintJob, tmp: Path
+    session: Session, settings: Settings, printer: Printer | None, job: PrintJob, tmp: Path
 ) -> Path | None:
     if job.file_id is not None:
         f = session.get(File, job.file_id)
@@ -133,6 +133,8 @@ def _locate(
                 return fetch_blob_to_temp(session, settings, f.blob_hash, tmp, ".gcode.3mf")
             except LookupError:
                 pass
+    if printer is None:
+        return None
     return _fetch_ftps(settings, printer, job, tmp)
 
 
@@ -193,12 +195,18 @@ def _find_same_print(
         if owner_id is None
         else PrintArchive.created_by_user_id == owner_id
     )
+    if printer_id is None:
+        return None
     acl = _printer_groups(session, printer_id)
     for cand in session.scalars(
         stmt.order_by(PrintArchive.id).with_for_update(of=PrintArchive)
     ).all():
         cj = session.get(PrintJob, cand.print_job_id)
-        if cj is not None and _printer_groups(session, cj.printer_id) == acl:
+        if (
+            cj is not None
+            and cj.printer_id is not None  # a deleted printer matches no other
+            and _printer_groups(session, cj.printer_id) == acl
+        ):
             return cand
     return None
 
@@ -282,11 +290,19 @@ def _archive_job(
         raise LookupError(f"print job {print_job_id} not found")
     if job.archive_dismissed_at is not None:
         raise LookupError(f"print job {print_job_id} was deleted")
-    printer = session.get(Printer, job.printer_id)
-    if printer is None:
-        raise LookupError(f"printer {job.printer_id} not found")
+    # None = deleted since the print ended: archive what the library holds.
+    printer = None
+    if job.printer_id is not None:
+        printer = session.get(Printer, job.printer_id)
+        if printer is None:
+            raise LookupError(f"printer {job.printer_id} not found")
+    printer_name = printer.name if printer else job.printer_name
 
     arc = session.scalars(select(PrintArchive).where(PrintArchive.print_job_id == job.id)).first()
+    if arc is not None and printer is None:
+        # Nothing left to refetch, and redoing it would drop the spool charges
+        # (the slot assignments went with the printer).
+        return arc
     if arc is None:
         # Redelivery of a job whose archive was already repointed at a later
         # reprint: its run exists, nothing more to do.
@@ -465,17 +481,17 @@ def _archive_job(
         CostRates.from_config(cfg),
         energy_cost=energy_cost,
         filament_cost=filament_cost(usages, cfg.filament_cost_per_kg),
-        wear_per_hour=printer.wear_cost_per_hour,
+        wear_per_hour=printer.wear_cost_per_hour if printer else None,
     )
     stored = arc if newer is None else newer
     session.flush()  # `stored.id` for the run link
     run.archive_id = stored.id
-    run.printer_id = printer.id
+    run.printer_id = job.printer_id
     run.started_at = job.started_at
     run.finished_at = job.finished_at
     run.model_id = model_id
     run.created_by_user_id = job.created_by_user_id
-    run.printer_name = printer.name
+    run.printer_name = printer_name
     run.filament = ", ".join(types) or None
     run.duration_min = round(duration_s / 60) if duration_s is not None else None
     run.printed_at = job.finished_at or datetime.now(UTC)
@@ -493,11 +509,12 @@ def _archive_job(
     billing.settle_job(session, job, run)
     if newer is None:
         try:
-            archive_confirm.request_confirm(session, settings, arc, job, printer.name)
+            archive_confirm.request_confirm(session, settings, arc, job, printer_name or "Printer")
         except Exception:
             logger.exception("confirm request failed for job %s", job.id)
     session.commit()
-    printer_events.notify_url(settings.redis_url, job.printer_id)  # spool usage / low_stock
+    if job.printer_id is not None:
+        printer_events.notify_url(settings.redis_url, job.printer_id)  # spool usage / low_stock
     # Q9: after the commit; push_usages sends only the delta vs. what was
     # already pushed for this job, so a redelivery can't double-debit.
     spoolman.push_usages(session, job.id, usages)
@@ -526,7 +543,7 @@ def mark_archive_error(
     session.commit()
 
 
-def _notify_low_stock(printer_id: int, usages: list) -> None:
+def _notify_low_stock(printer_id: int | None, usages: list) -> None:
     """Q6: emit ``filament_low`` for each spool this job pushed under its
     low-stock threshold (crossing only, so a redelivery doesn't re-notify)."""
     try:

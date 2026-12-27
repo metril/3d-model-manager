@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { StatsDashboard } from "@/api/stats";
 import { LineChart, type LineSeries } from "@/components/stats/LineChart";
 import { StatTile } from "@/components/ui/stat-tile";
+import { printerLabel } from "@/lib/format";
 
 const pct = (v: number | null) => (v == null ? "–" : `${Math.round(v * 1000) / 10}`);
 const fmtHours = (s: number) => `${Math.round((s / 3600) * 10) / 10} h`;
@@ -107,7 +108,7 @@ export function Failures({ d }: { d: StatsDashboard }) {
   if (f.total_failed === 0) return <Empty />;
   const groups = [
     { title: t("stats.byErrorCode"), rows: f.by_error_code.map((r) => ({ key: r.key, label: r.key, value: r.count })), fmt: String },
-    { title: t("stats.byPrinter"), rows: f.by_printer.filter((r) => r.failed > 0).map((r) => ({ key: r.key, label: r.name ?? r.key, value: r.failure_rate })), fmt: (v: number) => `${pct(v)}%` },
+    { title: t("stats.byPrinter"), rows: f.by_printer.filter((r) => r.failed > 0).map((r) => ({ key: r.key, label: printerLabel(r.name, r.key.startsWith("deleted:")) || r.key, value: r.failure_rate })), fmt: (v: number) => `${pct(v)}%` },
     { title: t("stats.byMaterial"), rows: f.by_material.filter((r) => r.failed > 0).map((r) => ({ key: r.key, label: r.name ?? r.key, value: r.failure_rate })), fmt: (v: number) => `${pct(v)}%` },
   ];
   return (
@@ -212,8 +213,8 @@ export function Printers({ d }: { d: StatsDashboard }) {
       </thead>
       <tbody className="tabular-nums">
         {d.printers.map((p) => (
-          <tr key={p.printer_id} className="border-t">
-            <td className="py-1.5">{p.name}</td>
+          <tr key={p.printer_id ?? `deleted:${p.name}`} className="border-t">
+            <td className="py-1.5">{printerLabel(p.name, p.printer_id == null)}</td>
             <td className="text-right">{p.jobs}</td>
             <td className="text-right">{pct(p.success_rate)}%</td>
             <td className="text-right">{Math.round(p.hours * 10) / 10}</td>

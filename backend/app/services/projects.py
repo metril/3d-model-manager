@@ -18,7 +18,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import AuthContext, require_owner_or_admin, visible_printer_ids
+from app.api.deps import AuthContext, require_owner_or_admin, visible_jobs
 from app.config import Settings
 from app.models.audit_log import AuditLog
 from app.models.enums import ArchiveResult, PrintResult, QueueState
@@ -159,9 +159,9 @@ async def _completed_archives(
         .where(cond)
         .order_by(ran_at.desc(), PrintArchive.id.desc(), Print.id.desc())
     )
-    visible = visible_printer_ids(ctx) if ctx is not None else None
+    visible = visible_jobs(ctx) if ctx is not None else None
     if visible is not None:
-        stmt = stmt.where(PrintJob.printer_id.in_(visible))
+        stmt = stmt.where(visible)
     rows = (await db.execute(stmt)).all()
     job_ids = {r.run_job for r in rows}
     queued_from: dict[int, set[int]] = {}
@@ -822,11 +822,9 @@ async def link_archives(
 ) -> int:
     p = await get_owned(db, ctx, project_id)
     astmt = select(PrintArchive).where(PrintArchive.id.in_(ids))
-    visible = visible_printer_ids(ctx)
+    visible = visible_jobs(ctx)
     if visible is not None:
-        astmt = astmt.join(PrintJob, PrintJob.id == PrintArchive.print_job_id).where(
-            PrintJob.printer_id.in_(visible)
-        )
+        astmt = astmt.join(PrintJob, PrintJob.id == PrintArchive.print_job_id).where(visible)
     arcs = (await db.execute(astmt)).scalars().all()
     n = 0
     for a in arcs:

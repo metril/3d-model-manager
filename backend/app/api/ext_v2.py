@@ -59,6 +59,7 @@ from app.schemas.queue import QueueEnqueueIn, QueueReorderIn
 from app.schemas.slicing import SliceJobIn
 from app.services import api_tokens, camera_http, derivatives
 from app.services import queue as queue_service
+from app.services import slice_jobs as slice_service
 from app.services.app_config import get_app_config
 from app.services.key_auth import KeyAuth, require_key
 from app.services.key_auth import audit as _audit
@@ -492,7 +493,10 @@ async def start_slice(
     settings: Settings = Depends(get_settings),
     auth: KeyAuth = Depends(_QUEUE),
 ):
-    return await slice_api.start_slice(file_id, payload, db, settings, auth.ctx)
+    await slice_service.require_slice_access(
+        db, file_id, user_id=auth.ctx.user.id, is_admin=auth.owner_admin
+    )
+    return await slice_service.create_job(db, settings, file_id, payload, auth.ctx.user.id)
 
 
 @router.get("/slice-jobs/{job_id}")

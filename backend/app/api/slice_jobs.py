@@ -26,6 +26,7 @@ async def start_slice(
     settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_session),
 ) -> SliceJobOut:
+    await slice_jobs.require_slice_access(db, file_id, user_id=ctx.user.id, is_admin=ctx.is_admin)
     return await slice_jobs.create_job(db, settings, file_id, payload, ctx.user.id)
 
 

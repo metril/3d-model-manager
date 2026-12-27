@@ -25,6 +25,14 @@ and ``app.services.storage_config`` already establish.
 
 from __future__ import annotations
 
+import contextlib
+import json
+import logging
+import threading
+from collections.abc import Callable, Hashable, Sequence
+
+import anyio
+from billiard.exceptions import SoftTimeLimitExceeded
 from fastapi import HTTPException, status
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -35,10 +43,55 @@ from app.config import Settings
 from app.models import File, FileLocation, StorageBackendRow
 from app.services.storage_config import decrypt_config_row, encrypt_config_secret
 from app.storage.base import StorageBackend
-from app.storage.config import StorageConfig, parse_storage_config
+from app.storage.config import LocalConfig, StorageConfig, parse_storage_config
 from app.storage.location import Location, location_of
 from app.storage.registry import get_backend
 from app.text import noun, plural
+
+log = logging.getLogger(__name__)
+# How long finding a local folder may take: a dead mount never answers.
+LOCATE_TIMEOUT_S = 1.0
+
+# -- bounded disk access ------------------------------------------------
+
+_hung: dict[Hashable, threading.Thread] = {}
+_places: dict[tuple[int, str, str], Location] = {}
+_unreadable: set[tuple[int, str, str]] = set()
+
+
+class Unanswered(TimeoutError):
+    """Storage did not answer in time."""
+
+
+class LocationUnknown(Exception):
+    """A backend row whose folder cannot be worked out."""
+
+
+def bounded[T](key: Hashable, fn: Callable[[], T], timeout: float) -> T:
+    """``fn()``, given ``timeout`` seconds. A call stuck in the kernel cannot
+    be stopped, so it is left behind, and ``key`` fails at once until it ends."""
+    stuck = _hung.get(key)
+    if stuck is not None and stuck.is_alive():
+        raise Unanswered(f"{key} is still not answering")
+    box: list[tuple[bool, object]] = []
+
+    def run() -> None:
+        try:
+            box.append((True, fn()))
+        except BaseException as exc:  # noqa: BLE001 -- handed to the caller
+            box.append((False, exc))
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if not box:
+        _hung[key] = thread
+        raise Unanswered(f"{key} did not answer in {timeout} s")
+    ok, value = box[0]
+    if not ok:
+        raise value
+    return value
+
 
 # -- async: API-side ---------------------------------------------------
 
@@ -79,23 +132,88 @@ async def reject_overlapping_location(
     """409 when ``config`` points at, inside or around another backend's
     folder. Saving a row without moving it is always allowed, so an already
     overlapping backend can still be edited."""
-    new = location_of(settings, config)
     rows = await list_backends(db)
-    current = next((r for r in rows if r.id == exclude_id), None)
-    if current is not None and _row_location(settings, current).same(new):
-        return
-    for row in rows:
-        if row.id != exclude_id and new.overlaps(_row_location(settings, row)):
-            raise HTTPException(
-                status.HTTP_409_CONFLICT,
-                f"this location overlaps storage backend {row.name!r}; "
-                "choose a separate folder, bucket or prefix",
-            )
+
+    def clash() -> str | None:
+        new = _locate(("new", config.model_dump_json()), settings, config)
+        places = known_locations(settings, rows)
+        if exclude_id in places and places[exclude_id].same(new):
+            return None
+        return next(
+            (
+                r.name
+                for r in rows
+                if r.id != exclude_id and r.id in places and new.overlaps(places[r.id])
+            ),
+            None,
+        )
+
+    try:
+        name = await anyio.to_thread.run_sync(clash)
+    except Unanswered:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "this folder does not answer; check the mount"
+        ) from None
+    if name is not None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"this location overlaps storage backend {name!r}; "
+            "choose a separate folder, bucket or prefix",
+        )
+
+
+def _locate(key: Hashable, settings: Settings, config: StorageConfig) -> Location:
+    if not isinstance(config, LocalConfig):
+        return location_of(settings, config)  # no disk involved
+    return bounded(key, lambda: location_of(settings, config), LOCATE_TIMEOUT_S)
 
 
 def _row_location(settings: Settings, row: StorageBackendRow) -> Location:
-    data, _ = decrypt_config_row(settings, dict(row.config))
-    return location_of(settings, parse_storage_config(data))
+    """``row``'s folder, remembered until the row changes. Never touches any
+    other backend's disk."""
+    key = (row.id, json.dumps(row.config, sort_keys=True), str(settings.library_root))
+    if (found := _places.get(key)) is not None:
+        return found
+    try:
+        data, _ = decrypt_config_row(settings, dict(row.config))
+        place = _locate(key, settings, parse_storage_config(data))
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception as exc:
+        if key not in _unreadable:
+            _unreadable.add(key)
+            log.warning(
+                "storage backend %r left out of the overlap check: %s", row.name, type(exc).__name__
+            )
+        raise LocationUnknown(f"cannot locate storage backend {row.name!r}") from exc
+    _unreadable.discard(key)
+    _places[key] = place
+    return place
+
+
+def known_locations(settings: Settings, rows: Sequence[StorageBackendRow]) -> dict[int, Location]:
+    """Where each row points; rows that cannot be located are left out."""
+    places = {}
+    for row in rows:
+        with contextlib.suppress(LocationUnknown):
+            places[row.id] = _row_location(settings, row)
+    return places
+
+
+def overlapping_backends(
+    settings: Settings, rows: Sequence[StorageBackendRow]
+) -> dict[int, list[str]]:
+    """For each row whose folder is, holds or sits inside another row's: the
+    other rows' names."""
+    if len(rows) < 2:
+        return {}
+    known = known_locations(settings, rows)
+    places = [(row, known[row.id]) for row in rows if row.id in known]
+    found = {
+        row.id: [o.name for o, there in places if o.id != row.id and here.overlaps(there)]
+        for row, here in places
+    }
+    return {i: names for i, names in found.items() if names}
 
 
 def location_for_id_sync(session: Session, settings: Settings, backend_id: int) -> Location:
@@ -380,10 +498,18 @@ def set_default_backend_sync(session: Session, backend_id: int) -> StorageBacken
     return row
 
 
-def backend_for_id_sync(session: Session, settings: Settings, backend_id: int) -> StorageBackend:
+def backend_opener_sync(
+    session: Session, settings: Settings, backend_id: int
+) -> Callable[[], StorageBackend]:
+    """Reads the row now; opening it (which may touch its disk) is the call."""
     row = get_backend_row_sync(session, backend_id)
     data, _ = decrypt_config_row(settings, dict(row.config))
-    return get_backend(settings, parse_storage_config(data))
+    config = parse_storage_config(data)
+    return lambda: get_backend(settings, config)
+
+
+def backend_for_id_sync(session: Session, settings: Settings, backend_id: int) -> StorageBackend:
+    return backend_opener_sync(session, settings, backend_id)()
 
 
 def _ensure_default_backend_row_sync(session: Session, settings: Settings) -> StorageBackendRow:

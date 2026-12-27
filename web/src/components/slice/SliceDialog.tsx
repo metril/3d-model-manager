@@ -39,12 +39,16 @@ function SliceDialogBody({
   file,
   modelSlug,
   initialPlate,
+  queueOnly = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   file: { id: number; rel_path: string; source_meta?: SourceMeta | null };
   /** Seeds the plate pick (e.g. the plate selected in the model viewer). */
   initialPlate?: number | null;
+  /** Offers only the pipelines that end in the queue, for someone who can't
+   * slice this model on its own. */
+  queueOnly?: boolean;
   /** Enables the pre-flight bed-fit check once a printer is chosen. */
   modelSlug?: string;
 }) {
@@ -99,8 +103,9 @@ function SliceDialogBody({
   if (printerId != null && recipeId != null && allRecipes.find((r) => r.id === recipeId)?.compatible === false) {
     setRecipeId(null);
   }
-  const pipelineList = Array.isArray(pipelines.data) ? pipelines.data : [];
-  const pipelineMode = mode === "pipeline" && pipelineList.length > 0;
+  const allPipelines = Array.isArray(pipelines.data) ? pipelines.data : [];
+  const pipelineList = queueOnly ? allPipelines.filter((p) => p.steps.some((s) => s.kind === "queue")) : allPipelines;
+  const pipelineMode = queueOnly || (mode === "pipeline" && pipelineList.length > 0);
   const fitRecipeId = pipelineMode
     ? (pipelineList.find((p) => p.id === pipelineId)?.recipe_id ?? null)
     : recipeId;
@@ -221,12 +226,12 @@ function SliceDialogBody({
       busy={start.isPending || runPipeline.isPending}
     >
       <DialogHeader>
-        <DialogTitle className="pr-8 leading-snug wrap-anywhere">{t("sliceDialog.title", { name })}</DialogTitle>
+        <DialogTitle className="pr-8 leading-snug wrap-anywhere">{t(queueOnly ? "sliceDialog.queueTitle" : "sliceDialog.title", { name })}</DialogTitle>
         <DialogDescription>
-          {t("sliceDialog.description")}
+          {t(queueOnly ? "sliceDialog.queueDescription" : "sliceDialog.description")}
         </DialogDescription>
       </DialogHeader>
-      {pipelineList.length > 0 ? (
+      {!queueOnly && pipelineList.length > 0 ? (
         <div className="flex gap-1">
           <Button
             type="button"
@@ -292,7 +297,7 @@ function SliceDialogBody({
       ) : (
         recipeNode
       )}
-      {printerOptions.length > 0 ? (
+      {!queueOnly && printerOptions.length > 0 ? (
         <div className="grid gap-1.5">
           <Label>{t("sliceDialog.printer")}</Label>
           <PrinterPicker printers={printerOptions} value={printerId} onChange={pickPrinter} idPrefix="slice-printer" />
@@ -338,7 +343,7 @@ function SliceDialogBody({
           }
           onClick={submit}
         >
-          {pipelineMode ? t("sliceDialog.runPipeline") : t("sliceDialog.slice")}
+          {queueOnly ? t("sliceDialog.addToQueue") : pipelineMode ? t("sliceDialog.runPipeline") : t("sliceDialog.slice")}
         </Button>
       </DialogFooter>
     </FormDialog>

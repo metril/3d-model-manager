@@ -9,7 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
-import { EMPTY_VALUE, humanizeDuration } from "@/lib/format";
+import { EMPTY_VALUE, humanizeDuration, printerLabel } from "@/lib/format";
 
 export function CompareBar({ selection }: { selection: RunSelection }) {
   const { t } = useTranslation();
@@ -61,7 +61,7 @@ function Compared({ data }: { data: CompareOut }) {
             <tr>
               <th className={th}>{t("archiveX.compare.printer")}</th>
               {cols.map((a) => (
-                <td key={a.id} className="px-2 py-1.5">{a.printer_name}</td>
+                <td key={a.id} className="px-2 py-1.5">{printerLabel(a.printer_name, a.printer_id == null)}</td>
               ))}
             </tr>
             <tr>

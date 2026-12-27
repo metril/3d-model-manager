@@ -165,6 +165,8 @@ Add the file to the end of `COMPOSE_FILE` in `.env`, then run `docker compose up
 COMPOSE_FILE=compose.yaml:compose.prod.yaml:compose.override.yaml
 ```
 
+Give each storage backend its own folder. If two of them share one, the app shows a warning and won't replace a file that another entry uses.
+
 ## Schedules and background jobs
 
 Under **Settings > General**, **Automation & scheduling**, you set how often the app scans the library, syncs followed collections and checks the watched folder. These are in seconds, and `0` turns a job off. A newly enabled job first runs after one full interval. To run a scan or sync now, use its button.

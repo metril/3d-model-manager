@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import AuthContext, require_perm, require_session
+from app.api.deps import AuthContext, require_owner_or_admin, require_perm, require_session
 from app.db import get_db
 from app.importers.base import SEARCH_PAGE_SIZE, RemoteList, SearchResult
 from app.importers.registry import (
@@ -259,15 +259,33 @@ async def list_imports(
     return ImportPage(items=items, next_cursor=next_cursor)
 
 
+def _actionable_failed(ctx: AuthContext) -> list:
+    """Failed, not-dismissed imports the caller may retry or dismiss. A collection
+    sync's imports belong to whoever follows the list; one with no creator is
+    admin-only."""
+    where = [Import.state == ImportState.FAILED, Import.dismissed_at.is_(None)]
+    if not ctx.is_admin:
+        where.append(Import.created_by_user_id == ctx.user.id)
+    return where
+
+
+async def _own_import(db: AsyncSession, ctx: AuthContext, import_id: int, action: str) -> Import:
+    imp = await db.get(Import, import_id)
+    if imp is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"import {import_id} not found")
+    require_owner_or_admin(ctx, imp.created_by_user_id, action=action)
+    return imp
+
+
 @router.get("/failed-count")
-async def failed_import_count(db: AsyncSession = Depends(get_db)) -> dict[str, int]:
-    """Failed, not-dismissed imports -- what the nav badge shows. Declared
-    BEFORE ``/{import_id}``."""
-    n = await db.scalar(
-        select(func.count())
-        .select_from(Import)
-        .where(Import.state == ImportState.FAILED, Import.dismissed_at.is_(None))
-    )
+async def failed_import_count(
+    db: AsyncSession = Depends(get_db), ctx: AuthContext = Depends(require_session)
+) -> dict[str, int]:
+    """Failed, not-dismissed imports the caller can retry or dismiss -- what the
+    nav badge shows. Declared BEFORE ``/{import_id}``."""
+    if not ctx.can("library:write"):
+        return {"count": 0}
+    n = await db.scalar(select(func.count()).select_from(Import).where(*_actionable_failed(ctx)))
     return {"count": n or 0}
 
 
@@ -275,12 +293,13 @@ async def failed_import_count(db: AsyncSession = Depends(get_db)) -> dict[str, i
     "/dismiss-failed",
     dependencies=[Depends(require_perm("library:write"))],
 )
-async def dismiss_failed_imports(db: AsyncSession = Depends(get_db)) -> dict[str, int]:
-    """Acknowledge every failed, not-yet-dismissed import; returns how many."""
+async def dismiss_failed_imports(
+    db: AsyncSession = Depends(get_db), ctx: AuthContext = Depends(require_session)
+) -> dict[str, int]:
+    """Acknowledge every failed, not-yet-dismissed import the caller may act on
+    (their own; all of them for an admin); returns how many."""
     result = await db.execute(
-        update(Import)
-        .where(Import.state == ImportState.FAILED, Import.dismissed_at.is_(None))
-        .values(dismissed_at=func.now())
+        update(Import).where(*_actionable_failed(ctx)).values(dismissed_at=func.now())
     )
     await db.commit()
     return {"dismissed": result.rowcount}
@@ -299,11 +318,16 @@ async def get_import(import_id: int, db: AsyncSession = Depends(get_db)) -> Impo
     response_model=ImportOut,
     dependencies=[Depends(require_perm("library:write"))],
 )
-async def retry_import(import_id: int, db: AsyncSession = Depends(get_db)) -> ImportOut:
+async def retry_import(
+    import_id: int,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> ImportOut:
     """Re-enqueue a ``failed`` import (import-health branch T2) -- the
     recovery path once whatever failed it (e.g. a dead Bambu session, T1) has
     been fixed, without having to re-paste the URL. 404 unknown id, 409
     unless the row is currently ``failed`` (``retry_failed_import``)."""
+    await _own_import(db, ctx, import_id, "retry")
     imp = await retry_failed_import(db, import_id)
     return ImportOut.from_model(imp)
 
@@ -313,12 +337,14 @@ async def retry_import(import_id: int, db: AsyncSession = Depends(get_db)) -> Im
     response_model=ImportOut,
     dependencies=[Depends(require_perm("library:write"))],
 )
-async def dismiss_import(import_id: int, db: AsyncSession = Depends(get_db)) -> ImportOut:
+async def dismiss_import(
+    import_id: int,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> ImportOut:
     """Acknowledge a ``failed`` import so it stops counting toward the nav
     badge (idempotent). 404 unknown id, 409 unless currently ``failed``."""
-    imp = await db.get(Import, import_id)
-    if imp is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"import {import_id} not found")
+    imp = await _own_import(db, ctx, import_id, "dismiss")
     if imp.state != ImportState.FAILED:
         raise HTTPException(
             status.HTTP_409_CONFLICT, f"import {import_id} is not in a failed state"

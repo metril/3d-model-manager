@@ -61,7 +61,7 @@ class LatestRunOut(BaseModel):
 class ArchiveOut(BaseModel):
     id: int
     print_job_id: int
-    printer_id: int
+    printer_id: int | None  # None once the printer is deleted
     printer_name: str
     origin: PrintJobOrigin
     subtask_name: str | None

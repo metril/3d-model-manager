@@ -28,7 +28,8 @@ async def test_status_shape_and_heartbeats(
     try:
         body = (await authenticated_client.get("/api/admin/status?refresh=true")).json()
         svc = body["services"]
-        assert list(svc) == list(ss.ORDER)
+        # "storage" is listed only while storage locations overlap.
+        assert list(svc) == [k for k in ss.ORDER if k != "storage"]
         assert svc["db"]["state"] == "ok" and svc["db"]["version"]
         assert svc["redis"]["ok"] is True
         assert svc["worker_io"]["ok"] and svc["worker_cpu"]["ok"]

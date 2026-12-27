@@ -1,4 +1,4 @@
-"""The only code that deletes library objects.
+"""The only code that deletes library objects, and the guard on writing them.
 
 A delete is first queued as a ``pending_storage_deletes`` row in the same
 transaction that drops the ``files`` row (``queue_sync``/``queue_async``), then
@@ -14,6 +14,11 @@ its row is committed, takes the same lock shared (``lock_sync``/``lock_async``/
 key that aliased, nested and case-folding backends all agree on. ``purge``
 never waits for it: a busy or doubtful object is kept and retried. A backend
 that cannot be reached is tried once per run; its other rows wait for the next.
+
+Where two storage backends reach the same folder, a write can replace bytes
+another ``files`` row uses. Every writer of a library object takes the lock,
+asks (``ensure_free``/``shared``) and only then writes or commits the row. In
+that setup the writers' lock is exclusive, so the answer stays true.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import logging
+import re
 import socket
 import time
 import unicodedata
@@ -40,14 +46,18 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.models.library import File, Model, storage_name_fold_sql
-from app.models.storage import FileLocation, PendingStorageDelete
+from app.models.storage import FileLocation, PendingStorageDelete, StorageBackendRow
 from app.services import layout
 from app.services.storage_backends import (
+    Unanswered,
     backend_for_id_sync,
+    backend_opener_sync,
+    bounded,
     get_default_backend_row_sync,
     location_for_id_sync,
+    overlapping_backends,
     resolve_default_backend_sync,
 )
 from app.storage.base import StorageBackend
@@ -60,6 +70,8 @@ log = logging.getLogger(__name__)
 GIVE_UP_AFTER = timedelta(days=30)
 # How long a writer waits for a delete in progress before giving up.
 _WRITER_WAIT = "15s"
+# How long asking whether two backends share a folder may take.
+_PROBE_TIMEOUT_S = 20.0
 # Pauses before a background writer asks for a busy lock again.
 _WRITER_BACKOFF_S = (2, 5, 10)
 # OS errors that condemn the whole backend, not one object.
@@ -79,7 +91,14 @@ _UNREACHABLE_ERRNOS = frozenset(
     }
 )
 _SHARED = text("SELECT pg_advisory_xact_lock_shared(hashtextextended(:name, 0))")
+_SOLE = text("SELECT pg_advisory_xact_lock(hashtextextended(:name, 0))")
 _EXCLUSIVE = text("SELECT pg_try_advisory_xact_lock(hashtextextended(:name, 0))")
+# Exactly what an upload-replace appends to the row it is replacing.
+_TOMBSTONE = re.compile(r"\.replaced-[0-9a-f]{32}$")
+SHARED_OBJECT_MESSAGE = (
+    "another stored file uses this same place through an overlapping storage location; "
+    "use a different name or ask an admin to give each location its own folder"
+)
 
 Target = tuple[int | None, str]  # (backend_id, key); None = the default backend
 
@@ -96,10 +115,23 @@ def _lock_name(key: str) -> str:
     return "object:" + _fold(PurePosixPath(key).name)
 
 
-def _lock_steps(keys: Iterable[str]) -> list[tuple]:
+def _locations_overlap(session: Session) -> bool:
+    rows = session.scalars(select(StorageBackendRow)).all()
+    return bool(overlapping_backends(get_settings(), rows))
+
+
+async def _locations_overlap_async(db: AsyncSession) -> bool:
+    """``_locations_overlap`` with the disk work off the event loop."""
+    rows = (await db.scalars(select(StorageBackendRow))).all()
+    if len(rows) < 2:
+        return False
+    return bool(await anyio.to_thread.run_sync(overlapping_backends, get_settings(), rows))
+
+
+def _lock_steps(keys: Iterable[str], sole: bool) -> list[tuple]:
     return [
         (text(f"SET LOCAL lock_timeout = '{_WRITER_WAIT}'"), {}),
-        *((_SHARED, {"name": n}) for n in sorted({_lock_name(k) for k in keys})),
+        *((_SOLE if sole else _SHARED, {"name": n}) for n in sorted({_lock_name(k) for k in keys})),
         (text("SET LOCAL lock_timeout TO DEFAULT"), {}),
     ]
 
@@ -123,7 +155,7 @@ def lock_sync(session: Session, keys: Iterable[str]) -> None:
     For background writers, which have nobody to retry for them: a busy lock
     is asked for again after a pause. A savepoint keeps what the transaction
     already holds, so nothing is redone."""
-    steps = _lock_steps(keys)
+    steps = _lock_steps(keys, _locations_overlap(session))
     for delay in (*_WRITER_BACKOFF_S, None):
         try:
             with _busy_as_503(), session.begin_nested():
@@ -137,8 +169,9 @@ def lock_sync(session: Session, keys: Iterable[str]) -> None:
 
 
 async def lock_async(db: AsyncSession, keys: Iterable[str]) -> None:
+    sole = await _locations_overlap_async(db)
     with _busy_as_503():
-        for stmt, params in _lock_steps(keys):
+        for stmt, params in _lock_steps(keys, sole):
             await db.execute(stmt, params)
 
 
@@ -356,20 +389,32 @@ def _same_object(
         return False
     if other_id in down:
         raise _Skipped
-    other = None
-    try:
-        other = backend_for_id_sync(session, settings, other_id)
-        # Probe from the other side: the disk being emptied may have no room.
+    open_other = backend_opener_sync(session, settings, other_id)
+
+    def probe() -> bool:
+        with _blaming(open_other):
+            other = open_other()
         try:
-            shared = shares_folder(other, other_key, backend, key)
-        except SoftTimeLimitExceeded:
-            raise
+            # Probe from the other side: the disk being emptied may have no room.
+            try:
+                return shares_folder(other, other_key, backend, key)
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as exc:
+                if getattr(exc, "unreachable_backend", None) is other:
+                    raise
+                return shares_folder(backend, key, other, other_key)
         except Exception as exc:
             if getattr(exc, "unreachable_backend", None) is other:
-                raise
-            shared = shares_folder(backend, key, other, other_key)
+                exc.unreachable_backend = open_other
+            raise
+
+    try:
+        shared = bounded(("probe", other_id), probe, _PROBE_TIMEOUT_S)
     except Exception as exc:
-        if other is None or getattr(exc, "unreachable_backend", None) is not other:
+        if not (
+            isinstance(exc, Unanswered) or getattr(exc, "unreachable_backend", None) is open_other
+        ):
             raise
         log.warning("backend %s is unreachable; deletes that need it wait", other_id, exc_info=True)
         mark_down(down, other_id, exc)
@@ -386,7 +431,11 @@ def _in_use(
     backend_id: int,
     key: str,
     down: set[int],
+    exclude: frozenset[int] = frozenset(),
+    blob_hash: str | None = None,
 ) -> bool:
+    """Whether a row resolves to the object at ``key``. ``exclude`` and
+    ``blob_hash`` leave out rows a write would not harm."""
     pure = PurePosixPath(key)
     if pure.name == layout.SIDECAR_NAME and len(pure.parts) == 2:
         return (
@@ -398,17 +447,28 @@ def _in_use(
     # One physical object always means one key ends the other.
     mine = [_fold(p) for p in pure.parts]
     files = []
-    for row in session.execute(select(File.id, File.storage_path, File.backend_id).where(match)):
+    columns = select(File.id, File.storage_path, File.backend_id, File.rel_path, File.blob_hash)
+    for row in session.execute(columns.where(match)):
+        if row.id in exclude or (blob_hash is not None and row.blob_hash == blob_hash):
+            continue
+        # The row a new write under the same key is replacing. Folded: storage
+        # that ignores case takes a new spelling for the same name.
+        if (
+            blob_hash is not None
+            and _fold(row.storage_path) == _fold(key)
+            and _TOMBSTONE.search(row.rel_path)
+        ):
+            continue
         theirs = [_fold(p) for p in PurePosixPath(row.storage_path).parts]
         n = min(len(mine), len(theirs))
         if mine[-n:] == theirs[-n:]:
-            files.append(row)
+            files.append((row.id, row.storage_path, row.backend_id))
     if not files:
         return False
     replicas: dict[int, set[int]] = {}
     for file_id, other_id in session.execute(
         select(FileLocation.file_id, FileLocation.backend_id).where(
-            FileLocation.file_id.in_([f.id for f in files])
+            FileLocation.file_id.in_([f[0] for f in files])
         )
     ):
         replicas.setdefault(file_id, set()).add(other_id)
@@ -423,6 +483,83 @@ def _in_use(
             for i in ids
         ):
             return True
+    return False
+
+
+def shared(
+    session: Session,
+    settings: Settings,
+    backend_id: int | None,
+    key: str,
+    blob_hash: str,
+    exclude: Iterable[int] = (),
+) -> bool:
+    """Whether writing ``blob_hash`` to ``key`` could change bytes another row
+    uses; True when in doubt. ``backend_id`` None is the default backend. Take
+    the lock on ``key`` first."""
+    # With a single backend nothing can reach another row's object.
+    if len(session.scalars(select(StorageBackendRow.id).limit(2)).all()) < 2:
+        return False
+    try:
+        if backend_id is None:
+            backend, backend_id = resolve_default_backend_sync(session, settings)
+        else:
+            backend = backend_for_id_sync(session, settings, backend_id)
+        return _in_use(
+            session, settings, backend, backend_id, key, set(), frozenset(exclude), blob_hash
+        )
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:
+        log.warning("could not tell whether %s is shared; not writing it", key, exc_info=True)
+        return True
+
+
+class SharedObject(HTTPException):
+    """A write refused: 409 for a request, a readable message for a job."""
+
+    def __init__(self) -> None:
+        super().__init__(status.HTTP_409_CONFLICT, SHARED_OBJECT_MESSAGE)
+
+    def __str__(self) -> str:
+        return SHARED_OBJECT_MESSAGE
+
+
+def ensure_free(writes: Iterable[tuple[int | None, str, str]], exclude: Iterable[int] = ()) -> None:
+    """Raise ``SharedObject`` if any ``(backend_id, key, blob_hash)`` is
+    ``shared``. ``exclude``: the rows being written or replaced."""
+    from app.tasks import base
+
+    settings, exclude = get_settings(), frozenset(exclude)
+    with base.sync_session() as s:
+        for backend_id, key, blob_hash in writes:
+            if shared(s, settings, backend_id, key, blob_hash, exclude):
+                raise SharedObject
+
+
+async def ensure_free_async(
+    writes: list[tuple[int | None, str, str]], exclude: Iterable[int] = ()
+) -> None:
+    await anyio.to_thread.run_sync(ensure_free, writes, frozenset(exclude))
+
+
+def sidecar_shared(key: str) -> bool:
+    """Whether some ``files`` row may be the object a sidecar write to ``key``
+    would replace. Sidecars of different models cannot collide."""
+    from app.tasks import base
+
+    with base.sync_session() as s:
+        if len(s.scalars(select(StorageBackendRow.id).limit(2)).all()) < 2:
+            return False
+        match = text(
+            f"{storage_name_fold_sql('files.storage_path')} = {storage_name_fold_sql(':key')}"
+        ).bindparams(key=key)
+        mine = [_fold(p) for p in PurePosixPath(key).parts]
+        for path in s.scalars(select(File.storage_path).where(match)):
+            theirs = [_fold(p) for p in PurePosixPath(path).parts]
+            n = min(len(mine), len(theirs))
+            if mine[-n:] == theirs[-n:]:
+                return True
     return False
 
 

@@ -15,7 +15,7 @@ from app.api.deps import (
     require_perm,
     require_session,
     require_vocabulary_admin,
-    visible_printer_ids,
+    visible_jobs,
 )
 from app.db import get_db
 from app.models import PrintJob
@@ -169,9 +169,9 @@ async def tag_usage(
         .order_by(PrintArchive.id.desc())
         .limit(limit)
     )
-    visible = visible_printer_ids(ctx)
+    visible = visible_jobs(ctx)
     if visible is not None:
-        astmt = astmt.where(PrintJob.printer_id.in_(visible))
+        astmt = astmt.where(visible)
     # Archive count must match the visibility-scoped list, not the global tag count.
     cstmt = (
         select(func.count())
@@ -181,7 +181,7 @@ async def tag_usage(
         .where(print_archive_tags.c.tag_id == tag_id)
     )
     if visible is not None:
-        cstmt = cstmt.where(PrintJob.printer_id.in_(visible))
+        cstmt = cstmt.where(visible)
     visible_archives = (await db.execute(cstmt)).scalar_one()
     counts = counts.model_copy(
         update={

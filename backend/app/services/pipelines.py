@@ -134,6 +134,9 @@ async def run_pipeline(
 
     queue_step = _step(steps, "queue")
     if queue_step is None:
+        await slice_jobs.require_slice_access(
+            db, file_id, user_id=ctx.user.id, is_admin=ctx.is_admin
+        )
         job = await slice_jobs.create_job(
             db,
             settings,

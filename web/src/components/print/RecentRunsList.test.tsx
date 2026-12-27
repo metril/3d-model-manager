@@ -179,3 +179,10 @@ describe("RecentRunsList", () => {
     expect(await screen.findByText("Archived print run")).toBeInTheDocument();
   });
 });
+
+describe("RecentRunsList deleted printer", () => {
+  it("names a deleted printer's run as deleted", () => {
+    render(<RecentRunsList runs={[run({ printer_id: null })]} />);
+    expect(screen.getAllByText("Bambu A1 (deleted)").length).toBeGreaterThan(0);
+  });
+});

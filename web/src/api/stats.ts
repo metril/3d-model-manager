@@ -65,10 +65,10 @@ export interface RecordEntry {
   archive_id: number;
   name: string | null;
   value: number;
-  printer_id: number;
+  printer_id: number | null;
 }
 export interface PrinterStat {
-  printer_id: number;
+  printer_id: number | null;
   name: string;
   hours: number;
   jobs: number;

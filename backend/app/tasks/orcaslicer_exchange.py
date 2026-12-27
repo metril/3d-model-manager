@@ -111,7 +111,7 @@ def _import_one_orcaslicer(settings: Settings, entry: Path, rec: dict) -> dict |
                 "model_slug": model.slug,
                 "model_id": model.id,
                 "file_id": file.id,
-                "name": staged.rel_path,
+                "name": file.rel_path,
                 "sliced": format_ is BlobFormat.GCODE_3MF,
             }
     except Exception:

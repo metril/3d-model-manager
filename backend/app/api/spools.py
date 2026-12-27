@@ -10,11 +10,17 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import or_, select
+from sqlalchemy import false, func, or_, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import AuthContext, require_owner_or_admin, require_perm, require_session
+from app.api.deps import (
+    AuthContext,
+    require_owner_or_admin,
+    require_perm,
+    require_session,
+    visible_jobs,
+)
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.models import Model, Print
@@ -139,9 +145,11 @@ async def get_spool(
     ctx: AuthContext = Depends(require_session),
 ) -> SpoolDetailOut:
     spool = await _get_or_404(db, spool_id)
+    visible = visible_jobs(ctx)
+    seen = true() if visible is None else func.coalesce(visible, false())
     rows = (
         await db.execute(
-            select(SpoolUsage, PrintArchive, Model)
+            select(SpoolUsage, PrintArchive, Model, seen)
             .outerjoin(PrintJob, PrintJob.id == SpoolUsage.print_job_id)
             .outerjoin(Print, Print.print_job_id == PrintJob.id)
             .outerjoin(
@@ -157,25 +165,26 @@ async def get_spool(
         UsageRowOut(
             id=u.id,
             print_job_id=u.print_job_id,
-            archive_id=arc.id if arc else None,
-            model_name=model.name if model else None,
+            # The grams are the spool's; the print is named only to who may see it.
+            archive_id=arc.id if arc and ok else None,
+            model_name=model.name if model and ok else None,
             grams=u.grams,
             source=u.source,
             created_at=u.created_at,
         )
-        for u, arc, model in rows
+        for u, arc, model, ok in rows
     ]
     # `weight_used_g` can include usage never backed by a `spool_usage` row
     # (e.g. a direct PATCH) -- start the series at `label - (weight_used_g -
     # Σ(usage rows))` instead of flatly at `label_weight_g`, so the series'
     # first point lines up with the spool's actual current `remaining_g`
     # once every usage row below has been replayed.
-    usage_sum = sum(u.grams for u, _arc, _model in rows)
+    usage_sum = sum(row[0].grams for row in rows)
     baseline_used = spool.weight_used_g - usage_sum
     start_remaining = spool.label_weight_g - baseline_used
     series: list[SeriesPoint] = [SeriesPoint(t=spool.created_at, remaining_g=start_remaining)]
     remaining = start_remaining
-    for u, _arc, _model in rows:
+    for u, *_named in rows:
         remaining = max(remaining - u.grams, 0.0)
         series.append(SeriesPoint(t=u.created_at, remaining_g=remaining))
     base = await _out(db, spool)

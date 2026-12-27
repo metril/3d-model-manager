@@ -13,6 +13,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -33,8 +34,49 @@ _MIN_STITCH_S = 120.0
 _MAX_STITCH_S = 780.0  # inside the task's own soft limit
 
 
+# A deleted printer's finished jobs keep their working files here until the
+# archive tasks have used them (printer ids start at 1).
+NO_PRINTER = 0
+
+
+def working_id(printer_id: int | None) -> int:
+    """The id a job's working files and frame keys are filed under."""
+    return printer_id or NO_PRINTER
+
+
+def keep_for_history(r, settings: Settings, printer_id: int) -> None:
+    """Refile a deleted printer's per-job frames; drop its other live keys."""
+    old = printer_dir(settings, printer_id)
+    if old.is_dir():
+        kept = printer_dir(settings, NO_PRINTER)
+        kept.mkdir(parents=True, exist_ok=True)
+        for job_dir in old.iterdir():
+            job_dir.rename(kept / job_dir.name)
+        shutil.rmtree(old, ignore_errors=True)
+    prefix = f"printer:{printer_id}:"
+    for raw in r.scan_iter(match=f"{prefix}*"):
+        key = raw.decode() if isinstance(raw, bytes) else raw
+        rest = key.removeprefix(prefix)
+        if rest.startswith(("camera:job:", "layertl:")):
+            r.rename(key, f"printer:{NO_PRINTER}:{rest}")  # the TTL moves with it
+        else:
+            r.delete(key)
+
+
+def sweep_kept(settings: Settings) -> None:
+    """Remove refiled frames no archive task ever came for."""
+    cutoff = time.time() - FRAMES_TTL_S
+    for job_dir in printer_dir(settings, NO_PRINTER).glob("*"):
+        if job_dir.stat().st_mtime < cutoff:
+            shutil.rmtree(job_dir, ignore_errors=True)
+
+
+def printer_dir(settings: Settings, printer_id: int) -> Path:
+    return settings.data_dir / "layer_timelapse" / str(printer_id)
+
+
 def frames_dir(settings: Settings, printer_id: int, job_id: int) -> Path:
-    return settings.data_dir / "layer_timelapse" / str(printer_id) / str(job_id)
+    return printer_dir(settings, printer_id) / str(job_id)
 
 
 def last_key(printer_id: int, job_id: int) -> str:
@@ -135,13 +177,14 @@ def assemble_for(session: Session, settings: Settings, r, print_job_id: int) -> 
         return False
     if arc.print_job_id != job.id or arc.timelapse_blob:
         return True  # folded into a later run (media is the latest's), or done
-    n = frame_count(settings, job.printer_id, job.id)
+    pid = working_id(job.printer_id)
+    n = frame_count(settings, pid, job.id)
     if n == 0:
         return False
-    last = r.get(last_key(job.printer_id, job.id))
+    last = r.get(last_key(pid, job.id))
     with tempfile.TemporaryDirectory(prefix="tdmm-ltl-out-") as td:
         out = Path(td) / "timelapse.mp4"
-        if not stitch(frames_dir(settings, job.printer_id, job.id), n, out):
+        if not stitch(frames_dir(settings, pid, job.id), n, out):
             return False
         sha = sha256_file(out)
         size = out.stat().st_size

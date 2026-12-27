@@ -37,7 +37,7 @@ from sqlalchemy.orm import Session as SyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.importers.base import SiteImporter
 from app.importers.registry import get_importer
 from app.models import User
@@ -440,6 +440,10 @@ def create_imported_model_sync(
     return model
 
 
+# Names tried before an import gives up on a place no other row uses.
+_FREE_NAME_TRIES = 20
+
+
 def store_imported_file_sync(
     session: SyncSession,
     *,
@@ -450,6 +454,7 @@ def store_imported_file_sync(
     inherit_part_links: Sequence[int] = (),
     inline: bool = False,
     created: list[int] | None = None,
+    replacing: Sequence[int] = (),
 ) -> File:
     """The §3a ingest seam for one staged import file (SYNC twin of the
     ``finalize_upload`` + ``create_job`` + ``store_to_backend.apply_async``
@@ -497,10 +502,19 @@ def store_imported_file_sync(
         # genuinely ambiguous, so that case is deliberately left untouched.
         blob.kind = staged.kind
         blob.format = staged.format_
-    taken = session.scalars(select(File.rel_path).where(File.revision_id == revision.id))
-    rel_path = _importable_rel_path(staged.rel_path, taken)
-    storage_path = layout.file_key(model.slug, revision.dir_name, rel_path)
-    pending_deletes.lock_sync(session, [storage_path])
+    taken_paths = session.scalars(select(File.rel_path).where(File.revision_id == revision.id))
+    taken = list(taken_paths)
+    for _ in range(_FREE_NAME_TRIES):
+        rel_path = _importable_rel_path(staged.rel_path, taken)
+        storage_path = layout.file_key(model.slug, revision.dir_name, rel_path)
+        pending_deletes.lock_sync(session, [storage_path])
+        if not pending_deletes.shared(
+            session, get_settings(), None, storage_path, staged.blob_hash, replacing
+        ):
+            break
+        taken.append(rel_path)  # another file's object: try the next name
+    else:
+        raise pending_deletes.SharedObject
     session.execute(_forget_pending_deletes(storage_path))
     file = File(
         revision_id=revision.id,
@@ -1845,6 +1859,16 @@ async def create_revision(
     await pending_deletes.lock_async(
         db, [layout.file_key(model.slug, dir_name, f.rel_path) for f in old_files]
     )
+    await pending_deletes.ensure_free_async(
+        [
+            (
+                old_file_backend_id[f.id],
+                layout.file_key(model.slug, dir_name, f.rel_path),
+                f.blob_hash,
+            )
+            for f in old_files
+        ]
+    )
 
     def _snapshot_copy() -> None:
         if not old_files:
@@ -2176,6 +2200,7 @@ async def finalize_upload(
         after_blob_flush()
 
     inherited: list[int] = []
+    old_ids: list[int] = []
     if replace:
         existing = (
             await db.execute(
@@ -2195,6 +2220,7 @@ async def finalize_upload(
                     status.HTTP_409_CONFLICT,
                     f"rel_path {rel_path!r} is still processing; retry once stored",
                 )
+            old_ids.append(existing.id)
             if replaced_ids is None:
                 inherited = await file_parts.link_ids(db, existing.id)
                 await db.delete(existing)
@@ -2205,6 +2231,7 @@ async def finalize_upload(
 
     storage_path = layout.file_key(model.slug, revision.dir_name, rel_path)
     await pending_deletes.lock_async(db, [storage_path])
+    await pending_deletes.ensure_free_async([(None, storage_path, blob_hash)], old_ids)
     await db.execute(_forget_pending_deletes(storage_path))
     file = File(
         revision_id=revision.id,

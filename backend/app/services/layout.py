@@ -11,6 +11,7 @@ callers, per ``app.storage.base``'s threading rule).
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Iterable
 from pathlib import Path
 
@@ -21,6 +22,8 @@ from app.models.enums import BlobFormat, BlobKind
 from app.storage.base import StorageBackend
 
 # Sidecar filename, per SPEC "Path layout": `<slug>/.3dmm.json`.
+log = logging.getLogger(__name__)
+
 SIDECAR_NAME = ".3dmm.json"
 
 # Prefix used for internally-generated snapshot files (currently just the
@@ -108,6 +111,11 @@ def write_sidecar(backend: StorageBackend, model_id: int, slug: str, name: str) 
     """Write the ``.3dmm.json`` sidecar for a model. Synchronous -- call via
     ``anyio.to_thread.run_sync``.
     """
+    from app.services import pending_deletes  # local: it imports this module
+
+    if pending_deletes.sidecar_shared(sidecar_key(slug)):
+        log.warning("sidecar of %s not written: another stored file may be there", slug)
+        return
     payload = json.dumps(sidecar_content(model_id, slug, name)).encode()
     backend.write(sidecar_key(slug), [payload])
 

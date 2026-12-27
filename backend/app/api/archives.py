@@ -17,7 +17,13 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.api.deps import AuthContext, require_perm, require_session, visible_printer_ids
+from app.api.deps import (
+    AuthContext,
+    require_owner_or_admin,
+    require_perm,
+    require_session,
+    visible_jobs,
+)
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.models import AuditLog, File, Model, Printer, PrintJob
@@ -52,7 +58,7 @@ def archive_select() -> Any:
     return (
         select(PrintArchive, PrintJob, Printer, Model, Print)
         .join(PrintJob, PrintJob.id == PrintArchive.print_job_id)
-        .join(Printer, Printer.id == PrintJob.printer_id)
+        .outerjoin(Printer, Printer.id == PrintJob.printer_id)
         .outerjoin(Model, Model.id == PrintArchive.model_id)
         .outerjoin(Print, Print.print_job_id == PrintArchive.print_job_id)
         .options(selectinload(Print.material))
@@ -64,8 +70,8 @@ def archive_out(row: Any) -> ArchiveOut:
     return ArchiveOut(
         id=a.id,
         print_job_id=a.print_job_id,
-        printer_id=printer.id,
-        printer_name=printer.name,
+        printer_id=job.printer_id,
+        printer_name=printer.name if printer else job.printer_name or "",
         origin=job.origin,
         subtask_name=job.subtask_name,
         model_id=a.model_id,
@@ -131,9 +137,9 @@ def archive_out(row: Any) -> ArchiveOut:
 
 async def _get_visible(db: AsyncSession, ctx: AuthContext, archive_id: int) -> Any:
     stmt = archive_select().where(PrintArchive.id == archive_id)
-    visible = visible_printer_ids(ctx)
+    visible = visible_jobs(ctx)
     if visible is not None:
-        stmt = stmt.where(PrintJob.printer_id.in_(visible))
+        stmt = stmt.where(visible)
     row = (await db.execute(stmt)).first()
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "archive not found")
@@ -164,9 +170,9 @@ async def list_archives(
     ctx: AuthContext = Depends(require_session),
 ) -> list[ArchiveOut]:
     stmt = archive_select()
-    visible = visible_printer_ids(ctx)
+    visible = visible_jobs(ctx)
     if visible is not None:
-        stmt = stmt.where(PrintJob.printer_id.in_(visible))
+        stmt = stmt.where(visible)
     if printer is not None:
         stmt = stmt.where(PrintJob.printer_id == printer)
     if result is not None:
@@ -195,13 +201,22 @@ async def list_archives(
     return await _with_tag_refs(db, [archive_out(r) for r in rows])
 
 
-def require_writer(ctx: AuthContext, job: PrintJob, printer: Printer) -> None:
-    """Admin, the job's owner, or ``printers:print`` + the printer's print ACL."""
+def require_print_access(ctx: AuthContext, job: PrintJob) -> None:
+    """``printers:print`` + the printer's print ACL; once the printer is
+    deleted there is no ACL, so admin or the job's owner."""
+    if job.printer_id is None:
+        require_owner_or_admin(ctx, job.created_by_user_id, "change")
+    else:
+        ctx.require_printer(job.printer_id, "print")
+
+
+def require_writer(ctx: AuthContext, job: PrintJob) -> None:
+    """Admin, the job's owner, or ``require_print_access``."""
     if ctx.is_admin or (
         job.created_by_user_id is not None and job.created_by_user_id == ctx.user.id
     ):
         return
-    ctx.require_printer(printer.id, "print")
+    require_print_access(ctx, job)
 
 
 @router.patch("/{archive_id}", response_model=ArchiveOut)
@@ -213,7 +228,7 @@ async def patch_archive(
     settings: Settings = Depends(get_settings),
 ) -> ArchiveOut:
     arc, job, printer, _m, run = await _get_visible(db, ctx, archive_id)
-    require_writer(ctx, job, printer)
+    require_writer(ctx, job)
     fields = body.model_fields_set
     if "notes" in fields:
         arc.notes = (body.notes or "").strip() or None
@@ -234,7 +249,7 @@ async def patch_archive(
                 AuditLog(
                     user_id=ctx.user.id,
                     created_by_user_id=ctx.user.id,
-                    printer_id=printer.id,
+                    printer_id=job.printer_id,
                     action="archive.result_override",
                     payload={
                         "archive_id": arc.id,
@@ -248,7 +263,7 @@ async def patch_archive(
             archive_confirm.sync_run_result(arc, run)
     model_changed = False
     if "model_id" in fields or "revision_id" in fields:
-        model_changed = await _set_model(db, ctx, arc, job, printer, body)
+        model_changed = await _set_model(db, ctx, arc, job, body)
     await db.commit()
     if model_changed:
         await anyio.to_thread.run_sync(
@@ -262,7 +277,6 @@ async def _set_model(
     ctx: AuthContext,
     arc: PrintArchive,
     job: PrintJob,
-    printer: Printer,
     body: ArchivePatchIn,
 ) -> bool:
     """Link (or unlink) the archive's model; returns True when it changed.
@@ -330,7 +344,7 @@ async def _set_model(
         AuditLog(
             user_id=ctx.user.id,
             created_by_user_id=ctx.user.id,
-            printer_id=printer.id,
+            printer_id=job.printer_id,
             action="archive.link_model",
             payload={
                 "archive_id": arc.id,
@@ -372,7 +386,7 @@ async def set_archive_tags(
 ) -> list[TagRef]:
     """Replace the archive's relational tag set (same write rule as PATCH)."""
     _arc, job, printer, _m, _run = await _get_visible(db, ctx, archive_id)
-    require_writer(ctx, job, printer)
+    require_writer(ctx, job)
     return await tags_svc.set_entity_tags(db, "archive", archive_id, body.tag_ids)
 
 
@@ -387,12 +401,12 @@ async def delete_archive(
     ctx: AuthContext = Depends(require_session),
     settings: Settings = Depends(get_settings),
 ) -> Response:
-    arc, _job, printer, _m, _r = await _get_visible(db, ctx, archive_id)
+    arc, job, _p, _m, _r = await _get_visible(db, ctx, archive_id)
     db.add(
         AuditLog(
             user_id=ctx.user.id,
             created_by_user_id=ctx.user.id,
-            printer_id=printer.id,
+            printer_id=job.printer_id,
             action="archive.delete",
             payload={"archive_id": arc.id, "print_job_id": arc.print_job_id},
         )
@@ -411,7 +425,7 @@ async def post_verdict(
     ctx: AuthContext = Depends(require_session),
 ) -> ArchiveOut:
     arc, job, printer, _m, run = await _get_visible(db, ctx, archive_id)
-    require_writer(ctx, job, printer)
+    require_writer(ctx, job)
     archive_confirm.apply_verdict(
         arc,
         run,
@@ -570,8 +584,9 @@ async def reprint_archive(
     neither exists. Filament overrides come from the archive's own
     ``est_filament[].tray`` so the same AMS mapping is proposed again.
     """
-    arc, job, printer, _model, _run = await _get_visible(db, ctx, archive_id)
-    ctx.require_printer(printer.id, "print")
+    arc, job, _printer, _model, _run = await _get_visible(db, ctx, archive_id)
+    if job.printer_id is not None:
+        ctx.require_printer(job.printer_id, "print")
 
     file_id: int | None = job.file_id
     if file_id is None and arc.archive_blob is not None:
@@ -584,14 +599,20 @@ async def reprint_archive(
     if file_id is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "archived file is not in the library")
 
+    # Tray numbers belong to the printer that ran it: none to reuse once deleted.
     overrides = {
         row["filament_id"]: row["tray"]
         for row in (arc.est_filament or [])
-        if row.get("filament_id") is not None and row.get("tray") is not None
+        if job.printer_id is not None
+        and row.get("filament_id") is not None
+        and row.get("tray") is not None
     }
     body = PlanIn(file_id=file_id, plate=arc.plate, printer_id=job.printer_id, overrides=overrides)
     client = get_async_redis(settings.redis_url)
     try:
-        return await build_plan(db, settings, client, ctx, body)
+        # A deleted printer: the person chooses, nothing is picked for them.
+        return await build_plan(
+            db, settings, client, ctx, body, auto_pick=job.printer_id is not None
+        )
     finally:
         await client.aclose()

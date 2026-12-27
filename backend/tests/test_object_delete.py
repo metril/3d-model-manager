@@ -346,3 +346,32 @@ def test_only_pending_deletes_deletes_library_objects() -> None:
         if call.search(line) and "@" not in line and "``" not in line
     ]
     assert not found, "delete library objects through services.pending_deletes: " + str(found)
+
+
+def test_library_writes_go_through_the_write_guard() -> None:
+    """A new backend write must call ``pending_deletes.ensure_free``/``shared``
+    first; then count it here."""
+    app = Path(__file__).parents[1] / "app"
+    expected = {
+        "services/backup.py": 2,  # backup objects, not library files
+        "services/storage_probe.py": 1,  # probe objects
+        "services/pending_deletes.py": 2,  # probe objects
+        "services/mesh_combine.py": 1,  # an array, not storage
+        "services/layout.py": 1,  # sidecar, behind sidecar_shared
+        "services/library.py": 1,  # revision copy
+        "tasks/ingest.py": 1,
+        "tasks/migrate.py": 1,  # whole-tree copy; overlapping targets are refused
+        "tasks/relocate.py": 2,
+    }
+    call = re.compile(
+        r"(backend\w*|\bbe|\bb|\ba|source|target|holder|dest|\))\.(write|copy|move)\b(?!\()?"
+    )
+    found: dict[str, int] = {}
+    for path in app.rglob("*.py"):
+        name = path.relative_to(app).as_posix()
+        if name.startswith("storage/"):
+            continue
+        for line in path.read_text().splitlines():
+            if call.search(line) and "``" not in line and not line.lstrip().startswith("#"):
+                found[name] = found.get(name, 0) + 1
+    assert found == expected

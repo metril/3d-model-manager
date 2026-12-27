@@ -25,7 +25,7 @@ import { EntityTags } from "@/components/tags/EntityTags";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { canRateArchive } from "@/lib/permissions";
 import { archiveRating } from "@/lib/rating";
-import { formatCost, formatDateTime, humanizeDuration } from "@/lib/format";
+import { formatCost, formatDateTime, humanizeDuration, printerLabel } from "@/lib/format";
 
 const FETCH_NOTE: Record<string, string> = {
   pending: "runDetail.fetch.pending",
@@ -176,7 +176,7 @@ function Body({ archive, onDeleted }: { archive: ArchiveOut; onDeleted: () => vo
       <div className="flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground">
         <Badge variant={archive.result === "completed" ? "default" : "destructive"}>{t(`resultStatus.${archive.result}`, { defaultValue: archive.result })}</Badge>
         <RunCountBadge count={archive.run_count} />
-        <span>{archive.printer_name}</span>
+        <span>{printerLabel(archive.printer_name, archive.printer_id == null)}</span>
         {archive.duration_s != null ? <span className="tabular-nums">{humanizeDuration(archive.duration_s)}</span> : null}
         <span>{formatDateTime(archive.finished_at ?? archive.created_at)}</span>
       </div>

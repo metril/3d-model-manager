@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import ColumnElement, and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.enums import ArchiveResult, PrintResult
@@ -50,7 +50,7 @@ _POINT_CAP = 200
 @dataclass(slots=True)
 class Row:
     archive_id: int
-    printer_id: int
+    printer_id: int | None  # None: deleted printer, told apart by name
     printer_name: str
     when: datetime
     started_at: datetime | None
@@ -75,7 +75,9 @@ def _int(v: object) -> int | None:
         return None
 
 
-async def load_rows(db: AsyncSession, *, days: int, visible: set[int] | None) -> list[Row]:
+async def load_rows(
+    db: AsyncSession, *, days: int, visible: ColumnElement[bool] | None
+) -> list[Row]:
     when = func.coalesce(PrintJob.finished_at, Print.printed_at)
     # Runs are the unit: map the run's outcome back onto archive-result terms.
     result = case(
@@ -95,7 +97,7 @@ async def load_rows(db: AsyncSession, *, days: int, visible: set[int] | None) ->
         select(
             Print.archive_id,
             PrintJob.printer_id,
-            Printer.name,
+            func.coalesce(Printer.name, PrintJob.printer_name, ""),
             when.label("when"),
             PrintJob.started_at,
             result,
@@ -112,13 +114,13 @@ async def load_rows(db: AsyncSession, *, days: int, visible: set[int] | None) ->
         )
         .select_from(Print)
         .join(PrintJob, PrintJob.id == Print.print_job_id)
-        .join(Printer, Printer.id == PrintJob.printer_id)
+        .outerjoin(Printer, Printer.id == PrintJob.printer_id)
         .outerjoin(PrintArchive, PrintArchive.id == Print.archive_id)
         .where(Print.archive_id.is_not(None), when >= _since(days))
         .order_by(when)
     )
     if visible is not None:
-        stmt = stmt.where(PrintJob.printer_id.in_(visible))
+        stmt = stmt.where(visible)
     out: list[Row] = []
     for r in (await db.execute(stmt)).all():
         out.append(
@@ -223,7 +225,8 @@ def failure_analysis(rows: list[Row]) -> FailureAnalysisOut:
     failed_total = 0
     for r in rows:
         bad = r.result == _FAIL
-        p = printers[str(r.printer_id)]
+        key = str(r.printer_id) if r.printer_id is not None else f"deleted:{r.printer_name}"
+        p = printers[key]
         p[1] += 1
         p[2] = r.printer_name
         for m in r.materials:
@@ -289,11 +292,9 @@ def records(rows: list[Row]) -> RecordsOut:
 
 
 def printer_stats(rows: list[Row]) -> list[PrinterStatsOut]:
-    acc: dict[int, dict] = {}
+    acc: dict[tuple[int | None, str], dict] = {}
     for r in rows:
-        a = acc.setdefault(
-            r.printer_id, {"name": r.printer_name, "s": 0, "jobs": 0, "done": 0, "g": 0.0}
-        )
+        a = acc.setdefault((r.printer_id, r.printer_name), {"s": 0, "jobs": 0, "done": 0, "g": 0.0})
         a["jobs"] += 1
         a["s"] += r.duration_s or 0
         a["done"] += r.result == _DONE
@@ -301,19 +302,21 @@ def printer_stats(rows: list[Row]) -> list[PrinterStatsOut]:
     return [
         PrinterStatsOut(
             printer_id=pid,
-            name=a["name"],
+            name=name,
             hours=round(a["s"] / 3600, 2),
             jobs=a["jobs"],
             completed=a["done"],
             success_rate=round(a["done"] / a["jobs"], 4),
             filament_g=round(a["g"], 1),
         )
-        for pid, a in sorted(acc.items(), key=lambda kv: (-kv[1]["jobs"], kv[0]))
+        for (pid, name), a in sorted(
+            acc.items(), key=lambda kv: (-kv[1]["jobs"], kv[0][0] or 0, kv[0][1])
+        )
     ]
 
 
 async def filament_trends(
-    db: AsyncSession, *, days: int, visible: set[int] | None
+    db: AsyncSession, *, days: int, visible: ColumnElement[bool] | None
 ) -> list[FilamentTrendPointOut]:
     week = func.date_trunc("week", SpoolUsage.created_at).label("week")
     mat = func.coalesce(Material.name, Spool.material_type).label("material")
@@ -328,7 +331,7 @@ async def filament_trends(
         .order_by(week, mat)
     )
     if visible is not None:
-        stmt = stmt.where((SpoolUsage.print_job_id.is_(None)) | (PrintJob.printer_id.in_(visible)))
+        stmt = stmt.where((SpoolUsage.print_job_id.is_(None)) | visible)
     return [
         FilamentTrendPointOut(week=w, material=m or "Unknown", grams=round(float(g), 1))
         for w, m, g in (await db.execute(stmt)).all()
@@ -336,7 +339,7 @@ async def filament_trends(
 
 
 async def dashboard(
-    db: AsyncSession, *, days: int, visible: set[int] | None, tz: ZoneInfo | None = None
+    db: AsyncSession, *, days: int, visible: ColumnElement[bool] | None, tz: ZoneInfo | None = None
 ) -> StatsDashboardOut:
     rows = await load_rows(db, days=days, visible=visible)
     return StatsDashboardOut(

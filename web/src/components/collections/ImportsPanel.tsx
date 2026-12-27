@@ -10,6 +10,8 @@
  * Stays live via SSE invalidation plus a short poll while anything is
  * non-terminal -- see `api/imports.ts`.
  */
+import { useAuth } from "@/api/auth";
+import { isOwnerOrAdmin } from "@/lib/permissions";
 import {
   type ImportsView,
   useDismissFailedImports,
@@ -65,8 +67,14 @@ function importTitle(imp: ImportOut): string {
   return typeof metaTitle === "string" && metaTitle.trim() ? metaTitle : imp.url;
 }
 
+/** Retry and dismiss are for the import's creator or an admin. */
+function canActOn(auth: ReturnType<typeof useAuth>, imp: ImportOut) {
+  return imp.state === "failed" && auth.can("library:write") && isOwnerOrAdmin(auth.data, imp.created_by_user_id);
+}
+
 function ImportRow({ imp, withActions }: { imp: ImportOut; withActions: boolean }) {
   const { t } = useTranslation();
+  const auth = useAuth();
   const retry = useRetryImport();
   const dismiss = useDismissImport();
   const dismissed = imp.state === "failed" && !!imp.dismissed_at;
@@ -110,7 +118,7 @@ function ImportRow({ imp, withActions }: { imp: ImportOut; withActions: boolean 
       </div>
       {withActions ? (
         <div className="grid grid-cols-[5rem_5rem] justify-start gap-2 @2xl:justify-end">
-          {imp.state === "failed" ? (
+          {canActOn(auth, imp) ? (
             <>
               {!dismissed ? (
                 <Button
@@ -144,6 +152,7 @@ function ImportRow({ imp, withActions }: { imp: ImportOut; withActions: boolean 
 
 export function ImportsPanel() {
   const { t } = useTranslation();
+  const auth = useAuth();
   const [dismissAllPending, setDismissAllPending] = useState(false);
   const [view, setView] = useState<ImportsView>("downloads");
   const [showDismissed, setShowDismissed] = useState(false);
@@ -236,7 +245,7 @@ export function ImportsPanel() {
                 </h3>
                 <ul className="space-y-2">
                   {g.rows.map((imp) => (
-                    <ImportRow key={imp.id} imp={imp} withActions={imports.some((i) => i.state === "failed")} />
+                    <ImportRow key={imp.id} imp={imp} withActions={imports.some((i) => canActOn(auth, i))} />
                   ))}
                 </ul>
               </section>

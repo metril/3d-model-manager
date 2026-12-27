@@ -546,6 +546,7 @@ export interface StorageBackendOut {
   is_default: boolean;
   config: Record<string, unknown>;
   created_at: string;
+  overlaps?: string[];
 }
 
 export interface StorageBackendCreateIn {
@@ -1185,7 +1186,8 @@ export type PrintJobState =
 
 export interface PrintJobOut {
   id: number;
-  printer_id: number;
+  printer_id: number | null;
+  printer_name?: string | null;
   file_id: number | null;
   origin: PrintJobOrigin;
   subtask_name: string | null;
@@ -1348,6 +1350,8 @@ export interface ImportOut {
   meta: Record<string, unknown> | null;
   /** Set when the user dismissed this failed import (stops counting in the nav badge). */
   dismissed_at: string | null;
+  /** Who started it, or followed the synced collection; null is admin-only. */
+  created_by_user_id: number | null;
   /** Present on list rows whose import produced a model (for linking). */
   model_slug?: string | null;
   created_at: string;
@@ -1630,6 +1634,7 @@ export interface PrintEntry {
   created_by_user_id: number | null;
   printed_at: string;
   printer_name: string | null;
+  printer_deleted?: boolean;
   filament: string | null;
   filament_g: number | null;
   result: PrintResult;
@@ -1711,7 +1716,7 @@ export interface ArchiveOut {
   id: number;
   tag_refs?: TagRef[];
   print_job_id: number;
-  printer_id: number;
+  printer_id: number | null;
   printer_name: string;
   origin: PrintJobOrigin;
   subtask_name: string | null;

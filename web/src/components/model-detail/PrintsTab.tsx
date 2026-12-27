@@ -33,7 +33,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { EMPTY_VALUE, formatCost, formatDateTime, toDatetimeLocalValue } from "@/lib/format";
+import { EMPTY_VALUE, formatCost, formatDateTime, toDatetimeLocalValue, printerLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 // date | result | printer | material | grams | minutes | cost | edit/delete. Narrow: two columns of the same cells.
@@ -384,8 +384,8 @@ function PrintRow({
             {t(RESULT_LABELS[entry.result])}
           </Badge>
         </span>
-        <span className={cn("col-span-full min-w-0 truncate text-muted-foreground @min-[58rem]:col-span-1", !entry.printer_name && "hidden @min-[58rem]:block")} title={entry.printer_name ?? undefined}>
-          {entry.printer_name ?? EMPTY_VALUE}
+        <span className={cn("col-span-full min-w-0 truncate text-muted-foreground @min-[58rem]:col-span-1", !entry.printer_name && "hidden @min-[58rem]:block")} title={printerLabel(entry.printer_name, !!entry.printer_deleted) || undefined}>
+          {printerLabel(entry.printer_name, !!entry.printer_deleted) || EMPTY_VALUE}
         </span>
         <span className={cn("col-span-full min-w-0 overflow-hidden @min-[58rem]:col-span-1", !entry.material && !entry.filament && "hidden @min-[58rem]:block")}>
           {entry.material ? (

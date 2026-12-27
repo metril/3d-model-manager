@@ -3,6 +3,9 @@ import { EyeIcon, PrinterIcon, ScissorsIcon, type LucideIcon } from "lucide-reac
 import { useTranslation } from "react-i18next";
 
 import { useAuth } from "@/api/auth";
+import { useQueuePipelines } from "@/api/pipelines";
+import { isSliceable } from "@/components/slice/sliceable";
+import { canSliceModel } from "@/components/model-detail/permissions";
 import { useFeatures } from "@/api/features";
 import { usePrinters } from "@/api/printers";
 import type { FileOut, ModelDetail } from "@/api/types";
@@ -47,11 +50,15 @@ export function useFileRowActions({
 }): FileRowActions {
   const { t } = useTranslation();
   const features = useFeatures();
-  const { can, canPrinter } = useAuth();
+  const auth = useAuth();
+  const { can, canPrinter } = auth;
   const printerEnabled = !!features.data?.printer_enabled;
   const printers = usePrinters({ enabled: printerEnabled });
   const canPrint = printerEnabled && (printers.data ?? []).some((p) => canPrinter(p.id, "print"));
-  const canSlice = !!features.data?.slicer_configured && can("printers:print");
+  const slicerUsable = !!features.data?.slicer_configured && can("printers:print");
+  const canSlice = slicerUsable && canSliceModel(auth, model);
+  const queuePipelines = useQueuePipelines(slicerUsable && !canSlice && isSliceable(file));
+  const [queuePipelineOpen, setQueuePipelineOpen] = useState(false);
   const [sliceOpen, setSliceOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
   const { fileItems, dangerItems, dialogs: itemDialogs } = useFileActionItems({
@@ -64,7 +71,7 @@ export function useFileRowActions({
   });
   const { openIn } = useOpenInSlicer(file);
 
-  const kind = primaryActionKind(file, { canPrint, canSlice });
+  const kind = primaryActionKind(file, { canPrint, canSlice, canPrintSource: slicerUsable && canPrint });
   const onClick = () => {
     if (kind === "print") setPrintOpen(true);
     else if (kind === "slice") setSliceOpen(true);
@@ -85,8 +92,15 @@ export function useFileRowActions({
           id: "slice-print",
           label: t("explorer.sliceAndPrint"),
           icon: PrinterIcon,
-          hidden: kind === "print" || !canPrint || !canSlice || !slicerEligible || file.format === "gcode_3mf",
+          hidden: kind === "print" || !canPrint || !slicerUsable || !slicerEligible || file.format === "gcode_3mf",
           onSelect: () => setPrintOpen(true),
+        },
+        {
+          id: "queue-pipeline",
+          label: t("sliceFile.queuePipeline"),
+          icon: PrinterIcon,
+          hidden: queuePipelines.length === 0,
+          onSelect: () => setQueuePipelineOpen(true),
         },
         ...SLICER_OPTIONS.map((slicer) => ({
           id: `slicer-${slicer.id}`,
@@ -107,6 +121,7 @@ export function useFileRowActions({
     <>
       {itemDialogs}
       {sliceOpen ? <SliceDialog open onOpenChange={setSliceOpen} file={file} modelSlug={model.slug} /> : null}
+      {queuePipelineOpen ? <SliceDialog open onOpenChange={setQueuePipelineOpen} file={file} modelSlug={model.slug} queueOnly /> : null}
       {printOpen ? (
         <PrintDialog open onOpenChange={setPrintOpen} source={{ kind: "file", fileId: file.id, format: file.format }} sliceOnly={file.format !== "gcode_3mf"} />
       ) : null}

@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from app.importers.base import SearchResult
+from app.models.auth import User
 from app.models.collections import (
     AutofollowDismissed,
     FollowedCollection,
@@ -255,3 +256,32 @@ async def test_unfollowed_named_folder_stays_unfollowed_until_explicitly_refollo
     assert dismissed == []
     await svc.unfollow(db_session, again.id)
     assert await svc.autofollow_named(db_session) == 0
+
+
+@pytest.mark.usefixtures("db_session")
+def test_synced_imports_belong_to_whoever_follows_the_list(stub_lists, monkeypatch):
+    lists, _ = stub_lists
+    monkeypatch.setattr(sc.import_from_url, "apply_async", lambda *, args, task_id: None)
+    with base.sync_session() as s:
+        user = User(username="follower", role="member")
+        s.add(user)
+        s.flush()
+        uid = user.id
+        row = _fc(NAMED, "Things to print", mode=CollectionSyncMode.AUTO)
+        row.created_by_user_id = uid
+        s.add(row)
+        # a failure left by an earlier sync, with no creator yet
+        s.add(
+            Import(
+                url=_item(1).url,
+                site=SITE,
+                external_id="1",
+                state=ImportState.FAILED,
+            )
+        )
+        s.commit()
+    lists[NAMED] = [_item(1), _item(2)]
+    sc.sync_all.apply(args=[_job()]).get()
+    with base.sync_session() as s:
+        owners = {i.external_id: i.created_by_user_id for i in s.scalars(select(Import))}
+    assert owners == {"1": uid, "2": uid}
