@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.44.0](https://github.com/metril/3d-model-manager/compare/v0.43.6...v0.44.0) (2026-12-27)
+
+
+### Features
+
+* people can edit only their own items ([#487](https://github.com/metril/3d-model-manager/issues/487)) ([32870e9](https://github.com/metril/3d-model-manager/commit/32870e95432c9ff21d075c11e2ea90b661649c56))
+
 ## [0.43.6](https://github.com/metril/3d-model-manager/compare/v0.43.5...v0.43.6) (2026-12-27)
 
 
