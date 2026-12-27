@@ -60,10 +60,10 @@ describe("pickBestSlicerFile", () => {
     expect(pickBestSlicerFile([file({ id: 1, format: "iges" }), file({ id: 2, format: "stl" })])?.id).toBe(2);
   });
 
-  it("breaks ties within the same format by rel_path", () => {
+  it("breaks ties within the same format by newest, not by name", () => {
     const files = [
-      file({ id: 1, format: "stl", rel_path: "b.stl" }),
-      file({ id: 2, format: "stl", rel_path: "a.stl" }),
+      file({ id: 1, format: "stl", rel_path: "a.stl" }),
+      file({ id: 2, format: "stl", rel_path: "b.stl" }),
     ];
     expect(pickBestSlicerFile(files)?.id).toBe(2);
   });

@@ -57,7 +57,7 @@ from app.schemas.printers import (
 )
 from app.schemas.queue import QueueEnqueueIn, QueueReorderIn
 from app.schemas.slicing import SliceJobIn
-from app.services import api_tokens, camera_http, derivatives
+from app.services import api_tokens, camera_http, derivatives, library
 from app.services import queue as queue_service
 from app.services import slice_jobs as slice_service
 from app.services.app_config import get_app_config
@@ -401,6 +401,7 @@ async def model_printables(
     ``{"file_id": el["file_id"], "model_id": <model_id>, "plate": el["plate"],
     "printer_id": <required when the key has a printer allowlist>}`` (the
     ``plate`` key may be omitted when null). ``kind`` is always ``"sliced"``.
+    Files sliced by AI are left out: a person chooses those in the app.
     """
     model = await db.get(Model, model_id)
     if model is None or model.deleted_at is not None:
@@ -414,8 +415,9 @@ async def model_printables(
             .where(
                 File.revision_id == model.current_revision_id,
                 Blob.format == BlobFormat.GCODE_3MF,
+                library.may_pick_automatically(),
             )
-            .order_by(File.rel_path)
+            .order_by(File.id.desc())  # newest first: a rename changes nothing
         )
     ).scalars()
     return [

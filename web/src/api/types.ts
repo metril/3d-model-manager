@@ -255,6 +255,8 @@ export interface FileOut {
 }
 
 export interface SourceMeta {
+  /** Made by a tool, and how: never picked automatically. */
+  ai_made?: "slice" | "upload" | "copy";
   profile_id?: number | null;
   instance_id?: number | null;
   title?: string | null;
@@ -2276,6 +2278,9 @@ export interface ProfileListOut {
 }
 
 export interface SlicerProfile {
+  /** From the newest history entry. */
+  changed_by?: string | null;
+  changed_by_ai?: boolean;
   id: number;
   name: string;
   kind: ProfileKind;
@@ -2331,6 +2336,9 @@ export interface ProfileSectionMap {
 }
 
 export interface ProfileSettings {
+  /** From the newest history entry. */
+  changed_by?: string | null;
+  changed_by_ai?: boolean;
   id: number;
   name: string;
   kind: ProfileKind;
@@ -2383,6 +2391,9 @@ export interface ProfileImportResult {
 }
 
 export interface PrintRecipe {
+  /** From the newest history entry. */
+  changed_by?: string | null;
+  changed_by_ai?: boolean;
   id: number;
   name: string;
   printer_profile_id: number;

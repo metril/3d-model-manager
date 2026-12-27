@@ -497,6 +497,8 @@ def store_imported_file_sync(
     created: list[int] | None = None,
     replacing: Sequence[int] = (),
     replaces_hash: str | None = None,
+    exact: bool = False,
+    created_by_user_id: int | None = None,
 ) -> File:
     """The §3a ingest seam for one staged import file (SYNC twin of the
     ``finalize_upload`` + ``create_job`` + ``store_to_backend.apply_async``
@@ -507,7 +509,8 @@ def store_imported_file_sync(
     re-finds the spool), mirroring ``app.api.uploads``.
 
     The stored ``rel_path`` may differ from ``staged.rel_path`` (see
-    ``_importable_rel_path``). ``inline`` runs the store job in this process,
+    ``_importable_rel_path``), unless ``exact``: then a path that is not
+    free raises ``SharedObject``. ``inline`` runs the store job in this process,
     so a failed write raises here or leaves ``verified_at`` NULL."""
     from app.services import jobs as jobs_service
     from app.tasks import celery_app as _celery_app  # noqa: F401  (must load before ingest: cycle)
@@ -558,6 +561,8 @@ def store_imported_file_sync(
         taken.append(rel_path)  # another file's object: try the next name
     else:
         raise pending_deletes.SharedObject
+    if exact and rel_path != staged.rel_path:
+        raise pending_deletes.SharedObject
     gone = session.scalars(_forget_pending_deletes(storage_path)).all()
     replaces_hash = replaces_hash or next(filter(None, gone), None)
     file = File(
@@ -568,6 +573,7 @@ def store_imported_file_sync(
         verified_at=None,
         replaces_hash=replaces_hash,
         source_meta=source_meta,
+        created_by_user_id=created_by_user_id,
     )
     session.add(file)
     if inherit_part_links:  # a replacement keeps the prints that pointed at the old file
@@ -1038,7 +1044,7 @@ def _escape_like(value: str) -> str:
 
 
 # Phase 6: `best_slicer_file` priority -- lower wins; ties broken by
-# `rel_path` (see `_gallery_aggregates`).
+# newest id, never by name (see `_gallery_aggregates`).
 _SLICER_FORMAT_PRIORITY = {
     BlobFormat.THREEMF: 0,
     BlobFormat.STEP: 1,
@@ -1100,6 +1106,7 @@ async def _gallery_aggregates(
                 BlobMeta.dims_mm,
                 BlobMeta.volume_cm3,
                 Derivative.id,
+                File.source_meta,
             )
             .join(Blob, Blob.hash == File.blob_hash)
             .outerjoin(BlobMeta, BlobMeta.blob_hash == File.blob_hash)
@@ -1129,6 +1136,7 @@ async def _gallery_aggregates(
         dims_mm,
         volume_cm3,
         thumb_ok_id,
+        source_meta,
     ) in rows:
         bucket = buckets.setdefault(
             revision_id,
@@ -1148,11 +1156,13 @@ async def _gallery_aggregates(
             continue
         bucket["file_ids"].add(file_id)
         bucket["formats"].add(fmt)
-        if print_time_s is not None:
+        by_ai = is_ai_made(source_meta)
+        if print_time_s is not None and not by_ai:
             bucket["print_times"].append(print_time_s)
         bucket["thumb_files"].append((rel_path, blob_hash, thumb_ok_id is not None))
 
         file_row = {
+            "by_ai": by_ai,
             "id": file_id,
             "revision_id": revision_id,
             "rel_path": rel_path,
@@ -1167,7 +1177,7 @@ async def _gallery_aggregates(
         }
         if verified_at is not None and fmt in _SLICER_FORMAT_PRIORITY:
             bucket["slicer_candidates"].append(file_row)
-        if fmt == BlobFormat.GCODE_3MF:
+        if fmt == BlobFormat.GCODE_3MF and not by_ai:
             bucket["printable_candidates"].append(file_row)
         if kind == BlobKind.MESH and dims_mm is not None:
             bucket["mesh_candidates"].append((volume_cm3 or 0.0, file_row))
@@ -1209,7 +1219,7 @@ async def _gallery_aggregates(
         if bucket["slicer_candidates"]:
             best_slicer_row = min(
                 bucket["slicer_candidates"],
-                key=lambda r: (_SLICER_FORMAT_PRIORITY[r["format"]], r["rel_path"]),
+                key=lambda r: (r["by_ai"], _SLICER_FORMAT_PRIORITY[r["format"]], -r["id"]),
             )
             pick_blob_hashes.add(best_slicer_row["blob_hash"])
         best_slicer_by_revision[revision_id] = best_slicer_row
@@ -1469,6 +1479,7 @@ async def list_models(
             exists()
             .where(File.revision_id == Model.current_revision_id)
             .where(BlobMeta.blob_hash == File.blob_hash, BlobMeta.print_time_s.is_not(None))
+            .where(may_pick_automatically())
         )
         stmt = stmt.where(has_sliced_file if has_sliced else ~has_sliced_file)
     if collection is not None:
@@ -1595,6 +1606,39 @@ async def build_revision_detail(
     )
 
 
+# -- files made by AI tools -----------------------------------------------------
+
+# ``File.source_meta`` key of a file that a tool made; its value says how:
+# "slice" (sliced over MCP), "upload" (library key or ticket) or "copy".
+# Such a sliced file is never picked automatically: only a person choosing that
+# very file uses it, and a person's source file wins over a tool's.
+AI_MADE = "ai_made"
+ONLY_AI_MADE = (
+    "the only sliced files were made by a tool: choose one in the model's file list, "
+    "or slice it yourself"
+)
+
+
+def is_ai_made(source_meta: dict | None) -> bool:
+    return bool(isinstance(source_meta, dict) and source_meta.get(AI_MADE))
+
+
+def may_pick_automatically():
+    """The SQL twin of ``not is_ai_made``: every query that chooses a sliced
+    file by itself filters with this."""
+    return File.source_meta[AI_MADE].as_string().is_(None)
+
+
+async def ai_sliced_revisions(db: AsyncSession, revision_ids: Sequence[int]) -> set[int]:
+    """Which of ``revision_ids`` hold a sliced file made by AI."""
+    rows = await db.scalars(
+        select(File.revision_id)
+        .where(File.revision_id.in_(revision_ids), ~may_pick_automatically())
+        .distinct()
+    )
+    return set(rows)
+
+
 async def newest_printable_files(
     db: AsyncSession, settings: Settings, revision_ids: Sequence[int]
 ) -> dict[int, FileOut]:
@@ -1623,6 +1667,7 @@ async def newest_printable_files(
             File.revision_id.in_(revision_ids),
             Blob.format == BlobFormat.GCODE_3MF,
             Model.deleted_at.is_(None),
+            may_pick_automatically(),
         )
         .options(
             selectinload(File.blob).selectinload(Blob.meta),
@@ -1827,7 +1872,11 @@ async def create_revision(
     if model.current_revision_id is not None:
         old_files = list(
             (
-                await db.execute(select(File).where(File.revision_id == model.current_revision_id))
+                await db.execute(
+                    select(File)
+                    .where(File.revision_id == model.current_revision_id)
+                    .order_by(File.id)
+                )
             ).scalars()
         )
 
@@ -1947,6 +1996,9 @@ async def create_revision(
             # The copy succeeded and no store job will ever settle this
             # row: unverified, the reaper would take it for an orphan.
             verified_at=now,
+            source_meta={AI_MADE: old_file.source_meta[AI_MADE]}
+            if is_ai_made(old_file.source_meta)
+            else None,
             backend_id=old_file_backend_id[old_file.id],
             created_by_user_id=created_by_user_id,
         )
@@ -2181,6 +2233,7 @@ async def finalize_upload(
     replace: bool,
     after_blob_flush: Callable[[], None] | None = None,
     created_by_user_id: int | None = None,
+    by_tool: bool = False,
     job_id: uuid.UUID | None = None,
     replaced_ids: list[int] | None = None,
     new_path_only: bool = False,
@@ -2296,6 +2349,7 @@ async def finalize_upload(
         storage_path=storage_path,
         verified_at=None,
         replaces_hash=replaces_hash,
+        source_meta={AI_MADE: "upload"} if by_tool else None,
         created_by_user_id=created_by_user_id,
     )
     db.add(file)
@@ -2596,7 +2650,6 @@ async def enqueue_file_moves(
 ) -> Job:
     """Validate + authorize a move batch and dispatch ``move_model_files``."""
     from app.api.deps import require_owner_or_admin
-    from app.tasks.relocate import move_model_files
 
     model, planned = await plan_file_moves(
         db,
@@ -2604,13 +2657,22 @@ async def enqueue_file_moves(
         model_id=model_id,
         authorize=lambda m: require_owner_or_admin(ctx, m.created_by_user_id, "modify", "model"),
     )
+    return await dispatch_file_moves(db, model.id, planned)
+
+
+async def dispatch_file_moves(
+    db: AsyncSession, model_id: int, planned: list[tuple[int, str]]
+) -> Job:
+    """The job for a batch that ``plan_file_moves`` checked."""
+    from app.tasks.relocate import move_model_files
+
     job = await jobs_service.create_job(
-        db, id=uuid.uuid4(), type="move_model_files", subject_type="model", subject_id=model.id
+        db, id=uuid.uuid4(), type="move_model_files", subject_type="model", subject_id=model_id
     )
     if planned:
         try:
             move_model_files.apply_async(
-                args=[str(job.id), model.id, [[fid, rel] for fid, rel in planned]],
+                args=[str(job.id), model_id, [[fid, rel] for fid, rel in planned]],
                 task_id=str(job.id),
             )
         except Exception as exc:

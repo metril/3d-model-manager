@@ -6,13 +6,17 @@ the nested shape a `ModelSummary`/`ModelDetail` embeds is
 
 from __future__ import annotations
 
-from pydantic import BaseModel
+from typing import Annotated
+
+from pydantic import BaseModel, StringConstraints
 
 from app.schemas.library import NonEmptyStr, TagColor
 
+_Name = Annotated[NonEmptyStr, StringConstraints(max_length=100)]
+
 
 class CategoryCreate(BaseModel):
-    name: NonEmptyStr
+    name: _Name
     color: TagColor | None = None
 
 
@@ -22,7 +26,7 @@ class CategoryUpdate(BaseModel):
     mirrors `ModelPatch`/`PrintPatchIn`'s patch semantics).
     """
 
-    name: NonEmptyStr | None = None
+    name: _Name | None = None
     color: TagColor | None = None
 
 

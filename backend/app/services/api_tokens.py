@@ -68,7 +68,7 @@ AREA_SCOPES = frozenset({"profiles", "inventory", "slice", "files"})
 SCOPES = tuple(SCOPE_PERMS)
 AREA_ORDER = ("profiles", "inventory", "slice", "files")
 # The areas that have MCP tools. Sign-in offers no others.
-MCP_AREAS: frozenset[str] = frozenset()
+MCP_AREAS: frozenset[str] = frozenset({"profiles", "inventory", "slice", "files"})
 DEFAULT_RATE_LIMIT = 120  # requests / minute / key
 MAX_RATE_LIMIT = 6000
 

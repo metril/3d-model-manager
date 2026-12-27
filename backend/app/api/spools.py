@@ -11,7 +11,6 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import false, func, or_, select, true
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -24,8 +23,7 @@ from app.config import Settings, get_settings
 from app.db import get_db
 from app.models import Model, Print
 from app.models.enums import SpoolUsageSource
-from app.models.inventory import Spool, SpoolSlot, SpoolUsage, StorageLocation
-from app.models.library import Material
+from app.models.inventory import Spool, SpoolSlot, SpoolUsage
 from app.models.printing import PrintArchive, PrintJob
 from app.schemas.inventory import (
     ManualUsageIn,
@@ -37,42 +35,14 @@ from app.schemas.inventory import (
     SpoolUpdate,
     UsageRowOut,
 )
-from app.services import ownership, printer_events
+from app.services import ownership, printer_events, spool_ops
 from app.services.housekeeping import spool_suppliers
 
 router = APIRouter(prefix="/spools", tags=["spools"])
 
 
-async def _get_or_404(db: AsyncSession, spool_id: int) -> Spool:
-    spool = await db.get(Spool, spool_id)
-    if spool is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "spool not found")
-    return spool
-
-
-async def _slot_for(db: AsyncSession, spool_id: int) -> SpoolSlotOut | None:
-    row = (
-        (await db.execute(select(SpoolSlot).where(SpoolSlot.spool_id == spool_id)))
-        .scalars()
-        .first()
-    )
-    if row is None:
-        return None
-    return SpoolSlotOut(printer_id=row.printer_id, ams_unit=row.ams_unit, slot=row.slot)
-
-
-async def _check_location(db: AsyncSession, location_id: int | None) -> None:
-    if location_id is not None and await db.get(StorageLocation, location_id) is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "location not found")
-
-
-async def check_material(db: AsyncSession, material_id: int | None) -> None:
-    if material_id is not None and await db.get(Material, material_id) is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "material not found")
-
-
 async def _get_editable(db: AsyncSession, ctx: AuthContext, spool_id: int, action: str) -> Spool:
-    spool = await _get_or_404(db, spool_id)
+    spool = await spool_ops.get_or_404(db, spool_id)
     ownership.require_edit(ctx, spool.created_by_user_id, "spool", action)
     return spool
 
@@ -85,7 +55,7 @@ async def _stamp(db: AsyncSession, ctx: AuthContext, outs: list[SpoolOut]) -> li
 
 
 async def _out(db: AsyncSession, ctx: AuthContext, s: Spool) -> SpoolOut:
-    return (await _stamp(db, ctx, [SpoolOut.from_model(s, await _slot_for(db, s.id))]))[0]
+    return (await _stamp(db, ctx, [SpoolOut.from_model(s, await spool_ops.slot_for(db, s.id))]))[0]
 
 
 @router.get("", response_model=list[SpoolOut])
@@ -137,16 +107,7 @@ async def create_spool(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> SpoolOut:
-    await _check_location(db, payload.location_id)
-    await check_material(db, payload.material_id)
-    spool = Spool(**payload.model_dump(), created_by_user_id=ctx.user.id)
-    db.add(spool)
-    try:
-        await db.commit()
-    except IntegrityError as e:
-        await db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "tray_uuid already in use") from e
-    await db.refresh(spool)
+    spool = await spool_ops.create(db, payload.model_dump(), ctx.user.id)
     return await _out(db, ctx, spool)
 
 
@@ -156,7 +117,7 @@ async def get_spool(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> SpoolDetailOut:
-    spool = await _get_or_404(db, spool_id)
+    spool = await spool_ops.get_or_404(db, spool_id)
     visible = visible_jobs(ctx)
     seen = true() if visible is None else func.coalesce(visible, false())
     rows = (
@@ -208,20 +169,6 @@ async def get_spool(
     )
 
 
-async def _slot_printer_ids(db: AsyncSession, spool_id: int) -> list[int]:
-    return list(
-        (await db.scalars(select(SpoolSlot.printer_id).where(SpoolSlot.spool_id == spool_id)))
-        .unique()
-        .all()
-    )
-
-
-async def _wake_slot_printers(db: AsyncSession, settings: Settings, spool_id: int) -> None:
-    """The spool shows on its printer's AMS tray in the status: refresh it."""
-    for pid in await _slot_printer_ids(db, spool_id):
-        await printer_events.anotify_spools_url(settings.redis_url, pid)
-
-
 @router.patch(
     "/{spool_id}",
     response_model=SpoolOut,
@@ -235,26 +182,7 @@ async def update_spool(
     settings: Settings = Depends(get_settings),
 ) -> SpoolOut:
     spool = await _get_editable(db, ctx, spool_id, "edit")
-    data = payload.model_dump(exclude_unset=True)
-    archived = data.pop("archived", None)
-    await _check_location(db, data.get("location_id"))
-    await check_material(db, data.get("material_id"))
-    if "last_dried_at" in data:  # hand-edited stamp: old temp/hours no longer describe it
-        data.setdefault("last_dried_temp_c", None)
-        data.setdefault("last_dried_hours", None)
-    for key, value in data.items():
-        setattr(spool, key, value)
-    if archived is True and spool.archived_at is None:
-        spool.archived_at = datetime.now(UTC)
-    elif archived is False:
-        spool.archived_at = None
-    try:
-        await db.commit()
-    except IntegrityError as e:
-        await db.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, "tray_uuid already in use") from e
-    await _wake_slot_printers(db, settings, spool_id)
-    await db.refresh(spool)
+    spool = await spool_ops.update(db, settings, spool, payload.model_dump(exclude_unset=True))
     return await _out(db, ctx, spool)
 
 
@@ -275,7 +203,7 @@ async def delete_spool(
     ).first()
     if has_usage is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, "spool has usage history; archive it instead")
-    pids = await _slot_printer_ids(db, spool_id)  # slot rows cascade away with the spool
+    pids = await spool_ops.slot_printer_ids(db, spool_id)  # slot rows cascade away with the spool
     await db.delete(spool)
     await db.commit()
     for pid in pids:
@@ -300,7 +228,7 @@ async def add_manual_usage(
     spool.weight_used_g += payload.grams
     db.add(row)
     await db.commit()
-    await _wake_slot_printers(db, settings, spool_id)
+    await spool_ops.wake_slot_printers(db, settings, spool_id)
     await db.refresh(row)
     return UsageRowOut(
         id=row.id,

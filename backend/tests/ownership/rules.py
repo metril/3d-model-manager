@@ -98,6 +98,8 @@ POST /api/profiles/import
 POST /api/cloud-presets/{source}/sync
 PATCH /api/recipes/{recipe_id}
 DELETE /api/recipes/{recipe_id}
+POST /api/profiles/{profile_id}/history/{version}/restore
+POST /api/recipes/{recipe_id}/history/{version}/restore
 PATCH /api/slicer-pipelines/{pipeline_id}
 DELETE /api/slicer-pipelines/{pipeline_id}
 PATCH /api/ext/v2/queue/{entry_id}
@@ -114,6 +116,13 @@ MCP update_model
 MCP create_version
 MCP set_assembly
 MCP set_design_source
+MCP save_spool
+MCP move_files
+MCP copy_file
+MCP set_cover
+MCP start_slice
+MCP cancel_slice
+MCP restore_version
 """
 
 # Shared lists: anyone with the permission adds, only admins change or delete.
@@ -166,6 +175,10 @@ POST /api/ext/v2/library/models
 POST /api/slicer/intake
 POST /api/ext/imports
 MCP create_model
+MCP create_material
+MCP create_category
+MCP save_profile
+MCP save_recipe
 """
 
 # Uses things (others' included) without changing them.
@@ -191,6 +204,14 @@ MCP get_assembly_image
 MCP get_design_source
 MCP get_upload_instructions
 MCP get_download_url
+MCP find_profiles
+MCP get_profile
+MCP compare_profiles
+MCP list_recipes
+MCP get_slice
+MCP compare_slices
+MCP list_spools
+MCP list_materials
 """
 
 # The queue reviewer's job.

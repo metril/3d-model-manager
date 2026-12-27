@@ -1041,6 +1041,7 @@ async def requeue_retargeted(db: AsyncSession, recipe_id: int, ctx: AuthContext)
                 status.HTTP_409_CONFLICT,
                 "prints are waiting on this recipe: save a copy instead",
             )
+        return  # nothing to move, so the queue lock isn't taken
     if _may_jump(ctx):
         return
     await db.execute(select(func.pg_advisory_xact_lock(QUEUE_POSITION_LOCK)))

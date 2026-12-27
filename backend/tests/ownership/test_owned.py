@@ -29,6 +29,7 @@ from app.models import (
     SliceJob,
     SlicerPipeline,
     SlicerProfile,
+    SlicerVersion,
     Spool,
 )
 from app.models.enums import (
@@ -53,7 +54,7 @@ from app.models.inventory import (
 from app.models.kprofiles import SpoolKProfile
 from app.models.library import Material, PrintBatch
 from app.models.printing import PrintArchive
-from app.services import cloud_presets
+from app.services import cloud_presets, slicer_history
 from app.services.permissions import PERMS
 from tests.ownership import rules
 from tests.test_mcp import app, connect  # noqa: F401  (fixture)
@@ -295,8 +296,9 @@ class World:
             )
         )
 
-    async def key(self, scope: str) -> dict[str, str]:
-        r = await self.client.post("/api/settings/api-keys", json={"label": "k", "scopes": [scope]})
+    async def key(self, *scopes: str) -> dict[str, str]:
+        body = {"label": "k", "scopes": list(scopes)}
+        r = await self.client.post("/api/settings/api-keys", json=body)
         assert r.status_code == 201, r.text
         return {"X-API-Key": r.json()["key"]}
 
@@ -858,6 +860,22 @@ simple(
 simple("DELETE /api/recipes/{recipe_id}", "recipe", lambda r: f"/api/recipes/{r.id}")
 
 
+@case("POST /api/profiles/{profile_id}/history/{version}/restore")
+async def _restore_profile(w):
+    p = await w.profile(data={"name": "Mine", "layer_height": "0.2"})
+    snap = slicer_history.snapshot(p) | {"data": {"name": "Mine", "layer_height": "0.3"}}
+    await w.add(SlicerVersion(profile_id=p.id, version=1, snapshot=snap))
+    return "POST", f"/api/profiles/{p.id}/history/1/restore", {}
+
+
+@case("POST /api/recipes/{recipe_id}/history/{version}/restore")
+async def _restore_recipe(w):
+    r = await w.recipe()
+    snap = slicer_history.snapshot(r) | {"name": "Older"}
+    await w.add(SlicerVersion(recipe_id=r.id, version=1, snapshot=snap))
+    return "POST", f"/api/recipes/{r.id}/history/1/restore", {}
+
+
 async def _pipeline(w):
     r = await w.recipe()
     return await w.add(
@@ -1162,9 +1180,22 @@ async def test_commit_rechecks_ownership(people, db_session):
 async def test_mcp_write_tools_refuse_others(people, db_session, app, tool):  # noqa: F811
     w, clients = people
     m, fid = await w.model(), await w.file_id()
+    spool = await w.spool()
+    job = await w.add(SliceJob(file_id=fid, created_by_user_id=w.owner.id, via="key"))
+    profile = await w.profile()
     w.client = clients["intruder"]
-    headers = await w.key("library")
+    area = {"save_spool": "inventory", "start_slice": "slice", "cancel_slice": "slice"}
+    area |= dict.fromkeys(("move_files", "copy_file", "set_cover"), "files")
+    area["restore_version"] = "profiles"
+    headers = await w.key(*{"library", area.get(tool, "library")})
     args = {
+        "restore_version": {"kind": "profile", "id": profile.id, "version": 1},
+        "save_spool": {"spool_id": spool.id, "spool": {"brand": "x"}},
+        "start_slice": {"file_id": fid, "base": "file"},
+        "cancel_slice": {"job_id": str(job.id)},
+        "move_files": {"moves": [{"file_id": fid, "path": "stolen.stl"}]},
+        "copy_file": {"file_id": fid, "path": "stolen.stl"},
+        "set_cover": {"model_id": m["id"], "file_id": fid},
         "update_model": {"model_id": m["id"], "changes": {"description": "x"}},
         "create_version": {"model_id": m["id"], "new_version": {"base_version_id": m["rid"]}},
         "set_assembly": {
@@ -1180,6 +1211,7 @@ async def test_mcp_write_tools_refuse_others(people, db_session, app, tool):  # 
     }[tool]
     before = await _snapshot(db_session)
     async with connect(app, headers) as client:
+        assert tool in {t.name for t in (await client.list_tools()).tools}
         result = await client.call_tool(tool, args)
     assert result.is_error
     _unchanged(before, await _snapshot(db_session))

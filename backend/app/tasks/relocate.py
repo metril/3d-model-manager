@@ -44,28 +44,35 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import unicodedata
 import uuid
 from datetime import UTC, datetime
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
+from blake3 import blake3
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
+from app.importers.download import StagedFile
 from app.models import File, FileLocation, Model, Revision
 from app.models.tag_links import model_file_tags
-from app.services import assembly_files, jobs, layout, pending_deletes
+from app.services import assembly_files, jobs, layout, pending_deletes, spool
 from app.services.library import (
+    AI_MADE,
     _escape_like,
     file_store_pending_sync,
+    get_live_file_sync,
     lock_model_row_sync,
     move_target_clash,
+    store_imported_file_sync,
     validate_move_target,
 )
 from app.services.storage_backends import (
     backend_for_id_sync,
     location_for_id_sync,
+    resolve_backend_for_file_sync,
     resolve_default_backend_sync,
 )
 from app.services.storage_tree import rewrite_folder_path
@@ -639,3 +646,139 @@ def move_model_files(self, job_id: str, model_id: int, moves: list[list]) -> Non
             jobs.mark_done(s, job_id)
     except Exception:
         logger.warning("move_files %s: succeeded but marking done failed", job_id, exc_info=True)
+
+
+# -- copying one file -------------------------------------------------------
+
+
+@celery_app.task(
+    name="app.tasks.relocate.copy_model_file",
+    bind=True,
+    max_retries=3,
+    soft_time_limit=LONG_SOFT_TIME_LIMIT_S,
+    time_limit=LONG_TIME_LIMIT_S,
+)
+def copy_model_file(
+    self, job_id: str, file_id: int, revision_id: int, path: str, user_id: int
+) -> None:
+    """Copy a file to a new path of the same model's current version. The bytes
+    go through the spool like an upload (read with no lock held), and the store
+    job writes them without replacing anything."""
+    settings = get_settings()
+    with base.sync_session() as s:
+        jobs.mark_running(s, job_id)
+    token = uuid.uuid4()
+    staged_path = spool.spool_path(settings, token)
+    created: list[int] = []
+    try:
+        _copy_model_file(settings, token, staged_path, file_id, revision_id, path, user_id, created)
+    except _TRANSIENT as exc:
+        if not created:
+            staged_path.unlink(missing_ok=True)
+            if self.request.retries < self.max_retries and not isinstance(exc, _PERMANENT):
+                raise self.retry(exc=exc, countdown=15 * 2**self.request.retries) from exc
+        with base.sync_session() as s:
+            jobs.mark_failed(s, job_id, str(exc))
+        return
+    except Exception as exc:
+        if not created:  # else the new file's store job owns the spool file
+            staged_path.unlink(missing_ok=True)
+        with base.sync_session() as s:
+            jobs.mark_failed(s, job_id, str(exc))
+        return
+    with base.sync_session() as s:
+        jobs.mark_done(s, job_id)
+
+
+def _copy_model_file(
+    settings: Settings,
+    token: uuid.UUID,
+    staged_path: Path,
+    file_id: int,
+    revision_id: int,
+    path: str,
+    user_id: int,
+    created: list[int],
+) -> None:
+    with base.sync_session() as s:
+        source = get_live_file_sync(s, file_id)
+        if source is None:
+            raise ValueError("the file to copy is gone")
+        blob_hash, key = source.blob_hash, source.storage_path
+        kind, format_ = source.blob.kind, source.blob.format
+        backend = resolve_backend_for_file_sync(s, settings, source)
+    with base.sync_session() as s:
+        done = s.scalar(
+            select(File.id).where(
+                File.revision_id == revision_id,
+                File.rel_path == path,
+                File.blob_hash == blob_hash,
+            )
+        )
+        if done is not None:
+            return  # a redelivered task: already copied
+        target = s.get(Revision, revision_id)
+        model = s.get(Model, target.model_id) if target is not None else None
+        if model is None:
+            raise ValueError("the model changed meanwhile: nothing was copied")
+        destination = layout.file_key(model.slug, target.dir_name, path)
+        new_backend, _ = resolve_default_backend_sync(s, settings)
+    # A file nobody recorded sits there: the store would pick another name.
+    if new_backend.exists(destination):
+        raise ValueError(
+            f"a file the library does not know is already at {path!r}: nothing was copied; "
+            "choose another name"
+        )
+    spool.ensure_space(settings)
+    hasher, size = blake3(), 0
+    with staged_path.open("wb") as fh:
+        for chunk in backend.read(key):
+            hasher.update(chunk)
+            size += fh.write(chunk)
+    if hasher.hexdigest() != blob_hash:
+        raise ValueError("the stored file does not match its record; scan the library")
+
+    with base.sync_session() as s:
+        model_id = s.scalar(select(Revision.model_id).where(Revision.id == revision_id))
+        lock_model_row_sync(s, model_id)
+        model = s.get(Model, model_id)
+        revision = s.get(Revision, revision_id)
+        if (
+            model is None
+            or model.deleted_at is not None
+            or model.created_by_user_id != user_id
+            or model.current_revision_id != revision_id
+        ):
+            raise ValueError("the model changed meanwhile: nothing was copied")
+        others = s.scalars(select(File.rel_path).where(File.revision_id == revision_id))
+        nfc = unicodedata.normalize
+        if (
+            clash := move_target_clash(nfc("NFC", path), (nfc("NFC", o) for o in others))
+        ) is not None:
+            if clash == path and s.scalar(
+                select(File.id).where(
+                    File.revision_id == revision_id,
+                    File.rel_path == path,
+                    File.blob_hash == blob_hash,
+                )
+            ):
+                return  # a redelivered task: already copied
+            raise ValueError(f"{path!r} is taken meanwhile by {clash!r}: nothing was copied")
+        store_imported_file_sync(
+            s,
+            model=model,
+            revision=revision,
+            staged=StagedFile(
+                token=token,
+                spool_path=staged_path,
+                blob_hash=blob_hash,
+                size=size,
+                rel_path=path,
+                kind=kind,
+                format_=format_,
+            ),
+            exact=True,
+            source_meta={AI_MADE: "copy"},  # only tools copy this way
+            created_by_user_id=user_id,
+            created=created,
+        )

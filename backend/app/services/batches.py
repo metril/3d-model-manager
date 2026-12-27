@@ -233,7 +233,10 @@ async def _resolve_file_id(db: AsyncSession, settings: Settings, batch: PrintBat
     found = await library.newest_printable_files(db, settings, [model.current_revision_id])
     printable = found.get(model.current_revision_id)
     if printable is None:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "batch has no printable file")
+        detail = "batch has no printable file"
+        if await library.ai_sliced_revisions(db, [model.current_revision_id]):
+            detail = library.ONLY_AI_MADE
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail)
     return printable.id
 
 

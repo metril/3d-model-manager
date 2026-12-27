@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import tempfile
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -22,17 +21,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import (
-    AuthContext,
-    require_perm,
-    require_session,
-    visible_printer_ids,
-)
+from app.api.deps import AuthContext, require_perm, require_session
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.models import File, Printer, PrintRecipe, SlicerPipeline, SlicerProfile
 from app.models.enums import Fanout, ProfileKind, ProfileSource
 from app.schemas.slicing import (
+    HistoryEntryOut,
     ProfileCompareOut,
     ProfileImportOut,
     ProfileIn,
@@ -49,14 +44,9 @@ from app.schemas.slicing import (
     RecipeUpdate,
     SlicerHealthOut,
 )
-from app.services import ownership, slicer_history
-from app.services import profile_settings as ps
+from app.services import ownership, profile_ops, recipe_ops, slicer_history
 from app.services import queue as queue_service
 from app.services.mcp_guard import deny_over_mcp
-from app.services.print_plan import recipe_compatibility_reason, recipe_scope_reason
-from app.services.profile_scope import scope_for_printer
-from app.services.profile_sections import sections_payload
-from app.services.redis_pool import get_async_redis
 from app.services.server_config import get_server_config
 from app.services.slicer_client import (
     SlicerError,
@@ -68,7 +58,6 @@ from app.services.slicer_profiles import (
     ProfileImportError,
     apply_meta,
     dedup_stock_profiles,
-    derive_profile_meta,
     filter_for_models,
     has_vendor_manifest,
     parse_bundle,
@@ -90,166 +79,9 @@ router = APIRouter(tags=["profiles"])
 slicer_status_router = APIRouter(prefix="/slicer", tags=["slicer"])
 
 
-def _profile_out(profile: SlicerProfile, *, with_data: bool) -> ProfileOut:
-    return ProfileOut(
-        id=profile.id,
-        name=profile.name,
-        kind=profile.kind,
-        printer_model=profile.printer_model,
-        nozzle_mm=profile.nozzle_mm,
-        source=profile.source,
-        printer_model_key=profile.printer_model_key,
-        compat=profile.compat,
-        layer_height_mm=profile.layer_height_mm,
-        cloud_source=profile.cloud_source,
-        created_by_user_id=profile.created_by_user_id,
-        created_at=profile.created_at,
-        updated_at=profile.updated_at,
-        data=profile.data if with_data else None,
-    )
-
-
-async def _stamp_profiles(
-    db: AsyncSession, ctx: AuthContext, pairs: list[tuple[ProfileOut, SlicerProfile]]
-) -> None:
-    await ownership.stamp(
-        db,
-        ctx,
-        [(o, ownership.profile_owner(row)) for o, row in pairs],
-        perm="inventory:write",
-    )
-
-
-async def _profile_full(db: AsyncSession, ctx: AuthContext, profile: SlicerProfile) -> ProfileOut:
-    out = _profile_out(profile, with_data=True)
-    await _stamp_profiles(db, ctx, [(out, profile)])
-    return out
-
-
-async def _get_profile_or_404(db: AsyncSession, profile_id: int) -> SlicerProfile:
-    profile = await db.get(SlicerProfile, profile_id)
-    if profile is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "profile not found")
-    return profile
-
-
-async def _recipe_outs(
-    db: AsyncSession, ctx: AuthContext, rows: Sequence[PrintRecipe]
-) -> list[RecipeOut]:
-    """``RecipeOut`` rows with their process profile's name + layer height,
-    resolved with one query for all recipes (no N+1)."""
-    ids = {r.process_profile_id for r in rows} | {r.printer_profile_id for r in rows}
-    found_rows: dict[int, tuple[str, float | None, float | None]] = {}
-    if ids:
-        found = await db.execute(
-            select(
-                SlicerProfile.id,
-                SlicerProfile.name,
-                SlicerProfile.layer_height_mm,
-                SlicerProfile.nozzle_mm,
-            ).where(SlicerProfile.id.in_(ids))
-        )
-        found_rows = {pid: (name, lh, nz) for pid, name, lh, nz in found.all()}
-    out = []
-    for row in rows:
-        item = RecipeOut.model_validate(row, from_attributes=True)
-        proc = found_rows.get(row.process_profile_id)
-        printer = found_rows.get(row.printer_profile_id)
-        item.process_profile_name = proc[0] if proc else None
-        item.process_layer_height_mm = proc[1] if proc else None
-        item.printer_profile_name = printer[0] if printer else None
-        item.printer_nozzle_mm = printer[2] if printer else None
-        out.append(item)
-    await ownership.stamp(db, ctx, [(o, o.created_by_user_id) for o in out], perm="inventory:write")
-    return out
-
-
-async def _get_recipe_or_404(db: AsyncSession, recipe_id: int) -> PrintRecipe:
-    recipe = await db.get(PrintRecipe, recipe_id)
-    if recipe is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "recipe not found")
-    return recipe
-
-
 # ---------------------------------------------------------------------------
 # Profiles
 # ---------------------------------------------------------------------------
-
-
-def _ilike_escape(q: str) -> str:
-    return "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-
-
-async def resolve_scope(
-    db: AsyncSession,
-    settings: Settings,
-    ctx: AuthContext,
-    printer_id: int | None,
-    nozzle_mm: float | None,
-) -> tuple[str | None, float | None, str | None]:
-    """`(printer_key, nozzle, nozzle_source)` for the list endpoints. Without a
-    printer only an explicit nozzle override scopes anything."""
-    if printer_id is None:
-        return None, nozzle_mm, ("override" if nozzle_mm is not None else None)
-    visible = visible_printer_ids(ctx)
-    if visible is not None and printer_id not in visible:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "printer not found")
-    client = get_async_redis(settings.redis_url)
-    try:
-        return await scope_for_printer(db, client, printer_id, nozzle_mm)
-    except LookupError:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "printer not found") from None
-    finally:
-        await client.aclose()
-
-
-async def _derive_meta(
-    db: AsyncSession,
-    kind: ProfileKind,
-    name: str,
-    data: dict,
-    printer_model: str | None,
-    nozzle_mm: float | None,
-):
-    """Scope metadata for an API-written profile; `inherits` parents and
-    `compatible_printers` entries resolve against local rows."""
-    refs = {str(data["inherits"])} if data.get("inherits") else set()
-    refs |= {str(x) for x in data.get("compatible_printers") or [] if isinstance(x, str)}
-    by_kind_name: dict[tuple[ProfileKind, str], SlicerProfile] = {}
-    if refs:
-        found = (
-            (
-                await db.execute(
-                    select(SlicerProfile).where(
-                        SlicerProfile.name.in_(refs),
-                        SlicerProfile.kind.in_([kind, ProfileKind.PRINTER]),
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        by_kind_name = {(r.kind, r.name): r for r in found}
-
-    def parent_lookup(pname: str):
-        from app.services.slicer_profiles import compat_entries
-
-        row = by_kind_name.get((kind, pname))
-        return compat_entries(row) if row is not None else None
-
-    def machine_lookup(mname: str):
-        row = by_kind_name.get((ProfileKind.PRINTER, mname))
-        return (row.printer_model, row.nozzle_mm) if row is not None else None
-
-    return derive_profile_meta(
-        kind,
-        data,
-        name=name,
-        parent_lookup=parent_lookup,
-        machine_lookup=machine_lookup,
-        printer_model=printer_model,
-        nozzle_mm=nozzle_mm,
-    )
 
 
 @router.get("/profiles", response_model=ProfileListOut)
@@ -279,16 +111,20 @@ async def list_profiles(
     if printer_model is not None:
         stmt = stmt.where(SlicerProfile.printer_model == printer_model)
     if q and q.strip():
-        stmt = stmt.where(SlicerProfile.name.ilike(_ilike_escape(q.strip()), escape="\\"))
+        stmt = stmt.where(
+            SlicerProfile.name.ilike(profile_ops.ilike_escape(q.strip()), escape="\\")
+        )
     rows = list((await db.execute(stmt)).scalars().all())
     total = len(rows)
 
-    printer_key, nozzle, source = await resolve_scope(db, settings, ctx, printer_id, nozzle_mm)
+    printer_key, nozzle, source = await profile_ops.resolve_scope(
+        db, settings, ctx, printer_id, nozzle_mm
+    )
     rows = sort_profiles(rows, printer_key, nozzle)
     scoped = printer_id is not None or nozzle_mm is not None or layer_height_mm is not None
     kept: list[tuple[SlicerProfile, ProfileOut]] = []
     for row in rows:
-        out = _profile_out(row, with_data=full)
+        out = profile_ops.profile_out(row, with_data=full)
         if printer_key is not None:
             out.preferred = profile_preferred(row, printer_key, nozzle)
         if scoped:
@@ -309,7 +145,7 @@ async def list_profiles(
         for _, o in kept:
             if o.id in overriding:
                 o.overrides_stock = True
-    await _stamp_profiles(db, ctx, [(o, r) for r, o in kept])
+    await profile_ops.stamp_profiles(db, ctx, [(o, r) for r, o in kept])
     items = [o for _, o in kept]
     return ProfileListOut(
         items=items,
@@ -319,59 +155,13 @@ async def list_profiles(
     )
 
 
-async def _settings_out(
-    db: AsyncSession, ctx: AuthContext, profile: SlicerProfile
-) -> ProfileSettingsOut:
-    chain = await ps.parent_chain(db, profile)
-    built = ps.build_settings(profile, chain)
-    inherits = (profile.data or {}).get("inherits")
-    parent = chain[0] if chain else None
-    out = ProfileSettingsOut(
-        id=profile.id,
-        name=profile.name,
-        kind=profile.kind,
-        source=profile.source,
-        read_only=ps.is_system(profile),
-        inherits=inherits if isinstance(inherits, str) else None,
-        parent=ProfileParentOut(id=parent.id, name=parent.name) if parent else None,
-        sections=sections_payload(profile.kind),
-        **built,
-    )
-    await ownership.stamp(
-        db, ctx, [(out, ownership.profile_owner(profile))], perm="inventory:write"
-    )
-    return out
-
-
 @router.get("/profiles/compare", response_model=ProfileCompareOut)
 async def compare_profiles(ids: str, db: AsyncSession = Depends(get_db)) -> ProfileCompareOut:
-    try:
-        wanted = list(dict.fromkeys(int(x) for x in ids.split(",") if x.strip()))
-    except ValueError:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "ids must be integers") from None
-    if len(wanted) < 2 or len(wanted) > 8:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "compare 2 to 8 profiles")
-    rows = {
-        p.id: p
-        for p in (await db.execute(select(SlicerProfile).where(SlicerProfile.id.in_(wanted))))
-        .scalars()
-        .all()
-    }
-    if len(rows) != len(wanted):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "profile not found")
-    profiles = [rows[i] for i in wanted]
-    if len({p.kind for p in profiles}) != 1:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, "profiles must all be the same kind"
-        )
-    resolved = []
-    for p in profiles:
-        eff, _parent = ps.resolved_pair(p, await ps.parent_chain(db, p))
-        resolved.append((p, eff))
+    profiles = await profile_ops.load_many(db, ids)
     return ProfileCompareOut(
         kind=profiles[0].kind,
         profiles=[ProfileParentOut(id=p.id, name=p.name) for p in profiles],
-        rows=ps.compare(resolved),
+        rows=await profile_ops.compare_rows(db, profiles),
     )
 
 
@@ -381,19 +171,8 @@ async def get_profile_settings(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> ProfileSettingsOut:
-    return await _settings_out(db, ctx, await _get_profile_or_404(db, profile_id))
-
-
-async def _checked_edit(
-    db: AsyncSession, profile: SlicerProfile, payload: ProfileSettingsPatch
-) -> dict:
-    """Validated new ``data`` for ``profile`` with ``payload`` applied."""
-    chain = await ps.parent_chain(db, profile)
-    effective, parent_eff = ps.resolved_pair(profile, chain)
-    error = ps.validate_edit(effective, profile.kind, payload.set, payload.reset)
-    if error:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, error)
-    return ps.apply_edit(profile.data or {}, parent_eff, payload.set, payload.reset)
+    profile = await profile_ops.get_or_404(db, profile_id)
+    return await profile_ops.settings_out(db, ctx, profile)
 
 
 @router.patch(
@@ -407,25 +186,7 @@ async def update_profile_settings(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> ProfileSettingsOut:
-    profile = await _get_profile_or_404(db, profile_id)
-    ownership.require_profile_edit(ctx, profile, "edit")
-    await db.run_sync(slicer_history.lock, profile)
-    before = slicer_history.snapshot(profile)
-    if ps.is_system(profile):
-        raise HTTPException(
-            status.HTTP_409_CONFLICT, "system profiles are read-only; save as a new profile"
-        )
-    profile.data = await _checked_edit(db, profile, payload)
-    apply_meta(
-        profile,
-        await _derive_meta(
-            db, profile.kind, profile.name, profile.data, profile.printer_model, profile.nozzle_mm
-        ),
-    )
-    await db.run_sync(slicer_history.record, profile, before, ctx.user.id)
-    await db.commit()
-    await db.refresh(profile)
-    return await _settings_out(db, ctx, profile)
+    return await profile_ops.update_settings(db, ctx, profile_id, payload)
 
 
 @router.post(
@@ -440,45 +201,30 @@ async def save_profile_settings_as(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> ProfileSettingsOut:
-    """New user profile from ``profile`` plus the given overrides. It inherits
-    the source's parent (or the source itself when that is a system preset)."""
-    src = await _get_profile_or_404(db, profile_id)
-    clash = await db.execute(
-        select(SlicerProfile.id).where(
-            SlicerProfile.kind == src.kind, SlicerProfile.name == payload.name
-        )
-    )
-    if clash.first() is not None:
-        raise HTTPException(status.HTTP_409_CONFLICT, "a profile with that name exists")
-    chain = await ps.parent_chain(db, src)
-    effective, _ = ps.resolved_pair(src, chain)
-    error = ps.validate_edit(effective, src.kind, payload.set, payload.reset)
-    if error:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, error)
-    parent_name = src.name if ps.is_system(src) else (src.data or {}).get("inherits")
-    base = dict(src.data or {})
-    base["name"] = payload.name
-    if parent_name:
-        base["inherits"] = parent_name
-    parent_eff = effective if ps.is_system(src) else ps.resolved_pair(src, chain)[1]
-    data = ps.apply_edit(base, parent_eff, payload.set, payload.reset)
-    profile = SlicerProfile(
-        name=payload.name,
-        kind=src.kind,
-        printer_model=src.printer_model,
-        nozzle_mm=src.nozzle_mm,
-        data=data,
-        source=ProfileSource.BUILTIN,
-        created_by_user_id=ctx.user.id,
-    )
-    apply_meta(
-        profile,
-        await _derive_meta(db, src.kind, payload.name, data, src.printer_model, src.nozzle_mm),
-    )
-    db.add(profile)
-    await db.commit()
-    await db.refresh(profile)
-    return await _settings_out(db, ctx, profile)
+    return await profile_ops.save_as(db, ctx, profile_id, payload)
+
+
+@router.get("/profiles/{profile_id}/history", response_model=list[HistoryEntryOut])
+async def get_profile_history(
+    profile_id: int,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> list[dict]:
+    return await slicer_history.entries(db, await profile_ops.get_or_404(db, profile_id))
+
+
+@router.post(
+    "/profiles/{profile_id}/history/{version}/restore",
+    response_model=ProfileSettingsOut,
+    dependencies=[Depends(require_perm("inventory:write"))],
+)
+async def restore_profile_version(
+    profile_id: int,
+    version: int,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> ProfileSettingsOut:
+    return await profile_ops.restore_for_person(db, ctx, profile_id, version)
 
 
 @router.get("/profiles/{profile_id}", response_model=ProfileOut)
@@ -487,7 +233,8 @@ async def get_profile(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> ProfileOut:
-    return await _profile_full(db, ctx, await _get_profile_or_404(db, profile_id))
+    profile = await profile_ops.get_or_404(db, profile_id)
+    return await profile_ops.profile_full(db, ctx, profile)
 
 
 @router.post(
@@ -501,30 +248,7 @@ async def create_profile(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> ProfileOut:
-    profile = SlicerProfile(
-        name=payload.name,
-        kind=payload.kind,
-        printer_model=payload.printer_model,
-        nozzle_mm=payload.nozzle_mm,
-        data=payload.data,
-        source=ProfileSource.BUILTIN,
-        created_by_user_id=ctx.user.id,
-    )
-    apply_meta(
-        profile,
-        await _derive_meta(
-            db,
-            payload.kind,
-            payload.name,
-            payload.data,
-            payload.printer_model,
-            payload.nozzle_mm,
-        ),
-    )
-    db.add(profile)
-    await db.commit()
-    await db.refresh(profile)
-    return await _profile_full(db, ctx, profile)
+    return await profile_ops.create(db, ctx, payload)
 
 
 @router.patch(
@@ -538,31 +262,7 @@ async def update_profile(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> ProfileOut:
-    profile = await _get_profile_or_404(db, profile_id)
-    ownership.require_profile_edit(ctx, profile, "edit")
-    changes = payload.model_dump(exclude_unset=True)
-    await db.run_sync(slicer_history.lock, profile)
-    before = slicer_history.snapshot(profile)
-    for field, value in changes.items():
-        setattr(profile, field, value)
-    if changes.keys() & {"name", "data", "printer_model", "nozzle_mm"}:
-        apply_meta(
-            profile,
-            await _derive_meta(
-                db,
-                profile.kind,
-                profile.name,
-                profile.data,
-                profile.printer_model,
-                profile.nozzle_mm,
-            ),
-        )
-    if changes and profile.source is ProfileSource.SYNCED:
-        profile.source = ProfileSource.BUILTIN  # user-edited: a re-sync must not overwrite it
-    await db.run_sync(slicer_history.record, profile, before, ctx.user.id)
-    await db.commit()
-    await db.refresh(profile)
-    return await _profile_full(db, ctx, profile)
+    return await profile_ops.update(db, ctx, profile_id, payload)
 
 
 @router.delete(
@@ -576,7 +276,7 @@ async def delete_profile(
     ctx: AuthContext = Depends(require_session),
 ) -> None:
     deny_over_mcp()
-    profile = await _get_profile_or_404(db, profile_id)
+    profile = await profile_ops.get_or_404(db, profile_id)
     ownership.require_profile_edit(ctx, profile, "delete")
 
     recipes = (await db.execute(select(PrintRecipe))).scalars().all()
@@ -761,54 +461,6 @@ async def _import_from_dicts(
 # ---------------------------------------------------------------------------
 
 
-async def _validate_recipe(
-    db: AsyncSession, ctx: AuthContext, data: dict[str, Any], *, existing: PrintRecipe | None
-) -> None:
-    merged = {
-        "printer_profile_id": existing.printer_profile_id if existing else None,
-        "process_profile_id": existing.process_profile_id if existing else None,
-        "filament_profile_ids": existing.filament_profile_ids if existing else [],
-        "fanout": existing.fanout if existing else Fanout.SINGLE,
-        "n": existing.n if existing else None,
-        "target_printer_id": existing.target_printer_id if existing else None,
-    }
-    merged.update({k: v for k, v in data.items() if k in merged})
-
-    printer_profile = await db.get(SlicerProfile, merged["printer_profile_id"])
-    if printer_profile is None or printer_profile.kind != ProfileKind.PRINTER:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            "printer_profile_id must be a kind=printer profile",
-        )
-
-    process_profile = await db.get(SlicerProfile, merged["process_profile_id"])
-    if process_profile is None or process_profile.kind != ProfileKind.PROCESS:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT,
-            "process_profile_id must be a kind=process profile",
-        )
-
-    for filament_id in merged["filament_profile_ids"] or []:
-        if filament_id is None:
-            continue
-        filament_profile = await db.get(SlicerProfile, filament_id)
-        if filament_profile is None or filament_profile.kind != ProfileKind.FILAMENT:
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_CONTENT,
-                f"filament_profile_ids[{filament_id}] must be a kind=filament profile",
-            )
-
-    if merged["fanout"] == Fanout.FIRST_N and not (merged["n"] and merged["n"] >= 1):
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "fanout=first_n requires n >= 1")
-
-    target_printer_id = merged["target_printer_id"]
-    if target_printer_id is not None:
-        printer = await db.get(Printer, target_printer_id)
-        if printer is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "target printer not found")
-        ctx.require_printer(target_printer_id, "print")
-
-
 @router.get("/recipes", response_model=list[RecipeOut])
 async def list_recipes(
     printer_id: int | None = None,
@@ -820,43 +472,16 @@ async def list_recipes(
     settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_session),
 ) -> list[RecipeOut]:
-    stmt = select(PrintRecipe).order_by(PrintRecipe.name)
-    if q and q.strip():
-        stmt = stmt.where(PrintRecipe.name.ilike(_ilike_escape(q.strip()), escape="\\"))
-    rows = (await db.execute(stmt)).scalars().all()
-    out = await _recipe_outs(db, ctx, rows)
-    scoped = printer_id is not None or nozzle_mm is not None or layer_height_mm is not None
-    if not scoped:
-        return out
-    # resolve_scope first: an invisible printer is a 404 just like a missing one.
-    printer_key, nozzle, _source = await resolve_scope(db, settings, ctx, printer_id, nozzle_mm)
-    printer = None
-    if printer_id is not None:
-        printer = await db.get(Printer, printer_id)
-        if printer is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "printer not found")
-        ctx.require_printer(printer_id, "print")
-    profiles = {p.id: p for p in (await db.execute(select(SlicerProfile))).scalars().all()}
-    names = {pid: name for pid, name in (await db.execute(select(Printer.id, Printer.name))).all()}
-    kept: list[RecipeOut] = []
-    for recipe, item in zip(rows, out, strict=True):
-        reason = None
-        if printer is not None:
-            printer_profile = profiles.get(recipe.printer_profile_id)
-            reason = recipe_compatibility_reason(
-                recipe,
-                printer_profile.printer_model if printer_profile else None,
-                printer,
-                names.get(recipe.target_printer_id),
-            )
-        reason = reason or recipe_scope_reason(
-            recipe, printer_key, nozzle, profiles, layer_height_mm
-        )
-        item.compatible = reason is None
-        item.incompatible_reason = reason
-        if reason is None or not compatible_only:
-            kept.append(item)
-    return kept
+    return await recipe_ops.listing(
+        db,
+        settings,
+        ctx,
+        printer_id=printer_id,
+        nozzle_mm=nozzle_mm,
+        layer_height_mm=layer_height_mm,
+        compatible_only=compatible_only,
+        q=q,
+    )
 
 
 @router.get("/recipes/{recipe_id}", response_model=RecipeOut)
@@ -865,8 +490,31 @@ async def get_recipe(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> RecipeOut:
-    recipe = await _get_recipe_or_404(db, recipe_id)
-    return (await _recipe_outs(db, ctx, [recipe]))[0]
+    recipe = await recipe_ops.get_or_404(db, recipe_id)
+    return (await recipe_ops.outs(db, ctx, [recipe]))[0]
+
+
+@router.get("/recipes/{recipe_id}/history", response_model=list[HistoryEntryOut])
+async def get_recipe_history(
+    recipe_id: int,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> list[dict]:
+    return await slicer_history.entries(db, await recipe_ops.get_or_404(db, recipe_id))
+
+
+@router.post(
+    "/recipes/{recipe_id}/history/{version}/restore",
+    response_model=RecipeOut,
+    dependencies=[Depends(require_perm("inventory:write"))],
+)
+async def restore_recipe_version(
+    recipe_id: int,
+    version: int,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> RecipeOut:
+    return await recipe_ops.restore_for_person(db, ctx, recipe_id, version)
 
 
 GENERATED_KEY = "tdmm_generated_by"  # in ``SlicerProfile.data``: made by recipe-from-file
@@ -878,7 +526,7 @@ async def get_recipe_settings(recipe_id: int, db: AsyncSession = Depends(get_db)
     profile, inherits-resolved, in the embedded-settings summary shape."""
     from app.services.file_settings import recipe_settings_summary
 
-    recipe = await _get_recipe_or_404(db, recipe_id)
+    recipe = await recipe_ops.get_or_404(db, recipe_id)
     wanted = [recipe.printer_profile_id, recipe.process_profile_id] + [
         i for i in recipe.filament_profile_ids or [] if i is not None
     ]
@@ -936,13 +584,7 @@ async def create_recipe(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> RecipeOut:
-    data = payload.model_dump()
-    await _validate_recipe(db, ctx, data, existing=None)
-    recipe = PrintRecipe(**data, created_by_user_id=ctx.user.id)
-    db.add(recipe)
-    await db.commit()
-    await db.refresh(recipe)
-    return (await _recipe_outs(db, ctx, [recipe]))[0]
+    return await recipe_ops.create(db, ctx, payload)
 
 
 async def create_recipe_from_file_settings(
@@ -1025,7 +667,7 @@ async def create_recipe_from_file_settings(
             source=ProfileSource.BUILTIN,
             created_by_user_id=ctx.user.id,
         )
-        apply_meta(row, await _derive_meta(db, kind, pname, data, None, None))
+        apply_meta(row, await profile_ops.derive_meta(db, kind, pname, data, None, None))
         db.add(row)
         generated.append(row)
         return row
@@ -1117,7 +759,7 @@ async def create_recipe_from_file_settings(
             ) from None
         raise HTTPException(status.HTTP_409_CONFLICT, "recipe_name_taken") from None
     await db.refresh(recipe)
-    return (await _recipe_outs(db, ctx, [recipe]))[0]
+    return (await recipe_ops.outs(db, ctx, [recipe]))[0]
 
 
 @router.patch(
@@ -1131,21 +773,7 @@ async def update_recipe(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> RecipeOut:
-    recipe = await _get_recipe_or_404(db, recipe_id)
-    ownership.require_edit(ctx, recipe.created_by_user_id, "recipe", "edit")
-    changes = payload.model_dump(exclude_unset=True)
-    await db.run_sync(slicer_history.lock, recipe)
-    before = slicer_history.snapshot(recipe)
-    await _validate_recipe(db, ctx, changes, existing=recipe)
-    target = ("target_printer_id", "target_printer_model", "printer_profile_id")
-    if any(f in changes and changes[f] != getattr(recipe, f) for f in target):
-        await queue_service.requeue_retargeted(db, recipe_id, ctx)
-    for field, value in changes.items():
-        setattr(recipe, field, value)
-    await db.run_sync(slicer_history.record, recipe, before, ctx.user.id)
-    await db.commit()
-    await db.refresh(recipe)
-    return (await _recipe_outs(db, ctx, [recipe]))[0]
+    return await recipe_ops.update(db, ctx, recipe_id, payload)
 
 
 @router.delete(
@@ -1159,7 +787,7 @@ async def delete_recipe(
     ctx: AuthContext = Depends(require_session),
 ) -> None:
     deny_over_mcp()
-    recipe = await _get_recipe_or_404(db, recipe_id)
+    recipe = await recipe_ops.get_or_404(db, recipe_id)
     ownership.require_edit(ctx, recipe.created_by_user_id, "recipe", "delete")
     used_by = await db.scalar(
         select(SlicerPipeline.name).where(SlicerPipeline.recipe_id == recipe_id).limit(1)

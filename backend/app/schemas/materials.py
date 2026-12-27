@@ -7,8 +7,9 @@
 from __future__ import annotations
 
 import re
+from typing import Annotated
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from app.schemas.library import NonEmptyStr
 
@@ -21,12 +22,15 @@ def _validate_color(value: str | None) -> str | None:
     return value
 
 
+_Name = Annotated[NonEmptyStr, StringConstraints(max_length=128)]
+
+
 class MaterialCreate(BaseModel):
-    name: NonEmptyStr
-    kind: str | None = None
+    name: _Name
+    kind: str | None = Field(default=None, max_length=64)
     color: str | None = None
-    vendor: str | None = None
-    notes: str | None = None
+    vendor: str | None = Field(default=None, max_length=128)
+    notes: str | None = Field(default=None, max_length=4000)
 
     @field_validator("color")
     @classmethod
@@ -40,11 +44,11 @@ class MaterialUpdate(BaseModel):
     mirrors ``CategoryUpdate``/``ModelPatch``'s patch semantics).
     """
 
-    name: NonEmptyStr | None = None
-    kind: str | None = None
+    name: _Name | None = None
+    kind: str | None = Field(default=None, max_length=64)
     color: str | None = None
-    vendor: str | None = None
-    notes: str | None = None
+    vendor: str | None = Field(default=None, max_length=128)
+    notes: str | None = Field(default=None, max_length=4000)
 
     @field_validator("color")
     @classmethod

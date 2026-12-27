@@ -50,7 +50,7 @@ import { Label } from "@/components/ui/label";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { formatDateTime } from "@/lib/format";
-import { pickBestSlicerFile } from "@/lib/slicers";
+import { byPickOrder, pickBestSlicerFile } from "@/lib/slicers";
 import { useActiveViewerBlob, useSelectedPlate } from "@/components/viewer/plates";
 import type { ModelDetail } from "@/api/types";
 
@@ -187,7 +187,7 @@ export function ModelHeader({
       ? viewerFile
       : slicerFile && isOrcaSlicerOpenable(slicerFile)
         ? slicerFile
-        : files.find((f) => f.verified_at && isOrcaSlicerOpenable(f));
+        : [...files].sort(byPickOrder).find((f) => f.verified_at && isOrcaSlicerOpenable(f));
   const slicerButton = useBuiltinSlicer(orcaFile);
   const sliceableFile =
     viewerFile && pickSliceableFile([viewerFile]) ? viewerFile : pickSliceableFile(files);

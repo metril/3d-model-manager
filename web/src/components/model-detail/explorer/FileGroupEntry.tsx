@@ -12,6 +12,7 @@ import { RevealContext } from "@/components/model-detail/explorer/explorerContex
 import { checkState, fileKey } from "@/components/model-detail/explorer/selection";
 import { useFileRowActions } from "@/components/model-detail/explorer/useFileRowActions";
 import { baseName } from "@/components/model-detail/explorer/tree";
+import { byPickOrder } from "@/lib/slicers";
 import { pickSliceableFile } from "@/components/slice/sliceable";
 import { useOrcaSlicerLauncher } from "@/components/orcaslicer/useOrcaSlicerLauncher";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { EXPLORER_SLOTS, explorerColumns } from "./rowLayout";
 import { DenseRow } from "@/components/ui/dense-row";
 import { FormatChip } from "@/components/ui/format-chip";
+import { AiSlicedChip } from "@/components/model-detail/explorer/AiSlicedChip";
 import type { OverflowGroup } from "@/components/ui/overflow-menu";
 import { SplitButton } from "@/components/ui/split-button";
 import { formatDate, humanizeBytes } from "@/lib/format";
@@ -70,9 +72,13 @@ export const FileGroupEntry = memo(function FileGroupEntry({
   const { layout, model, selectable } = entry;
   const keys = files.map((file) => fileKey(file.id));
   const state = checkState(selectedKeys, keys);
-  const sliced = files.find((file) => file.format === "gcode_3mf");
+  // Files sliced by AI are never picked for the group: a person opens their own row.
+  // The newest, by id: renaming changes nothing.
+  const sliced = files
+    .filter((file) => file.format === "gcode_3mf" && !file.source_meta?.ai_made)
+    .sort(byPickOrder)[0];
   // The group's one primary action follows its most advanced member: sliced -> Print, else Slice.
-  const leadFile = sliced ?? pickSliceableFile(files) ?? files[0];
+  const leadFile = sliced ?? pickSliceableFile(files) ?? [...files].sort(byPickOrder)[0];
   const lead = useFileRowActions({
     file: leadFile,
     model,
@@ -123,7 +129,12 @@ export const FileGroupEntry = memo(function FileGroupEntry({
         aria-label={t("explorer.selectGroup", { name: groupLabel })}
       />
     ) : null;
-  const chips = files.map((file) => <FormatChip key={file.id} file={file} />);
+  const chips = (
+    <>
+      {files.map((file) => <FormatChip key={file.id} file={file} />)}
+      <AiSlicedChip files={files} />
+    </>
+  );
   // A collapsed group would otherwise hide that one of its files is the source.
   const sourceLabel = files.find((file) => file.design_source_label)?.design_source_label;
   const split = (

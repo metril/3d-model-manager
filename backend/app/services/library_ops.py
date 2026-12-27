@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 
 import anyio
 from fastapi import HTTPException, Request, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -28,12 +28,15 @@ from app.models import (
     Job,
     Model,
     OAuthGrant,
+    PrintBatch,
+    PrintQueueEntry,
     Revision,
     Setting,
+    SliceJob,
     Tag,
     User,
 )
-from app.models.enums import DerivativeKind, DerivativeStatus
+from app.models.enums import BlobFormat, DerivativeKind, DerivativeStatus, QueueState
 from app.models.library import model_tags
 from app.schemas.ext_library import (
     ConversionOut,
@@ -414,6 +417,50 @@ async def list_versions(
     return [VersionOut(**_version(r, model.current_revision_id)) for r in rows]
 
 
+async def refuse_in_use(db: AsyncSession, model: Model, file_ids: Sequence[int]) -> None:
+    """409 while an unfinished queue entry, batch or slice uses one of these
+    files of ``model``'s current version: by name, or because it names the whole
+    model and would take that file."""
+    from app.services.slice_jobs import ACTIVE_STATES
+
+    newest = await db.scalar(
+        select(File.id)
+        .join(Blob, Blob.hash == File.blob_hash)
+        .where(
+            File.revision_id == model.current_revision_id,
+            Blob.format == BlobFormat.GCODE_3MF,
+            library.may_pick_automatically(),
+        )
+        .order_by(File.id.desc())
+        .limit(1)
+    )
+    takes_newest = newest is not None and newest in file_ids
+    queued = [
+        PrintQueueEntry.file_id.in_(file_ids),
+        PrintQueueEntry.sliced_file_id.in_(file_ids),
+    ]
+    batched = [PrintBatch.file_id.in_(file_ids)]
+    if takes_newest:
+        queued.append(and_(PrintQueueEntry.model_id == model.id, PrintQueueEntry.file_id.is_(None)))
+        batched.append(and_(PrintBatch.model_id == model.id, PrintBatch.file_id.is_(None)))
+    for stmt in (
+        # Failed and skipped prints count: a person can retry or resume them.
+        select(PrintQueueEntry.id).where(or_(*queued), PrintQueueEntry.state != QueueState.DONE),
+        # An active batch's prints are queue entries; only an undispatched one still picks.
+        select(PrintBatch.id).where(or_(*batched), PrintBatch.status.in_(("draft", "dispatching"))),
+        select(SliceJob.id).where(
+            SliceJob.file_id.in_(file_ids), SliceJob.state.in_(ACTIVE_STATES)
+        ),
+    ):
+        if await db.scalar(stmt.limit(1)) is not None:
+            raise OpError(
+                status.HTTP_409_CONFLICT,
+                "queued",
+                "a queued print uses this file: change it after the print, or ask the person "
+                "to take it off the queue",
+            )
+
+
 async def create_version(
     db: AsyncSession, settings: Settings, actor: Actor, model_id: int, body: VersionCreate
 ) -> VersionCreated:
@@ -424,6 +471,13 @@ async def create_version(
         raise OpError(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown_path", "_snapshots/ is reserved"
         )
+    if omit:
+        dropped = await db.scalars(
+            select(File.id).where(
+                File.revision_id == model.current_revision_id, File.rel_path.in_(omit)
+            )
+        )
+        await refuse_in_use(db, model, list(dropped))
     backend, _ = await resolve_default_backend(db, settings)
     try:
         revision = await library.create_revision(
@@ -588,6 +642,7 @@ async def upload_file(
         allow_duplicate=allow_duplicate,
         user_id=actor.user_id,
         new_path_only=True,
+        by_tool=True,  # the key API is what tools upload through
         before_finalize=recheck,
     )
     if isinstance(result, DuplicateUploadOut):

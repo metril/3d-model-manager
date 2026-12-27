@@ -9,7 +9,7 @@
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { CloudIcon, CopyIcon, EyeIcon, PencilIcon, PlusIcon, Trash2Icon, UploadIcon, WrenchIcon } from "lucide-react";
+import { CloudIcon, CopyIcon, EyeIcon, HistoryIcon, PencilIcon, PlusIcon, Trash2Icon, UploadIcon, WrenchIcon } from "lucide-react";
 
 import { useAuth } from "@/api/auth";
 import { useSidebarPrefs } from "@/hooks/useSidebarPrefs";
@@ -18,6 +18,7 @@ import { ApiError } from "@/api/client";
 import { useDeletePipeline, usePipelines, type SlicerPipeline } from "@/api/pipelines";
 import { useDeleteRecipe, useProfileList, useRecipes, useSlicerHealth, type ProfileScope } from "@/api/slicing";
 import type { PrintRecipe, ProfileKind } from "@/api/types";
+import { AiBadge, HistoryDialog } from "@/components/inventory/SlicerHistory";
 import { CloudPresetsDialog } from "@/components/inventory/CloudPresetsDialog";
 import { PipelineForm } from "@/components/inventory/PipelineForm";
 import { ProfileImportDialog } from "@/components/inventory/ProfileImportDialog";
@@ -71,6 +72,7 @@ function ProfilesTab({
   const canWrite = can("inventory:write");
   const [importOpen, setImportOpen] = useState(false);
   const [cloudOpen, setCloudOpen] = useState(false);
+  const [historyId, setHistoryId] = useState<number | null>(null);
   const profileList = useProfileList(kindFilter === "all" ? undefined : kindFilter, {
     ...scope,
     layer: kindFilter === "process" ? scope.layer : undefined,
@@ -147,11 +149,12 @@ function ProfilesTab({
                 {(profiles.data ?? []).map((p) => (
                   <TableRow key={p.id} className={p.in_scope === false ? "opacity-50" : undefined}>
                     <TableCell className="max-w-72 font-medium">
-                      <span className="flex items-center gap-1.5">
+                      <span className="flex flex-wrap items-center gap-1.5">
                         <Link to="/profiles/$id/edit" params={{ id: String(p.id) }} className="min-w-0 truncate hover:underline" title={p.name}>
                           {p.name}
                         </Link>
                         <ScopeBadges universal={isUniversal(p)} reason={p.in_scope === false ? p.scope_reason : null} />
+                        <AiBadge row={p} />
                       </span>
                     </TableCell>
                     <TableCell className="text-muted-foreground">
@@ -166,7 +169,18 @@ function ProfilesTab({
                     <TableCell className="whitespace-nowrap">
                       <Badge variant="outline">{p.cloud_source ? t("profilesPage.cloudSource", { source: p.cloud_source }) : p.source}</Badge>
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell className="text-right whitespace-nowrap">
+                      {p.changed_by ? (
+                        <Button
+                          type="button"
+                          size="icon-xs"
+                          variant="ghost"
+                          aria-label={t("slicerHistory.open", { name: p.name })}
+                          onClick={() => setHistoryId(p.id)}
+                        >
+                          <HistoryIcon className="size-3.5" />
+                        </Button>
+                      ) : null}
                       <Button
                         asChild
                         size="icon-xs"
@@ -186,6 +200,19 @@ function ProfilesTab({
         </CardContent>
       </Card>
 
+      {(profiles.data ?? [])
+        .filter((p) => p.id === historyId)
+        .map((p) => (
+          <HistoryDialog
+            key={p.id}
+            owner="profiles"
+            id={p.id}
+            name={p.name}
+            canEdit={canWrite && canEditItem(p)}
+            open
+            onOpenChange={() => setHistoryId(null)}
+          />
+        ))}
       <ProfileImportDialog open={importOpen} onOpenChange={setImportOpen} />
       <CloudPresetsDialog
         open={cloudOpen}
@@ -204,6 +231,7 @@ function RecipesTab({ scope, onAll, editId }: { scope: ProfileScope; onAll: (all
   const recipes = useRecipes({ ...scope, compatibleOnly: !scope.all });
   const shown = (recipes.data ?? []).filter((r) => r.compatible !== false).length;
   const deleteRecipe = useDeleteRecipe();
+  const [historyId, setHistoryId] = useState<number | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<PrintRecipe | undefined>(undefined);
   const [copy, setCopy] = useState(false);
@@ -281,6 +309,7 @@ function RecipesTab({ scope, onAll, editId }: { scope: ProfileScope; onAll: (all
                           r.name
                         )}
                         <ScopeBadges universal={false} reason={r.compatible === false ? r.incompatible_reason : null} />
+                        <AiBadge row={r} />
                       </span>
                     </TableCell>
                     <TableCell className="text-muted-foreground">{r.bed_type}</TableCell>
@@ -288,7 +317,18 @@ function RecipesTab({ scope, onAll, editId }: { scope: ProfileScope; onAll: (all
                       <Badge variant="outline">{r.fanout}{r.fanout === "first_n" ? ` (${r.n ?? "?"})` : ""}</Badge>
                     </TableCell>
                     {canWrite ? (
-                      <TableCell className="text-right">
+                      <TableCell className="text-right whitespace-nowrap">
+                        {r.changed_by ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={t("slicerHistory.open", { name: r.name })}
+                            onClick={() => setHistoryId(r.id)}
+                          >
+                            <HistoryIcon className="size-4" />
+                          </Button>
+                        ) : null}
                         {canEditItem(r) ? (
                           <Button
                             type="button"
@@ -321,6 +361,19 @@ function RecipesTab({ scope, onAll, editId }: { scope: ProfileScope; onAll: (all
         </CardContent>
       </Card>
 
+      {(recipes.data ?? [])
+        .filter((r) => r.id === historyId)
+        .map((r) => (
+          <HistoryDialog
+            key={r.id}
+            owner="recipes"
+            id={r.id}
+            name={r.name}
+            canEdit={canWrite && canEditItem(r)}
+            open
+            onOpenChange={() => setHistoryId(null)}
+          />
+        ))}
       <RecipeForm
         key={`${editing?.id ?? "new"}-${copy}`}
         open={formOpen}

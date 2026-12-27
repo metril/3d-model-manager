@@ -38,11 +38,19 @@ export const SLICER_FORMAT_PRIORITY: readonly BlobFormat[] = ["3mf", "step", "ob
 /** Picks the single best slicer-eligible, verified file on a revision's file
  * list -- `SLICER_FORMAT_PRIORITY` order, then `rel_path` to break ties.
  * Returns `undefined` when nothing qualifies. */
+/** The order every automatic pick uses: a person's file before a tool's, then
+ * the newest. Never the name, so renaming changes nothing. */
+export function byPickOrder(a: Pick<FileOut, "id" | "source_meta">, b: Pick<FileOut, "id" | "source_meta">): number {
+  return Number(!!a.source_meta?.ai_made) - Number(!!b.source_meta?.ai_made) || b.id - a.id;
+}
+
 export function pickBestSlicerFile(files: FileOut[]): FileOut | undefined {
   const eligible = files.filter((file) => file.verified_at && isSlicerEligible(file));
   return eligible.sort((a, b) => {
+    const byTool = Number(!!a.source_meta?.ai_made) - Number(!!b.source_meta?.ai_made);
+    if (byTool !== 0) return byTool;
     const rank = SLICER_FORMAT_PRIORITY.indexOf(a.format) - SLICER_FORMAT_PRIORITY.indexOf(b.format);
-    return rank !== 0 ? rank : a.rel_path.localeCompare(b.rel_path);
+    return rank !== 0 ? rank : byPickOrder(a, b);
   })[0];
 }
 

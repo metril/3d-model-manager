@@ -14,18 +14,39 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 
-from app.mcp_tools import library
+from app.mcp_tools import files, inventory, library, profiles, slicing
 from app.mcp_tools.common import audit_call, request_state, session, tool_scope
 from app.services import api_tokens, mcp_guard
 
-MODULES = (library,)
+MODULES = (library, inventory, slicing, files, profiles)
+
+
+# Values of these keys are one line; others (notes, descriptions) may have more.
+_ONE_LINE = {"name", "path", "brand", "color_name", "vendor", "kind", "material_type", "q"}
+
+
+def _bad_text(value: object, key: str = "") -> str | None:
+    """Why ``value`` holds a control character that must not be stored."""
+    if isinstance(value, str):
+        allowed = "" if key in _ONE_LINE else "\t\n\r"
+        if any((ord(c) < 32 or ord(c) == 127) and c not in allowed for c in value):
+            return f"{key or 'a value'} holds a control character: send plain text"
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            if reason := _bad_text(k, "name") or _bad_text(v, str(k)):
+                return reason
+    elif isinstance(value, list):
+        for v in value:
+            if reason := _bad_text(v, key):
+                return reason
+    return None
 
 
 class ScopedServer(MCPServer):
     """An ``MCPServer`` whose tools each belong to a key scope."""
 
     def __init__(self, app: FastAPI, *args: Any, **kwargs: Any) -> None:
-        self.tool_scopes: dict[str, str] = {}
+        self.tool_scopes: dict[str, tuple[str, ...]] = {}
         super().__init__(*args, **kwargs)
         self.app = app
         self.middleware.append(self._guard)
@@ -33,7 +54,8 @@ class ScopedServer(MCPServer):
             module.register(self._registrar(module.SCOPE), app)
 
     def add_tool(self, fn, name: str | None = None, **kwargs: Any) -> None:
-        if self.tool_scopes.get(name or fn.__name__) not in api_tokens.SCOPE_PERMS:
+        scopes = self.tool_scopes.get(name or fn.__name__)
+        if not scopes or not set(scopes) <= set(api_tokens.SCOPE_PERMS):
             raise ValueError(f"tool {name or fn.__name__} has no key scope: register it by scope")
         super().add_tool(fn, name=name, **kwargs)
 
@@ -44,7 +66,9 @@ class ScopedServer(MCPServer):
             read_only: bool = False,
             idempotent: bool | None = None,
             structured: bool | None = None,
+            also: tuple[str, ...] = (),
         ):
+            """``also``: further scopes, any one of which opens the tool."""
             register = self.tool(
                 description=description,
                 structured_output=structured,
@@ -57,7 +81,7 @@ class ScopedServer(MCPServer):
             )
 
             def add(fn):
-                self.tool_scopes[fn.__name__] = scope
+                self.tool_scopes[fn.__name__] = (scope, *also)
                 return register(fn)
 
             return add
@@ -74,21 +98,29 @@ class ScopedServer(MCPServer):
             result["tools"] = [t for t in result["tools"] if self._open(auth, t["name"])]
         return result
 
+    def _scope(self, auth, name: str) -> str | None:
+        """The first of the tool's scopes that is open to ``auth``."""
+        return next((s for s in self.tool_scopes.get(name, ()) if auth.has_scope(s)), None)
+
     def _open(self, auth, name: str) -> bool:
-        scope = self.tool_scopes.get(name)
-        return scope is not None and auth.has_scope(scope)
+        return self._scope(auth, name) is not None
 
     async def call_tool(self, name: str, arguments: dict[str, Any], context: Context | None = None):
         auth = request_state(context)["mcp_auth"]
         known = name in {t.name for t in await self.list_tools()}
         if known and not self._open(auth, name):
-            reason = f"missing scope: {self.tool_scopes.get(name)}"
+            reason = f"missing scope: {' or '.join(self.tool_scopes.get(name, ()))}"
             async with session(self.app) as (db, _):
                 await audit_call(
                     db, auth, auth.ctx.user.id, "api_key:denied", tool=name, reason=reason
                 )
             raise ToolError(json.dumps({"status": 403, "code": "missing_scope", "detail": reason}))
-        token = tool_scope.set(self.tool_scopes.get(name, ""))
+        # As the tool will get them: an object may arrive as a JSON string.
+        tool = self._tool_manager.get_tool(name)
+        parsed = tool.fn_metadata.pre_parse_json(arguments) if tool else arguments
+        if reason := _bad_text(parsed):
+            raise ToolError(json.dumps({"status": 422, "code": "invalid", "detail": reason}))
+        token = tool_scope.set(self._scope(auth, name) or "")
         try:
             return await super().call_tool(name, arguments, context)
         finally:

@@ -133,8 +133,12 @@ async def _mint(client, **body) -> str:
     return r.json()["key"]
 
 
+_streaming = asyncio.Event()  # the current ``_events`` stream has sent a line
+
+
 async def _events(client, headers=None, params=None, *, until, timeout=10):
     """Collect (events, ping_count) until ``until(events)``."""
+    _streaming.clear()
     evs: list[dict] = []
     pings = 0
 
@@ -143,6 +147,7 @@ async def _events(client, headers=None, params=None, *, until, timeout=10):
         async with client.stream("GET", "/api/events", headers=headers, params=params) as r:
             assert r.status_code == 200, r.status_code
             async for line in r.aiter_lines():
+                _streaming.set()
                 if line.startswith(":"):
                     pings += 1
                 elif line.startswith("data:"):
@@ -154,16 +159,11 @@ async def _events(client, headers=None, params=None, *, until, timeout=10):
     return evs, pings
 
 
-async def _wait_subscriber(rds, timeout: float = 10.0) -> None:
-    """Block until the SSE handler has subscribed to the events channel, so a
-    publish isn't lost under CPU contention (a fixed sleep raced)."""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
-    while loop.time() < deadline:
-        if rds.pubsub_numsub(CHANNEL)[0][1] > 0:
-            await asyncio.sleep(0.1)
-            return
-        await asyncio.sleep(0.05)
+async def _wait_subscriber(timeout: float = 10.0) -> None:
+    """Block until the ``_events`` stream is subscribed, so a publish isn't
+    lost. It subscribes before its first line. The channel's subscriber count
+    won't do: other listeners, or an earlier test's stream, count too."""
+    await asyncio.wait_for(_streaming.wait(), timeout)
 
 
 def _set(rds, pid, **state):
@@ -230,7 +230,7 @@ async def test_delta_only_on_real_change(live_client, fast, publisher):  # noqa:
     h = {"X-API-Key": key}
 
     async def mutate():
-        await _wait_subscriber(fast)
+        await _wait_subscriber()
         # volatile-only, jitter below 0.1, tray reorder: none may emit
         await _push_state(
             fast, pid, gcode_state="IDLE", nozzle_temper=200.02, trays=trays[::-1],
@@ -259,7 +259,7 @@ async def test_print_job_event_filtered_by_allowlist(live_client, fast, redis_ur
     h = {"X-API-Key": key}
 
     async def publish():
-        await _wait_subscriber(fast)
+        await _wait_subscriber()
         for pid, jid in ((p2, 1), (p1, 2)):
             fast.publish(
                 CHANNEL,
@@ -297,7 +297,7 @@ async def test_session_with_printer_ids_drops_foreign_print_job(live_client, fas
     p2 = await _mk_printer(live_client, "SERF2XYZ")
 
     async def publish():
-        await _wait_subscriber(fast)
+        await _wait_subscriber()
         for pid, jid in ((p2, 1), (p1, 2)):
             ev = {"type": "print_job.updated", "print_job_id": jid, "printer_id": pid, "state": "x"}
             fast.publish(CHANNEL, json.dumps(ev))
@@ -340,7 +340,7 @@ async def test_delta_carries_camera_state_change(live_client, fast, publisher): 
     key = await _mint(live_client)
 
     async def mutate():
-        await _wait_subscriber(fast)
+        await _wait_subscriber()
         cs.set_status(fast, pid, "connecting")  # notifies the publisher
 
     task = asyncio.create_task(mutate())
@@ -392,7 +392,7 @@ async def test_pause_delivers_gcode_state_and_paused_at_in_one_delta(
     key = await _mint(live_client)
 
     async def pause():
-        await _wait_subscriber(fast)
+        await _wait_subscriber()
         # printerd order: DB transition first, then the state write.
         await _commit_pause(job_id, PrintJobState.PAUSED)
         await _push_state(fast, pid, lambda d: d["gcode_state"] == "PAUSE",
@@ -427,7 +427,7 @@ async def test_two_clients_one_build_per_change(live_client, fast, publisher):  
     h = {"X-API-Key": key}
 
     async def change():
-        await _wait_subscriber(fast)
+        await _wait_subscriber()
         await asyncio.sleep(0.3)  # let both clients subscribe
         before = publisher.builds
         await _push_state(fast, pid, lambda d: d["gcode_state"] == "RUNNING", gcode_state="RUNNING")
@@ -476,7 +476,7 @@ async def test_published_delta_forwarded_unchanged_and_state_changed_hidden(
     delta = {"type": "printer.delta", "printer_id": pid, "patch": {"gcode_state": "RUNNING"}}
 
     async def publish():
-        await _wait_subscriber(fast)
+        await _wait_subscriber()
         fast.publish(CHANNEL, json.dumps({"type": "printer.state_changed", "printer_id": pid}))
         fast.publish(CHANNEL, json.dumps(delta, separators=(",", ":")))
 
@@ -495,7 +495,7 @@ async def test_session_without_printer_ids_gets_no_printer_events(live_client, f
     pid = await _mk_printer(live_client, "SERNOPR1")
 
     async def publish():
-        await _wait_subscriber(fast)
+        await _wait_subscriber()
         fast.publish(
             CHANNEL, json.dumps({"type": "printer.delta", "printer_id": pid, "patch": {"a": 1}})
         )
@@ -527,7 +527,7 @@ async def test_first_build_publishes_full_status_not_silence(live_client, fast, 
     key = await _mint(live_client)
 
     async def push():
-        await _wait_subscriber(fast)
+        await _wait_subscriber()
         await _push_state(fast, pid, gcode_state="IDLE", last_report_at="t0")
 
     task = asyncio.create_task(push())
@@ -615,7 +615,7 @@ async def test_reconnect_sends_one_status_per_printer_before_any_delta(live_clie
     key = await _mint(live_client)
 
     async def publish_delta():  # a delta racing the snapshot must still come after it
-        await _wait_subscriber(fast)
+        await _wait_subscriber()
         fast.publish(
             CHANNEL,
             json.dumps({"type": "printer.delta", "printer_id": live, "patch": {"mc_percent": 1}}),

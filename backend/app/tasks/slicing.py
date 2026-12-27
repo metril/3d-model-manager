@@ -555,12 +555,15 @@ def slice_source(
     keep: Callable[[], bool] | None = None,
     option_overrides: dict | None = None,
     printer_id: int | None = None,
+    by_ai: bool = False,
 ) -> SliceOutcome:
     """The shared core of every slice (queue entry or standalone slice job):
     slices ``file_id`` with ``recipe_id`` through ``client`` and stores the
     result as a new ``File`` on the same revision. ``keep`` is polled right
     before the result is stored; False (cancelled/deleted meanwhile) raises
-    ``SlicerCancelled`` so no orphan File is created. Raises ``SlicerError``
+    ``SlicerCancelled`` so no orphan File is created. ``by_ai``: asked for over
+    MCP, so a new file is marked and an existing one left as it is. Raises
+    ``SlicerError``
     (incl. ``SlicerUnavailable``/``SlicerCancelled``) or ``ValueError``.
     """
     file = session.get(File, file_id)
@@ -739,21 +742,29 @@ def slice_source(
         # happens to produce byte-identical output (same digest) on the
         # same revision reuses that row instead of duplicating it; anything
         # else is stored as a brand-new File at the entry-unique path above.
-        existing = (
-            session.execute(
-                select(File).where(File.revision_id == revision.id, File.blob_hash == digest)
+        same = list(
+            session.scalars(
+                select(File)
+                .where(File.revision_id == revision.id, File.blob_hash == digest)
+                .order_by(File.id)
             )
-            .scalars()
-            .first()
         )
-        if existing is not None:
-            old_meta = {
-                k: v
-                for k, v in (existing.source_meta or {}).items()
-                if k not in ("overrides", "override_mismatch", "effective")
-            }
-            existing.source_meta = {**old_meta, **truth}
-            session.commit()
+        if same:
+            # A person's own copy first: AI's result is that file.
+            existing = next((f for f in same if not library.is_ai_made(f.source_meta)), same[0])
+            if not by_ai:
+                for f in same:  # the person sliced it themselves: theirs now
+                    if library.is_ai_made(f.source_meta):
+                        f.source_meta = {
+                            k: v for k, v in f.source_meta.items() if k != library.AI_MADE
+                        }
+                old_meta = {
+                    k: v
+                    for k, v in (existing.source_meta or {}).items()
+                    if k not in ("overrides", "override_mismatch", "effective")
+                }
+                existing.source_meta = {**old_meta, **truth}
+                session.commit()
             return SliceOutcome(existing.id, _meta_summary(meta), log_tail=run_log)
 
         # A retried entry re-slices to the same name; that earlier File must
@@ -775,6 +786,8 @@ def slice_source(
             kind=BlobKind.SLICED,
             format_=BlobFormat.GCODE_3MF,
         )
+        if by_ai:
+            truth[library.AI_MADE] = "slice"
         new_file = library.store_imported_file_sync(
             session, model=model, revision=revision, staged=staged, source_meta=truth or None
         )
@@ -963,6 +976,7 @@ def slice_job(self, job_id: str) -> None:
         file_id, recipe_id, plate = job.file_id, job.recipe_id, job.plate
         option_overrides = job.options
         printer_id = (job.options or {}).get("printer_id")
+        by_ai = job.via != "app"
         session.commit()
 
     def _active() -> bool:
@@ -998,6 +1012,7 @@ def slice_job(self, job_id: str) -> None:
                 keep=_active,
                 option_overrides=option_overrides,
                 printer_id=printer_id,
+                by_ai=by_ai,
             )
         except SlicerCancelled:
             return  # the API already marked it cancelled

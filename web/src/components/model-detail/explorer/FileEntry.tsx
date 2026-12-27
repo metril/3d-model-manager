@@ -13,6 +13,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { EXPLORER_SLOTS, explorerColumns } from "./rowLayout";
 import { DenseRow } from "@/components/ui/dense-row";
 import { FormatChip } from "@/components/ui/format-chip";
+import { AiSlicedChip } from "@/components/model-detail/explorer/AiSlicedChip";
 import { OverflowMenu, type OverflowItem } from "@/components/ui/overflow-menu";
 import { SplitButton } from "@/components/ui/split-button";
 import { EMPTY_VALUE, formatDate, humanizeBytes } from "@/lib/format";
@@ -89,6 +90,7 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
     ) : null;
   const stat = fileStat(file);
   const sourceLabel = file.design_source_label;
+  const aiChip = <AiSlicedChip files={[file]} />;
   const name = <MiddleTruncate text={label} title={file.rel_path} />;
   const split = (
     <SplitButton
@@ -121,6 +123,7 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
             {sourceLabel ? <DesignSourceChip label={sourceLabel} className="mt-1" /> : null}
             <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
               <FormatChip file={file} />
+              {aiChip}
               <span className="truncate">{[stat, humanizeBytes(file.size)].filter(Boolean).join(" · ")}</span>
             </div>
           </div>
@@ -178,6 +181,7 @@ export const FileEntry = memo(function FileEntry(props: FileEntryProps) {
       meta={
         <>
           <FormatChip file={file} />
+          {aiChip}
           {stat ? <span className="truncate" title={stat}>{stat}</span> : null}
         </>
       }

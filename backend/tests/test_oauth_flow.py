@@ -44,7 +44,7 @@ async def test_discovery(make_flow, monkeypatch):
     ):
         prm = (await flow.anon.get(path)).json()
         assert prm["resource"] == RESOURCE and prm["authorization_servers"] == [ORIGIN]
-        assert prm["scopes_supported"] == ["library"]
+        assert prm["scopes_supported"] == ["library", "profiles", "inventory", "slice", "files"]
     asm = (await flow.anon.get("/.well-known/oauth-authorization-server")).json()
     assert asm["issuer"] == ORIGIN and asm["token_endpoint"] == f"{ORIGIN}/oauth/token"
     assert asm["code_challenge_methods_supported"] == ["S256"]
@@ -56,7 +56,7 @@ async def test_discovery(make_flow, monkeypatch):
     assert r.status_code == 401
     assert r.headers["www-authenticate"] == (
         f'Bearer resource_metadata="{ORIGIN}/.well-known/oauth-protected-resource/mcp", '
-        'scope="library"'
+        'scope="library profiles inventory slice files"'
     )
     r = await flow.anon.post("/mcp", json={}, headers={"Authorization": "Bearer tdmm_at_nope"})
     assert r.status_code == 401 and 'error="invalid_token"' in r.headers["www-authenticate"]

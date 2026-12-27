@@ -1,3 +1,4 @@
+import { byPickOrder } from "@/lib/slicers";
 import type { FileOut } from "@/api/types";
 
 const SLICEABLE = ["3mf", "stl", "step", "obj", "iges"];
@@ -8,9 +9,10 @@ export function isSliceable(file: Pick<FileOut, "format" | "verified_at">): bool
 }
 
 /** The file the model header's Slice button targets: first by format priority. */
-export function pickSliceableFile<T extends Pick<FileOut, "format" | "verified_at">>(files: T[]): T | null {
+export function pickSliceableFile<T extends Pick<FileOut, "id" | "format" | "verified_at" | "source_meta">>(files: T[]): T | null {
+  const ordered = [...files].sort(byPickOrder);
   for (const fmt of SLICEABLE) {
-    const f = files.find((x) => x.format === fmt && isSliceable(x));
+    const f = ordered.find((x) => x.format === fmt && isSliceable(x));
     if (f) return f;
   }
   return null;

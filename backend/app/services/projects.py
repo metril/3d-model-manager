@@ -1093,6 +1093,7 @@ async def queue_remaining(
         if i.file_id is None and r.models[i.model_id].current_revision_id
     ]
     newest = await library.newest_printable_files(db, settings, rev_ids)
+    ai_only = await library.ai_sliced_revisions(db, rev_ids)
     enqueued: list[dict] = []
     skipped: list[dict] = []
     for i, n in todo:
@@ -1101,7 +1102,8 @@ async def queue_remaining(
         if file_id is None and m.current_revision_id in newest:
             file_id = newest[m.current_revision_id].id
         if file_id is None:
-            skipped.append({"item_id": i.id, "model": m.name, "reason": "no sliced file"})
+            reason = library.ONLY_AI_MADE if m.current_revision_id in ai_only else "no sliced file"
+            skipped.append({"item_id": i.id, "model": m.name, "reason": reason})
             continue
         left = n
         try:
