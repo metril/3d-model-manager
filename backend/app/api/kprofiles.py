@@ -36,7 +36,7 @@ from app.schemas.kprofiles import (
     KProfileSelectIn,
     SpoolKProfileIO,
 )
-from app.services import kprofiles
+from app.services import kprofiles, ownership
 from app.services.redis_pool import get_async_redis
 
 router = APIRouter(
@@ -373,7 +373,8 @@ async def put_spool_kprofiles(
     ctx: AuthContext = Depends(require_session),
 ) -> list[SpoolKProfileIO]:
     """Replace the spool's stored profile list."""
-    await _spool_or_404(db, spool_id)
+    spool = await _spool_or_404(db, spool_id)
+    ownership.require_edit(ctx, spool.created_by_user_id, "spool", "edit")
     seen: set[tuple] = set()
     for item in body:
         key = (item.printer_id, item.extruder, round(item.nozzle_diameter, 2))
@@ -428,7 +429,8 @@ async def delete_spool_kprofile(
     ctx: AuthContext = Depends(require_session),
 ) -> Response:
     _require_visible(ctx, printer_id)
-    await _spool_or_404(db, spool_id)
+    spool = await _spool_or_404(db, spool_id)
+    ownership.require_edit(ctx, spool.created_by_user_id, "spool", "edit")
     await db.execute(
         delete(SpoolKProfile).where(
             SpoolKProfile.spool_id == spool_id,

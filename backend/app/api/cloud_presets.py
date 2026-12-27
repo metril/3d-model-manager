@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import AuthContext, require_perm, require_session
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.services import bambu_auth, cloud_presets, orca_cloud
+from app.services import bambu_auth, cloud_presets, orca_cloud, ownership
 from app.tasks import base
 from app.text import noun
 
@@ -380,7 +380,7 @@ async def sync_presets(
                 f"cloud {noun(len(unknown), 'preset')} not found: {', '.join(sorted(unknown))}",
             )
     result = cloud_presets.SyncResult()
-    user_id = ctx.user.id
+    user_id, editable = ctx.user.id, ownership.profile_editor(ctx)
 
     for remote in remote_list:
         if wanted is not None and remote.preset_id not in wanted:
@@ -403,7 +403,12 @@ async def sync_presets(
         def _apply(remote=remote, content=content) -> str:
             with base.sync_session() as session:
                 outcome = cloud_presets.upsert_remote(
-                    session, remote, content, user_id, overwrite_local=payload.overwrite_local
+                    session,
+                    remote,
+                    content,
+                    user_id,
+                    overwrite_local=payload.overwrite_local,
+                    editable=editable,
                 )
                 session.commit()
                 return outcome

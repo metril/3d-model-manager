@@ -27,8 +27,9 @@ def _bearer(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _followed(**kw) -> FollowedCollection:
+def _followed(owner, **kw) -> FollowedCollection:
     return FollowedCollection(
+        created_by_user_id=owner.id,
         site=ImportSite.THINGIVERSE,
         list_id=kw.pop("list_id", "x"),
         kind="collection",
@@ -87,9 +88,9 @@ async def test_put_collection_requires_bearer(client: httpx.AsyncClient):
 
 
 async def test_local_collections_and_tags_lists(
-    client: httpx.AsyncClient, ext_token: str, db_session
+    client: httpx.AsyncClient, ext_token: str, db_session, admin_user
 ):
-    coll = _followed()
+    coll = _followed(admin_user)
     db_session.add_all([coll, Tag(name="benchy")])
     await db_session.commit()
     h = _bearer(ext_token)
@@ -102,10 +103,10 @@ async def test_local_collections_and_tags_lists(
 
 
 async def test_create_import_applies_collection_and_tags_on_completion(
-    client: httpx.AsyncClient, ext_token: str, db_session, fake_import
+    client: httpx.AsyncClient, ext_token: str, db_session, fake_import, admin_user
 ):
     fake_import.files = {"cube.stl": corpus.box_stl()}
-    coll = _followed()
+    coll = _followed(admin_user)
     db_session.add(coll)
     await db_session.commit()
     coll_id = coll.id

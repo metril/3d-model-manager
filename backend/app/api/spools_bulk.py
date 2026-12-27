@@ -26,7 +26,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import AuthContext, require_owner_or_admin, require_perm, require_session
+from app.api.deps import AuthContext, require_perm, require_session
 from app.api.spools import check_material
 from app.config import Settings, get_settings
 from app.db import get_db
@@ -46,7 +46,7 @@ from app.schemas.housekeeping import (
     LabelsPreviewIn,
 )
 from app.schemas.inventory import SpoolSupplierIn, SpoolSupplierOut, SpoolUpdate
-from app.services import spool_csv, spool_labels
+from app.services import ownership, spool_csv, spool_labels
 from app.services.housekeeping import spool_suppliers
 from app.services.redis_pool import get_async_redis
 from app.services.server_config import get_server_config
@@ -65,6 +65,10 @@ async def _load(db: AsyncSession, ids: list[int]) -> tuple[dict[int, Spool], lis
     return found, [i for i in uniq if i not in found]
 
 
+def _not_owner(spool_id: int) -> BulkItem:
+    return BulkItem(id=spool_id, ok=False, error="belongs to someone else", code="not_owner")
+
+
 # ------------------------------------------------------------- suppliers
 
 
@@ -75,8 +79,10 @@ async def replace_spool_suppliers(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> list[SpoolSupplierOut]:
-    if await db.get(Spool, spool_id) is None:
+    spool = await db.get(Spool, spool_id)
+    if spool is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "spool not found")
+    ownership.require_edit(ctx, spool.created_by_user_id, "spool", "edit")
     sids = [x.supplier_id for x in links]
     if len(set(sids)) != len(sids):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "duplicate supplier")
@@ -104,7 +110,11 @@ async def replace_spool_suppliers(
 
 
 @router.post("/bulk-update", response_model=BulkOut, dependencies=[_write])
-async def bulk_update(payload: BulkUpdateIn, db: AsyncSession = Depends(get_db)) -> BulkOut:
+async def bulk_update(
+    payload: BulkUpdateIn,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> BulkOut:
     fields = payload.update.model_dump(exclude_unset=True)
     try:
         SpoolUpdate.model_validate(fields)
@@ -125,6 +135,9 @@ async def bulk_update(payload: BulkUpdateIn, db: AsyncSession = Depends(get_db))
     found, missing = await _load(db, payload.ids)
     results: list[BulkItem] = []
     for sid, spool in found.items():
+        if not ownership.owns(ctx, spool.created_by_user_id):
+            results.append(_not_owner(sid))
+            continue
         if "weight_used_g" in fields or "label_weight_g" in fields:
             used = fields.get("weight_used_g", spool.weight_used_g)
             label = fields.get("label_weight_g", spool.label_weight_g)
@@ -159,12 +172,8 @@ async def bulk_delete(
     results: list[BulkItem] = []
     deleted: list[int] = []
     for sid, spool in found.items():
-        try:
-            require_owner_or_admin(ctx, spool.created_by_user_id)
-        except HTTPException:
-            results.append(
-                BulkItem(id=sid, ok=False, error="only the creator or an admin can delete")
-            )
+        if not ownership.owns(ctx, spool.created_by_user_id):
+            results.append(_not_owner(sid))
             continue
         if sid in used:
             results.append(
@@ -186,25 +195,40 @@ async def bulk_delete(
     return BulkOut(results=results, not_found=missing)
 
 
-async def _bulk_archive(db: AsyncSession, ids: list[int], archive: bool) -> BulkOut:
+async def _bulk_archive(
+    db: AsyncSession, ctx: AuthContext, ids: list[int], archive: bool
+) -> BulkOut:
     found, missing = await _load(db, ids)
-    for spool in found.values():
+    results: list[BulkItem] = []
+    for sid, spool in found.items():
+        if not ownership.owns(ctx, spool.created_by_user_id):
+            results.append(_not_owner(sid))
+            continue
         if archive:
             spool.archived_at = spool.archived_at or datetime.now(UTC)
         else:
             spool.archived_at = None
+        results.append(BulkItem(id=sid, ok=True))
     await db.commit()
-    return BulkOut(results=[BulkItem(id=i, ok=True) for i in found], not_found=missing)
+    return BulkOut(results=results, not_found=missing)
 
 
 @router.post("/bulk-archive", response_model=BulkOut, dependencies=[_write])
-async def bulk_archive(payload: BulkIdsIn, db: AsyncSession = Depends(get_db)) -> BulkOut:
-    return await _bulk_archive(db, payload.ids, True)
+async def bulk_archive(
+    payload: BulkIdsIn,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> BulkOut:
+    return await _bulk_archive(db, ctx, payload.ids, True)
 
 
 @router.post("/bulk-restore", response_model=BulkOut, dependencies=[_write])
-async def bulk_restore(payload: BulkIdsIn, db: AsyncSession = Depends(get_db)) -> BulkOut:
-    return await _bulk_archive(db, payload.ids, False)
+async def bulk_restore(
+    payload: BulkIdsIn,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> BulkOut:
+    return await _bulk_archive(db, ctx, payload.ids, False)
 
 
 # ------------------------------------------------------------------- CSV
@@ -247,9 +271,9 @@ def _preview(parsed: dict, token: str | None) -> ImportPreviewOut:
     )
 
 
-async def _commit(db: AsyncSession, rows: list[dict], user_id: int | None) -> ImportResultOut:
+async def _commit(db: AsyncSession, rows: list[dict], ctx: AuthContext) -> ImportResultOut:
     try:
-        return ImportResultOut(**await spool_csv.apply(db, rows, user_id))
+        return ImportResultOut(**await spool_csv.apply(db, rows, ctx))
     except IntegrityError as e:
         await db.rollback()
         raise HTTPException(
@@ -269,9 +293,9 @@ async def import_csv(
     raw = await file.read(spool_csv.MAX_CSV_IMPORT_BYTES + 1)
     if len(raw) > spool_csv.MAX_CSV_IMPORT_BYTES:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "CSV too large")
-    parsed = await spool_csv.parse(raw, db)
+    parsed = await spool_csv.parse(raw, db, ctx)
     if not dry_run:
-        return await _commit(db, parsed["rows"], ctx.user.id)
+        return await _commit(db, parsed["rows"], ctx)
     token = None
     if any(r["action"] in ("create", "update") for r in parsed["rows"]):
         token = secrets.token_urlsafe(18)
@@ -302,7 +326,7 @@ async def import_commit(
     stash = json.loads(raw) if raw else None
     if stash is None or stash["user_id"] != ctx.user.id:
         raise HTTPException(status.HTTP_410_GONE, "import preview expired; upload the file again")
-    return await _commit(db, stash["rows"], ctx.user.id)
+    return await _commit(db, stash["rows"], ctx)
 
 
 # ---------------------------------------------------------------- labels

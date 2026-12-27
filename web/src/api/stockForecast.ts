@@ -28,6 +28,7 @@ export interface ForecastSku {
   lead_time_days: number;
   status: SkuStatus;
   snoozed: boolean;
+  can_edit?: boolean;
 }
 
 export interface Forecast {
@@ -37,6 +38,8 @@ export interface Forecast {
   queue_shortfalls: { material: string; demand_g: number; stock_g: number }[];
   alert_count: number;
   generated_at: string;
+  /** Whether the caller may change the global config. */
+  can_edit?: boolean;
 }
 
 export interface SkuPatch {

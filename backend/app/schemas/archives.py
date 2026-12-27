@@ -84,6 +84,8 @@ class ArchiveOut(BaseModel):
     finished_at: datetime | None
     created_at: datetime
     created_by_user_id: int | None
+    can_edit: bool = False  # may rate, annotate and attach to this print
+    created_by_username: str | None = None
     run: PrintOut | None = None
     run_count: int = 1
     latest_run: LatestRunOut | None = None

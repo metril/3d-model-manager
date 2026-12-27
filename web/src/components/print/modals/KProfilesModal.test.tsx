@@ -184,7 +184,7 @@ describe("KProfilesModal", () => {
 
   it("links a profile to a spool by merging its existing links", async () => {
     getMock.mockImplementation(async (url: string) =>
-      url === "/spools/7/kprofiles" ? [{ printer_id: 9, extruder: 0, nozzle_diameter: 0.4, k_value: 0.1, n_coef: 0, name: "x", cali_idx: 1, setting_id: "PFx" }] : url.includes("/printers/1/kprofiles") ? LIST : url.startsWith("/spools") ? [{ id: 7, material_type: "PLA", brand: "Bambu", color_name: "Red" }] : [],
+      url === "/spools/7/kprofiles" ? [{ printer_id: 9, extruder: 0, nozzle_diameter: 0.4, k_value: 0.1, n_coef: 0, name: "x", cali_idx: 1, setting_id: "PFx" }] : url.includes("/printers/1/kprofiles") ? LIST : url.startsWith("/spools") ? [{ id: 7, can_edit: true, material_type: "PLA", brand: "Bambu", color_name: "Red" }] : [],
     );
     putMock.mockResolvedValue([]);
     setup();
@@ -201,7 +201,7 @@ describe("KProfilesModal", () => {
 
   it("re-linking the same printer/extruder/nozzle replaces rather than duplicates", async () => {
     getMock.mockImplementation(async (url: string) =>
-      url === "/spools/7/kprofiles" ? [{ printer_id: 1, extruder: 0, nozzle_diameter: 0.4, k_value: 0.1, n_coef: 0, name: "old", cali_idx: 1, setting_id: "PFold" }] : url.includes("/printers/1/kprofiles") ? LIST : url.startsWith("/spools") ? [{ id: 7, material_type: "PLA", brand: null, color_name: null }] : [],
+      url === "/spools/7/kprofiles" ? [{ printer_id: 1, extruder: 0, nozzle_diameter: 0.4, k_value: 0.1, n_coef: 0, name: "old", cali_idx: 1, setting_id: "PFold" }] : url.includes("/printers/1/kprofiles") ? LIST : url.startsWith("/spools") ? [{ id: 7, can_edit: true, material_type: "PLA", brand: null, color_name: null }] : [],
     );
     putMock.mockResolvedValue([]);
     setup();
@@ -296,5 +296,27 @@ describe("selectIds", () => {
     expect(selectIds(tray({ ams_unit: 255, tray: 254, slot: 254 }))).toEqual({ ams_id: 255, tray_id: 0 });
     expect(selectIds(tray({ ams_unit: 255, tray: 255, slot: 255 }))).toEqual({ ams_id: 255, tray_id: 1 });
     expect(selectIds(tray({ ams_unit: 1, tray: 2, slot: 6 }))).toEqual({ ams_id: 1, tray_id: 2 });
+  });
+});
+
+describe("KProfilesModal: link to spool", () => {
+  const spool = (id: number, can_edit: boolean) => ({ id, can_edit, brand: "Demo", material_type: "PLA", color_name: "Jade" });
+  const openPicker = async (spools: unknown[]) => {
+    getMock.mockImplementation(async (url: string) => (url.includes("/kprofiles") ? LIST : url.startsWith("/spools") ? spools : []));
+    setup();
+    await screen.findByText("Generic PLA");
+    fireEvent.click(screen.getAllByRole("button", { name: "Link to spool…" })[0]);
+  };
+
+  it("says so when none of the spools are the person's own", async () => {
+    await openPicker([spool(1, false)]);
+    expect(await screen.findByText("You have no spools to link.")).toBeInTheDocument();
+  });
+
+  it("offers only spools the person can edit", async () => {
+    await openPicker([spool(1, false), spool(2, true)]);
+    fireEvent.keyDown(await screen.findByRole("combobox", { name: "Choose a spool" }), { key: "ArrowDown" });
+    expect(await screen.findByRole("option", { name: "#2 Demo PLA Jade" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "#1 Demo PLA Jade" })).toBeNull();
   });
 });

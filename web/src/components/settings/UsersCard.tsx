@@ -6,6 +6,7 @@ import { toast } from "sonner";
 
 import { useAdminReset2fa, useAuth } from "@/api/auth";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { HandOverDialog } from "@/components/settings/HandOverDialog";
 import {
   useAdminUsers,
   useCreateUser,
@@ -93,11 +94,12 @@ export function UsersCard() {
               <UserRow
                 key={u.id}
                 user={u}
+                users={users.data ?? []}
                 onRole={(role) => run(patch.mutateAsync({ id: u.id, body: { role } }), t("settingsUsers.roleError"))}
                 onActive={(is_active) =>
                   run(patch.mutateAsync({ id: u.id, body: { is_active } }), t("settingsUsers.updateError"))
                 }
-                onDelete={() => run(del.mutateAsync(u.id), t("settingsUsers.deleteError"))}
+                onDelete={() => del.mutateAsync(u.id)}
                 onError={setError}
               />
             ))}
@@ -110,15 +112,17 @@ export function UsersCard() {
 
 function UserRow({
   user,
+  users,
   onRole,
   onActive,
   onDelete,
   onError,
 }: {
   user: UserAdminOut;
+  users: UserAdminOut[];
   onRole: (r: UserRole) => void;
   onActive: (a: boolean) => void;
-  onDelete: () => void;
+  onDelete: () => Promise<unknown>;
   onError: (m: string | null) => void;
 }) {
   const [pw, setPw] = useState("");
@@ -126,7 +130,7 @@ function UserRow({
   const [email, setEmail] = useState<string | null>(null);
   const patchEmail = usePatchUser();
   const [open, setOpen] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [handOver, setHandOver] = useState<"items" | "delete" | null>(null);
   const [confirm2fa, setConfirm2fa] = useState(false);
   const reset = useResetUserPassword();
   const reset2fa = useAdminReset2fa();
@@ -187,22 +191,22 @@ function UserRow({
           <Button type="button" size="sm" variant="outline" onClick={() => onActive(!user.is_active)}>
             {user.is_active ? t("settingsUsers.deactivate") : t("settingsUsers.activate")}
           </Button>
-          {confirmDelete ? (
-            <>
-              <Button type="button" size="sm" variant="destructive" onClick={onDelete}>
-                {t("settingsUsers.confirmDelete")}
-              </Button>
-              <Button type="button" size="sm" variant="outline" onClick={() => setConfirmDelete(false)}>
-                {t("common.cancel")}
-              </Button>
-            </>
-          ) : (
-            <Button type="button" size="sm" variant="destructive" onClick={() => setConfirmDelete(true)}>
-              {t("common.delete")}
-            </Button>
-          )}
+          <Button type="button" size="sm" variant="outline" onClick={() => setHandOver("items")}>
+            {t("settingsUsers.handOver.button")}
+          </Button>
+          <Button type="button" size="sm" variant="destructive" onClick={() => setHandOver("delete")}>
+            {t("common.delete")}
+          </Button>
         </div>
       </div>
+      {handOver && (
+        <HandOverDialog
+          users={users}
+          user={user}
+          onDelete={handOver === "delete" ? onDelete : undefined}
+          onClose={() => setHandOver(null)}
+        />
+      )}
       <ConfirmDialog
         open={confirm2fa}
         onOpenChange={setConfirm2fa}

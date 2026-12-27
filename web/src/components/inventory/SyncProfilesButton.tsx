@@ -13,6 +13,7 @@ import { RefreshCwIcon } from "lucide-react";
 import { ApiError } from "@/api/client";
 import { useImportProfiles } from "@/api/slicing";
 import { Button } from "@/components/ui/button";
+import { withSkipped } from "@/lib/permissions";
 
 export function SyncProfilesButton({ idPrefix = "sync" }: { idPrefix?: string }) {
   const { t } = useTranslation();
@@ -25,11 +26,14 @@ export function SyncProfilesButton({ idPrefix = "sync" }: { idPrefix?: string })
     sync.mutate(
       { fromSidecar: true, all },
       {
-        onSuccess: (r) =>
-          setResult(
+        onSuccess: (r) => {
+          const names = r.not_owner ?? [];
+          const kept = (r.skipped ?? 0) - names.length;
+          const base =
             t("syncProfiles.result", { created: r.created, updated: r.updated }) +
-              (r.skipped ? t("syncProfiles.kept", { n: r.skipped }) : "."),
-          ),
+            (kept > 0 ? t("syncProfiles.kept", { n: kept }) : ".");
+          setResult(names.length ? `${withSkipped(t, base, names.length)} ${names.join(", ")}` : base);
+        },
       },
     );
   }

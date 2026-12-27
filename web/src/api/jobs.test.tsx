@@ -30,6 +30,7 @@ function fakeJob(overrides: Partial<JobOut> = {}): JobOut {
     subject_type: "file",
     subject_id: 1,
     state: "failed",
+    can_edit: true,
     attempts: 1,
     max_attempts: 3,
     error: "boom",

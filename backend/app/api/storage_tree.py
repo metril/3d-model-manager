@@ -65,7 +65,7 @@ async def move_folder(
     if not owners:
         raise HTTPException(404, "folder not found")
     for owner in owners:
-        require_owner_or_admin(ctx, owner)
+        require_owner_or_admin(ctx, owner, "move", "model")
     ids = select(File.id).where(under)
     unsettled = await db.scalar(
         select(func.count()).select_from(File).where(under, File.verified_at.is_(None))

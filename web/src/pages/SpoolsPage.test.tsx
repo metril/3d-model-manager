@@ -67,6 +67,7 @@ function spool(overrides: Partial<SpoolOut> = {}): SpoolOut {
     archived_at: null,
     last_used_at: null,
     created_by_user_id: 1,
+    can_edit: true,
     created_at: "2026-01-01T00:00:00Z",
     remaining_g: 100,
     low_stock: true,
@@ -179,5 +180,45 @@ describe("SpoolsPage", () => {
     fireEvent.click(await screen.findByText("100 g"));
     fireEvent.click(await screen.findByRole("button", { name: "Unlink" }));
     await waitFor(() => expect(postMock).toHaveBeenCalledWith("/spoolman/unlink", { spool_id: 1 }));
+  });
+});
+
+describe("SpoolsPage: someone else's spool", () => {
+  const theirs = spool({ can_edit: false, created_by_username: "bob", tray_uuid: "ABCD", spoolman_id: 12 });
+
+  beforeEach(() => {
+    getMock.mockReset();
+    postMock.mockReset().mockResolvedValue({ id: 2 });
+    getMock.mockImplementation((path: string) => {
+      if (path === "/spools/1") return Promise.resolve({ ...theirs, usage: [], series: [] });
+      if (path.startsWith("/spools")) return Promise.resolve([theirs]);
+      return Promise.resolve([]);
+    });
+    authMock.mockReturnValue({ can: () => true, canPrinter: () => true });
+  });
+
+  it("is read only and says who added it", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByText("100 g"));
+    expect(await screen.findByText(/Added by bob/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "View" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "View" }));
+    expect(await screen.findByLabelText("Brand")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
+  });
+
+  it("copies it without the RFID tag, Spoolman link or usage", async () => {
+    renderPage();
+    fireEvent.click(await screen.findByText("100 g"));
+    fireEvent.click(await screen.findByRole("button", { name: "Make a copy" }));
+    await screen.findByLabelText("Brand");
+    fireEvent.click(screen.getAllByRole("button", { name: "Add spool" }).at(-1)!);
+    await waitFor(() => expect(postMock).toHaveBeenCalled());
+    const [path, body] = postMock.mock.calls[0];
+    expect(path).toBe("/spools");
+    expect(body).toMatchObject({ brand: "Bambu", tray_uuid: null, weight_used_g: 0 });
+    expect(body).not.toHaveProperty("spoolman_id");
   });
 });

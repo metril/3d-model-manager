@@ -1,4 +1,6 @@
-"""Spoolman connector API (Q9). Every route needs ``inventory:write``."""
+"""Spoolman connector API (Q9). Reading and linking need ``inventory:write``
+(linking also the spool's owner); the server URL, mode and sync are
+``settings:write``."""
 
 from __future__ import annotations
 
@@ -13,14 +15,12 @@ from app.api.deps import AuthContext, require_perm, require_session
 from app.config import get_settings as app_settings
 from app.db import get_db
 from app.models import Spool, SpoolmanSyncState
-from app.services import schedules, spoolman
+from app.services import ownership, schedules, spoolman
 from app.tasks import base
 
-router = APIRouter(
-    prefix="/spoolman",
-    tags=["spoolman"],
-    dependencies=[Depends(require_perm("inventory:write"))],
-)
+router = APIRouter(prefix="/spoolman", tags=["spoolman"])
+_INVENTORY = [Depends(require_perm("inventory:write"))]
+_SETTINGS = [Depends(require_perm("settings:write"))]
 
 
 class SpoolmanSettings(BaseModel):
@@ -52,12 +52,12 @@ def _out(cfg: spoolman.SpoolmanConfig) -> SpoolmanSettings:
     return SpoolmanSettings(url=cfg.url, mode=cfg.mode)
 
 
-@router.get("/settings", response_model=SpoolmanSettings)
+@router.get("/settings", response_model=SpoolmanSettings, dependencies=_INVENTORY)
 async def get_settings(db: AsyncSession = Depends(get_db)) -> SpoolmanSettings:
     return _out(await spoolman.get_config(db))
 
 
-@router.put("/settings", response_model=SpoolmanSettings)
+@router.put("/settings", response_model=SpoolmanSettings, dependencies=_SETTINGS)
 async def put_settings(
     payload: SpoolmanSettings, db: AsyncSession = Depends(get_db)
 ) -> SpoolmanSettings:
@@ -66,7 +66,7 @@ async def put_settings(
     return _out(await spoolman.set_config(db, url=payload.url, mode=payload.mode))
 
 
-@router.post("/test")
+@router.post("/test", dependencies=_SETTINGS)
 async def test_connection(payload: TestIn, db: AsyncSession = Depends(get_db)) -> dict:
     url = payload.url or (await spoolman.get_config(db)).url
     if not url:
@@ -78,7 +78,7 @@ async def test_connection(payload: TestIn, db: AsyncSession = Depends(get_db)) -
     return {"ok": True, "version": info.get("version")}
 
 
-@router.get("/spools")
+@router.get("/spools", dependencies=_INVENTORY)
 async def remote_spools(db: AsyncSession = Depends(get_db)) -> list[dict]:
     cfg = await spoolman.get_config(db)
     if not cfg.active:
@@ -90,7 +90,7 @@ async def remote_spools(db: AsyncSession = Depends(get_db)) -> list[dict]:
     return [spoolman.remote_summary(r) for r in remote]
 
 
-@router.post("/link", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/link", status_code=status.HTTP_204_NO_CONTENT, dependencies=_INVENTORY)
 async def link(
     payload: LinkIn,
     db: AsyncSession = Depends(get_db),
@@ -99,6 +99,7 @@ async def link(
     spool = await db.get(Spool, payload.spool_id)
     if spool is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "spool not found")
+    ownership.require_edit(ctx, spool.created_by_user_id, "spool", "edit")
     spool.spoolman_id = payload.spoolman_id
     try:
         await db.commit()
@@ -114,11 +115,16 @@ async def link(
             await db.rollback()
 
 
-@router.post("/unlink", status_code=status.HTTP_204_NO_CONTENT)
-async def unlink(payload: UnlinkIn, db: AsyncSession = Depends(get_db)) -> None:
+@router.post("/unlink", status_code=status.HTTP_204_NO_CONTENT, dependencies=_INVENTORY)
+async def unlink(
+    payload: UnlinkIn,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> None:
     spool = await db.get(Spool, payload.spool_id)
     if spool is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "spool not found")
+    ownership.require_edit(ctx, spool.created_by_user_id, "spool", "edit")
     spool.spoolman_id = None
     st = await db.get(SpoolmanSyncState, spool.id)
     if st is not None:
@@ -126,7 +132,7 @@ async def unlink(payload: UnlinkIn, db: AsyncSession = Depends(get_db)) -> None:
     await db.commit()
 
 
-@router.post("/sync")
+@router.post("/sync", dependencies=_SETTINGS)
 async def sync_now(db: AsyncSession = Depends(get_db)) -> dict:
     if not (await spoolman.get_config(db)).active:
         raise HTTPException(status.HTTP_409_CONFLICT, "Spoolman is not enabled")
@@ -143,7 +149,7 @@ async def sync_now(db: AsyncSession = Depends(get_db)) -> dict:
         ) from None
 
 
-@router.get("/status")
+@router.get("/status", dependencies=_INVENTORY)
 async def sync_status(db: AsyncSession = Depends(get_db)) -> list[dict]:
     rows = (
         (await db.execute(select(SpoolmanSyncState).order_by(SpoolmanSyncState.spool_id)))

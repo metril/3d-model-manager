@@ -60,7 +60,7 @@ async def upload_file(
     model, revision = await library.validate_upload_target(
         db, model_id=model_id, revision_id=revision_id, rel_path=rel_path, replace=replace
     )
-    require_owner_or_admin(ctx, model.created_by_user_id)
+    require_owner_or_admin(ctx, model.created_by_user_id, "add files to", "model")
     result = await receive_upload(
         db,
         settings,

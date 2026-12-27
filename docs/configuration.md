@@ -78,8 +78,22 @@ Add people under **Settings > Access**. Each one has a role.
 | Role | Can do |
 |---|---|
 | Admin | Everything. |
-| Member | Add models and edit their own, manage spools, and print on printers their group allows. |
+| Member | Add models, spools and other items, change their own, and print on printers their group allows. |
 | Viewer | Look only. |
+
+### Who can change what
+
+People can change only what they added: models, spools, projects, collections, queue entries, profiles, recipes, pipelines and print history. Admins can change everything. Everyone can still see and use other people's spools, profiles, recipes and pipelines.
+
+- Suppliers, storage locations, materials, colors and stock settings are shared. Members can add them; only admins change or delete them. Synced system profiles work the same way.
+- In the queue, members can reorder their own entries but can't move ahead of other people's. Admins and queue reviewers can move anything.
+- A print started outside the app has no owner. Anyone allowed to print on that printer can rate it and add notes.
+
+### Hand items over
+
+Under **Settings > Access**, choose **Hand over items…** next to a person. Pick who the items are **From** and **To**, check the counts, and confirm. Deleting a person offers the same choice; anything you don't hand over is left without an owner, so only admins can change it.
+
+If one person entered everyone's spools, open **Spools**, select one person's rolls and choose **Change owner…**. Repeat for each person.
 
 Members can't print until you put them in a group that has access to a printer. In the group, choose which printers its members can print to or control, and whether their jobs need review first. Groups can also give extra permissions on top of the role.
 

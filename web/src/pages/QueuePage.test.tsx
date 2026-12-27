@@ -116,6 +116,7 @@ function entry(overrides: Partial<QueueEntry> = {}): QueueEntry {
     attempts: 0,
     last_error: null,
     file_name: null,
+    created_by: { id: 7, username: "me" },
     ...overrides,
   };
 }
@@ -469,5 +470,55 @@ describe("QueuePage scheduling chips (T4)", () => {
       },
       expect.anything(),
     );
+  });
+});
+
+describe("QueuePage reorder for members", () => {
+  const theirs = { created_by: { id: 8, username: "bob" } };
+
+  it("moves only among their own entries and offers nothing on others'", async () => {
+    authCanBox.current = (p: string) => p === "printers:print";
+    queueDataBox.current = [
+      entry({ id: 1, position: 1 }),
+      entry({ id: 2, position: 2, ...theirs }),
+      entry({ id: 3, position: 3 }),
+    ];
+    renderQueuePage();
+    const menus = await screen.findAllByRole("button", { name: "More actions" });
+    expect(menus).toHaveLength(2);
+    fireEvent.pointerDown(menus[1], { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move up" }));
+    expect(moveMock).toHaveBeenCalledWith({ entryId: 3, position: 1 });
+  });
+
+  it("offers no move across entries that compete for different printers", async () => {
+    authCanBox.current = (p: string) => p === "printers:print";
+    queueDataBox.current = [
+      entry({ id: 1, position: 1, swap_group: "printer:1|ready" }),
+      entry({ id: 2, position: 2, ...theirs }),
+      entry({ id: 3, position: 3, swap_group: "model:X1C|ready" }),
+      entry({ id: 4, position: 4, ...theirs }),
+      entry({ id: 5, position: 5, swap_group: "printer:1|ready" }),
+    ];
+    renderQueuePage();
+    const menus = await screen.findAllByRole("button", { name: "More actions" });
+    fireEvent.pointerDown(menus[1], { button: 0, ctrlKey: false });
+    expect(await screen.findByRole("menuitem", { name: "Move up" })).toHaveAttribute("data-disabled");
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    fireEvent.pointerDown(menus[2], { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move up" }));
+    expect(moveMock).toHaveBeenLastCalledWith({ entryId: 5, position: 1 });
+  });
+
+  it("offers a member no move for an entry that isn't ready", async () => {
+    authCanBox.current = (p: string) => p === "printers:print";
+    queueDataBox.current = [
+      entry({ id: 1, position: 1, swap_group: null }),
+      entry({ id: 2, position: 2, swap_group: null }),
+    ];
+    renderQueuePage();
+    const menus = await screen.findAllByRole("button", { name: "More actions" });
+    fireEvent.pointerDown(menus[1], { button: 0, ctrlKey: false });
+    expect(await screen.findByRole("menuitem", { name: "Move up" })).toHaveAttribute("data-disabled");
   });
 });

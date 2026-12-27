@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { useAuth } from "@/api/auth";
+import { canEditItem } from "@/lib/permissions";
 import { ApiError } from "@/api/client";
 import {
   useColorCatalog,
@@ -156,9 +157,11 @@ export function ColorCatalogPanel() {
         />
         {canWrite ? (
           <div className="ml-auto flex gap-2">
-            <Button type="button" size="sm" variant="outline" onClick={() => setResetOpen(true)}>
-              {t("spoolAdmin.catalog.reset")}
-            </Button>
+            {can("admin") ? (
+              <Button type="button" size="sm" variant="outline" onClick={() => setResetOpen(true)}>
+                {t("spoolAdmin.catalog.reset")}
+              </Button>
+            ) : null}
             <Button
               type="button"
               size="sm"
@@ -186,7 +189,7 @@ export function ColorCatalogPanel() {
                 <TableHead>{t("spoolAdmin.catalog.colorName")}</TableHead>
                 <TableHead>{t("spoolAdmin.f.material")}</TableHead>
                 <TableHead>{t("spoolAdmin.catalog.hex")}</TableHead>
-                <TableHead />
+                {filtered.some(canEditItem) ? <TableHead /> : null}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -211,8 +214,8 @@ export function ColorCatalogPanel() {
                   </TableCell>
                   <TableCell>{c.material ?? "—"}</TableCell>
                   <TableCell className="font-mono text-xs">{c.hex}</TableCell>
-                  <TableCell className="text-right">
-                    {canWrite ? (
+                  {filtered.some(canEditItem) ? <TableCell className="text-right">
+                    {canEditItem(c) ? (
                       <div className="flex justify-end gap-1">
                         <Button
                           type="button"
@@ -242,7 +245,7 @@ export function ColorCatalogPanel() {
                         </Button>
                       </div>
                     ) : null}
-                  </TableCell>
+                  </TableCell> : null}
                 </TableRow>
               ))}
             </TableBody>

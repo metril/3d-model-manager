@@ -14,7 +14,7 @@ Open **Settings > API** and create a key. Give it a label, choose its scopes, an
 
 The key is shown only once. **Rotate** gives it a new secret and stops the old one at once. **Revoke** removes it.
 
-A key acts as you. It never gets more rights than you have, and never gets admin rights.
+A key acts as you. It never gets more rights than you have, and never gets admin rights. It can change only what you added; changing someone else's item returns `403`. One exception: an admin's key with the **Manage queue** scope can manage any queue entry. A `library` key can never change other people's models.
 
 | Scope | Label in the app | What it allows |
 |---|---|---|

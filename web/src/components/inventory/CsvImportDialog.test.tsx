@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
@@ -72,5 +73,18 @@ describe("CsvImportDialog", () => {
     await waitFor(() => expect(formMock).toHaveBeenCalledTimes(2));
     await screen.findByText("bad weight");
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("CsvImportDialog with other people's rows", () => {
+  it("reports how many were skipped", async () => {
+    formMock.mockReset().mockResolvedValue(preview);
+    postMock.mockReset().mockResolvedValue({ created: 1, updated: 0, errors: 1, skipped: 2 });
+    const spy = vi.spyOn(toast, "success");
+    setup();
+    pick();
+    await screen.findByText("bad weight");
+    fireEvent.click(screen.getByRole("button", { name: "Commit import" }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith(expect.stringContaining("Skipped 2 that belong to someone else.")));
   });
 });

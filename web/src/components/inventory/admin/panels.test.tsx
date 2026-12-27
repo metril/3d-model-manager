@@ -26,14 +26,15 @@ function wrap(node: ReactNode) {
   render(<QueryClientProvider client={qc}>{node}</QueryClientProvider>);
 }
 
-const supplier = { id: 1, name: "Acme", website: "https://acme.test", customer_number: "C-1", note: null, created_at: "" };
-const location = { id: 4, name: "Dry box", identifier: "DB1", created_at: "" };
+const supplier = { can_edit: true, id: 1, name: "Acme", website: "https://acme.test", customer_number: "C-1", note: null, created_at: "" };
+const location = { can_edit: true, id: 4, name: "Dry box", identifier: "DB1", created_at: "" };
 const sensor = {
+  can_edit: true,
   id: 8, location_id: 4, name: "Humidity", entity_id: "sensor.dry_h", kind: "humidity", device_class: "humidity", unit: "%",
   alert_above: 30, alert_below: null, notify_on_alert: true, show_on_card: true, sort_order: 0,
   last_state: "21", last_changed_at: null, alerting: false,
 };
-const color = { id: 3, manufacturer: "Bambu Lab", color_name: "Jade White", hex: "#FFFFFF", material: "PLA", is_default: true, extra_colors: [], effect_type: null };
+const color = { can_edit: true, id: 3, manufacturer: "Bambu Lab", color_name: "Jade White", hex: "#FFFFFF", material: "PLA", is_default: true, extra_colors: [], effect_type: null };
 
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });

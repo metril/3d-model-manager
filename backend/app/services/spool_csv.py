@@ -10,13 +10,19 @@ from __future__ import annotations
 import csv
 import io
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.inventory import ColorCatalogEntry, Spool, SpoolSupplier, StorageLocation, Supplier
+from app.services import ownership
 from app.services.housekeeping import get_or_create_location, name_key
+
+if TYPE_CHECKING:
+    from app.api.deps import AuthContext
+
+_NOT_YOURS = "belongs to someone else - skipped"
 
 CSV_COLUMNS = [
     "id",
@@ -138,7 +144,7 @@ def _parse_dt(v: str) -> datetime | None:
     return d if d.tzinfo else d.replace(tzinfo=UTC)
 
 
-async def parse(raw: bytes, db: AsyncSession) -> dict:
+async def parse(raw: bytes, db: AsyncSession, ctx: AuthContext) -> dict:
     """Return ``{rows:[...], warnings:[...]}``; each row carries ``data`` (spool
     attribute dict, JSON-safe), ``location`` name, ``suppliers`` links."""
     try:
@@ -309,6 +315,8 @@ async def parse(raw: bytes, db: AsyncSession) -> dict:
 
         if errs:
             row["action"] = "error"
+        if match is not None and not ownership.owns(ctx, match.created_by_user_id):
+            row["action"], row["errors"], row["warnings"] = "skipped", [], [_NOT_YOURS]
     return {"rows": rows, "warnings": warnings}
 
 
@@ -319,22 +327,29 @@ def summarize(rows: list[dict]) -> dict[str, int]:
     return s
 
 
-async def apply(db: AsyncSession, rows: list[dict], user_id: int | None) -> dict[str, int]:
-    created = updated = errors = 0
+async def apply(db: AsyncSession, rows: list[dict], ctx: AuthContext) -> dict[str, int]:
+    user_id = ctx.user.id
+    created = updated = errors = skipped = 0
     for r in rows:
         if r["action"] in ("error", "skipped"):
             errors += r["action"] == "error"
+            skipped += _NOT_YOURS in r["warnings"]
             continue
-        data = dict(r["data"])
-        if "last_used_at" in data:
-            data["last_used_at"] = datetime.fromisoformat(data["last_used_at"])
-        if r["location"]:
-            data["location_id"] = (await get_or_create_location(db, r["location"], user_id)).id
+        spool = None
         if r["action"] == "update":
             spool = await db.get(Spool, r["spool_id"])
             if spool is None:
                 errors += 1
                 continue
+            if not ownership.owns(ctx, spool.created_by_user_id):  # changed since the preview
+                skipped += 1
+                continue
+        data = dict(r["data"])
+        if "last_used_at" in data:
+            data["last_used_at"] = datetime.fromisoformat(data["last_used_at"])
+        if r["location"]:
+            data["location_id"] = (await get_or_create_location(db, r["location"], user_id)).id
+        if spool is not None:
             for k, v in data.items():
                 setattr(spool, k, v)
             updated += 1
@@ -352,4 +367,4 @@ async def apply(db: AsyncSession, rows: list[dict], user_id: int | None) -> dict
             for link in r["suppliers"]:
                 db.add(SpoolSupplier(spool_id=spool.id, created_by_user_id=user_id, **link))
     await db.commit()
-    return {"created": created, "updated": updated, "errors": errors}
+    return {"created": created, "updated": updated, "errors": errors, "skipped": skipped}

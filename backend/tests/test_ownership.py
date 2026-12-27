@@ -14,7 +14,7 @@ from tests.auth_fixtures import LoginAs, MakeUser
 
 pytestmark = pytest.mark.usefixtures("library_root")
 
-MSG = "only the creator or an admin can delete this"
+MSG = "Only the person who added this model or an admin can delete it."
 
 
 async def _mk(client: httpx.AsyncClient, name: str) -> dict:

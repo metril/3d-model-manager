@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
+import { useAuth } from "@/api/auth";
 import { ApiError } from "@/api/client";
 import { useLocations } from "@/api/spoolAdmin";
 import { usePatchSpool } from "@/api/spools";
@@ -33,6 +34,8 @@ export function ScanPage() {
   const { location: locParam } = routeApi.useSearch();
   const locations = useLocations();
   const patch = usePatchSpool();
+  const { can } = useAuth();
+  const canWrite = can("inventory:write");
   const activeId = locParam ? Number(locParam) : null;
   const active = (locations.data ?? []).find((l) => l.id === activeId) ?? null;
   const [manual, setManual] = useState("");
@@ -60,11 +63,14 @@ export function ScanPage() {
             setAssigned((prev) => (prev.includes(target.id) ? prev : [...prev, target.id]));
             toast.success(t("scan.assigned", { id: target.id }));
           },
-          onError: (e) => toast.error(e instanceof ApiError ? e.detail : t("scan.assignFailed", { id: target.id })),
+          onError: (e) => {
+            if (e instanceof ApiError && e.status === 403 && canWrite) toast.error(t("ownership.scanNotYours", { id: target.id }));
+            else toast.error(e instanceof ApiError ? e.detail : t("scan.assignFailed", { id: target.id }));
+          },
         },
       );
     },
-    [activeId, navigate, patch, t],
+    [activeId, canWrite, navigate, patch, t],
   );
   const handleRef = useRef(handle);
   useEffect(() => {

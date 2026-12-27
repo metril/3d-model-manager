@@ -24,6 +24,7 @@ import { SupplierListEditor } from "@/components/inventory/SupplierListEditor";
 import { useAuth } from "@/api/auth";
 import { SpoolKProfilesSection } from "@/components/inventory/SpoolKProfilesSection";
 import { FilamentPresetField } from "@/components/inventory/FilamentPresetField";
+import { canEditItem, readOnlyText } from "@/lib/permissions";
 import { genericPreset } from "@/lib/filamentPresets";
 import { Button } from "@/components/ui/button";
 import { ColorField } from "@/components/ui/color-field";
@@ -50,7 +51,15 @@ function toLocalInput(iso: string | null | undefined): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-function fieldsFor(spool: SpoolOut | undefined, prefill: SpoolFormPrefill | undefined) {
+/** `copyOf` seeds a new spool from another one: no RFID tag, usage or drying history. */
+function fieldsFor(spool: SpoolOut | undefined, prefill: SpoolFormPrefill | undefined, copyOf?: SpoolOut) {
+  if (copyOf) {
+    return { ...storedFields(copyOf, undefined), trayUuid: "", usedWeight: "0", lastDried: "" };
+  }
+  return storedFields(spool, prefill);
+}
+
+function storedFields(spool: SpoolOut | undefined, prefill: SpoolFormPrefill | undefined) {
   return {
     materialId: spool?.material_id ?? null,
     materialType: spool?.material_type ?? prefill?.material_type ?? "PLA",
@@ -79,36 +88,40 @@ export function SpoolForm({
   onOpenChange,
   spool,
   prefill,
+  copyOf,
   onSaved,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   spool?: SpoolOut;
   prefill?: SpoolFormPrefill;
+  /** Create a copy of this spool (someone else's, say). */
+  copyOf?: SpoolOut;
   onSaved?: (spool: SpoolOut) => void;
 }) {
   const isEdit = spool !== undefined;
   const { can } = useAuth();
-  const canWrite = can("inventory:write");
+  const canWrite = can("inventory:write") && (spool === undefined || canEditItem(spool));
+  const source = spool ?? copyOf;
   const materials = useMaterials();
   const createSpool = useCreateSpool();
   const patchSpool = usePatchSpool();
   const mutation = isEdit ? patchSpool : createSpool;
 
-  const [fields, setFields] = useState(() => fieldsFor(spool, prefill));
+  const [fields, setFields] = useState(() => fieldsFor(spool, prefill, copyOf));
   const [grossWeight, setGrossWeight] = useState("");
   const [created, setCreated] = useState<SpoolOut | null>(null);
-  const [suppliers, setSuppliers] = useState<SpoolSupplierLink[]>(spool?.suppliers ?? []);
+  const [suppliers, setSuppliers] = useState<SpoolSupplierLink[]>(source?.suppliers ?? []);
   const { t } = useTranslation();
   const putSuppliers = usePutSpoolSuppliers();
   const snap = (f: unknown, g: string, s: unknown) => JSON.stringify([f, g, s]);
-  const [baseline, setBaseline] = useState(() => snap(fieldsFor(spool, prefill), "", spool?.suppliers ?? []));
+  const [baseline, setBaseline] = useState(() => snap(fieldsFor(spool, prefill, copyOf), "", source?.suppliers ?? []));
 
   useOnOpen(open, () => {
-    setBaseline(snap(fieldsFor(spool, prefill), "", spool?.suppliers ?? []));
-    setFields(fieldsFor(spool, prefill));
+    setBaseline(snap(fieldsFor(spool, prefill, copyOf), "", source?.suppliers ?? []));
+    setFields(fieldsFor(spool, prefill, copyOf));
     setGrossWeight("");
-    setSuppliers(spool?.suppliers ?? []);
+    setSuppliers(source?.suppliers ?? []);
     setCreated(null);
   });
   useEffect(() => {
@@ -230,12 +243,18 @@ export function SpoolForm({
     <SidePane
       open={open}
       onOpenChange={onOpenChange}
-      title={isEdit ? t("spoolForm.edit") : t("spoolForm.new")}
-      description={t("spoolForm.desc")}
+      title={!isEdit ? t("spoolForm.new") : canWrite ? t("spoolForm.edit") : t("spoolsPage.spool")}
+      description={
+        canWrite ? (
+          t("spoolForm.desc")
+        ) : (
+          readOnlyText(t, spool?.created_by_username)
+        )
+      }
       dirtyCount={canWrite ? dirtyCount : 0}
       alwaysSave={canWrite && !isEdit}
       saving={mutation.isPending || putSuppliers.isPending}
-      onSave={() => submit()}
+      onSave={canWrite ? () => submit() : undefined}
       onDiscard={() => {
         if (!isEdit) return onOpenChange(false);
         setFields(base);
@@ -346,26 +365,30 @@ export function SpoolForm({
               <Input id={id} type="number" value={fields.usedWeight} onChange={(e) => setFields((f) => ({ ...f, usedWeight: e.target.value }))} disabled={!canWrite} />
             )}
           </SettingsRow>
-          <SettingsRow label={t("spoolForm.weigh")} controlId="spool-gross-weight">
-            {(id) => (
-              <Input
-                id={id}
-                type="number"
-                value={grossWeight}
-                onChange={(e) => setGrossWeight(e.target.value)}
-                disabled={!canWrite || empty == null}
-                placeholder={empty == null ? t("spoolForm.setEmptyFirst") : t("spoolForm.example")}
-              />
-            )}
-          </SettingsRow>
-          <div className="col-span-2 flex items-center justify-between gap-2 border-b border-border/50 py-1.5">
-            <span className="min-w-0 truncate font-mono text-xs tabular-nums text-muted-foreground">
-              {weighedUsed != null ? t("spoolForm.weighedUsed", { g: weighedUsed.toFixed(1) }) : ""}
-            </span>
-            <Button type="button" size="sm" variant="outline" disabled={!canWrite || weighedUsed == null} onClick={applyWeighed}>
-              {t("spoolForm.apply")}
-            </Button>
-          </div>
+          {canWrite ? (
+            <>
+              <SettingsRow label={t("spoolForm.weigh")} controlId="spool-gross-weight">
+                {(id) => (
+                  <Input
+                    id={id}
+                    type="number"
+                    value={grossWeight}
+                    onChange={(e) => setGrossWeight(e.target.value)}
+                    disabled={!canWrite || empty == null}
+                    placeholder={empty == null ? t("spoolForm.setEmptyFirst") : t("spoolForm.example")}
+                  />
+                )}
+              </SettingsRow>
+              <div className="col-span-2 flex items-center justify-between gap-2 border-b border-border/50 py-1.5">
+                <span className="min-w-0 truncate font-mono text-xs tabular-nums text-muted-foreground">
+                  {weighedUsed != null ? t("spoolForm.weighedUsed", { g: weighedUsed.toFixed(1) }) : ""}
+                </span>
+                <Button type="button" size="sm" variant="outline" disabled={!canWrite || weighedUsed == null} onClick={applyWeighed}>
+                  {t("spoolForm.apply")}
+                </Button>
+              </div>
+            </>
+          ) : null}
           <SettingsRow label={t("spoolForm.cost")} controlId="spool-cost" {...track("costPerKg")}>
             {(id) => (
               <Input id={id} type="number" value={fields.costPerKg} onChange={(e) => setFields((f) => ({ ...f, costPerKg: e.target.value }))} disabled={!canWrite} />
@@ -381,7 +404,7 @@ export function SpoolForm({
         <SettingsCard title={t("spoolForm.cardStorage")}>
           <SettingsRow label={t("spoolForm.location")} width="full" controlId="spool-location">
             <LocationCombobox
-              initialName={spool?.location}
+              initialName={source?.location}
               onChange={(locationId) => setFields((f) => ({ ...f, locationId }))}
               disabled={!canWrite}
             />

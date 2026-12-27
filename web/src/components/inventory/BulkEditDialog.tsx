@@ -15,6 +15,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
+import { skippedNotOwner, withSkipped } from "@/lib/permissions";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 const MATERIAL_KINDS: MaterialKind[] = ["PLA", "PETG", "ABS", "ASA", "TPU", "Resin", "Other"];
@@ -74,7 +75,8 @@ function BulkEditForm({ ids, open, onOpenChange, onDone }: Props) {
 
   const update = buildBulkUpdate(on, vals);
   const nothing = Object.keys(update).length === 0;
-  const failures = result?.results.filter((r) => !r.ok) ?? [];
+  const failures = result?.results.filter((r) => !r.ok && r.code !== "not_owner") ?? [];
+  const skipped = result ? skippedNotOwner(result) : 0;
 
   function submit() {
     bulk.mutate(
@@ -82,9 +84,10 @@ function BulkEditForm({ ids, open, onOpenChange, onDone }: Props) {
       {
         onSuccess: (res) => {
           setResult(res);
-          const bad = res.results.filter((r) => !r.ok).length + res.not_found.length;
+          const bad = res.results.filter((r) => !r.ok && r.code !== "not_owner").length + res.not_found.length;
           if (bad === 0) {
-            toast.success(t("spoolAdmin.bulk.updated", { count: res.results.length }));
+            const count = res.results.filter((r) => r.ok).length;
+            toast.success(withSkipped(t, t("spoolAdmin.bulk.updated", { count }), skippedNotOwner(res)));
             onDone?.();
             onOpenChange(false);
           }
@@ -205,6 +208,7 @@ function BulkEditForm({ ids, open, onOpenChange, onDone }: Props) {
           {result && (failures.length > 0 || result.not_found.length > 0) ? (
             <div role="alert" className="rounded-md border border-destructive/40 p-2 text-sm">
               <p className="font-medium text-destructive">{t("spoolAdmin.bulk.someFailed")}</p>
+              {skipped ? <p className="text-xs">{t("ownership.skipped", { count: skipped })}</p> : null}
               <ul className="mt-1 list-disc pl-5 text-xs">
                 {failures.map((f) => (
                   <li key={f.id}>

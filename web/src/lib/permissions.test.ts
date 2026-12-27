@@ -51,8 +51,10 @@ describe("canRateArchive", () => {
     expect(canRateArchive(adminMe, arch)).toBe(true);
     expect(canRateArchive({ ...base, id: 9 }, arch)).toBe(true);
   });
-  it("needs printers:print and print access to that printer", () => {
-    expect(canRateArchive(printer, arch)).toBe(true);
+  it("needs printers:print and print access for a print nobody owns", () => {
+    expect(canRateArchive(printer, arch)).toBe(false);
+    const ownerless = { created_by_user_id: null, printer_id: 4 };
+    expect(canRateArchive(printer, ownerless)).toBe(true);
     expect(canRateArchive({ ...printer, printer_access: {} }, arch)).toBe(false);
     expect(canRateArchive({ ...printer, permissions: [] }, arch)).toBe(false);
     expect(canRateArchive({ ...printer, printer_access: { "4": { print: false, control: true, requires_review: false } } }, arch)).toBe(false);

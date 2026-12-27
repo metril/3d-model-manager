@@ -15,11 +15,13 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import AuthContext
 from app.importers.registry import build_importer_for_url, deferred_site_for_url
 from app.models.collections import FollowedCollection
 from app.models.enums import ImportState
 from app.models.system import Import
 from app.schemas.imports import ImportCreate
+from app.services import ownership
 from app.services.import_dedup import find_active_import, find_live_import
 from app.tasks.importing import import_from_url
 
@@ -181,7 +183,7 @@ async def retry_failed_import(
 
 
 async def start_import_with_options(
-    db: AsyncSession, payload: ImportCreate, created_by_user_id: int | None
+    db: AsyncSession, payload: ImportCreate, ctx: AuthContext
 ) -> tuple[Import, bool]:
     """``start_import`` plus the extension's save options: ``payload.collection_id``
     must name a followed collection (422 otherwise) and ``payload.tags`` are
@@ -189,7 +191,8 @@ async def start_import_with_options(
     collection = None
     if payload.collection_id is not None:
         collection = await db.get(FollowedCollection, payload.collection_id)
-        if collection is None:
+        # Filing under a collection changes it: someone else's doesn't exist for you.
+        if collection is None or not ownership.owns(ctx, collection.created_by_user_id):
             raise HTTPException(
                 status.HTTP_422_UNPROCESSABLE_CONTENT,
                 f"collection {payload.collection_id} not found",
@@ -198,7 +201,7 @@ async def start_import_with_options(
         db,
         payload.url,
         collection=collection,
-        created_by_user_id=created_by_user_id,
+        created_by_user_id=ctx.user.id,
         extra_tags=payload.tags or None,
         profile_filter=payload.profile_filter,
     )

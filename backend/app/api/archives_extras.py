@@ -46,6 +46,7 @@ from app.api.archives import (
     archive_select,
     require_print_access,
     require_writer,
+    stamp_archives,
 )
 from app.api.deps import AuthContext, require_perm, require_session, visible_jobs
 from app.config import Settings, get_settings
@@ -202,7 +203,7 @@ async def compare_archives(
                 )
             )
     return CompareOut(
-        archives=[archive_out(r) for r in ordered],
+        archives=await stamp_archives(db, ctx, ordered),
         settings_diff=diff,
         filament={str(r[0].id): r[0].est_filament for r in ordered},
         time={
@@ -617,6 +618,7 @@ async def timelapse_process(
     settings: Settings = Depends(get_settings),
 ) -> TimelapseJobOut:
     arc, blob, path = await _timelapse(db, ctx, settings, archive_id)
+    require_writer(ctx, (await _get_visible(db, ctx, archive_id))[1])
     if blob.format == BlobFormat.AVI:
         raise HTTPException(status.HTTP_409_CONFLICT, "timelapse is still being transcoded")
     if trim_end is not None and trim_end <= trim_start:
@@ -905,7 +907,8 @@ def _register_source_slot(slot: str) -> None:
         await anyio.to_thread.run_sync(
             lambda: _slot_mutation(archive_id, slot, settings, staged, file.filename or slot)
         )
-        return archive_out(await _get_visible(db, ctx, archive_id))
+        await db.refresh(ctx.user)  # expired by the rollback
+        return (await stamp_archives(db, ctx, [await _get_visible(db, ctx, archive_id)]))[0]
 
     @router.delete(f"/{{archive_id}}/{slot}", response_model=ArchiveOut, name=f"delete_{slot}")
     async def delete(
@@ -918,7 +921,8 @@ def _register_source_slot(slot: str) -> None:
         require_writer(ctx, job)
         await db.rollback()
         await anyio.to_thread.run_sync(lambda: _slot_mutation(archive_id, slot, settings, None, ""))
-        return archive_out(await _get_visible(db, ctx, archive_id))
+        await db.refresh(ctx.user)  # expired by the rollback
+        return (await stamp_archives(db, ctx, [await _get_visible(db, ctx, archive_id)]))[0]
 
 
 for _slot in archive_sources.SLOTS:
@@ -946,10 +950,11 @@ async def link_sources_from_model(
     trashed one). 404 when nothing could be linked."""
     arc, job, printer, _m, _r = await _get_visible(db, ctx, archive_id)
     require_writer(ctx, job)
-    await db.rollback()
+    await db.rollback()  # release the read tx before the worker-thread write
     filled = await anyio.to_thread.run_sync(lambda: _relink(archive_id, settings))
     if not filled:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, "no unambiguous source found on the library model"
         )
-    return archive_out(await _get_visible(db, ctx, archive_id))
+    await db.refresh(ctx.user)  # expired by the rollback
+    return (await stamp_archives(db, ctx, [await _get_visible(db, ctx, archive_id)]))[0]

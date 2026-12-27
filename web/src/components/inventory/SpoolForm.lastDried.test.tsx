@@ -15,6 +15,7 @@ vi.mock("@/api/auth", () => ({ useAuth: () => ({ can: () => true, canPrinter: ()
 vi.mock("@/components/ui/select", () => import("@/test/selectMock"));
 
 const SPOOL = {
+  can_edit: true,
   id: 7,
   material_type: "PLA",
   label_weight_g: 1000,

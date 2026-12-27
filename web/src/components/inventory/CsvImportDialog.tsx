@@ -10,6 +10,7 @@ import { toast } from "sonner";
 import { ApiError } from "@/api/client";
 import { useImportCommit, useImportDryRun } from "@/api/spoolAdmin";
 import type { CsvImportPreview } from "@/api/types";
+import { withSkipped } from "@/lib/permissions";
 import { useOnOpen } from "@/hooks/useOnOpen";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -56,7 +57,7 @@ export function CsvImportDialog({ open, onOpenChange }: { open: boolean; onOpenC
     if (!preview?.token) return;
     commit.mutate(preview.token, {
       onSuccess: (r) => {
-        toast.success(t("spoolAdmin.csv.done", { created: r.created, updated: r.updated }));
+        toast.success(withSkipped(t, t("spoolAdmin.csv.done", { created: r.created, updated: r.updated }), r.skipped ?? 0));
         onOpenChange(false);
       },
       onError: (err) => {

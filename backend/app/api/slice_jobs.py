@@ -37,7 +37,7 @@ async def get_slice_job(
     ctx: AuthContext = Depends(require_session),
 ) -> SliceJobOut:
     job = await slice_jobs.get_job(db, job_id)
-    require_owner_or_admin(ctx, job.created_by_user_id)
+    require_owner_or_admin(ctx, job.created_by_user_id, "view", "slice job")
     return await slice_jobs.get_job_out(db, job_id)
 
 
@@ -49,5 +49,5 @@ async def cancel_slice_job(
     ctx: AuthContext = Depends(require_session),
 ) -> SliceJobOut:
     job = await slice_jobs.get_job(db, job_id)
-    require_owner_or_admin(ctx, job.created_by_user_id)
+    require_owner_or_admin(ctx, job.created_by_user_id, "cancel", "slice job")
     return await slice_jobs.cancel_job(db, settings, job_id)

@@ -5,7 +5,6 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { useAuth } from "@/api/auth";
 import { ApiError } from "@/api/client";
 import {
   useForecast,
@@ -20,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SwitchRow } from "@/components/ui/switch-row";
+import { canEditItem } from "@/lib/permissions";
 import { EMPTY_VALUE } from "@/lib/format";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
@@ -59,8 +59,9 @@ function Shortfalls({ data }: { data: Forecast }) {
   );
 }
 
-function ConfigForm({ data, canWrite }: { data: Forecast; canWrite: boolean }) {
+function ConfigForm({ data }: { data: Forecast }) {
   const { t } = useTranslation();
+  const canWrite = canEditItem(data);
   const cfg = data.config;
   const save = useForecastConfig();
   const [lead, setLead] = useState(String(cfg.lead_time_days));
@@ -117,12 +118,14 @@ function ConfigForm({ data, canWrite }: { data: Forecast; canWrite: boolean }) {
       </Button>
       <SwitchRow label={t("forecast.includeQueue")} checked={cfg.include_queue} disabled={!canWrite} onCheckedChange={(v) => patch({ include_queue: v })} />
       <SwitchRow label={t("forecast.notify")} checked={cfg.notify} disabled={!canWrite} onCheckedChange={(v) => patch({ notify: v })} />
+      {!canWrite ? <p className="w-full text-xs text-muted-foreground">{t("ownership.sharedAdminOnly")}</p> : null}
     </div>
   );
 }
 
-function SkuRow({ sku, canWrite }: { sku: ForecastSku; canWrite: boolean }) {
+function SkuRow({ sku }: { sku: ForecastSku }) {
   const { t } = useTranslation();
+  const canWrite = canEditItem(sku);
   const save = useForecastSku();
   const [lead, setLead] = useState(String(sku.lead_time_days));
   const key = { material: sku.material, brand: sku.brand, color: sku.color };
@@ -142,6 +145,7 @@ function SkuRow({ sku, canWrite }: { sku: ForecastSku; canWrite: boolean }) {
           aria-label={t("forecast.leadFor", { name: skuName(sku) })}
           value={lead}
           disabled={!canWrite}
+          title={canWrite ? undefined : t("ownership.sharedAdminOnly")}
           onChange={(e) => setLead(e.target.value)}
           onBlur={() => {
             if (lead.trim() === "") return setLead(String(sku.lead_time_days)); // empty is not 0
@@ -169,13 +173,11 @@ function SkuRow({ sku, canWrite }: { sku: ForecastSku; canWrite: boolean }) {
 
 export function ForecastPanel() {
   const { t } = useTranslation();
-  const { can } = useAuth();
   const { data, isLoading } = useForecast();
-  const canWrite = can("inventory:write");
   if (isLoading || !data) return <Skeleton className="h-40 w-full rounded-lg" />;
   return (
     <div className="space-y-4" data-testid="forecast-panel">
-      <ConfigForm data={data} canWrite={canWrite} />
+      <ConfigForm data={data} />
       <Shortfalls data={data} />
       {data.skus.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t("forecast.empty")}</p>
@@ -196,7 +198,7 @@ export function ForecastPanel() {
           </TableHeader>
           <TableBody>
             {data.skus.map((s) => (
-              <SkuRow key={`${s.material}|${s.brand}|${s.color}`} sku={s} canWrite={canWrite} />
+              <SkuRow key={`${s.material}|${s.brand}|${s.color}`} sku={s} />
             ))}
           </TableBody>
         </Table>

@@ -7,6 +7,7 @@ import { useAuth } from "@/api/auth";
 import { ApiError } from "@/api/client";
 import { useCreateSupplier, useDeleteSupplier, usePatchSupplier, useSuppliers } from "@/api/spoolAdmin";
 import type { Supplier } from "@/api/types";
+import { canEditItem } from "@/lib/permissions";
 import { useOnOpen } from "@/hooks/useOnOpen";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
@@ -140,7 +141,7 @@ export function SuppliersPanel() {
               <TableHead>{t("spoolAdmin.sup.website")}</TableHead>
               <TableHead>{t("spoolAdmin.sup.customerNumber")}</TableHead>
               <TableHead>{t("spoolAdmin.sup.note")}</TableHead>
-              <TableHead />
+              {(suppliers.data ?? []).some(canEditItem) ? <TableHead /> : null}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -158,8 +159,8 @@ export function SuppliersPanel() {
                 </TableCell>
                 <TableCell className="font-mono text-xs">{s.customer_number ?? "—"}</TableCell>
                 <TableCell className="text-muted-foreground">{s.note ?? "—"}</TableCell>
-                <TableCell className="text-right">
-                  {canWrite ? (
+                {(suppliers.data ?? []).some(canEditItem) ? <TableCell className="text-right">
+                  {canEditItem(s) ? (
                     <div className="flex justify-end gap-1">
                       <Button
                         type="button"
@@ -184,7 +185,7 @@ export function SuppliersPanel() {
                       </Button>
                     </div>
                   ) : null}
-                </TableCell>
+                </TableCell> : null}
               </TableRow>
             ))}
           </TableBody>

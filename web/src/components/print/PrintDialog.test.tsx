@@ -326,7 +326,7 @@ describe("PrintDialog", () => {
     expect(screen.queryByLabelText("Cost center")).not.toBeInTheDocument();
   });
 
-  it("shows the cost-center picker and 'Send next' when billing is on, posting cost_center_id through enqueue", async () => {
+  it("shows the cost-center picker and 'Queue before mine' when billing is on, posting cost_center_id through enqueue", async () => {
     financeConfigBox.current = { billing_enabled: true };
     costCentersBox.current = [
       { id: 1, name: "Shared", owner_user_id: null, group_id: 2, available: 10 },
@@ -339,7 +339,7 @@ describe("PrintDialog", () => {
 
     const picker = await screen.findByLabelText("Cost center");
     expect(picker).toBeInTheDocument();
-    const sendNext = await screen.findByRole("button", { name: "Send next" });
+    const sendNext = await screen.findByRole("button", { name: "Queue before mine" });
     await waitFor(() => expect(sendNext).not.toBeDisabled());
     fireEvent.click(sendNext);
 
@@ -349,9 +349,10 @@ describe("PrintDialog", () => {
         expect.objectContaining({ file_id: 10, front: true, cost_center_id: 2 }),
       ),
     );
+    await waitFor(() => expect(toastSuccessMock).toHaveBeenCalledWith("Queued before your other prints"));
   });
 
-  it("swaps 'Send now' for 'Send next' when the printer requires review, even with billing off", async () => {
+  it("swaps 'Send now' for 'Queue before mine' when the printer requires review, even with billing off", async () => {
     authDataBox.current = {
       id: 1,
       role: "member",
@@ -363,7 +364,7 @@ describe("PrintDialog", () => {
     fireEvent.change(await screen.findByRole("combobox", { name: "Tray for PLA" }), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
-    expect(await screen.findByRole("button", { name: "Send next" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Queue before mine" })).toBeInTheDocument();
     expect(screen.getByText("Needs review")).toBeInTheDocument();
   });
 
@@ -461,7 +462,7 @@ describe("PrintDialog", () => {
     await waitFor(() => expect(postMock).toHaveBeenCalledWith("/queue", expect.objectContaining({ file_id: 10, front: true })));
   });
 
-  it("M4: Send next stays enabled even when the printer isn't ready", async () => {
+  it("M4: Queue before mine stays enabled even when the printer isn't ready", async () => {
     authDataBox.current = {
       id: 1,
       role: "member",
@@ -483,7 +484,7 @@ describe("PrintDialog", () => {
     fireEvent.change(await screen.findByRole("combobox", { name: "Tray for PLA" }), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
-    const sendNext = await screen.findByRole("button", { name: "Send next" });
+    const sendNext = await screen.findByRole("button", { name: "Queue before mine" });
     await waitFor(() => expect(sendNext).not.toBeDisabled());
   });
 
@@ -718,7 +719,7 @@ describe("PrintDialog", () => {
         expect.objectContaining({ file_id: 10, recipe_id: 9, printer_id: 5, front: true }),
       ),
     );
-    expect(toastSuccessMock).toHaveBeenCalledWith("Slicing, then sending to Printer A");
+    expect(toastSuccessMock).toHaveBeenCalledWith("Slicing, then queued for Printer A");
   });
 
   describe("bed fit", () => {
