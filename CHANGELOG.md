@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.47.0](https://github.com/metril/3d-model-manager/compare/v0.46.0...v0.47.0) (2026-12-27)
+
+
+### Features
+
+* let AI tools change print settings, spools and files, and slice ([#492](https://github.com/metril/3d-model-manager/issues/492)) ([52cb77b](https://github.com/metril/3d-model-manager/commit/52cb77b6bfd1b4b4fcb985d660a3f37492db4a68))
+
 ## [0.46.0](https://github.com/metril/3d-model-manager/compare/v0.45.0...v0.46.0) (2026-12-27)
 
 
