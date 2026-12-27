@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.43.5](https://github.com/metril/3d-model-manager/compare/v0.43.4...v0.43.5) (2026-12-27)
+
+
+### Bug Fixes
+
+* keep print history, close ownership gaps and guard overlapping storage ([#482](https://github.com/metril/3d-model-manager/issues/482)) ([fd83bee](https://github.com/metril/3d-model-manager/commit/fd83bee85485261d6f7b664c65d369fa616dac5a))
+
 ## [0.43.4](https://github.com/metril/3d-model-manager/compare/v0.43.3...v0.43.4) (2026-12-27)
 
 
