@@ -99,7 +99,9 @@ def _import_one_orcaslicer(settings: Settings, entry: Path, rec: dict) -> dict |
             rows = s.execute(
                 select(File.rel_path, File.blob_hash).where(File.revision_id == revision.id)
             ).all()
-            if any(h == staged.blob_hash for _, h in rows):
+            # also an untouched copy of a session input (cleaned, so not the library's bytes)
+            copies = {f.get("copy_hash") for f in record_files(rec)}
+            if staged.blob_hash in copies or any(h == staged.blob_hash for _, h in rows):
                 staged.spool_path.unlink(missing_ok=True)
                 return None
             staged = replace(staged, rel_path=_unique_rel_path({p for p, _ in rows}, name))
@@ -176,7 +178,10 @@ def _scan_input_saves(settings: Settings, client: Redis, token_dir: Path, now: f
     raw = client.get(session_key(token))
     if raw is None:
         return
-    hashes = {f["name"]: f.get("source_hash") for f in record_files(json.loads(raw))}
+    # compare with what was written into in/: the cleaned copy (older records: the original)
+    hashes = {
+        f["name"]: f.get("copy_hash") or f.get("source_hash") for f in record_files(json.loads(raw))
+    }
     seen_key = SEEN_KEY.format(token=token)
     for entry in sorted(p for p in in_dir.iterdir() if p.is_file()):
         source_hash = hashes.get(entry.name)  # None: a new file saved into in/

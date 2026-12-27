@@ -1764,6 +1764,7 @@
     "open": "Open in OrcaSlicer",
     "opening": "Opening {{name}} in OrcaSlicer",
     "returned": "{{name}} returned from OrcaSlicer",
+    "removedSettings": "Some settings saved in the file were left out because they can run programs or contact other machines: {{keys}}. The file in your library is unchanged.",
     "viewModel": "View model",
     "editing": "Editing",
     "restartForPrinter": "Restart OrcaSlicer to enable the printer connection.",
