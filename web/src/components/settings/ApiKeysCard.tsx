@@ -99,13 +99,13 @@ function KeyRow({ apiKey, onRotated }: { apiKey: ApiKeyOut; onRotated: (v: Minte
   const rotateFailed = rotate.isError && rotate.variables === apiKey.id;
   const pending = revoke.isPending && revoke.variables === apiKey.id;
   const failed = revoke.isError && revoke.variables === apiKey.id;
-  const [extending, setExtending] = useState(false);
+  // When the Extend dialog was opened; null while closed.
+  const [extendingAt, setExtendingAt] = useState<number | null>(null);
   const extend = useExtendApiKey();
   const extendPending = extend.isPending && extend.variables?.id === apiKey.id;
   const extendFailed = extend.isError && extend.variables?.id === apiKey.id;
   const { kind } = useExpiry(apiKey.expires_at);
   const expired = kind === "expired";
-  const expiringSoon = kind === "days" || kind === "hours" || kind === "minutes";
   return (
     <li className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 break-words">
@@ -140,15 +140,15 @@ function KeyRow({ apiKey, onRotated }: { apiKey: ApiKeyOut; onRotated: (v: Minte
           </p>
         )}
       </div>
-      <div className="flex shrink-0 gap-2">
-        {expiringSoon && apiKey.user_id === me && (
+      <div className="flex shrink-0 flex-wrap gap-2">
+        {!expired && apiKey.expires_at !== null && apiKey.user_id === me && (
           <Button
             type="button"
             size="sm"
             variant="outline"
             className="w-20"
             disabled={extendPending || rotatePending || pending}
-            onClick={() => setExtending(true)}
+            onClick={() => setExtendingAt(Date.now())}
           >
             {extendPending ? t("apiKeys.extending") : t("apiKeys.extend")}
           </Button>
@@ -178,8 +178,9 @@ function KeyRow({ apiKey, onRotated }: { apiKey: ApiKeyOut; onRotated: (v: Minte
       </div>
       <ExtendKeyDialog
         label={apiKey.label}
-        open={extending}
-        onOpenChange={setExtending}
+        expiresAt={apiKey.expires_at}
+        openedAt={extendingAt}
+        onClose={() => setExtendingAt(null)}
         onExtend={(days) => extend.mutate({ id: apiKey.id, expires_in_days: days })}
       />
       <ConfirmDialog

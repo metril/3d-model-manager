@@ -2,8 +2,10 @@
 
 Not polled: ``watch`` works out from the database when the next alert is due and
 sleeps until exactly then. Any change to a key publishes on ``CHANNEL`` to wake
-it early. Each alert is claimed in the database, so several API replicas send it
-once, and after downtime only the latest stage reached is sent.
+it early. An alert is sent while its key's row is locked and marked in the same
+transaction: several API replicas send it once, one cut off before the commit is
+sent again (at least once), and after downtime only the latest stage reached is
+sent.
 """
 
 from __future__ import annotations
@@ -64,55 +66,59 @@ async def changed() -> None:
 
 def _send(event: str, payload: dict) -> bool:
     from app.services.notify.events import emit
+
+    return emit(event, None, payload)
+
+
+def _kick() -> None:
+    """Deliver now instead of at the next tick."""
     from app.tasks.notify import deliver_pending
 
-    if not emit(event, None, payload):
-        return False
     try:
         deliver_pending.apply_async(retry=False)
-    except Exception as exc:  # noqa: BLE001 -- the next delivery tick picks it up
+    except Exception as exc:  # noqa: BLE001 -- the tick picks it up
         log.warning("could not start notification delivery: %s", type(exc).__name__)
-    return True
 
 
 async def _alert(db: AsyncSession, key, stage: int, now: datetime, send: Send) -> None:
-    """Claim ``stage`` for one key and send it; an inactive owner's is only claimed."""
-    claim = (
-        update(ApiToken)
+    """Send ``stage`` for one key unless that is done; an inactive owner's is only marked.
+
+    The row stays locked until the commit, so another replica waits and then
+    finds it done. A failure before the commit leaves it to be sent again."""
+    due = (
+        select(ApiToken.id)
         .where(
             ApiToken.id == key.id,
             ApiToken.expires_at == key.expires_at,
             ApiToken.expiry_notified < stage,
         )
-        .values(expiry_notified=stage)
-        .returning(ApiToken.id)
+        .with_for_update()
     )
-    claimed = (await db.execute(claim)).scalar_one_or_none()
-    await db.commit()
-    if claimed is None or not key.is_active:
-        return
-    zone = await app_zone(db)
-    payload = {
-        "key_id": key.id,
-        "label": key.label,
-        "owner": key.username,
-        "expires_at": key.expires_at.astimezone(UTC).isoformat(),
-        "expires_on": human_date(key.expires_at, zone),
-        "days_left": max(0, math.ceil((key.expires_at - now) / timedelta(days=1))),
-        "last_used": (
-            f"last used {human_date(key.last_used_at, zone)}" if key.last_used_at else "never used"
-        ),
-    }
-    event = "api_key_expired" if stage == EXPIRED else "api_key_expiring"
-    if not await asyncio.to_thread(send, event, payload):
-        # Give the claim back so it is tried again.
-        await db.execute(
-            update(ApiToken)
-            .where(ApiToken.id == key.id, ApiToken.expiry_notified == stage)
-            .values(expiry_notified=key.expiry_notified)
-        )
+    if (await db.execute(due)).scalar_one_or_none() is None:
         await db.commit()
-        raise RuntimeError("could not queue the notification")
+        return
+    if key.is_active:
+        zone = await app_zone(db)
+        payload = {
+            "key_id": key.id,
+            "label": key.label,
+            "owner": key.username,
+            "expires_at": key.expires_at.astimezone(UTC).isoformat(),
+            "expires_on": human_date(key.expires_at, zone),
+            "days_left": max(0, math.ceil((key.expires_at - now) / timedelta(days=1))),
+            "last_used": (
+                f"last used {human_date(key.last_used_at, zone)}"
+                if key.last_used_at
+                else "never used"
+            ),
+        }
+        event = "api_key_expired" if stage == EXPIRED else "api_key_expiring"
+        if not await asyncio.to_thread(send, event, payload):
+            raise RuntimeError("could not queue the notification")
+    await db.execute(update(ApiToken).where(ApiToken.id == key.id).values(expiry_notified=stage))
+    await db.commit()
+    if key.is_active and send is _send:
+        await asyncio.to_thread(_kick)
 
 
 async def run_due(now: datetime, send: Send = _send) -> tuple[float | None, bool]:

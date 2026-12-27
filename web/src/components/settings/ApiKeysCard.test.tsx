@@ -183,17 +183,16 @@ describe("ApiKeysCard", () => {
     await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/settings/api-keys/1"));
   });
 
-  it("extends only the owner's keys that expire within 7 days", async () => {
-    const soon = new Date(Date.now() + 5 * 86_400_000).toISOString();
-    const later = new Date(Date.now() + 60 * 86_400_000).toISOString();
+  it("offers Extend on the owner's unexpired keys that have an expiry", async () => {
+    const days = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
     getMock.mockImplementation((path: string) =>
       Promise.resolve(
         path === "/printers"
           ? []
           : [
-              { ...KEY, expires_at: soon },
-              { ...KEY, id: 2, label: "Later", expires_at: later },
-              { ...KEY, id: 3, label: "Bobs", user_id: 2, expires_at: soon },
+              { ...KEY, expires_at: days(60) },
+              { ...KEY, id: 2, label: "Never" },
+              { ...KEY, id: 3, label: "Bobs", user_id: 2, expires_at: days(5) },
               { ...KEY, id: 4, label: "Gone", expires_at: "2020-01-01T00:00:00Z" },
             ],
       ),
@@ -203,9 +202,22 @@ describe("ApiKeysCard", () => {
     await screen.findByText("Home Assistant");
     fireEvent.click(screen.getByRole("button", { name: "Extend" }));
     const dialog = await screen.findByRole("dialog");
-    fireEvent.change(within(dialog).getByLabelText("Extend by"), { target: { value: "90" } });
+    expect(within(dialog).getByRole("option", { name: "30 days" })).toBeDisabled();
+    expect(within(dialog).getByLabelText("Extend by")).toHaveValue("90");
     fireEvent.click(within(dialog).getByRole("button", { name: "Extend" }));
     await waitFor(() => expect(postMock).toHaveBeenCalledWith("/settings/api-keys/1/extend", { expires_in_days: 90 }));
+  });
+
+  it("says when no choice would be later than the current expiry", async () => {
+    const far = new Date(Date.now() + 400 * 86_400_000).toISOString();
+    getMock.mockImplementation((path: string) =>
+      Promise.resolve(path === "/printers" ? [] : [{ ...KEY, expires_at: far }]),
+    );
+    renderCard();
+    fireEvent.click(await screen.findByRole("button", { name: "Extend" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/would be later/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Extend" })).toBeDisabled();
   });
 
   it("says why an extension failed", async () => {

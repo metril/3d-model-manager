@@ -237,7 +237,7 @@ async def get_model(model_id: ModelId, db: DB, settings: Config, actor: Key):
     "/models/{model_id}",
     response_model=LibraryModelDetail,
     summary="Change a model",
-    description="Changes only the fields sent. ``tags`` replaces the model's tags.",
+    description="Changes only the fields sent. `tags` replaces the model's tags.",
     response_description="The changed model.",
     responses=errors({403: _NOT_OWNER, 404: _NO_MODEL}),
     openapi_extra=_example({"description": "Fits a 25 mm desk", "tags": ["desk", "audio"]}),
@@ -266,7 +266,7 @@ async def list_versions(model_id: ModelId, db: DB, settings: Config, actor: Key)
     response_model=VersionCreated,
     summary="Create a version",
     description="Creates the next version from the current one. To change a file, name its path "
-    "in ``replace_paths`` and then upload it to the new version.",
+    "in `replace_paths` and then upload it to the new version.",
     response_description="The new version and the paths waiting for an upload.",
     responses=errors(
         {

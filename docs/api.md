@@ -12,7 +12,7 @@ Open **Settings > API** and create a key. Give it a label, choose its scopes, an
 - An expiry: never, 30 days, 90 days or 1 year.
 - A rate limit. The default is 120 requests a minute, and the maximum is 6000.
 
-The key is shown only once. **Rotate** gives it a new secret and stops the old one at once. **Revoke** removes it. **Extend** moves the expiry to a number of days from now and keeps the same secret. You can extend only your own key, before it expires; a key that has expired can't be brought back.
+The key is shown only once. **Rotate** gives it a new secret and stops the old one at once. **Revoke** removes it. **Extend** moves the expiry to a number of days from now and keeps the same secret. You can extend any of your own keys that has an expiry date and has not expired; a key that has expired can't be brought back.
 
 A key acts as you. It never gets more rights than you have, and never gets admin rights. It can change only what you added; changing someone else's item returns `403`. One exception: an admin's key with the **Manage queue** scope can manage any queue entry. A `library` key can never change other people's models.
 

@@ -120,6 +120,7 @@ EntryId = Annotated[int, Path(description="Queue entry id.")]
 
 _NO_PRINTER = "No such printer, or it is not in the key's printer list."
 _NO_ENTRY = "No such queue entry."
+_NOT_YOURS = "The key lacks the scope or permission, or the %s is someone else's."
 
 
 def _example(value: dict) -> dict:
@@ -315,6 +316,7 @@ async def camera_stream(
     response_model=CameraUrlsOut,
     tags=["Printers"],
     summary="Get camera links",
+    description="Short-lived stream and snapshot links that need no key, for an image tag.",
     response_description="The stream and snapshot links and when they stop working.",
     responses=errors(
         {403: "The key's owner has no print access to this printer.", 404: _NO_PRINTER}
@@ -477,7 +479,13 @@ def _simple(command: str):
 
 _PENDING = "Sent, but the printer has not answered yet."
 _COMMAND_ERRORS = errors(
-    {202: _PENDING, 404: _NO_PRINTER, 409: "The printer is offline or refuses in its state."}
+    {
+        202: _PENDING,
+        404: _NO_PRINTER,
+        409: "The printer is offline or refuses in its state.",
+        502: "The printer reported an error.",
+        504: "The printer did not answer in time.",
+    }
 )
 
 for _cmd in ("pause", "resume", "stop"):
@@ -498,12 +506,12 @@ for _cmd in ("pause", "resume", "stop"):
     tags=["Printers"],
     summary="Send a control",
     description="The body depends on the name:\n\n"
-    '- ``temperature``: ``{"target": "nozzle" | "bed" | "chamber", "value": 60}``\n'
-    '- ``fan``: ``{"fan": "part" | "aux" | "chamber", "pct": 50}``\n'
-    '- ``light``: ``{"on": true}``\n'
-    '- ``speed``: ``{"level": 2}`` (1 to 4)\n'
-    '- ``airduct``: ``{"mode": "cooling" | "heating"}``\n'
-    "- ``home``, ``clear-hms``: no body",
+    '- `temperature`: `{"target": "nozzle" | "bed" | "chamber", "value": 60}`\n'
+    '- `fan`: `{"fan": "part" | "aux" | "chamber", "pct": 50}`\n'
+    '- `light`: `{"on": true}`\n'
+    '- `speed`: `{"level": 2}` (1 to 4)\n'
+    '- `airduct`: `{"mode": "cooling" | "heating"}`\n'
+    "- `home`, `clear-hms`: no body",
     response_description="The printer accepted the command.",
     responses={
         **_COMMAND_ERRORS,
@@ -574,6 +582,13 @@ async def list_queue(
     "/models/{model_id}/printables",
     tags=["Queue and slicing"],
     summary="List printable files",
+    description="The sliced `.gcode.3mf` files of a model's current revision that can be queued "
+    "without slicing, newest first. Files sliced by AI are left out.\n\n"
+    "To queue one with `POST /api/ext/v2/queue`, send:\n\n"
+    "- `file_id` from the element\n"
+    "- `model_id`: this model\n"
+    "- `plate` from the element (leave it out when null)\n"
+    "- `printer_id`, if the key is limited to some printers",
     response_description="The sliced files.",
     responses=errors({404: "No such model."}),
 )
@@ -619,7 +634,9 @@ async def model_printables(
     status_code=status.HTTP_201_CREATED,
     tags=["Queue and slicing"],
     summary="Add to the queue",
-    description="Queues a file, or a model. A key with a printer list must send printer_id.",
+    description="Queues a file, or a model.\n\n"
+    "Without `file_id` only `model_id` is used: `printer_id`, `copies`, `plate` and the other "
+    "print fields are ignored. A key limited to some printers must still send `printer_id`.",
     response_description="The new entry.",
     responses=errors(
         {
@@ -628,7 +645,7 @@ async def model_printables(
             409: "It cannot be queued in the current state.",
         }
     ),
-    openapi_extra=_example({"file_id": 42, "model_id": 7, "printer_id": 1, "copies": 1}),
+    openapi_extra=_example({"model_id": 7, "file_id": 42, "plate": 1, "copies": 1}),
 )
 async def enqueue(
     payload: QueueEnqueueIn,
@@ -672,7 +689,13 @@ async def _guard_entry(db: AsyncSession, auth: KeyAuth, entry_id: int) -> None:
     description="Moves, retargets or reschedules an entry you created (admins: any). Only the "
     "fields sent are applied.",
     response_description="The queue after the change.",
-    responses=errors({404: _NO_ENTRY, 409: "The entry cannot be changed in its state."}),
+    responses=errors(
+        {
+            403: _NOT_YOURS % "entry",
+            404: _NO_ENTRY,
+            409: "The entry cannot be changed in its state.",
+        }
+    ),
     openapi_extra=_example({"position": 1}),
 )
 async def reorder(
@@ -693,7 +716,13 @@ async def reorder(
     summary="Remove a queue entry",
     description="Removes an entry you created (admins: any).",
     response_description="Removed.",
-    responses=errors({404: _NO_ENTRY, 409: "It is slicing or printing: cancel that first."}),
+    responses=errors(
+        {
+            403: _NOT_YOURS % "entry",
+            404: _NO_ENTRY,
+            409: "It is slicing or printing: cancel that first.",
+        }
+    ),
 )
 async def cancel(
     entry_id: EntryId,
@@ -716,8 +745,10 @@ async def cancel(
     response_description="The slice job.",
     responses=errors(
         {
+            403: _NOT_YOURS % "model",
             404: "No such file or recipe.",
             409: "The slicer is off, or the file does not fit.",
+            503: "The slice job could not be queued. Retry.",
         }
     ),
     openapi_extra=_example({"recipe_id": 3, "plate": 1}),
@@ -787,7 +818,13 @@ async def create_model(
     summary="Add a revision",
     description="Adds a revision to your own model (admins: any model).",
     response_description="The new revision.",
-    responses=errors({404: "No such model.", 503: "Storage is not connected."}),
+    responses=errors(
+        {
+            403: _NOT_YOURS % "model",
+            404: "No such model.",
+            503: "Storage is not connected.",
+        }
+    ),
     openapi_extra=_example({"name": "v2", "note": "Thicker walls"}),
 )
 async def create_revision(
@@ -811,6 +848,7 @@ async def create_revision(
     responses=errors(
         {
             400: "The body is empty.",
+            403: _NOT_YOURS % "model",
             404: "No such model or revision.",
             409: "The path exists, or the library already has this content (send "
             "allow_duplicate=true).",

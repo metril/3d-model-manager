@@ -207,7 +207,7 @@ _IMAGE_RESPONSES = {
     "/versions/{version_id}/assembly/image",
     response_class=Response,
     summary="Get an assembly picture",
-    description="A 1024 px PNG, assembled, or fully exploded with ``view``. Answers 202 while "
+    description="A 1024 px PNG, assembled, or fully exploded with `view`. Answers 202 while "
     "it is being drawn.",
     responses=_IMAGE_RESPONSES,
 )

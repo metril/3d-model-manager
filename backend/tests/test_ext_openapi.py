@@ -65,6 +65,23 @@ def test_every_operation_is_documented(spec):
     assert _problems(spec) == []
 
 
+def test_descriptions_are_written_for_readers(spec):
+    def texts(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in ("description", "summary") and isinstance(value, str):
+                    yield value
+                else:
+                    yield from texts(value)
+        elif isinstance(node, list):
+            for value in node:
+                yield from texts(value)
+
+    for text in texts(spec):
+        assert "``" not in text, text
+        assert "/ext/v2" not in text.replace("/api/ext/v2", ""), text
+
+
 def test_a_new_undocumented_route_fails(app):
     other = create_app()
 

@@ -17,7 +17,7 @@ import {
   type RequestDraft,
   type Schema,
 } from "@/components/api-docs/openapi";
-import { Prose } from "@/components/api-docs/parts";
+import { Description, Prose } from "@/components/api-docs/parts";
 import { sendRequest, type Reply } from "@/components/api-docs/request";
 import { LiveResponse } from "@/components/api-docs/response";
 import type { ApiKeyCheck } from "@/components/api-docs/useApiKeyCheck";
@@ -28,6 +28,15 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
 const PRINTER = "printer_id";
+
+/** Requests that are asked about first, and what each would do. Any DELETE is
+ * asked about too. */
+const CONFIRM: Record<string, { text: string; when?: (values: Record<string, string>) => boolean }> = {
+  "DELETE /queue/{entry_id}": { text: "apiDocs.confirm.dequeue" },
+  "POST /printers/{printer_id}/stop": { text: "apiDocs.confirm.stop" },
+  "POST /printers/{printer_id}/print": { text: "apiDocs.confirm.print" },
+  "PUT /uploads": { text: "apiDocs.confirm.replace", when: (values) => values["query:replace"] === "true" },
+};
 
 function parseJson(text: string): { ok: boolean; value?: unknown } {
   if (!text.trim()) return { ok: true };
@@ -62,14 +71,17 @@ export function OperationDetails({
   const [file, setFile] = useState<File | null>(null);
   // Remounts the file input on Reset, which is the only way to empty it.
   const [resets, setResets] = useState(0);
-  const [reply, setReply] = useState<Reply | null>(null);
-  const [sending, setSending] = useState(false);
+  // The last Send, and the key generation it was made under; no reply yet while in flight.
+  const [sent, setSent] = useState<{ generation: number; reply?: Reply } | null>(null);
   const [confirming, setConfirming] = useState(false);
   const [copied, setCopied] = useState(false);
   const pending = useRef<AbortController | null>(null);
-  useEffect(() => () => pending.current?.abort(), []);
-
-  const { result, secret } = apiKey;
+  const { result, secret, generation } = apiKey;
+  // A key change or closing the row drops the request in flight.
+  useEffect(() => () => pending.current?.abort(), [generation]);
+  const current = sent?.generation === generation ? sent : null;
+  const reply = current?.reply ?? null;
+  const sending = current !== null && !current.reply;
   const info = result.status === "ok" ? result.info : null;
   const covered = info?.printer_ids
     ? info.printer_ids.map((pid) => ({
@@ -87,6 +99,10 @@ export function OperationDetails({
   const json = body?.kind === "json" ? parseJson(text) : null;
   const jsonObject = json?.ok && isObject(json.value) ? json.value : null;
   const bodyHasPrinter = body?.kind === "json" && PRINTER in (body.schema.properties ?? {});
+
+  const bodyPrinter = jsonObject?.[PRINTER] ?? null;
+  const unreachable = !!info?.printer_ids && bodyPrinter !== null && !isCovered(bodyPrinter);
+  const queueing = op.method === "POST" && op.path === "/queue";
 
   function setPrinter(value: string) {
     const next = { ...jsonObject };
@@ -129,11 +145,13 @@ export function OperationDetails({
         ? t("apiDocs.needsWorking")
         : json && !json.ok
           ? t("apiDocs.badJson")
-          : missing
+          : unreachable
+            ? t("apiDocs.printerUnreachable")
+            : missing
             ? missing.name === PRINTER
               ? t("apiDocs.choosePrinter")
               : t("apiDocs.fillIn", { name: missing.name })
-            : op.method === "POST" && op.path === "/queue" && info.printer_ids && !isCovered(jsonObject?.[PRINTER])
+            : queueing && info.printer_ids && bodyPrinter === null
               ? t("apiDocs.choosePrinter")
               : body && body.kind !== "json" && body.required && !file
                 ? t("apiDocs.chooseFile")
@@ -142,8 +160,7 @@ export function OperationDetails({
   async function send() {
     pending.current?.abort();
     const controller = (pending.current = new AbortController());
-    setSending(true);
-    setReply(null);
+    setSent({ generation });
     let payload: BodyInit | undefined = body?.kind === "json" && text.trim() ? text : undefined;
     if (body?.kind === "binary") payload = file ?? undefined;
     if (body?.kind === "multipart" && file) {
@@ -156,8 +173,7 @@ export function OperationDetails({
       (response) => apiKey.reject(response, secret),
     );
     if (controller.signal.aborted) return;
-    setReply(next);
-    setSending(false);
+    setSent({ generation, reply: next });
   }
 
   function copy() {
@@ -180,29 +196,45 @@ export function OperationDetails({
     </dl>
   );
   const stream = isStream(op);
-  const printerSelect = (value: string, onChange: (v: string) => void, selectId: string, disabled = false) => (
+  const rule = CONFIRM[`${op.method} ${op.path}`] ?? (op.method === "DELETE" ? { text: "apiDocs.confirm.delete" } : null);
+  const asks = rule && (rule.when?.(values) ?? true);
+  const printerName = (pid: unknown) =>
+    printers.find((p) => String(p.id) === String(pid))?.name ?? t("apiDocs.printerFallback", { id: String(pid) });
+
+  /** `other` is a chosen printer that isn't among the choices; it is still shown. */
+  const printerSelect = (
+    value: string,
+    onChange: (v: string) => void,
+    selectId: string,
+    { disabled = false, empty = t("apiDocs.noPrinter"), other = "" } = {},
+  ) => (
     <select
       id={selectId}
       className={cn(nativeSelectClass, "w-full")}
-      value={isCovered(value) ? value : ""}
+      value={other || (isCovered(value) ? value : "")}
       disabled={disabled}
       onChange={(e) => onChange(e.target.value)}
     >
-      <option value="">{t("apiDocs.noPrinter")}</option>
+      <option value="">{empty}</option>
       {covered.map((p) => (
         <option key={p.id} value={p.id}>
           {p.name}
         </option>
       ))}
+      {other && (
+        <option value={other}>
+          {info?.printer_ids ? t("apiDocs.notOnKey", { name: printerName(other) }) : printerName(other)}
+        </option>
+      )}
     </select>
   );
 
   return (
     <div className="space-y-4 border-t border-border px-4 pt-4 pb-5">
       {op.description && (
-        <p className="max-w-[75ch]">
-          <Prose text={op.description} />
-        </p>
+        <div className="max-w-[75ch]">
+          <Description text={op.description} />
+        </div>
       )}
       <div className="flex flex-wrap gap-6">
         <div className="flex min-w-0 flex-[1_1_20rem] flex-col gap-2">
@@ -250,7 +282,11 @@ export function OperationDetails({
               <label htmlFor={`${id}-printer`} className="text-sm font-semibold">
                 {t("apiDocs.printer")}
               </label>
-              {printerSelect(String(jsonObject?.[PRINTER] ?? ""), setPrinter, `${id}-printer`, !jsonObject)}
+              {printerSelect(String(bodyPrinter ?? ""), setPrinter, `${id}-printer`, {
+                disabled: !jsonObject,
+                empty: queueing && !info?.printer_ids ? t("apiDocs.anyPrinter") : t("apiDocs.noPrinter"),
+                other: bodyPrinter !== null && !isCovered(bodyPrinter) ? String(bodyPrinter) : "",
+              })}
             </div>
           )}
           {body?.kind === "json" && (
@@ -288,11 +324,7 @@ export function OperationDetails({
                 size="lg"
                 className="w-26"
                 disabled={reason !== null || sending}
-                onClick={() =>
-                  op.method === "DELETE" || (op.method !== "GET" && op.path.endsWith("/stop"))
-                    ? setConfirming(true)
-                    : void send()
-                }
+                onClick={() => (asks ? setConfirming(true) : void send())}
               >
                 {sending ? t("apiDocs.sending") : t("apiDocs.send")}
               </Button>
@@ -303,12 +335,11 @@ export function OperationDetails({
                 className="w-26"
                 onClick={() => {
                   pending.current?.abort();
-                  setSending(false);
                   setValues({});
                   setText(seed);
                   setFile(null);
                   setResets((n) => n + 1);
-                  setReply(null);
+                  setSent(null);
                 }}
               >
                 {t("apiDocs.reset")}
@@ -350,7 +381,7 @@ export function OperationDetails({
               <div key={status} className="grid grid-cols-[2.75rem_minmax(0,1fr)] gap-2.5 py-1">
                 <dt className="font-mono font-semibold">{status}</dt>
                 <dd className="min-w-0 break-words">
-                  <Prose text={r.description ?? ""} />
+                  <Description text={r.description ?? ""} />
                 </dd>
               </div>
             ))}
@@ -362,7 +393,10 @@ export function OperationDetails({
         open={confirming}
         onOpenChange={setConfirming}
         title={t("apiDocs.confirmTitle", { method: op.method, path })}
-        description={t("apiDocs.confirmDesc")}
+        description={t(rule?.text ?? "apiDocs.confirm.delete", {
+          printer: printerName(values[`path:${PRINTER}`]),
+          path: values["query:rel_path"],
+        })}
         confirmLabel={t("apiDocs.send")}
         destructive
         onConfirm={() => void send()}
@@ -392,7 +426,7 @@ function Field({ name, schema, doc, required }: { name: string; schema: Schema; 
       <dt className="font-mono [overflow-wrap:anywhere]">{name}</dt>
       <dd className="text-muted-foreground [overflow-wrap:anywhere]">{typeLabel(schema, doc)}</dd>
       <dd className="min-w-0 break-words">
-        <Prose text={s.description ?? ""} />
+        <Description text={s.description ?? ""} />
         {notes.length > 0 && <span className="text-muted-foreground"> ({notes.join(", ")})</span>}
       </dd>
     </div>

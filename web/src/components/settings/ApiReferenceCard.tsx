@@ -1,6 +1,5 @@
 /** Pointer to the API docs page for the scoped-key surface. */
 import { Link } from "@tanstack/react-router";
-import { ExternalLinkIcon } from "lucide-react";
 import { Trans, useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -18,7 +17,7 @@ export function ApiReferenceCard() {
         <CardAction>
           <Button asChild size="sm">
             <Link to="/api-docs">
-              <ExternalLinkIcon aria-hidden /> {t("apiKeys.openDocs")}
+              {t("apiKeys.openDocs")}
             </Link>
           </Button>
         </CardAction>

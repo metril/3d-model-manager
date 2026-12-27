@@ -28,10 +28,13 @@ export function useApiKeyCheck() {
   const [result, setResult] = useState<KeyResult>({ status: "idle" });
   const pending = useRef<AbortController | null>(null);
   const latest = useRef("");
+  // Counts key changes, so that answers asked for under an earlier key are dropped.
+  const [generation, setGeneration] = useState(0);
   useEffect(() => () => pending.current?.abort(), []);
 
   function change(value: string) {
     pending.current?.abort();
+    if (value.trim() !== latest.current) setGeneration((n) => n + 1);
     latest.current = value.trim();
     setKey(value);
     setResult({ status: "idle" });
@@ -68,6 +71,7 @@ export function useApiKeyCheck() {
   return {
     key,
     secret: key.trim(),
+    generation,
     result: current,
     change,
     check,

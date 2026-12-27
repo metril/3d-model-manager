@@ -13,6 +13,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { formatDate } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 const SCOPES = ["read", "control", "queue", "upload", "library"];
 const AI_SCOPES = ["profiles", "inventory", "slice", "files"];
@@ -66,7 +67,11 @@ export function KeyBox({ apiKey, printers }: { apiKey: ApiKeyCheck; printers: Pr
         <ul className="flex flex-wrap gap-1.5" aria-label={t("apiDocs.scopesLabel")}>
           {SCOPES.map((scope) => (
             <li key={scope} className="flex">
-              <ScopeChip check className="w-21" state={info?.scopes.includes(scope) ? "held" : "lacking"}>
+              <ScopeChip
+                check
+                className={cn("w-21", !info && "border-dashed")}
+                state={!info ? "plain" : info.scopes.includes(scope) ? "held" : "lacking"}
+              >
                 {scope}
               </ScopeChip>
             </li>

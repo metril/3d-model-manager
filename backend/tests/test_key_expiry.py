@@ -103,7 +103,7 @@ async def test_payload_has_no_secret(mint, sent):
         render_strict(*default_template(event), sample_payload(event))
 
 
-async def test_replicas_claim_each_alert_once(mint, sent):
+async def test_replicas_send_each_alert_once(mint, sent):
     _, row = await mint(30)
     now = row.expires_at - DAY
     await asyncio.gather(*(key_expiry.run_due(now, sent) for _ in range(4)))
@@ -123,6 +123,24 @@ async def test_failed_send_is_retried_and_others_still_go(db_session, mint, sent
     assert await _notified(db_session, bad_id) == 0
     _, failed = await key_expiry.run_due(now, sent)
     assert not failed and [p["key_id"] for _, p in sent.calls] == [good_id, bad_id]
+
+
+async def test_cut_off_before_the_commit_is_sent_again(db_session, mint, sent):
+    class Crash(BaseException):
+        pass
+
+    def die(event: str, payload: dict) -> bool:
+        sent(event, payload)
+        raise Crash
+
+    _, row = await mint(30)
+    key_id, end = row.id, row.expires_at
+    with pytest.raises(Crash):
+        await key_expiry.run_due(end, die)
+    assert await _notified(db_session, key_id) == 0
+    await key_expiry.run_due(end, sent)
+    assert [e for e, _ in sent.calls] == ["api_key_expired"] * 2
+    assert await _notified(db_session, key_id) == 3
 
 
 async def test_inactive_owner_is_skipped(db_session, mint, sent):

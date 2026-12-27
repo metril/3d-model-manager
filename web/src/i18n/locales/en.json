@@ -2426,7 +2426,8 @@
     "extendTitle": "Extend \"{{label}}\"",
     "extendDesc": "The key keeps its secret and expires that long from now.",
     "extendBy": "Extend by",
-    "extendError": "Could not extend this key."
+    "extendError": "Could not extend this key.",
+    "extendNone": "None of the choices would be later than the current expiry."
   },
   "oidc": {
     "name": "Name",
@@ -5980,7 +5981,7 @@
     "keyPlaceholder": "Paste a key",
     "clear": "Clear",
     "createKey": "Create key",
-    "scopesLabel": "Scopes this key has",
+    "scopesLabel": "Printing and library scopes",
     "noKey": "No key yet.",
     "notChecked": "Not checked yet. Press Enter.",
     "checking": "Checking…",
@@ -6031,6 +6032,17 @@
     "imageAlt": "Image response",
     "noSend": "This is a live stream. Use curl to try it.",
     "confirmTitle": "Send {{method}} {{path}}?",
-    "confirmDesc": "This is a real request and changes your data or printer."
+    "chipHeld": "on this key",
+    "chipLacking": "not on this key",
+    "anyPrinter": "Any printer",
+    "notOnKey": "{{name}} (not on this key)",
+    "printerUnreachable": "This key can't use that printer",
+    "confirm": {
+      "delete": "This deletes it on the server. It can't be undone.",
+      "dequeue": "This removes the entry from the print queue.",
+      "stop": "This stops the print on {{printer}}. It can't be resumed.",
+      "print": "This starts a real print on {{printer}}.",
+      "replace": "This overwrites the stored file at {{path}}."
+    }
   }
 }

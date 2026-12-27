@@ -81,7 +81,7 @@ def _field_docs(op: dict, route, schemas: dict) -> None:
     if docs := getattr(model, "field_docs", None):
         ref = op["requestBody"]["content"]["application/json"]["schema"]["$ref"]
         name = ref.rsplit("/", 1)[-1]
-        schemas[name] = schema = copy.deepcopy(schemas[name])
+        schema = schemas[name]
         for field, text in docs.items():
             schema["properties"][field]["description"] = text
 
@@ -120,11 +120,14 @@ def _operation(op: dict, route, schemas: dict) -> None:
 def build(app: FastAPI) -> dict:
     full = app.openapi()
     paths = {p: copy.deepcopy(v) for p, v in full["paths"].items() if p.startswith(PREFIX + "/")}
-    schemas = dict(full["components"]["schemas"])
+    schemas = copy.deepcopy(full["components"]["schemas"])
     for context in iter_route_contexts(app.routes):
         for method in getattr(context.original_route, "methods", None) or ():
             if op := paths.get(context.path_format, {}).get(method.lower()):
                 _operation(op, context.original_route, schemas)
+
+    for schema in schemas.values():
+        schema.pop("description", None)  # class docstrings: notes for developers
 
     wanted: set[str] = set()
     todo = list(_refs(paths))

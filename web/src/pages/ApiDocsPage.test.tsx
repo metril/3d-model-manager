@@ -21,6 +21,7 @@ const op = (tag: string, scope: string, extra = {}) => ({
   responses: { "200": { description: "Fine" } },
   ...extra,
 });
+const replaceParam = { name: "replace", in: "query", schema: { type: "boolean" } };
 const printerParam = { name: "printer_id", in: "path", required: true, description: "Printer", schema: { type: "integer" } };
 
 const DOC = {
@@ -41,6 +42,13 @@ const DOC = {
         },
       }),
     },
+    "/api/ext/v2/printers/{printer_id}/print": { post: op("Printers", "queue", { parameters: [printerParam] }) },
+    "/api/ext/v2/queue/{entry_id}": {
+      delete: op("Queue and slicing", "queue", {
+        description: "Removes it.\n\nOnly when:\n\n- `waiting` or\n  held\n- ``failed`` <b>now</b>",
+      }),
+    },
+    "/api/ext/v2/uploads": { put: op("Printers", "read", { parameters: [replaceParam] }) },
     "/api/ext/v2/library/tags": { get: op("Library", "library") },
   },
   components: {
@@ -112,7 +120,7 @@ const open = (name: RegExp) => {
 };
 const send = (scope: ReturnType<typeof open>) => scope.getByRole("button", { name: "Send" });
 const chips = () =>
-  within(screen.getByRole("list", { name: "Scopes this key has" }))
+  within(screen.getByRole("list", { name: "Printing and library scopes" }))
     .getAllByRole("listitem")
     .map((li) => li.firstElementChild!.getAttribute("data-state") === "held");
 
@@ -128,7 +136,7 @@ describe("ApiDocsPage", () => {
 
   it("shows fields, common ones first, and follows the inputs in curl", async () => {
     await renderPage();
-    const queue = open(/\/queue/);
+    const queue = open(/\/queue ?Queue/);
     expect(queue.getByText("Model to print")).toBeVisible();
     expect(queue.getByText("Copies").closest("details")).not.toBeNull();
     expect(queue.getByText(/1 to 50, default 1/)).toBeInTheDocument();
@@ -144,7 +152,7 @@ describe("ApiDocsPage", () => {
     const { client } = await renderPage();
     expect(screen.getByText("No key yet.")).toBeInTheDocument();
     expect(chips()).toEqual([false, false, false, false, false]);
-    const queue = open(/\/queue/);
+    const queue = open(/\/queue ?Queue/);
     expect(queue.getByText("Needs a key")).toBeInTheDocument();
     await paste();
     expect(screen.getByText(/All printers\./)).toBeInTheDocument();
@@ -172,7 +180,7 @@ describe("ApiDocsPage", () => {
   ])("reports a %s key", async (_, answer, message) => {
     ping = answer;
     await renderPage();
-    const queue = open(/\/queue/);
+    const queue = open(/\/queue ?Queue/);
     await paste();
     expect(screen.getByText(message)).toBeInTheDocument();
     expect(queue.getByText("Needs a working key")).toBeInTheDocument();
@@ -195,7 +203,7 @@ describe("ApiDocsPage", () => {
     await renderPage();
     await paste();
     expect(screen.getByText(/Also has 2 scopes that only work for AI tools/)).toBeInTheDocument();
-    expect(open(/\/queue/).getByText("This key lacks queue")).toBeInTheDocument();
+    expect(open(/\/queue ?Queue/).getByText("This key lacks queue")).toBeInTheDocument();
     const thing = open(/brand-new/);
     expect(thing.getByText("Fill in thing")).toBeInTheDocument();
     fireEvent.change(thing.getByLabelText(/thing/), { target: { value: "a b" } });
@@ -206,7 +214,7 @@ describe("ApiDocsPage", () => {
   it("disables Send on invalid JSON", async () => {
     await renderPage();
     await paste();
-    const queue = open(/\/queue/);
+    const queue = open(/\/queue ?Queue/);
     fireEvent.change(queue.getByLabelText("Request body"), { target: { value: "{" } });
     expect(queue.getByText("The body isn't valid JSON")).toBeInTheDocument();
     expect(send(queue)).toBeDisabled();
@@ -219,7 +227,7 @@ describe("ApiDocsPage", () => {
     await renderPage();
     await paste();
     expect(screen.getByText(/Only P2 and P3\./)).toBeInTheDocument();
-    const queue = open(/\/queue/);
+    const queue = open(/\/queue ?Queue/);
     const picker = queue.getByLabelText("Printer");
     const body = queue.getByLabelText<HTMLTextAreaElement>("Request body");
     expect(within(picker).getAllByRole("option").map((o) => o.textContent)).toEqual(["Choose a printer", "P2", "P3"]);
@@ -231,6 +239,9 @@ describe("ApiDocsPage", () => {
     expect(picker).toHaveValue("2");
     fireEvent.change(body, { target: { value: `{"printer_id": 4}` } });
     expect(send(queue)).toBeDisabled();
+    expect(queue.getByText("This key can't use that printer")).toBeInTheDocument();
+    expect(picker).toHaveValue("4");
+    expect(within(picker).getByRole("option", { name: "P4 (not on this key)" })).toBeInTheDocument();
     fireEvent.change(picker, { target: { value: "2" } });
     await act(async () => {
       fireEvent.click(send(queue));
@@ -239,6 +250,87 @@ describe("ApiDocsPage", () => {
     const [, init] = fetchMock.mock.calls.at(-1)!;
     expect(init).toMatchObject({ method: "POST", credentials: "omit" });
     expect(postMock).not.toHaveBeenCalled();
+  });
+
+  it("leaves printer_id out for a key covering all printers", async () => {
+    await renderPage();
+    await paste();
+    const queue = open(/\/queue ?Queue/);
+    const picker = queue.getByLabelText("Printer");
+    expect(within(picker).getAllByRole("option")[0]).toHaveTextContent("Any printer");
+    expect(send(queue)).toBeEnabled();
+    fireEvent.change(picker, { target: { value: "2" } });
+    fireEvent.change(picker, { target: { value: "" } });
+    expect(JSON.parse(queue.getByLabelText<HTMLTextAreaElement>("Request body").value)).toEqual({ model_id: 12 });
+  });
+
+  it("drops the response and the request in flight when the key changes", async () => {
+    await renderPage();
+    await paste();
+    const queue = open(/\/queue ?Queue/);
+    await act(async () => {
+      fireEvent.click(send(queue));
+    });
+    expect(queue.getByText(/201/)).toBeInTheDocument();
+    await paste("tdmm_OTHER");
+    expect(queue.queryByText(/201/)).not.toBeInTheDocument();
+
+    let answer!: (r: Response) => void;
+    let signal: AbortSignal | undefined;
+    fetchMock.mockImplementationOnce((_: string, init: RequestInit) => {
+      signal = init.signal!;
+      return new Promise<Response>((resolve) => (answer = resolve));
+    });
+    fireEvent.click(send(queue));
+    expect(queue.getByRole("button", { name: "Sending…" })).toBeDisabled();
+    await paste("tdmm_THIRD");
+    expect(signal?.aborted).toBe(true);
+    await act(async () => answer(json({ id: 1 }, 201)));
+    expect(queue.queryByText(/201/)).not.toBeInTheDocument();
+    expect(send(queue)).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(queue.getByText("Send a request to see the response.")).toBeInTheDocument();
+  });
+
+  it.each([
+    [/\/print ?Printers/, "This starts a real print on P1."],
+    [/\/stop/, "This stops the print on P1. It can't be resumed."],
+    [/^DELETE/, "This removes the entry from the print queue."],
+    [/\/uploads/, "This overwrites the stored file at ."],
+  ])("asks before sending %s", async (name, message) => {
+    await renderPage();
+    await paste();
+    const scope = open(name);
+    const printer = scope.queryByLabelText(/printer_id/);
+    if (printer) fireEvent.change(printer, { target: { value: "1" } });
+    const replace = scope.queryByLabelText(/replace/);
+    if (replace) fireEvent.change(replace, { target: { value: "true" } });
+    const before = fetchMock.mock.calls.length;
+    fireEvent.click(send(scope));
+    expect(screen.getByRole("dialog")).toHaveTextContent(message);
+    expect(fetchMock.mock.calls.length).toBe(before);
+  });
+
+  it("uploads without asking when not replacing", async () => {
+    await renderPage();
+    await paste();
+    const upload = open(/\/uploads/);
+    await act(async () => {
+      fireEvent.click(send(upload));
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(calls().some((u) => u.endsWith("/uploads"))).toBe(true);
+  });
+
+  it("renders paragraphs, lists and code without HTML, and chips that say what they mean", async () => {
+    await renderPage();
+    await paste();
+    const entry = open(/^DELETE/);
+    const items = entry.getAllByRole("listitem").map((li) => li.textContent);
+    expect(items).toEqual(["waiting or held", "failed <b>now</b>"]);
+    expect(entry.getByText("failed").tagName).toBe("CODE");
+    expect(row(/^DELETE/)).toHaveTextContent("queue (on this key)");
+    expect(screen.getByRole("list", { name: "Printing and library scopes" })).toHaveTextContent("upload (not on this key)");
   });
 
   it("names many printers in a popover", async () => {
