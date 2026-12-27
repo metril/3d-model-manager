@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.46.0](https://github.com/metril/3d-model-manager/compare/v0.45.0...v0.46.0) (2026-12-27)
+
+
+### Features
+
+* sign in to connect an AI tool ([#491](https://github.com/metril/3d-model-manager/issues/491)) ([b8de055](https://github.com/metril/3d-model-manager/commit/b8de0558e7af645c456643a2c37c34951c45ccc2))
+
 ## [0.45.0](https://github.com/metril/3d-model-manager/compare/v0.44.0...v0.45.0) (2026-12-27)
 
 
