@@ -2,22 +2,32 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import random
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 from blake3 import blake3
+from celery.result import _set_task_join_will_block
 from sqlalchemy import select
 
 from app.config import get_settings
 from app.importers.download import StagedFile
-from app.models import File, Model, Revision
-from app.models.library import BlobFormat, BlobKind
-from app.services import library, spool
+from app.models import File, Job, Model, Revision
+from app.models.assemblies import RevisionAssembly
+from app.models.library import BlobFormat, BlobKind, Tag
+from app.models.tag_links import model_file_tags
+from app.services import layout, library, spool
 from app.services import storage_backends as sb
 from app.storage import local
-from app.tasks import base
+from app.storage.errors import StorageKeyExists
+from app.storage.local import LocalStorageBackend
+from app.tasks import base, ingest
+from app.tasks.ingest import store_to_backend
 from tests.test_scanner import _run_scan_all_backends
 from tests.test_storage_away import _add, _hang, _reap
 from tests.test_write_guard import _model, _url
@@ -34,6 +44,8 @@ def _forget_folders():
     local._connected.clear()
     sb._hung.clear()
     sb._places.clear()
+    # Eager tasks in two threads can leave this process-wide flag set.
+    _set_task_join_will_block(False)
 
 
 def _stl(tag: object) -> bytes:
@@ -350,3 +362,175 @@ async def test_nothing_on_the_drive_is_lost_whatever_the_order(
         assert after[file.storage_path] == data, (seed, file.storage_path)
         paths.append(file.storage_path)
     assert len(paths) == len(set(paths))
+
+
+# -- workers side by side -------------------------------------------------
+
+
+async def test_a_hung_drive_under_a_store_job_does_not_stop_the_api(
+    authenticated_client, db_session, drive, monkeypatch
+):
+    model = await _model(authenticated_client, "benchy")
+    await db_session.commit()
+    workers, held = ThreadPoolExecutor(2), []
+    with monkeypatch.context() as m:
+        m.setattr(
+            store_to_backend, "apply_async", lambda args, **k: held.append(args), raising=True
+        )
+        r = await authenticated_client.put(_url(model, "first.stl"), content=_stl("first"))
+        assert r.status_code == 201, r.text
+        release = _hang(m, drive.root)
+        try:
+            job = workers.submit(store_to_backend, *held[0])
+            await asyncio.sleep(0.5)  # the job is now stuck on the drive
+            uploads = [
+                authenticated_client.put(
+                    _url(model, f"{i}.stl") + "&allow_duplicate=true", content=_stl(i)
+                )
+                for i in range(20)
+            ]
+            replies = await asyncio.wait_for(
+                asyncio.gather(*uploads, authenticated_client.get("/api/models")), 20
+            )
+            assert not job.done()
+        finally:
+            release.set()
+    job.result(timeout=30)
+    workers.shutdown()
+    assert [r.status_code for r in replies if r.is_error] == []
+
+
+@pytest.mark.parametrize("run", range(10))
+async def test_two_models_stored_at_once_both_find_a_folder(
+    authenticated_client, db_session, drive, monkeypatch, run
+):
+    for slug in ("benchy", "benchy-2"):
+        _put(drive.root / slug / "rev-001_initial/part.stl", b"theirs")
+    drive.unplug()
+    held: list[list] = []
+    with monkeypatch.context() as m:
+        m.setattr(store_to_backend, "apply_async", lambda args, **k: held.append(args))
+        for n in range(2):
+            model = await _model(authenticated_client, "benchy")
+            r = await authenticated_client.put(
+                _url(model) + "&allow_duplicate=true", content=_stl(n)
+            )
+            assert r.status_code == 201, r.text
+    drive.plug()
+    await db_session.commit()
+    both, look = threading.Barrier(2), layout.is_occupied
+
+    def together(backend, key):
+        taken = look(backend, key)
+        if key == "benchy-3":  # both have found it free
+            with contextlib.suppress(threading.BrokenBarrierError):
+                both.wait(timeout=2)
+        return taken
+
+    monkeypatch.setattr(layout, "is_occupied", together)
+    with ThreadPoolExecutor(2) as workers:
+        list(workers.map(lambda args: store_to_backend(*args), held))
+
+    paths = []
+    for _job, file_id, _spool in held:
+        file, data = await _stored(db_session, file_id, drive.root)
+        paths.append(file.storage_path.split("/")[0])
+        assert data in (_stl(0), _stl(1))
+    assert sorted(paths) == ["benchy-3", "benchy-4"]
+
+
+async def test_an_upload_arriving_while_its_model_moves_follows_it(
+    authenticated_client, db_session, drive
+):
+    _put(drive.root / "benchy/rev-001_initial/other.stl", b"theirs")
+    model = await _model(authenticated_client, "benchy")
+
+    async def body():
+        data = _stl("late")
+        yield data[:4]
+        # Meanwhile a store job moves the model out of the taken folder.
+        with base.sync_session() as s:
+            s.get(Model, model["id"]).slug = "benchy-9"
+            s.commit()
+        yield data[4:]
+
+    r = await authenticated_client.put(_url(model), content=body())
+    assert r.status_code == 201, r.text
+    file, _ = await _stored(db_session, r.json()["file_id"], drive.root)
+    assert file.storage_path == "benchy-9/rev-001_initial/part.stl"
+
+
+async def test_a_write_that_succeeded_but_reports_exists_is_not_renamed(
+    authenticated_client, db_session, drive, monkeypatch
+):
+    model = await _model(authenticated_client, "benchy")
+    write_new = LocalStorageBackend.write_new
+
+    def retried(self, key, chunks):
+        write_new(self, key, chunks)
+        raise StorageKeyExists(key)
+
+    monkeypatch.setattr(LocalStorageBackend, "write_new", retried)
+    r = await authenticated_client.put(_url(model), content=_stl("mine"))
+    file, _ = await _stored(db_session, r.json()["file_id"], drive.root)
+    assert file.rel_path == "part.stl"
+
+
+async def test_a_renamed_file_keeps_its_tags_and_assembly_place(
+    authenticated_client, db_session, drive
+):
+    model = await _model(authenticated_client, "benchy")
+    await authenticated_client.put(_url(model, "keep.stl"), content=_stl("keep"))
+    _put(drive.root / KEY, b"theirs")
+    revision_id = model["current_revision"]["id"]
+    drive.unplug()
+    r = await authenticated_client.put(_url(model), content=_stl("mine"))
+    file_id = r.json()["file_id"]
+    tag = Tag(name="t")
+    db_session.add(tag)
+    await db_session.flush()
+    await db_session.execute(
+        model_file_tags.insert().values(model_id=model["id"], rel_path="part.stl", tag_id=tag.id)
+    )
+    component = {"id": "a", "ref": {"path": "part.stl"}}
+    db_session.add(RevisionAssembly(revision_id=revision_id, doc={"components": [component]}))
+    await db_session.commit()
+    drive.plug()
+    _reap()
+
+    file, _ = await _stored(db_session, file_id, drive.root)
+    assert file.rel_path == "part (2).stl"
+    paths = (await db_session.scalars(select(model_file_tags.c.rel_path))).all()
+    assert paths == ["part (2).stl"]
+    assembly = await db_session.scalar(select(RevisionAssembly))
+    assert assembly.doc["components"][0]["ref"]["path"] == "part (2).stl"
+
+
+@pytest.mark.parametrize("why", ["no place", "other failure"])
+async def test_an_accepted_upload_is_not_reaped_while_it_can_still_be_stored(
+    authenticated_client, db_session, drive, monkeypatch, why
+):
+    model = await _model(authenticated_client, "benchy")
+
+    def fail(*a, **k):
+        if why == "no place":
+            raise StorageKeyExists("x")
+        raise RuntimeError("boom")
+
+    with monkeypatch.context() as m:
+        m.setattr(LocalStorageBackend, "write_new", fail)
+        held: list[list] = []
+        m.setattr(store_to_backend, "apply_async", lambda args, **k: held.append(args))
+        r = await authenticated_client.put(_url(model), content=_stl("mine"))
+        if why == "no place":
+            _put(drive.root / KEY, b"theirs")
+            m.setattr(ingest, "_make_room", lambda *a, **k: True)
+        with contextlib.suppress(RuntimeError):
+            store_to_backend(*held[0])
+    job = await db_session.get(Job, uuid.UUID(held[0][0]))
+    assert job.state == ("queued" if why == "no place" else "failed")
+    _reap()
+    db_session.expire_all()
+    file = await db_session.get(File, r.json()["file_id"])
+    # Kept, and either still spooled or (the waiting job ran again) stored.
+    assert file is not None and (Path(held[0][2]).is_file() or file.verified_at is not None)

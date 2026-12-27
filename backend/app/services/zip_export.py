@@ -176,6 +176,7 @@ async def check_readable(
     for row in {f.backend_id: f for f in rows}.values():
         backend = await resolve_backend_for_file(db, settings, row)
         if isinstance(backend, LocalStorageBackend):
+            await db.commit()  # a hung drive must not hold a connection
             await anyio.to_thread.run_sync(backend.check_connected)
 
 

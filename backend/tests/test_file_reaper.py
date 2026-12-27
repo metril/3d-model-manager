@@ -72,6 +72,10 @@ async def test_reaps_only_old_failed_unverified_files(
             text("update jobs set state = :s, created_at = :t where subject_id = :i"),
             {"s": state, "t": at, "i": fid},
         )
+    # A final reason: an upload that can still be stored is never reaped.
+    await db_session.execute(
+        text("update jobs set error = 'hash mismatch: x' where state = 'failed'")
+    )
     await db_session.commit()
     key = (await db_session.get(File, old_failed)).storage_path
     job_id = await db_session.scalar(

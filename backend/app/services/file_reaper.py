@@ -1,7 +1,7 @@
 """Reaper for ingest-orphaned ``File`` rows:
 
 * ``verified_at IS NULL`` whose latest ``store_to_backend`` job failed/died
-  more than an hour ago will never be settled by anything;
+  more than an hour ago, when its bytes are wrong or its spool file is gone;
 * ``verified_at IS NULL`` with no ``store_to_backend`` job at all, older than
   an hour: verified if its object exists and matches, else the row (never an
   object) is dropped;
@@ -49,7 +49,7 @@ _TOMBSTONE = r"\.replaced-[0-9a-f]{32}$"
 def _latest_jobs_subq(cutoff: datetime):
     """Latest ``store_to_backend`` job per file (DISTINCT ON), older than cutoff."""
     return (
-        select(Job.subject_id, Job.state, Job.id, Job.created_at)
+        select(Job.subject_id, Job.state, Job.id, Job.created_at, Job.error)
         .where(Job.subject_type == "file", Job.type == "store_to_backend")
         .distinct(Job.subject_id)
         .order_by(Job.subject_id, Job.created_at.desc(), Job.id.desc())
@@ -181,8 +181,8 @@ def reap_unverified_files_sync(
     # 1. Unverified files whose store job is dead.
     targets: list[tuple[File, object | None]] = [
         (f, jid)
-        for f, jid in session.execute(
-            select(File, latest.c.id)
+        for f, jid, error in session.execute(
+            select(File, latest.c.id, latest.c.error)
             .join(latest, latest.c.subject_id == File.id)
             .where(
                 File.verified_at.is_(None),
@@ -190,6 +190,9 @@ def reap_unverified_files_sync(
                 latest.c.state.in_((jobs_service.STATE_FAILED, jobs_service.STATE_DEAD)),
             )
         ).all()
+        # An accepted upload that can still be stored is the person's to delete.
+        if (error or "").startswith("hash mismatch")
+        or not spool.spool_path(settings, jid).is_file()
     ]
 
     # 1b. Unverified files that never got a store job at all.

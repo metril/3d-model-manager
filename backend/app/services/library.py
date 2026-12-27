@@ -389,9 +389,19 @@ def _unique_slug_sync(session: SyncSession, backend: StorageBackend, name: str) 
     return slug
 
 
-def free_slug_sync(session: SyncSession, backend: StorageBackend, name: str) -> str:
-    """A slug no model has and no folder on storage uses."""
-    return _unique_slug_sync(session, backend, name)
+def free_slug_sync(backend: StorageBackend, name: str) -> str:
+    """A slug no model has and no folder on storage uses. No transaction is
+    open while the storage is read."""
+    from app.tasks import base
+
+    slug = first = _slug_base(name)
+    suffix = 2
+    while True:
+        with base.sync_session() as session:
+            taken = session.scalar(select(Model.id).where(Model.slug == slug)) is not None
+        if not taken and not layout.is_occupied(backend, slug):
+            return slug
+        slug, suffix = f"{first}-{suffix}", suffix + 1
 
 
 def free_rel_path(rel_path: str, taken: Sequence[str]) -> str:
@@ -503,6 +513,7 @@ def store_imported_file_sync(
     from app.tasks.ingest import store_to_backend
 
     lock_model_row_sync(session, model.id)
+    session.refresh(model, ["slug"])  # a store job may have moved it
     from app.services.archive_blobs import lock_existing_blob
 
     blob = lock_existing_blob(session, staged.blob_hash)
@@ -2401,12 +2412,17 @@ async def lock_model_row(db: AsyncSession, model: Model) -> None:
     ``move_model_files`` task) takes this FIRST -- before any file-row lock --
     so check-then-act sequences against the revision are serialized and
     lock order is always model -> file. Held until the caller commits."""
-    fresh = await db.scalar(
-        select(Model.current_revision_id).where(Model.id == model.id).with_for_update()
-    )
+    fresh, slug = (
+        await db.execute(
+            select(Model.current_revision_id, Model.slug)
+            .where(Model.id == model.id)
+            .with_for_update()
+        )
+    ).one_or_none() or (None, model.slug)
     # Sync only the field the check-then-act callers branch on, without
     # expiring the rest of the instance (lazy loads are unsafe under asyncio).
     set_committed_value(model, "current_revision_id", fresh)
+    set_committed_value(model, "slug", slug)  # a store job may have moved it
 
 
 def lock_model_row_sync(session: SyncSession, model_id: int) -> None:
