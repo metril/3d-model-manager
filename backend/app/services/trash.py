@@ -92,7 +92,7 @@ async def _release_queue_entries(db: AsyncSession, model_ids: list[int]) -> None
 async def move_to_trash(db: AsyncSession, ctx: AuthContext, ids: list[int]) -> int:
     models = await _load(db, ids, trashed=False)
     for m in models:
-        require_owner_or_admin(ctx, m.created_by_user_id)
+        require_owner_or_admin(ctx, m.created_by_user_id, "delete", "model")
     now = datetime.now(UTC)
     for m in models:
         m.deleted_at = now
@@ -112,7 +112,7 @@ async def move_to_trash(db: AsyncSession, ctx: AuthContext, ids: list[int]) -> i
 async def restore(db: AsyncSession, ctx: AuthContext, ids: list[int]) -> int:
     models = await _load(db, ids, trashed=True)
     for m in models:
-        require_owner_or_admin(ctx, m.created_by_user_id)
+        require_owner_or_admin(ctx, m.created_by_user_id, "restore", "model")
     for m in models:
         m.deleted_at = None
         m.deleted_by_user_id = None
@@ -132,7 +132,7 @@ async def purge(
 ) -> int:
     models = await _load(db, ids, trashed=True)
     for m in models:
-        require_owner_or_admin(ctx, m.created_by_user_id)
+        require_owner_or_admin(ctx, m.created_by_user_id, "delete", "model")
     info = {"model_ids": [m.id for m in models], "slugs": [m.slug for m in models]}
     revisions = list(
         await db.scalars(select(Revision.id).where(Revision.model_id.in_(info["model_ids"])))

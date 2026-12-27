@@ -31,6 +31,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDate } from "@/lib/format";
+import { canEditItem, readOnlyText } from "@/lib/permissions";
 import { siteLabel } from "@/lib/importSites";
 import { useOpenMap } from "@/lib/useOpenMap";
 import { useUndoDelete } from "@/hooks/useUndoDelete";
@@ -132,6 +133,7 @@ function FollowedRow({ collection }: { collection: FollowedCollection }) {
   const setMode = useSetCollectionMode();
   const unfollow = useUnfollowCollection();
   const { t } = useTranslation();
+  const mine = canEditItem(collection);
   const undo = useUndoDelete<number>({
     commit: async ([id]) => {
       await unfollow.mutateAsync(id);
@@ -146,12 +148,13 @@ function FollowedRow({ collection }: { collection: FollowedCollection }) {
       <CollectionCollage thumbnails={collection.preview_thumbnails} />
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-foreground">{collection.title}</p>
-        <EntityTags target={{ kind: "collection", id: collection.id }} tags={collection.tag_refs} className="my-0.5" />
+        <EntityTags target={{ kind: "collection", id: collection.id }} tags={collection.tag_refs} className="my-0.5" readOnly={!mine} />
         <p className="font-mono text-xs text-muted-foreground">
           <span>{siteLabel(collection.site)}</span> · {collection.kind} ·{" "}
           {collection.last_synced_at
             ? t("collections.synced", { date: formatDate(collection.last_synced_at) })
             : t("collections.neverSynced")}
+          {!mine && collection.created_by_username ? ` · ${t("ownership.addedBy", { name: collection.created_by_username })}` : ""}
         </p>
         {collection.last_error && (
           <p role="alert" className="text-xs text-destructive">
@@ -159,7 +162,11 @@ function FollowedRow({ collection }: { collection: FollowedCollection }) {
           </p>
         )}
       </div>
-      <Select
+      {!mine ? (
+        <span className="w-36 text-sm text-muted-foreground">
+          {collection.mode === "auto" ? t("collections.autoImport") : t("collections.review")}
+        </span>
+      ) : <Select
         value={collection.mode}
         onValueChange={(mode) => setMode.mutate({ id: collection.id, mode: mode as CollectionSyncMode })}
       >
@@ -170,7 +177,7 @@ function FollowedRow({ collection }: { collection: FollowedCollection }) {
           <SelectItem value="auto">{t("collections.autoImport")}</SelectItem>
           <SelectItem value="review">{t("collections.review")}</SelectItem>
         </SelectContent>
-      </Select>
+      </Select>}
       {/* Plain anchor with `download` -- the session cookie carries auth, so
           no fetch-and-blob dance is needed (R11-A). */}
       <Button type="button" variant="outline" size="sm" asChild>
@@ -182,7 +189,10 @@ function FollowedRow({ collection }: { collection: FollowedCollection }) {
         type="button"
         variant="outline"
         size="sm"
-        disabled={unfollow.isPending}
+        // Invisible, not removed, so the other controls stay in line across rows.
+        className={mine ? undefined : "invisible"}
+        aria-hidden={mine ? undefined : true}
+        disabled={unfollow.isPending || !mine}
         onClick={() => undo.remove([collection.id], t("collections.unfollowed", { title: collection.title }))}
       >
         {t("collections.unfollow")}
@@ -386,7 +396,17 @@ function ReviewCard({ item }: { item: PendingImport }) {
         <h4 className="line-clamp-2 min-h-10 text-sm leading-5 font-medium" title={item.title}>
           {item.title}
         </h4>
-        <div className="mt-auto flex gap-1.5" data-testid="review-item-actions">
+        {!canEditItem(item) ? (
+          <p
+            className="mt-auto flex h-7 items-center text-xs text-muted-foreground"
+            data-testid="review-item-actions"
+            title={readOnlyText(t, item.created_by_username)}
+          >
+            <span className="truncate">
+              {item.created_by_username ? t("ownership.addedBy", { name: item.created_by_username }) : t("ownership.readOnly")}
+            </span>
+          </p>
+        ) : <div className="mt-auto flex gap-1.5" data-testid="review-item-actions">
           <Button
             type="button"
             size="sm"
@@ -404,7 +424,7 @@ function ReviewCard({ item }: { item: PendingImport }) {
           >
             {t("collections.dismiss")}
           </Button>
-        </div>
+        </div>}
       </CardContent>
     </Card>
   );

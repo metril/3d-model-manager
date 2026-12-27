@@ -39,7 +39,7 @@ from app.schemas.housekeeping import (
     SupplierOut,
     SupplierPatch,
 )
-from app.services import spool_labels
+from app.services import ownership, spool_labels
 from app.services.ams_match import delta_e_ok
 from app.services.ha_entities import fetch_ha, filter_entities
 from app.services.housekeeping import load_default_catalog, name_key
@@ -63,14 +63,19 @@ def _404(what: str) -> HTTPException:
 # --------------------------------------------------------------- suppliers
 
 
-async def _supplier_out(db: AsyncSession, s: Supplier) -> SupplierOut:
+_DERIVED = ("spool_count", "can_edit", "created_by_username")
+
+
+async def _supplier_out(db: AsyncSession, ctx: AuthContext, s: Supplier) -> SupplierOut:
     n = await db.scalar(
         select(func.count()).select_from(SpoolSupplier).where(SpoolSupplier.supplier_id == s.id)
     )
-    return SupplierOut(
-        **{c: getattr(s, c) for c in SupplierOut.model_fields if c != "spool_count"},
+    out = SupplierOut(
+        **{c: getattr(s, c) for c in SupplierOut.model_fields if c not in _DERIVED},
         spool_count=n or 0,
     )
+    await ownership.stamp_shared(db, ctx, [(out, s.created_by_user_id)])
+    return out
 
 
 @suppliers_router.get("", response_model=list[SupplierOut])
@@ -85,13 +90,17 @@ async def list_suppliers(
         ).all()
     )
     rows = (await db.execute(select(Supplier).order_by(Supplier.name_key))).scalars().all()
-    return [
+    outs = [
         SupplierOut(
-            **{c: getattr(s, c) for c in SupplierOut.model_fields if c != "spool_count"},
+            **{c: getattr(s, c) for c in SupplierOut.model_fields if c not in _DERIVED},
             spool_count=counts.get(s.id, 0),
         )
         for s in rows
     ]
+    await ownership.stamp_shared(
+        db, ctx, [(o, s.created_by_user_id) for o, s in zip(outs, rows, strict=True)]
+    )
+    return outs
 
 
 @suppliers_router.post("", status_code=status.HTTP_201_CREATED, response_model=SupplierOut)
@@ -110,13 +119,17 @@ async def create_supplier(
         await db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "supplier name already exists") from e
     await db.refresh(s)
-    return await _supplier_out(db, s)
+    return await _supplier_out(db, ctx, s)
 
 
 @suppliers_router.patch("/{supplier_id}", response_model=SupplierOut)
 async def update_supplier(
-    supplier_id: int, payload: SupplierPatch, db: AsyncSession = Depends(get_db)
+    supplier_id: int,
+    payload: SupplierPatch,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
 ) -> SupplierOut:
+    ownership.require_shared_admin(ctx, "suppliers", "change")
     s = await db.get(Supplier, supplier_id)
     if s is None:
         raise _404("supplier")
@@ -133,11 +146,16 @@ async def update_supplier(
         await db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "supplier name already exists") from e
     await db.refresh(s)
-    return await _supplier_out(db, s)
+    return await _supplier_out(db, ctx, s)
 
 
 @suppliers_router.delete("/{supplier_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_supplier(supplier_id: int, db: AsyncSession = Depends(get_db)) -> None:
+async def delete_supplier(
+    supplier_id: int,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> None:
+    ownership.require_shared_admin(ctx, "suppliers", "delete")
     s = await db.get(Supplier, supplier_id)
     if s is None:
         raise _404("supplier")
@@ -149,13 +167,15 @@ async def delete_supplier(supplier_id: int, db: AsyncSession = Depends(get_db)) 
 
 
 def _sensor_out(s: LocationHaSensor) -> SensorOut:
-    d = {c: getattr(s, c) for c in SensorOut.model_fields}
+    d = {c: getattr(s, c) for c in SensorOut.model_fields if c not in _DERIVED}
     for k in ("alert_above", "alert_below"):
         d[k] = float(d[k]) if d[k] is not None else None
     return SensorOut(**d)
 
 
-async def _location_outs(db: AsyncSession, locs: list[StorageLocation]) -> list[LocationOut]:
+async def _location_outs(
+    db: AsyncSession, ctx: AuthContext, locs: list[StorageLocation]
+) -> list[LocationOut]:
     ids = [loc.id for loc in locs]
     counts = dict(
         (
@@ -167,6 +187,7 @@ async def _location_outs(db: AsyncSession, locs: list[StorageLocation]) -> list[
         ).all()
     )
     sensors: dict[int, list[SensorOut]] = {}
+    sensor_pairs: list[tuple[SensorOut, int | None]] = []
     for s in (
         (
             await db.execute(
@@ -178,8 +199,10 @@ async def _location_outs(db: AsyncSession, locs: list[StorageLocation]) -> list[
         .scalars()
         .all()
     ):
-        sensors.setdefault(s.location_id, []).append(_sensor_out(s))
-    return [
+        out = _sensor_out(s)
+        sensor_pairs.append((out, s.created_by_user_id))
+        sensors.setdefault(s.location_id, []).append(out)
+    outs = [
         LocationOut(
             id=loc.id,
             name=loc.name,
@@ -190,6 +213,22 @@ async def _location_outs(db: AsyncSession, locs: list[StorageLocation]) -> list[
         )
         for loc in locs
     ]
+    await ownership.stamp_shared(
+        db,
+        ctx,
+        sensor_pairs + [(o, loc.created_by_user_id) for o, loc in zip(outs, locs, strict=True)],
+    )
+    return outs
+
+
+async def _sensor_outs(
+    db: AsyncSession, ctx: AuthContext, rows: list[LocationHaSensor]
+) -> list[SensorOut]:
+    outs = [_sensor_out(s) for s in rows]
+    await ownership.stamp_shared(
+        db, ctx, [(o, s.created_by_user_id) for o, s in zip(outs, rows, strict=True)]
+    )
+    return outs
 
 
 @locations_router.get("", response_model=list[LocationOut])
@@ -201,7 +240,7 @@ async def list_locations(
         .scalars()
         .all()
     )
-    return await _location_outs(db, list(locs))
+    return await _location_outs(db, ctx, list(locs))
 
 
 @locations_router.post("", status_code=status.HTTP_201_CREATED, response_model=LocationOut)
@@ -223,7 +262,7 @@ async def create_location(
         await db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "location name already exists") from e
     await db.refresh(loc)
-    return (await _location_outs(db, [loc]))[0]
+    return (await _location_outs(db, ctx, [loc]))[0]
 
 
 @locations_router.get(
@@ -243,8 +282,12 @@ async def ha_entities(
 
 @locations_router.patch("/sensors/{sensor_id}", response_model=SensorOut)
 async def update_sensor(
-    sensor_id: int, payload: SensorPatch, db: AsyncSession = Depends(get_db)
+    sensor_id: int,
+    payload: SensorPatch,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
 ) -> SensorOut:
+    ownership.require_shared_admin(ctx, "location sensors", "change")
     s = await db.get(LocationHaSensor, sensor_id)
     if s is None:
         raise _404("sensor")
@@ -267,11 +310,16 @@ async def update_sensor(
         s.alerting = False  # re-evaluated on the next poll
     await db.commit()
     await db.refresh(s)
-    return _sensor_out(s)
+    return (await _sensor_outs(db, ctx, [s]))[0]
 
 
 @locations_router.delete("/sensors/{sensor_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_sensor(sensor_id: int, db: AsyncSession = Depends(get_db)) -> None:
+async def delete_sensor(
+    sensor_id: int,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> None:
+    ownership.require_shared_admin(ctx, "location sensors", "delete")
     s = await db.get(LocationHaSensor, sensor_id)
     if s is None:
         raise _404("sensor")
@@ -325,8 +373,12 @@ async def location_labels(
 
 @locations_router.patch("/{location_id}", response_model=LocationOut)
 async def update_location(
-    location_id: int, payload: LocationPatch, db: AsyncSession = Depends(get_db)
+    location_id: int,
+    payload: LocationPatch,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
 ) -> LocationOut:
+    ownership.require_shared_admin(ctx, "locations", "change")
     loc = await db.get(StorageLocation, location_id)
     if loc is None:
         raise _404("location")
@@ -342,11 +394,16 @@ async def update_location(
         await db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "location name already exists") from e
     await db.refresh(loc)
-    return (await _location_outs(db, [loc]))[0]
+    return (await _location_outs(db, ctx, [loc]))[0]
 
 
 @locations_router.delete("/{location_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_location(location_id: int, db: AsyncSession = Depends(get_db)) -> None:
+async def delete_location(
+    location_id: int,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> None:
+    ownership.require_shared_admin(ctx, "locations", "delete")
     loc = await db.get(StorageLocation, location_id)
     if loc is None:
         raise _404("location")
@@ -373,7 +430,7 @@ async def list_sensors(
         .scalars()
         .all()
     )
-    return [_sensor_out(s) for s in rows]
+    return await _sensor_outs(db, ctx, list(rows))
 
 
 @locations_router.post(
@@ -393,7 +450,7 @@ async def create_sensor(
     db.add(s)
     await db.commit()
     await db.refresh(s)
-    return _sensor_out(s)
+    return (await _sensor_outs(db, ctx, [s]))[0]
 
 
 @locations_router.get("/{location_id}/readings", response_model=list[ReadingOut])
@@ -434,7 +491,17 @@ async def location_readings(
 
 
 def _cat_out(e: ColorCatalogEntry) -> CatalogOut:
-    return CatalogOut(**{c: getattr(e, c) for c in CatalogOut.model_fields})
+    return CatalogOut(**{c: getattr(e, c) for c in CatalogOut.model_fields if c not in _DERIVED})
+
+
+async def _cat_outs(
+    db: AsyncSession, ctx: AuthContext, rows: list[ColorCatalogEntry]
+) -> list[CatalogOut]:
+    outs = [_cat_out(e) for e in rows]
+    await ownership.stamp_shared(
+        db, ctx, [(o, e.created_by_user_id) for o, e in zip(outs, rows, strict=True)]
+    )
+    return outs
 
 
 @catalog_router.get("", response_model=list[CatalogOut])
@@ -465,7 +532,7 @@ async def list_catalog(
             ColorCatalogEntry.manufacturer, ColorCatalogEntry.material, ColorCatalogEntry.color_name
         ).limit(limit)
     )
-    return [_cat_out(e) for e in rows.scalars().all()]
+    return await _cat_outs(db, ctx, list(rows.scalars().all()))
 
 
 @catalog_router.post("", status_code=status.HTTP_201_CREATED, response_model=CatalogOut)
@@ -482,7 +549,7 @@ async def create_catalog(
         await db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "catalog entry already exists") from exc
     await db.refresh(e)
-    return _cat_out(e)
+    return (await _cat_outs(db, ctx, [e]))[0]
 
 
 @catalog_router.get("/lookup", response_model=CatalogOut)
@@ -512,8 +579,8 @@ async def lookup_catalog(
     if material:
         for e in rows:
             if (e.material or "").lower() == material.strip().lower():
-                return _cat_out(e)
-    return _cat_out(rows[0])
+                return (await _cat_outs(db, ctx, [e]))[0]
+    return (await _cat_outs(db, ctx, [rows[0]]))[0]
 
 
 @catalog_router.get("/nearest", response_model=CatalogNearestOut)
@@ -540,7 +607,8 @@ async def nearest_catalog(
             best = (d, e)
     if best is None:
         raise _404("catalog entry")
-    return CatalogNearestOut(**_cat_out(best[1]).model_dump(), delta_e=round(best[0], 4))
+    out = (await _cat_outs(db, ctx, [best[1]]))[0]
+    return CatalogNearestOut(**out.model_dump(), delta_e=round(best[0], 4))
 
 
 @catalog_router.get("/search", response_model=list[CatalogOut])
@@ -561,7 +629,7 @@ async def search_catalog(
         .order_by(ColorCatalogEntry.manufacturer, ColorCatalogEntry.color_name)
         .limit(50)
     )
-    return [_cat_out(e) for e in rows.scalars().all()]
+    return await _cat_outs(db, ctx, list(rows.scalars().all()))
 
 
 @catalog_router.get("/by-material/{material}", response_model=list[CatalogOut])
@@ -575,7 +643,7 @@ async def catalog_by_material(
         .where(func.lower(ColorCatalogEntry.material) == material.strip().lower())
         .order_by(ColorCatalogEntry.manufacturer, ColorCatalogEntry.color_name)
     )
-    return [_cat_out(e) for e in rows.scalars().all()]
+    return await _cat_outs(db, ctx, list(rows.scalars().all()))
 
 
 @catalog_router.post("/reset", dependencies=[Depends(require_perm("admin"))])
@@ -618,8 +686,12 @@ async def reset_catalog(
 
 @catalog_router.patch("/{entry_id}", response_model=CatalogOut)
 async def update_catalog(
-    entry_id: int, payload: CatalogPatch, db: AsyncSession = Depends(get_db)
+    entry_id: int,
+    payload: CatalogPatch,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
 ) -> CatalogOut:
+    ownership.require_shared_admin(ctx, "colours", "change")
     e = await db.get(ColorCatalogEntry, entry_id)
     if e is None:
         raise _404("catalog entry")
@@ -635,11 +707,16 @@ async def update_catalog(
         await db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "catalog entry already exists") from exc
     await db.refresh(e)
-    return _cat_out(e)
+    return (await _cat_outs(db, ctx, [e]))[0]
 
 
 @catalog_router.delete("/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_catalog(entry_id: int, db: AsyncSession = Depends(get_db)) -> None:
+async def delete_catalog(
+    entry_id: int,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> None:
+    ownership.require_shared_admin(ctx, "colours", "delete")
     e = await db.get(ColorCatalogEntry, entry_id)
     if e is None:
         raise _404("catalog entry")

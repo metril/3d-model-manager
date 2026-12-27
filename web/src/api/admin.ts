@@ -53,6 +53,45 @@ export function useDeleteUser() {
   return useInvalidating((id: number) => api.delete<void>(`/admin/users/${id}`), [USERS, GROUPS]);
 }
 
+export const OWNED_TYPES = [
+  "spools",
+  "models",
+  "notes",
+  "projects",
+  "collections",
+  "imports",
+  "prints",
+  "print_history",
+  "queue",
+  "batches",
+  "profiles",
+  "recipes",
+  "pipelines",
+  "slice_jobs",
+] as const;
+export type OwnedType = (typeof OWNED_TYPES)[number];
+
+/** Which items (`ids`, or everything of `from_user`; `null` = no owner) go to `to_user`. */
+export type OwnershipAssignIn = { type: OwnedType; to_user: number; dry_run?: boolean } & (
+  | { ids: number[] }
+  | { from_user: number | null }
+);
+export interface OwnershipAssignOut {
+  type: OwnedType;
+  count: number;
+  dry_run: boolean;
+}
+
+/** Admin only. */
+export function assignOwnership(body: OwnershipAssignIn) {
+  return api.post<OwnershipAssignOut>("/admin/ownership/assign", body);
+}
+/** For "Change owner…" on a selection; refreshes everything that shows an owner. */
+export function useAssignOwnership() {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: assignOwnership, onSuccess: () => qc.invalidateQueries() });
+}
+
 export function useAdminGroups() {
   return useQuery({ queryKey: GROUPS, queryFn: () => api.get<GroupOut[]>("/admin/groups") });
 }

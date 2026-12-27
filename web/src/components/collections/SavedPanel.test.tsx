@@ -103,6 +103,7 @@ function fakeFollowed(overrides: Partial<FollowedCollection> = {}): FollowedColl
     last_error: null,
     created_at: "2026-07-09T00:00:00Z",
     preview_thumbnails: [],
+    can_edit: true,
     ...overrides,
   };
 }
@@ -119,6 +120,7 @@ function fakePending(overrides: Partial<PendingImport> = {}): PendingImport {
     created_at: "2026-07-09T00:00:00Z",
     group_collection_id: 1,
     group_title: "Desk stuff",
+    can_edit: true,
     ...overrides,
   };
 }

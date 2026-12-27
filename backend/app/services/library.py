@@ -2573,7 +2573,7 @@ async def enqueue_file_moves(
         db,
         moves,
         model_id=model_id,
-        authorize=lambda m: require_owner_or_admin(ctx, m.created_by_user_id, "modify"),
+        authorize=lambda m: require_owner_or_admin(ctx, m.created_by_user_id, "modify", "model"),
     )
     job = await jobs_service.create_job(
         db, id=uuid.uuid4(), type="move_model_files", subject_type="model", subject_id=model.id

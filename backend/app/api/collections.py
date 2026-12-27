@@ -15,12 +15,14 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fastapi.responses import StreamingResponse
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, require_owner_or_admin, require_perm, require_session
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.importers.makerworld import parse_collection_url
+from app.models import FollowedCollection
 from app.models.enums import ImportSite
 from app.schemas.collections import (
     CollectionModeIn,
@@ -33,9 +35,9 @@ from app.schemas.imports import ImportOut
 from app.schemas.jobs import JobOut
 from app.services import collections as collections_svc
 from app.services import jobs as jobs_service
+from app.services import ownership, zip_export
 from app.services import remote_collections as remote_collections_svc
 from app.services import tags as tags_svc
-from app.services import zip_export
 from app.services.http_names import content_disposition_attachment
 from app.services.imports import start_import
 from app.tasks.sync_collections import sync_all
@@ -59,11 +61,32 @@ async def sync_collections_now(db: AsyncSession = Depends(get_db)) -> JobOut:
 
 @router.get("/pending", response_model=list[PendingImportOut])
 async def list_pending_imports(
-    collection_id: int | None = None, db: AsyncSession = Depends(get_db)
+    collection_id: int | None = None,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
 ) -> list[PendingImportOut]:
     rows = await collections_svc.list_pending(db, collection_id)
     groups = await collections_svc.resolve_display_collections(db, rows)
-    return [PendingImportOut.from_model(row, groups[row.id]) for row in rows]
+    owners = dict(
+        (
+            await db.execute(
+                select(FollowedCollection.id, FollowedCollection.created_by_user_id).where(
+                    FollowedCollection.id.in_({row.collection_id for row in rows})
+                )
+            )
+        ).all()
+    )
+    outs = [PendingImportOut.from_model(row, groups[row.id]) for row in rows]
+    await ownership.stamp(
+        db, ctx, [(o, owners.get(o.collection_id)) for o in outs], perm="library:write"
+    )
+    return outs
+
+
+async def _require_pending_edit(db: AsyncSession, ctx: AuthContext, pending, action: str) -> None:
+    """A queued item belongs to whoever follows the list that found it."""
+    followed = await collections_svc.get_followed(db, pending.collection_id)
+    ownership.require_edit(ctx, followed.created_by_user_id, "collection", action)
 
 
 @router.post(
@@ -90,6 +113,7 @@ async def approve_pending_import(
     (``source_collection_id``/``title``, stamped by the import worker) reads
     the specific collection a user would recognize."""
     pending = await collections_svc.get_pending(db, pending_id)
+    await _require_pending_edit(db, ctx, pending, "approve items from")
     groups = await collections_svc.resolve_display_collections(db, [pending])
     group_collection_id, _group_title = groups[pending.id]
     collection = await collections_svc.get_followed(db, group_collection_id)
@@ -105,12 +129,19 @@ async def approve_pending_import(
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[Depends(require_perm("library:write"))],
 )
-async def dismiss_pending_import(pending_id: int, db: AsyncSession = Depends(get_db)) -> None:
+async def dismiss_pending_import(
+    pending_id: int,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> None:
+    pending = await collections_svc.get_pending(db, pending_id)
+    await _require_pending_edit(db, ctx, pending, "dismiss items from")
     await collections_svc.delete_pending(db, pending_id)
 
 
-async def _single(db: AsyncSession, row) -> FollowedCollectionOut:
+async def _single(db: AsyncSession, ctx: AuthContext, row) -> FollowedCollectionOut:
     out = FollowedCollectionOut.from_model(row)
+    await ownership.stamp(db, ctx, [(out, row.created_by_user_id)], perm="library:write")
     out.tag_refs = (await tags_svc.refs_for(db, "collection", [row.id])).get(row.id, [])
     return out
 
@@ -120,6 +151,7 @@ async def list_followed_collections(
     tags: Annotated[list[int] | None, Query()] = None,
     tag_mode: tags_svc.TagMode = "any",
     db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
 ) -> list[FollowedCollectionOut]:
     rows = await collections_svc.list_followed(db, tag_ids=tags or (), tag_mode=tag_mode)
     previews = await collections_svc.preview_thumbnails_by_collection(db, [row.id for row in rows])
@@ -127,6 +159,12 @@ async def list_followed_collections(
     out = [FollowedCollectionOut.from_model(row, previews.get(row.id)) for row in rows]
     for o in out:
         o.tag_refs = refs.get(o.id, [])
+    await ownership.stamp(
+        db,
+        ctx,
+        [(o, row.created_by_user_id) for o, row in zip(out, rows, strict=True)],
+        perm="library:write",
+    )
     return out
 
 
@@ -150,7 +188,7 @@ async def follow_collection(
         mode=payload.mode,
         created_by_user_id=ctx.user.id,
     )
-    return await _single(db, row)
+    return await _single(db, ctx, row)
 
 
 @router.post(
@@ -194,7 +232,7 @@ async def follow_collection_from_url(
         mode=payload.mode,
         created_by_user_id=ctx.user.id,
     )
-    return await _single(db, row)
+    return await _single(db, ctx, row)
 
 
 @router.patch(
@@ -209,9 +247,9 @@ async def set_collection_mode(
     ctx: AuthContext = Depends(require_session),
 ) -> FollowedCollectionOut:
     existing = await collections_svc.get_followed(db, collection_id)
-    require_owner_or_admin(ctx, existing.created_by_user_id)
+    require_owner_or_admin(ctx, existing.created_by_user_id, "change", "collection")
     row = await collections_svc.set_mode(db, collection_id, payload.mode)
-    return await _single(db, row)
+    return await _single(db, ctx, row)
 
 
 @router.delete(
@@ -225,7 +263,7 @@ async def unfollow_collection(
     ctx: AuthContext = Depends(require_session),
 ) -> None:
     existing = await collections_svc.get_followed(db, collection_id)
-    require_owner_or_admin(ctx, existing.created_by_user_id)
+    require_owner_or_admin(ctx, existing.created_by_user_id, "unfollow", "collection")
     await collections_svc.unfollow(db, collection_id)
 
 

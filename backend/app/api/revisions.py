@@ -56,7 +56,7 @@ async def create_revision(
     ctx: AuthContext = Depends(require_session),
 ) -> RevisionDetail:
     model = await library.get_model_by_id(db, model_id)
-    require_owner_or_admin(ctx, model.created_by_user_id, "add a revision to")
+    require_owner_or_admin(ctx, model.created_by_user_id, "add a revision to", "model")
     revision = await library.create_revision(
         db,
         backend,

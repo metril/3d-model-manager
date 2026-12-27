@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from app.config import get_settings
-from app.models import Blob, File, Model, Revision
+from app.models import Blob, File, Job, Model, Revision
 from app.models.enums import BlobFormat, BlobKind
 from app.services import events, spool
 from app.services import jobs as jobs_service
@@ -515,3 +515,31 @@ async def test_retry_failed_job_with_spool_present_requeues_and_can_succeed(
 
     await db_session.refresh(file)
     assert file.verified_at is not None
+
+
+async def test_can_edit_says_who_may_retry(
+    db_session, make_user, login_as, authenticated_client
+) -> None:
+    owner, other = await make_user("member"), await make_user("member")
+    model = Model(slug="owned", name="Owned", created_by_user_id=owner.id)
+    db_session.add(model)
+    await db_session.flush()
+    revision = Revision(model_id=model.id, number=1, name="initial", dir_name="rev-001_initial")
+    db_session.add(revision)
+    await db_session.flush()
+    theirs = [
+        Job(type="render_thumbnail", subject_type=kind, subject_id=sid, state="failed")
+        for kind, sid in (("model", model.id), ("revision", revision.id))
+    ]
+    sitewide = Job(type="rescan", state="failed")
+    db_session.add_all([*theirs, sitewide])
+    await db_session.commit()
+
+    async def flags(client) -> dict[str, bool]:
+        return {j["id"]: j["can_edit"] for j in (await client.get("/api/jobs")).json()}
+
+    mine = await flags(await login_as(owner))
+    assert [mine[str(j.id)] for j in theirs] == [True, True]
+    assert mine[str(sitewide.id)] is False
+    assert not any((await flags(await login_as(other))).values())
+    assert all((await flags(authenticated_client)).values())

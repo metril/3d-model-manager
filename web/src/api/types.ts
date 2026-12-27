@@ -511,6 +511,8 @@ export interface JobOut {
   error: string | null;
   created_at: string;
   updated_at: string;
+  /** May retry it. */
+  can_edit: boolean;
 }
 
 // -- settings / storage config (backend/app/schemas/settings.py, Task 7) --
@@ -926,6 +928,9 @@ export interface SpoolOut {
   remaining_g: number;
   low_stock: boolean;
   slot: SpoolSlot | null;
+  /** Whether the caller may change this row (ownership and permission). */
+  can_edit?: boolean;
+  created_by_username?: string | null;
 }
 
 export interface SpoolCreate {
@@ -1445,6 +1450,9 @@ export interface FollowedCollection {
   /** Up to 4 member-model thumbnail URLs for the card's 2x2 collage. */
   preview_thumbnails: string[];
   tag_refs?: TagRef[];
+  /** Whether the caller may change this row (ownership and permission). */
+  can_edit?: boolean;
+  created_by_username?: string | null;
 }
 
 /** An item a `review`-mode sync found but didn't import. */
@@ -1463,6 +1471,9 @@ export interface PendingImport {
   // backend/app/schemas/collections.py).
   group_collection_id: number;
   group_title: string;
+  /** Whether the caller may change this row (ownership and permission). */
+  can_edit?: boolean;
+  created_by_username?: string | null;
 }
 
 // -- Bambu Lab account (backend/app/schemas/settings.py, Workstream B task
@@ -1576,6 +1587,9 @@ export interface MaterialOut {
   vendor: string | null;
   notes: string | null;
   print_count: number;
+  /** Whether the caller may change this row (ownership and permission). */
+  can_edit?: boolean;
+  created_by_username?: string | null;
 }
 
 export interface MaterialCreate {
@@ -1765,6 +1779,9 @@ export interface ArchiveOut {
   source_linked?: boolean;
   has_f3d?: boolean;
   f3d_name?: string | null;
+  /** Whether the caller may change this row (ownership and permission). */
+  can_edit?: boolean;
+  created_by_username?: string | null;
 }
 
 // -- print queue (backend/app/schemas/queue.py, Branch 4 Task 1) -----------
@@ -1785,6 +1802,9 @@ export interface QueueEntry {
   id: number;
   model_id: number;
   position: number;
+  /** A member may only trade places between their own entries with the same value;
+   * null: not ready to run, so it can't move past anyone. */
+  swap_group?: string | null;
   added_at: string;
   model: ModelSummary;
   // Round 8 Task 3: the newest sliced `.gcode.3mf` file on the model's
@@ -2279,6 +2299,9 @@ export interface SlicerProfile {
   updated_at: string;
   // Only present on `GET /profiles/{id}` or `GET /profiles?full=1`.
   data?: Record<string, unknown> | null;
+  /** Whether the caller may change this row (ownership and permission). */
+  can_edit?: boolean;
+  created_by_username?: string | null;
 }
 
 // -- profile editor (E1): resolved settings, compare ------------------------
@@ -2320,6 +2343,9 @@ export interface ProfileSettings {
   section_counts: ProfileSectionCount[];
   sections: ProfileSectionMap[];
   settings: Record<string, ProfileSetting>;
+  /** Whether the caller may change this row (ownership and permission). */
+  can_edit?: boolean;
+  created_by_username?: string | null;
 }
 
 /** `compatible_printers: []` means "all printers" and is a real override. */
@@ -2352,6 +2378,8 @@ export interface ProfileImportResult {
   updated: number;
   /** Rows a sidecar sync left alone because they're imported or user-edited. */
   skipped?: number;
+  /** Names skipped because they are someone else's (counted in `skipped`). */
+  not_owner?: string[];
 }
 
 export interface PrintRecipe {
@@ -2377,6 +2405,9 @@ export interface PrintRecipe {
   /** Only set when listed with `?printer_id=`; null/absent otherwise. */
   compatible?: boolean | null;
   incompatible_reason?: string | null;
+  /** Whether the caller may change this row (ownership and permission). */
+  can_edit?: boolean;
+  created_by_username?: string | null;
 }
 
 export interface PrintRecipeIn {
@@ -2931,6 +2962,9 @@ export interface Supplier {
   note: string | null;
   created_at: string;
   spool_count?: number;
+  /** Whether the caller may change this row (ownership and permission). */
+  can_edit?: boolean;
+  created_by_username?: string | null;
 }
 export interface SupplierIn {
   name: string;
@@ -2963,6 +2997,9 @@ export interface LocationSensor {
   last_state: string | null;
   last_changed_at: string | null;
   alerting: boolean;
+  /** Whether the caller may change this row (ownership and permission). */
+  can_edit?: boolean;
+  created_by_username?: string | null;
 }
 export type SensorKind = "temperature" | "humidity" | "other";
 export interface LocationSensorIn {
@@ -2999,6 +3036,9 @@ export interface StorageLocation {
   created_at: string;
   spool_count?: number;
   sensors?: LocationSensor[];
+  /** Whether the caller may change this row (ownership and permission). */
+  can_edit?: boolean;
+  created_by_username?: string | null;
 }
 export interface StorageLocationIn {
   name: string;
@@ -3014,6 +3054,9 @@ export interface ColorCatalogEntry {
   is_default: boolean;
   extra_colors: string[] | null;
   effect_type: string | null;
+  /** Whether the caller may change this row (ownership and permission). */
+  can_edit?: boolean;
+  created_by_username?: string | null;
 }
 export interface ColorCatalogIn {
   manufacturer: string;
@@ -3036,7 +3079,8 @@ export interface BulkSpoolUpdate {
   last_dried_at?: string | null;
 }
 export interface BulkResult {
-  results: Array<{ id: number; ok: boolean; error?: string | null }>;
+  /** `code: "not_owner"`: skipped because it belongs to someone else. */
+  results: Array<{ id: number; ok: boolean; error?: string | null; code?: "not_owner" | null }>;
   not_found: number[];
 }
 
@@ -3057,6 +3101,8 @@ export interface CsvImportResult {
   created: number;
   updated: number;
   errors: number;
+  /** Rows left alone because they belong to someone else. */
+  skipped?: number;
 }
 
 export type LabelTemplate = "tight" | "roomy";

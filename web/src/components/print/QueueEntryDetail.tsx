@@ -5,7 +5,9 @@
  */
 import { useState } from "react";
 
+import { useAuth } from "@/api/auth";
 import { useCancelQueueSlice } from "@/api/queue";
+import { isOwnerOrAdmin } from "@/lib/permissions";
 import type { QueueEntry } from "@/api/types";
 import { SliceLogDialog } from "@/components/slice/SliceLogDialog";
 import { Button } from "@/components/ui/button";
@@ -19,6 +21,8 @@ export function QueueEntryDetail({ entry }: { entry: QueueEntry }) {
   const [logOpen, setLogOpen] = useState(false);
   const meta = entry.sliced_meta;
   const slicing = entry.state === "slicing";
+  const { can, data: me } = useAuth();
+  const canManage = can("printers:print") && isOwnerOrAdmin(me, entry.created_by?.id);
   const opts = entry.slice_options;
   const mismatchKeys = entry.override_mismatch ?? [];
   const nOv = opts?.overrides ? overrideCount(opts.overrides) : 0;
@@ -86,7 +90,7 @@ export function QueueEntryDetail({ entry }: { entry: QueueEntry }) {
             {t("queueDetail.viewLog")}
           </Button>
         ) : null}
-        {slicing ? (
+        {slicing && canManage ? (
           <Button type="button" size="sm" variant="outline" disabled={cancel.isPending} onClick={() => cancel.mutate(entry.id)}>
             {t("queueDetail.cancelSlicing")}
           </Button>

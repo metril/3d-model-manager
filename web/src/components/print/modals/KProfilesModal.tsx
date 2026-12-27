@@ -19,6 +19,7 @@ import {
 } from "@/api/kprofiles";
 import { useSpools } from "@/api/spools";
 import type { AmsTray, KProfile, PrinterOut, PrinterStatusOut, SpoolKProfile } from "@/api/types";
+import { canEditItem } from "@/lib/permissions";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { capsOf, isBusy } from "@/components/print/card/caps";
 import { Badge } from "@/components/ui/badge";
@@ -36,6 +37,7 @@ function PickDialog({
   title,
   label,
   items,
+  empty,
   confirm,
   onConfirm,
   onClose,
@@ -43,6 +45,8 @@ function PickDialog({
   title: string;
   label: string;
   items: { value: string; label: string }[];
+  /** Said instead of the list when there is nothing to pick. */
+  empty?: string;
   confirm: string;
   onConfirm: (value: string) => void;
   onClose: () => void;
@@ -54,18 +58,22 @@ function PickDialog({
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
         </DialogHeader>
-        <Select value={value} onValueChange={setValue}>
-          <SelectTrigger aria-label={label}>
-            <SelectValue placeholder={label} />
-          </SelectTrigger>
-          <SelectContent>
-            {items.map((i) => (
-              <SelectItem key={i.value} value={i.value}>
-                {i.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        {items.length === 0 && empty ? (
+          <p className="text-sm text-muted-foreground">{empty}</p>
+        ) : (
+          <Select value={value} onValueChange={setValue}>
+            <SelectTrigger aria-label={label}>
+              <SelectValue placeholder={label} />
+            </SelectTrigger>
+            <SelectContent>
+              {items.map((i) => (
+                <SelectItem key={i.value} value={i.value}>
+                  {i.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
         <DialogFooter showCloseButton closeLabel={t("common.cancel", { defaultValue: "Cancel" })}>
           <Button type="button" disabled={!value} onClick={() => onConfirm(value)}>
             {confirm}
@@ -392,7 +400,8 @@ export function KProfilesModal({
             title={t("kprofile.linkSpool")}
             label={t("kprofile.pickSpool")}
             confirm={t("kprofile.link")}
-            items={(spools.data ?? []).map((s) => ({
+            empty={spools.data ? t("ownership.noOwnSpools") : undefined}
+            items={(spools.data ?? []).filter(canEditItem).map((s) => ({
               value: String(s.id),
               label: `#${s.id} ${[s.brand, s.material_type, s.color_name].filter(Boolean).join(" ")}`,
             }))}

@@ -243,6 +243,8 @@ function SourcePanel({
   const presets = list.data?.presets ?? [];
   const pending = presets.filter((p) => p.status === "new" || p.status === "remote_changed").length;
 
+  const theirs = result?.skipped.filter((s) => s.reason === "not_owner") ?? [];
+  const kept = result?.skipped.filter((s) => s.reason !== "not_owner") ?? [];
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -279,10 +281,9 @@ function SourcePanel({
       {result ? (
         <div role="status" className="text-sm">
           {t("cloudPresets.imported", { created: result.created, updated: result.updated })}
-          {result.skipped.length > 0
-            ? t("cloudPresets.keptPart", { n: result.skipped.length, names: result.skipped.map((s) => s.name).join(", ") })
-            : ""}
+          {kept.length > 0 ? t("cloudPresets.keptPart", { n: kept.length, names: kept.map((s) => s.name).join(", ") }) : ""}
           {result.failed.length > 0 ? t("cloudPresets.failedPart", { n: result.failed.length }) : ""}.
+          {theirs.length > 0 ? ` ${t("ownership.skipped", { count: theirs.length })} ${theirs.map((s) => s.name).join(", ")}` : ""}
         </div>
       ) : null}
       {syncError ? (

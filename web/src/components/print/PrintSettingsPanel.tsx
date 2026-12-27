@@ -284,7 +284,7 @@ export function PrintSettingsPanel(props: PrintSettingsPanelProps) {
                     target="_blank"
                     className="box-border inline-flex h-9 w-35 flex-none items-center justify-center rounded-lg border border-border text-sm font-semibold text-foreground no-underline transition-colors hover:bg-muted"
                   >
-                    {t("printSettings.editRecipe")}
+                    {props.recipe && props.recipe.can_edit === false ? t("ownership.viewRecipe") : t("printSettings.editRecipe")}
                   </Link>
                 ) : (
                   <span

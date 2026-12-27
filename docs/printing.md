@@ -81,7 +81,7 @@ Choose **Arrange on plate…** on a file, or select several files first. You can
 
 ## Queue
 
-Choose **Add to queue** instead of sending now. The app slices waiting entries and starts them on a matching idle printer. **Queue** in the sidebar shows one lane per printer, plus entries not yet assigned.
+Choose **Add to queue** instead of sending now. The app slices waiting entries and starts them on a matching idle printer. **Queue** in the sidebar shows one lane per printer, plus entries not yet assigned. You can reorder your own entries, but not move them ahead of other people's unless you are an admin or a queue reviewer.
 
 A failed send is tried up to three times. A held entry tells you why.
 
@@ -95,7 +95,7 @@ Plate check compares the camera view with photos of your empty plate and holds a
 
 ## AMS and spools
 
-Add your rolls under **Spools**. Each tracks material, color, remaining weight and cost. Finished prints subtract what they used.
+Add your rolls under **Spools**. Each tracks material, color, remaining weight and cost. Finished prints subtract what they used. You can print with anyone's spool, but only its owner or an admin can change it.
 
 Assign spools to AMS slots from the printer's page. Spools with a Bambu RFID tag assign themselves. You can also group spools by location, print QR labels, import and export CSV, and see a stock forecast. If you use Spoolman, see [integrations](integrations.md#spoolman).
 
@@ -105,7 +105,7 @@ On a supported AMS, choose **Dry**, set temperature and time, and start now, at 
 
 ## History and costs
 
-**History** lists finished, failed and stopped prints, with filament, duration and cost. You can reprint one, download its 3MF, note why it failed, or link it to a model.
+**History** lists finished, failed and stopped prints, with filament, duration and cost. You can reprint one or download its 3MF. Only the person who started a print, or an admin, can change it, for example to note why it failed or link it to a model. A print started outside the app can be rated and annotated by anyone allowed to print on that printer.
 
 Rate a print **Good** or **Bad**. Bad counts as a failed print. To be asked after each print, turn on **Ask after prints** under **Settings > Printer**.
 

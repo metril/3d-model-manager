@@ -155,7 +155,7 @@ async def bulk_update_models(
             await db.execute(select(Model.created_by_user_id).where(Model.id.in_(payload.ids)))
         ).scalars()
         for owner in owners:
-            require_owner_or_admin(ctx, owner, "edit")
+            require_owner_or_admin(ctx, owner, "edit", "model")
     updated = await library.bulk_update_models(
         db,
         ids=payload.ids,
@@ -266,7 +266,7 @@ async def set_model_cover(
     winning the "first ok thumb by rel_path" gallery fallback.
     """
     model = await library.get_model_by_slug(db, slug)
-    require_owner_or_admin(ctx, model.created_by_user_id, "set the cover of")
+    require_owner_or_admin(ctx, model.created_by_user_id, "set the cover of", "model")
     if model.current_revision_id is None:
         # Mirror `zip_export`'s "nothing to operate on yet" 409 -- a model
         # with no revision yet has nowhere to land the snapshot file, and
@@ -331,7 +331,7 @@ async def patch_model(
     ctx: AuthContext = Depends(require_session),
 ) -> ModelDetail:
     model = await library.get_model_by_slug(db, slug)
-    require_owner_or_admin(ctx, model.created_by_user_id, "edit")
+    require_owner_or_admin(ctx, model.created_by_user_id, "edit", "model")
     model = await library.patch_model(db, backend, model, payload.model_dump(exclude_unset=True))
     return await library.build_model_detail(db, model, settings)
 
@@ -383,7 +383,7 @@ async def redownload_model(
     """
     model = await library.get_model_by_slug(db, slug)
     action = "replace files of" if payload.mode == "replace" else "add a revision to"
-    require_owner_or_admin(ctx, model.created_by_user_id, action)
+    require_owner_or_admin(ctx, model.created_by_user_id, action, "model")
     library.check_redownload_source(model)
 
     job = await jobs_service.create_job(
@@ -465,7 +465,7 @@ async def relocate_model(
     ``get_backend_row``) before a job row is ever created.
     """
     model = await library.get_model_by_slug(db, slug)
-    require_owner_or_admin(ctx, model.created_by_user_id, "relocate")
+    require_owner_or_admin(ctx, model.created_by_user_id, "relocate", "model")
     await storage_backends_service.get_backend_row(db, payload.target_backend_id)
 
     job = await jobs_service.create_job(

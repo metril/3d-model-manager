@@ -14,6 +14,7 @@ vi.mock("@/api/client", async (importOriginal) => {
 vi.mock("@/api/auth", () => ({ useAuth: () => ({ can: () => true }) }));
 
 const forecast: Forecast = {
+  can_edit: true,
   config: {
     enabled: true,
     lead_time_days: 7,
@@ -24,6 +25,7 @@ const forecast: Forecast = {
   },
   skus: [
     {
+      can_edit: true,
       material: "PLA",
       brand: "Bambu",
       color: "Black",
@@ -39,6 +41,7 @@ const forecast: Forecast = {
       snoozed: false,
     },
     {
+      can_edit: true,
       material: "PETG",
       brand: null,
       color: "Red",

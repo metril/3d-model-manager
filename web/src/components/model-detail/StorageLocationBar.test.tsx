@@ -109,6 +109,7 @@ function fakeJob(overrides: Partial<JobOut> = {}): JobOut {
     subject_type: "model",
     subject_id: 1,
     state: "queued",
+    can_edit: true,
     attempts: 0,
     max_attempts: 3,
     error: null,

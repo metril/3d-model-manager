@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.models import ApiToken, Group, PrintJob, Session, User
-from app.services import api_tokens, two_factor
+from app.services import api_tokens, ownership, two_factor
 from app.services.app_config import get_app_config
 from app.services.permissions import PERMS, Perm, PrinterAcl, load_grants
 from app.services.session_tokens import hash_session_token
@@ -59,15 +59,11 @@ class AuthContext:
 
 
 def require_owner_or_admin(
-    ctx: AuthContext, created_by_user_id: int | None, action: str = "delete"
+    ctx: AuthContext, created_by_user_id: int | None, action: str, what: str = "item"
 ) -> None:
     """403 unless ``ctx`` is an admin or the row's creator. Rows with a NULL
     creator (pre-existing / backfilled / task-created) are admin-only."""
-    if ctx.is_admin or (created_by_user_id is not None and created_by_user_id == ctx.user.id):
-        return
-    raise HTTPException(
-        status.HTTP_403_FORBIDDEN, f"only the creator or an admin can {action} this"
-    )
+    ownership.require_edit(ctx, created_by_user_id, what, action)
 
 
 def _unauthenticated() -> HTTPException:

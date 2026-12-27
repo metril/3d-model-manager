@@ -30,7 +30,7 @@ from app.models.enums import BlobFormat, QueueState, ReviewState
 from app.models.library import Blob, File, Model, PrintBatch, PrintQueueEntry, Revision
 from app.models.printing import Printer
 from app.models.processing import BlobMeta
-from app.models.slicing import PrintRecipe
+from app.models.slicing import PrintRecipe, SlicerProfile
 from app.schemas.queue import (
     BatchRefOut,
     CreatedByOut,
@@ -46,7 +46,12 @@ from app.services import billing, ha_state, library, review
 from app.services import file_settings as file_settings_service
 from app.services.app_config import get_app_config
 from app.services.bed_fit import guard_plate_index, guard_recipe_fit
-from app.services.dispatcher import clone_values, link_clone_to_project, needs_slice
+from app.services.dispatcher import (
+    QUEUE_MAX_ATTEMPTS,
+    clone_values,
+    link_clone_to_project,
+    needs_slice,
+)
 from app.services.print_plan import estimate_item_sync
 from app.services.queue_filaments import details_for_entries
 from app.services.queue_position import QUEUE_POSITION_LOCK
@@ -281,6 +286,7 @@ async def _to_out(
     details_by_entry = await details_for_entries(db, settings, entries)
     now = datetime.now(UTC)
 
+    swap_groups = await _swap_groups(db, entries)
     out = []
     for e in entries:
         file_row = files_by_id.get(e.file_id) if e.file_id is not None else None
@@ -303,6 +309,7 @@ async def _to_out(
                 id=e.id,
                 model_id=e.model_id,
                 position=e.position,
+                swap_group=swap_groups[e.id],
                 added_at=e.added_at,
                 model=summary_by_model_id[e.model_id],
                 printable_file=printable_by_revision.get(
@@ -469,7 +476,13 @@ async def list_queue(
     return await _to_out(db, settings, entries, redis)
 
 
+def _may_jump(ctx: AuthContext | None) -> bool:
+    """Whether ``ctx`` may put entries ahead of other people's."""
+    return ctx is None or ctx.is_admin or ctx.can("queue:review")
+
+
 async def _append_position(db: AsyncSession, *, front: bool) -> int:
+    """The end of the queue, or (``front``) its head, shifting everyone down."""
     # Transaction-scoped: released on commit/rollback; serialises concurrent enqueues.
     await db.execute(select(func.pg_advisory_xact_lock(QUEUE_POSITION_LOCK)))
     if front:
@@ -595,10 +608,14 @@ async def enqueue_file(
         state = QueueState.READY
         sliced_file_id = file.id  # already sliced -- nothing for slice_file to do
 
-    if payload.batch_id is not None and await db.get(PrintBatch, payload.batch_id) is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, f"batch {payload.batch_id} not found")
+    if payload.batch_id is not None:
+        batch = await db.get(PrintBatch, payload.batch_id)
+        # Another person's batch doesn't exist for you (as in `services.batches`).
+        if batch is None or not (_may_jump(ctx) or batch.created_by_user_id == ctx.user.id):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"batch {payload.batch_id} not found")
 
-    position = await _append_position(db, front=payload.front)
+    # A member's "front" means ahead of their own entries only: append, then swap below.
+    position = await _append_position(db, front=payload.front and _may_jump(ctx))
     entry = PrintQueueEntry(
         model_id=revision.model_id,
         file_id=file.id,
@@ -623,7 +640,6 @@ async def enqueue_file(
     )
     db.add(entry)
     await db.flush()
-
     cfg = await get_app_config(db, settings)
 
     def _review_and_billing(sync_session) -> None:
@@ -671,6 +687,8 @@ async def enqueue_file(
             )
 
     await db.run_sync(_review_and_billing)
+    if payload.front and not _may_jump(ctx):
+        await _front_of_own(db, entry, ctx)
 
     await db.commit()
     await db.refresh(entry)
@@ -866,6 +884,9 @@ async def move_entry(
     total = await db.scalar(select(func.count()).select_from(PrintQueueEntry)) or 0
     clamped = max(1, min(position, total))
     old = entry.position
+    if clamped < old and not _may_jump(ctx) and await _move_among_own(db, entry, clamped, ctx):
+        await db.commit()
+        return await list_queue(db, settings, ctx)
     # Shift only the rows between the old and new slot by one (dense order kept).
     pos = PrintQueueEntry.position
     if clamped < old:
@@ -880,6 +901,155 @@ async def move_entry(
     await db.commit()
 
     return await list_queue(db, settings, ctx)
+
+
+async def _move_among_own(
+    db: AsyncSession, entry: PrintQueueEntry, target: int, ctx: AuthContext
+) -> bool:
+    """Move earlier without getting ahead of anyone else: when other people's
+    waiting entries lie in between, the caller's entries swap places among
+    themselves and everyone else stays put; 403 when there is nothing to swap.
+    False when only the caller's own lie in between (a plain move is fine)."""
+    await db.execute(select(func.pg_advisory_xact_lock(QUEUE_POSITION_LOCK)))
+    waiting = list(
+        (
+            await db.scalars(
+                select(PrintQueueEntry)
+                .where(
+                    PrintQueueEntry.position >= target,
+                    PrintQueueEntry.position <= entry.position,
+                    PrintQueueEntry.state != QueueState.DONE,
+                )
+                .order_by(PrintQueueEntry.position)
+            )
+        ).all()
+    )
+    if all(e.created_by_user_id == ctx.user.id for e in waiting):
+        return False
+    own = [e for e in waiting if e.created_by_user_id == ctx.user.id]
+    groups = await _swap_groups(db, [entry, *own])
+    group = groups[entry.id]
+    mine = [e for e in own if group is not None and groups[e.id] == group]
+    if len(mine) < 2:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "You can't move your print ahead of other people's prints.",
+        )
+    _take_first_slot(entry, mine)
+    return True
+
+
+async def _swap_groups(db: AsyncSession, entries: list[PrintQueueEntry]) -> dict[int, str | None]:
+    """Which entries may trade places: ready ones that can run on the same
+    printers (a named printer, else the same model and nozzle). Swapping inside
+    a group leaves every printer's order of everyone else as it was. ``None``
+    (not ready: finished, printing, failed, held, in review or not yet due) means
+    the entry neither moves past others nor gives up its place to one that would."""
+    recipe_ids = {e.recipe_id for e in entries if e.recipe_id is not None}
+    recipes = {}
+    if recipe_ids:
+        rows = await db.execute(
+            select(
+                PrintRecipe.id,
+                PrintRecipe.target_printer_id,
+                PrintRecipe.target_printer_model,
+                SlicerProfile.id.label("profile_id"),
+                SlicerProfile.printer_model,
+                SlicerProfile.nozzle_mm,
+            )
+            .join(SlicerProfile, SlicerProfile.id == PrintRecipe.printer_profile_id)
+            .where(PrintRecipe.id.in_(recipe_ids))
+        )
+        recipes = {r.id: r for r in rows}
+    file_ids = {e.sliced_file_id or e.file_id for e in entries if e.recipe_id is None} - {None}
+    sliced_for = {}
+    if file_ids:
+        rows = await db.execute(
+            select(File.id, BlobMeta.printer_model, BlobMeta.nozzle)
+            .join(BlobMeta, BlobMeta.blob_hash == File.blob_hash)
+            .where(File.id.in_(file_ids))
+        )
+        sliced_for = {r.id: f"{r.printer_model}/{r.nozzle}" for r in rows}
+
+    now = datetime.now(UTC)
+    out = {}
+    for e in entries:
+        recipe = recipes.get(e.recipe_id)
+        printer_id = e.printer_id or (recipe.target_printer_id if recipe else None)
+        if printer_id is not None:
+            target = f"printer:{printer_id}"
+        elif recipe is not None:
+            model = recipe.printer_model or f"profile {recipe.profile_id}"
+            target = f"model:{recipe.target_printer_model}/{model}/{recipe.nozzle_mm}"
+        else:
+            target = f"model:{sliced_for.get(e.sliced_file_id or e.file_id)}"
+        ready = (
+            e.state in (QueueState.WAITING, QueueState.SLICING, QueueState.READY)
+            and e.file_id is not None
+            and e.hold_reason is None
+            and e.review_state in (ReviewState.NONE, ReviewState.APPROVED)
+            and e.attempts < QUEUE_MAX_ATTEMPTS
+            and not (e.manual_start and e.released_at is None)
+            and not (e.scheduled_at is not None and e.scheduled_at > now)
+        )
+        out[e.id] = target if ready else None
+    return out
+
+
+def _take_first_slot(entry: PrintQueueEntry, mine: list[PrintQueueEntry]) -> None:
+    """``entry`` gets the earliest of ``mine``'s places; the rest follow in order
+    in the places left. Nobody else's position changes."""
+    slots = sorted(e.position for e in mine)
+    ordered = [entry, *sorted((e for e in mine if e.id != entry.id), key=lambda e: e.position)]
+    for row, slot in zip(ordered, slots, strict=True):
+        row.position = slot
+
+
+async def _front_of_own(db: AsyncSession, entry: PrintQueueEntry, ctx: AuthContext) -> None:
+    rows = await db.scalars(
+        select(PrintQueueEntry).where(PrintQueueEntry.created_by_user_id == ctx.user.id)
+    )
+    own = list(rows)
+    groups = await _swap_groups(db, own)
+    if groups[entry.id] is None:
+        return  # not ready: it stays at the end
+    _take_first_slot(entry, [e for e in own if groups[e.id] == groups[entry.id]])
+
+
+async def requeue_retargeted(db: AsyncSession, recipe_id: int, ctx: AuthContext) -> None:
+    """``recipe_id`` is about to point elsewhere: the caller's entries that take
+    their printer from it go behind those already waiting. Other people's stay
+    where they are, so nobody is pushed back for the caller's edit."""
+    if _may_jump(ctx):
+        return
+    await db.execute(select(func.pg_advisory_xact_lock(QUEUE_POSITION_LOCK)))
+    ids = await db.scalars(
+        select(PrintQueueEntry.id)
+        .where(
+            PrintQueueEntry.recipe_id == recipe_id,
+            PrintQueueEntry.printer_id.is_(None),
+            PrintQueueEntry.created_by_user_id == ctx.user.id,
+            PrintQueueEntry.state.not_in((QueueState.DONE, QueueState.DISPATCHED)),
+        )
+        .order_by(PrintQueueEntry.position)
+    )
+    for entry_id in ids.all():  # in order, so they keep theirs among themselves
+        entry = await db.get(PrintQueueEntry, entry_id, populate_existing=True)
+        await _send_to_back(db, entry)
+        await db.flush()
+
+
+async def _send_to_back(db: AsyncSession, entry: PrintQueueEntry) -> None:
+    """Behind everything already queued, closing the gap it leaves."""
+    await db.execute(select(func.pg_advisory_xact_lock(QUEUE_POSITION_LOCK)))
+    last = await db.scalar(select(func.max(PrintQueueEntry.position)))
+    await db.execute(
+        update(PrintQueueEntry)
+        .where(PrintQueueEntry.position > entry.position)
+        .values(position=PrintQueueEntry.position - 1),
+        execution_options={"synchronize_session": "fetch"},
+    )
+    entry.position = last
 
 
 _SCHEDULING_FIELDS = (
@@ -939,6 +1109,8 @@ async def _change_printer(
     ctx.require_printer(printer_id, "print")
     if await db.get(Printer, printer_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"printer {printer_id} not found")
+    if not _may_jump(ctx):
+        await _send_to_back(db, entry)  # behind those already waiting for that printer
     entry.printer_id = printer_id
     entry.assigned_printer_id = None
     entry.ams_mapping = None  # mapped for the previous printer's trays

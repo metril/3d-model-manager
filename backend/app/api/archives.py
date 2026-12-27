@@ -41,7 +41,7 @@ from app.schemas.archives import (
 from app.schemas.library import TagIdsIn, TagRef
 from app.schemas.print_flow import PlanIn, PlanOut
 from app.schemas.prints import PrintOut
-from app.services import archive_confirm
+from app.services import archive_confirm, ownership
 from app.services import prints as prints_svc
 from app.services import tags as tags_svc
 from app.services.archive import archive_path
@@ -135,6 +135,17 @@ def archive_out(row: Any) -> ArchiveOut:
     )
 
 
+async def stamp_archives(db: AsyncSession, ctx: AuthContext, rows: list[Any]) -> list[ArchiveOut]:
+    """``archive_out`` for every row, with ``can_edit`` and the owner's name."""
+    outs = [archive_out(r) for r in rows]
+    names = await ownership.usernames(db, [r[1].created_by_user_id for r in rows])
+    for out, row in zip(outs, rows, strict=True):
+        job = row[1]
+        out.can_edit = can_write(ctx, job)
+        out.created_by_username = names.get(job.created_by_user_id)
+    return outs
+
+
 async def _get_visible(db: AsyncSession, ctx: AuthContext, archive_id: int) -> Any:
     stmt = archive_select().where(PrintArchive.id == archive_id)
     visible = visible_jobs(ctx)
@@ -198,25 +209,35 @@ async def list_archives(
         stmt = stmt.where(tags_svc.tag_filter("archive", PrintArchive.id, tags, tag_mode))
     stmt = stmt.order_by(PrintArchive.created_at.desc(), PrintArchive.id.desc())
     rows = (await db.execute(stmt.limit(limit).offset(offset))).all()
-    return await _with_tag_refs(db, [archive_out(r) for r in rows])
+    return await _with_tag_refs(db, await stamp_archives(db, ctx, rows))
 
 
 def require_print_access(ctx: AuthContext, job: PrintJob) -> None:
     """``printers:print`` + the printer's print ACL; once the printer is
     deleted there is no ACL, so admin or the job's owner."""
     if job.printer_id is None:
-        require_owner_or_admin(ctx, job.created_by_user_id, "change")
+        require_owner_or_admin(ctx, job.created_by_user_id, "change", "print")
     else:
         ctx.require_printer(job.printer_id, "print")
 
 
+def can_write(ctx: AuthContext, job: PrintJob) -> bool:
+    """Whether ``require_writer`` would pass."""
+    if ownership.owns(ctx, job.created_by_user_id):
+        return True
+    if job.created_by_user_id is not None or job.printer_id is None:
+        return False
+    acl = ctx.printer_acl.get(job.printer_id)
+    return ctx.can("printers:print") and acl is not None and acl.can_print
+
+
 def require_writer(ctx: AuthContext, job: PrintJob) -> None:
-    """Admin, the job's owner, or ``require_print_access``."""
-    if ctx.is_admin or (
-        job.created_by_user_id is not None and job.created_by_user_id == ctx.user.id
-    ):
-        return
-    require_print_access(ctx, job)
+    """Admin or the print's owner. A print nobody owns (started outside the app)
+    may also be rated and annotated with ``require_print_access``."""
+    if ctx.is_admin or job.created_by_user_id is not None:
+        ownership.require_edit(ctx, job.created_by_user_id, "print", "edit")
+    else:
+        require_print_access(ctx, job)
 
 
 @router.patch("/{archive_id}", response_model=ArchiveOut)
@@ -269,7 +290,8 @@ async def patch_archive(
         await anyio.to_thread.run_sync(
             lambda: _resync_sources(archive_id, settings, clear_linked=True)
         )
-    return (await _with_tag_refs(db, [archive_out(await _get_visible(db, ctx, archive_id))]))[0]
+    row = await _get_visible(db, ctx, archive_id)
+    return (await _with_tag_refs(db, await stamp_archives(db, ctx, [row])))[0]
 
 
 async def _set_model(
@@ -439,7 +461,8 @@ async def post_verdict(
         ),
     )
     await db.commit()
-    return (await _with_tag_refs(db, [archive_out(await _get_visible(db, ctx, archive_id))]))[0]
+    row = await _get_visible(db, ctx, archive_id)
+    return (await _with_tag_refs(db, await stamp_archives(db, ctx, [row])))[0]
 
 
 @router.get("/{archive_id}/runs", response_model=list[ArchiveRunOut])
@@ -487,7 +510,8 @@ async def get_archive(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> ArchiveOut:
-    return (await _with_tag_refs(db, [archive_out(await _get_visible(db, ctx, archive_id))]))[0]
+    row = await _get_visible(db, ctx, archive_id)
+    return (await _with_tag_refs(db, await stamp_archives(db, ctx, [row])))[0]
 
 
 async def _serve(

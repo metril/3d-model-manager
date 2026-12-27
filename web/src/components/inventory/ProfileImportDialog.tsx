@@ -12,6 +12,8 @@ import { useTranslation } from "react-i18next";
 
 import { ApiError } from "@/api/client";
 import { useImportProfiles } from "@/api/slicing";
+import type { ProfileImportResult } from "@/api/types";
+import { withSkipped } from "@/lib/permissions";
 import { Button } from "@/components/ui/button";
 import {
   DialogClose,
@@ -37,6 +39,12 @@ export function ProfileImportDialog({
   const [result, setResult] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  function summary(r: ProfileImportResult) {
+    const names = r.not_owner ?? [];
+    const base = t("profileImport.result", { created: r.created, updated: r.updated });
+    return names.length ? `${withSkipped(t, base, names.length)} ${names.join(", ")}` : base;
+  }
+
   function reset() {
     setFile(null);
     setResult(null);
@@ -54,14 +62,14 @@ export function ProfileImportDialog({
     if (!file) return;
     importProfiles.mutate(
       { bundle: file },
-      { onSuccess: (r) => setResult(t("profileImport.result", { created: r.created, updated: r.updated })) },
+      { onSuccess: (r) => setResult(summary(r)) },
     );
   }
 
   function handleFromSidecar() {
     importProfiles.mutate(
       { fromSidecar: true },
-      { onSuccess: (r) => setResult(t("profileImport.result", { created: r.created, updated: r.updated })) },
+      { onSuccess: (r) => setResult(summary(r)) },
     );
   }
 

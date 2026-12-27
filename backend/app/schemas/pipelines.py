@@ -102,6 +102,8 @@ class PipelineOut(BaseModel):
     plate: int | None = None
     steps: list[PipelineStep]
     created_by_user_id: int | None = None
+    can_edit: bool = False
+    created_by_username: str | None = None
     created_at: datetime
 
 

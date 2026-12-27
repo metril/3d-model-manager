@@ -378,7 +378,17 @@ function ArchivesCard({ projectId, canWrite }: { projectId: number; canWrite: bo
             <Button
               type="button"
               disabled={!pick}
-              onClick={() => link.mutate({ ids: [Number(pick)], unlink: false }, { onSuccess: () => setPick("") })}
+              onClick={() =>
+                link.mutate(
+                  { ids: [Number(pick)], unlink: false },
+                  {
+                    onSuccess: (res) => {
+                      setPick("");
+                      if (res.skipped?.length) toast.info(t("ownership.skipped", { count: res.skipped.length }));
+                    },
+                  },
+                )
+              }
             >
               {t("projectDetail.linkBtn")}
             </Button>

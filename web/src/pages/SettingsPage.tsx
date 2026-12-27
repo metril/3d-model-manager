@@ -244,7 +244,7 @@ export function SettingsPage() {
           <EmailPrefsCard />
           <CategoriesSection />
           {canSettings && <PrintCostCard />}
-          {auth.can("inventory:write") && <SpoolmanCard />}
+          {auth.can("settings:write") && <SpoolmanCard />}
           {auth.data?.has_password && <ChangePasswordCard />}
           <TwoFactorCard />
         </div>

@@ -106,7 +106,7 @@ async def combine_files(
     dry_run = payload.dry_run or auto
     manual = payload.layout == "manual"
     model = await library.get_model_by_slug(db, slug)
-    require_owner_or_admin(ctx, model.created_by_user_id)
+    require_owner_or_admin(ctx, model.created_by_user_id, "edit", "model")
     if model.current_revision_id is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "model has no current revision")
     revision = await library.get_revision_or_404(db, model.current_revision_id)
@@ -432,7 +432,7 @@ async def orient_files(
     """Best print orientation (unit quaternion to apply to the source mesh) and
     the resulting dimensions for each file, for the plate editor's Auto orient."""
     model = await library.get_model_by_slug(db, slug)
-    require_owner_or_admin(ctx, model.created_by_user_id)
+    require_owner_or_admin(ctx, model.created_by_user_id, "edit", "model")
     if model.current_revision_id is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "model has no current revision")
     revision = await library.get_revision_or_404(db, model.current_revision_id)
@@ -548,7 +548,7 @@ async def file_object_glb(
 
 async def _current_file(db: AsyncSession, slug: str, file_id: int, ctx: AuthContext) -> File:
     model = await library.get_model_by_slug(db, slug)
-    require_owner_or_admin(ctx, model.created_by_user_id)
+    require_owner_or_admin(ctx, model.created_by_user_id, "edit", "model")
     if model.current_revision_id is None:
         raise HTTPException(status.HTTP_409_CONFLICT, "model has no current revision")
     revision = await library.get_revision_or_404(db, model.current_revision_id)

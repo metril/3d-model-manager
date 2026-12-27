@@ -120,6 +120,8 @@ class SpoolOut(BaseModel):
     last_dried_temp_c: int | None = None
     last_dried_hours: float | None = None
     created_by_user_id: int | None
+    can_edit: bool = False
+    created_by_username: str | None = None
     created_at: datetime
     remaining_g: float
     low_stock: bool

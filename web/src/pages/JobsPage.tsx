@@ -136,7 +136,7 @@ function JobRow({ job }: { job: JobOut }) {
   // `migrate_storage` has no retry path at all (`app/services/jobs.py`
   // hard-409s it -- there's no payload column to replay it from) -- hide
   // the button rather than offer one that always fails.
-  const canRetry = NEEDS_ATTENTION.has(job.state) && job.type !== "migrate_storage";
+  const canRetry = job.can_edit && NEEDS_ATTENTION.has(job.state) && job.type !== "migrate_storage";
   const showMigrateHint = NEEDS_ATTENTION.has(job.state) && job.type === "migrate_storage";
   const isRetrying = retryJob.isPending && retryJob.variables === job.id;
   const retryFailed = retryJob.isError && retryJob.variables === job.id;

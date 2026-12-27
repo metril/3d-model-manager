@@ -273,7 +273,7 @@ async def _own_import(db: AsyncSession, ctx: AuthContext, import_id: int, action
     imp = await db.get(Import, import_id)
     if imp is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"import {import_id} not found")
-    require_owner_or_admin(ctx, imp.created_by_user_id, action=action)
+    require_owner_or_admin(ctx, imp.created_by_user_id, action, "import")
     return imp
 
 

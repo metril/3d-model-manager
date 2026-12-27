@@ -13,6 +13,7 @@ import { useAuth } from "@/api/auth";
 import { useBulkSpoolAction, useExportCsv, useLocations } from "@/api/spoolAdmin";
 import { useSpools } from "@/api/spools";
 import { BulkEditDialog } from "@/components/inventory/BulkEditDialog";
+import { ChangeOwnerDialog } from "@/components/inventory/ChangeOwnerDialog";
 import { CsvImportDialog } from "@/components/inventory/CsvImportDialog";
 import { LabelsDialog } from "@/components/inventory/LabelsDialog";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -20,7 +21,7 @@ import { Button } from "@/components/ui/button";
 import { usePrinters } from "@/api/printers";
 import { useUndoDelete } from "@/hooks/useUndoDelete";
 import { ApiError } from "@/api/client";
-import type { MaterialKind, SpoolOut } from "@/api/types";
+import type { BulkResult, MaterialKind, SpoolOut } from "@/api/types";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FilamentChip } from "@/components/ui/filament-chip";
@@ -31,6 +32,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDateTime, useDebouncedValue } from "@/lib/format";
 import { amsSlotLabel, EXTERNAL_UNIT } from "@/lib/amsSlot";
+import { canEditItem, skippedNotOwner, withSkipped } from "@/lib/permissions";
 import { driedDetail } from "@/lib/spoolDried";
 
 const ALL = "all";
@@ -89,6 +91,8 @@ export function SpoolTable({
     q.trim() !== "" || materialType !== ALL || locationFilter !== ALL || lowStockOnly || needsDrying || showArchived;
   const { t } = useTranslation();
   const { can } = useAuth();
+  const isAdmin = can("admin");
+  const [ownerOpen, setOwnerOpen] = useState(false);
   const canWrite = can("inventory:write");
   const locations = useLocations();
   const exportCsv = useExportCsv();
@@ -96,7 +100,11 @@ export function SpoolTable({
   const deleteAction = useBulkSpoolAction("delete");
   // A single spool deletes with Undo (request delayed); several keep the count-confirm.
   const undo = useUndoDelete<number>({
-    commit: (keys) => deleteAction.mutateAsync(keys),
+    commit: async (keys) => {
+      const res = await deleteAction.mutateAsync(keys);
+      const skipped = skippedNotOwner(res);
+      if (skipped) toast.info(t("ownership.skipped", { count: skipped }));
+    },
     undoLabel: t("common.undo"),
     onError: (e) => toast.error(e instanceof ApiError ? e.detail : t("spoolTable.deleteFailed")),
   });
@@ -120,6 +128,9 @@ export function SpoolTable({
     .filter((sp) => !undo.hidden.has(sp.id))
     .filter((sp) => locationFilter === ALL || String(sp.location_id ?? "") === locationFilter);
   const ids = spools.filter((sp) => selected.has(sp.id)).map((sp) => sp.id);
+  // Others' spools can be selected (labels, export); changes apply to the rest.
+  const editable = spools.filter((sp) => selected.has(sp.id) && canEditItem(sp)).length;
+  const others = ids.length - editable;
   const allChecked = spools.length > 0 && ids.length === spools.length;
   const someChecked = ids.length > 0 && !allChecked;
 
@@ -137,21 +148,20 @@ export function SpoolTable({
   const clear = () => setSelected(new Set());
   const overBulkCap = ids.length > BULK_CAP;
   const overLabelCap = ids.length > LABEL_CAP;
+  function report(res: BulkResult, key: string) {
+    const failed = res.results.find((r) => !r.ok && r.code !== "not_owner");
+    if (failed) toast.error(failed.error ?? t("spoolAdmin.toolbar.actionFailed"));
+    const count = res.results.filter((r) => r.ok).length;
+    toast.success(withSkipped(t, t(key, { count }), skippedNotOwner(res)));
+    clear();
+  }
   function runArchive() {
     archiveAction.mutate(ids, {
-      onSuccess: () => {
-        toast.success(t(showArchived ? "spoolAdmin.toolbar.restored" : "spoolAdmin.toolbar.archived", { count: ids.length }));
-        clear();
-      },
+      onSuccess: (res) => report(res, showArchived ? "spoolAdmin.toolbar.restored" : "spoolAdmin.toolbar.archived"),
     });
   }
   function runDelete() {
-    deleteAction.mutate(ids, {
-      onSuccess: () => {
-        toast.success(t("spoolAdmin.toolbar.deleted", { count: ids.length }));
-        clear();
-      },
-    });
+    deleteAction.mutate(ids, { onSuccess: (res) => report(res, "spoolAdmin.toolbar.deleted") });
   }
 
   return (
@@ -230,7 +240,7 @@ export function SpoolTable({
           className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2 shadow-sm"
         >
           <span className="text-sm font-medium">{t("spoolAdmin.toolbar.selected", { n: ids.length })}</span>
-          {canWrite ? (
+          {canWrite && editable > 0 ? (
             <>
               <Button type="button" size="sm" variant="outline" disabled={overBulkCap} onClick={() => setBulkOpen(true)}>
                 {t("spoolAdmin.toolbar.bulkEdit")}
@@ -243,7 +253,7 @@ export function SpoolTable({
           <Button type="button" size="sm" variant="outline" disabled={overLabelCap} onClick={() => setLabelsOpen(true)}>
             {t("spoolAdmin.toolbar.labels")}
           </Button>
-          {canWrite ? (
+          {canWrite && editable > 0 ? (
             <Button type="button" size="sm" variant="destructive" disabled={overBulkCap} onClick={() => {
                 if (ids.length === 1) {
                   undo.remove(ids, t("spoolAdmin.toolbar.deletedOne"));
@@ -252,6 +262,14 @@ export function SpoolTable({
               }}>
               {t("spoolAdmin.toolbar.delete")}
             </Button>
+          ) : null}
+          {isAdmin ? (
+            <Button type="button" size="sm" variant="outline" disabled={overBulkCap} onClick={() => setOwnerOpen(true)}>
+              {t("ownership.changeOwner")}
+            </Button>
+          ) : null}
+          {canWrite && others > 0 ? (
+            <span className="text-xs text-muted-foreground">{t("ownership.willSkip", { count: others })}</span>
           ) : null}
           {overBulkCap || overLabelCap ? (
             <span className="text-xs text-muted-foreground">
@@ -353,13 +371,18 @@ export function SpoolTable({
       )}
 
       <BulkEditDialog ids={ids} open={bulkOpen} onOpenChange={setBulkOpen} onDone={clear} />
+      {isAdmin ? <ChangeOwnerDialog ids={ids} open={ownerOpen} onOpenChange={setOwnerOpen} onDone={clear} /> : null}
       <LabelsDialog ids={ids} open={labelsOpen} onOpenChange={setLabelsOpen} />
       <CsvImportDialog open={importOpen} onOpenChange={setImportOpen} />
       <ConfirmDialog
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
-        title={t("spoolAdmin.toolbar.deleteTitle", { count: ids.length })}
-        description={t("spoolAdmin.toolbar.deleteDesc")}
+        title={t("spoolAdmin.toolbar.deleteTitle", { count: editable })}
+        description={
+          others > 0
+            ? `${t("spoolAdmin.toolbar.deleteDesc")} ${t("ownership.willSkip", { count: others })}`
+            : t("spoolAdmin.toolbar.deleteDesc")
+        }
         confirmLabel={t("spoolAdmin.toolbar.delete")}
         destructive
         onConfirm={runDelete}

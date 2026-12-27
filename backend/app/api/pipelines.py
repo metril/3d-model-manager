@@ -5,12 +5,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import AuthContext, require_owner_or_admin, require_perm, require_session
+from app.api.deps import AuthContext, require_perm, require_session
 from app.api.profiles import _ilike_escape, resolve_scope
 from app.api.queue import _notify_enqueued
 from app.config import Settings, get_settings
@@ -24,7 +26,7 @@ from app.schemas.pipelines import (
     PipelineUpdate,
 )
 from app.schemas.slicing import SliceJobOut
-from app.services import pipelines, slice_jobs
+from app.services import ownership, pipelines, slice_jobs
 from app.services.print_plan import recipe_compatibility_reason, recipe_scope_reason
 
 router = APIRouter(prefix="/slicer-pipelines", tags=["slicer-pipelines"])
@@ -37,17 +39,27 @@ async def _get_or_404(db: AsyncSession, pipeline_id: int) -> SlicerPipeline:
     return row
 
 
-async def _out(
-    db: AsyncSession, row: SlicerPipeline, recipe_names: dict[int, str] | None = None
-) -> PipelineOut:
-    if recipe_names is None:
-        recipe = await db.get(PrintRecipe, row.recipe_id)
-        name = recipe.name if recipe is not None else None
-    else:
-        name = recipe_names.get(row.recipe_id)
-    out = PipelineOut.model_validate(row, from_attributes=True)
-    out.recipe_name = name
-    return out
+async def _outs(
+    db: AsyncSession,
+    ctx: AuthContext,
+    rows: Sequence[SlicerPipeline],
+    recipe_names: dict[int, str],
+) -> list[PipelineOut]:
+    outs = []
+    for row in rows:
+        out = PipelineOut.model_validate(row, from_attributes=True)
+        out.recipe_name = recipe_names.get(row.recipe_id)
+        outs.append(out)
+    await ownership.stamp(
+        db, ctx, [(o, o.created_by_user_id) for o in outs], perm="inventory:write"
+    )
+    return outs
+
+
+async def _out(db: AsyncSession, ctx: AuthContext, row: SlicerPipeline) -> PipelineOut:
+    recipe = await db.get(PrintRecipe, row.recipe_id)
+    names = {row.recipe_id: recipe.name} if recipe is not None else {}
+    return (await _outs(db, ctx, [row], names))[0]
 
 
 async def _check_recipe(db: AsyncSession, recipe_id: int) -> None:
@@ -112,7 +124,7 @@ async def list_pipelines(
         if ids
         else {}
     )
-    return [await _out(db, r, names) for r in rows]
+    return await _outs(db, ctx, rows, names)
 
 
 @router.post(
@@ -138,12 +150,16 @@ async def create_pipeline(
             status.HTTP_409_CONFLICT, f"a pipeline named {payload.name!r} already exists"
         ) from None
     await db.refresh(row)
-    return await _out(db, row)
+    return await _out(db, ctx, row)
 
 
 @router.get("/{pipeline_id}", response_model=PipelineOut)
-async def get_pipeline(pipeline_id: int, db: AsyncSession = Depends(get_db)) -> PipelineOut:
-    return await _out(db, await _get_or_404(db, pipeline_id))
+async def get_pipeline(
+    pipeline_id: int,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> PipelineOut:
+    return await _out(db, ctx, await _get_or_404(db, pipeline_id))
 
 
 @router.patch(
@@ -158,7 +174,7 @@ async def update_pipeline(
     ctx: AuthContext = Depends(require_session),
 ) -> PipelineOut:
     row = await _get_or_404(db, pipeline_id)
-    require_owner_or_admin(ctx, row.created_by_user_id)
+    ownership.require_edit(ctx, row.created_by_user_id, "pipeline", "edit")
     changes = payload.model_dump(exclude_unset=True, mode="json")
     if changes.get("recipe_id") is not None:
         await _check_recipe(db, changes["recipe_id"])
@@ -174,7 +190,7 @@ async def update_pipeline(
             status.HTTP_409_CONFLICT, f"a pipeline named {changes.get('name')!r} already exists"
         ) from None
     await db.refresh(row)
-    return await _out(db, row)
+    return await _out(db, ctx, row)
 
 
 @router.delete(
@@ -188,7 +204,7 @@ async def delete_pipeline(
     ctx: AuthContext = Depends(require_session),
 ) -> None:
     row = await _get_or_404(db, pipeline_id)
-    require_owner_or_admin(ctx, row.created_by_user_id)
+    ownership.require_edit(ctx, row.created_by_user_id, "pipeline", "delete")
     await db.delete(row)
     await db.commit()
 

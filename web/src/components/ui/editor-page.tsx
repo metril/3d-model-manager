@@ -29,6 +29,8 @@ export function EditorPage({
   saveDisabled,
   onSubmit,
   error,
+  readOnly,
+  actions,
   children,
 }: {
   open: boolean;
@@ -42,6 +44,10 @@ export function EditorPage({
   saveDisabled?: boolean;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   error?: ReactNode;
+  /** View only: fields are disabled, there is no Save and Discard reads Close. */
+  readOnly?: boolean;
+  /** Extra header buttons. */
+  actions?: ReactNode;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -75,16 +81,25 @@ export function EditorPage({
             {meta ? <p className="truncate text-xs text-muted-foreground">{meta}</p> : null}
           </div>
           <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => requestChange(false)}>
-            {t("saveBar.discard")}
+            {readOnly ? t("common.close") : t("saveBar.discard")}
           </Button>
-          <Button type="submit" size="sm" disabled={busy || saveDisabled}>
-            {busy ? <Loader2Icon className="size-3.5 animate-spin" /> : null}
-            {saveLabel}
-          </Button>
+          {actions}
+          {readOnly ? null : (
+            <Button type="submit" size="sm" disabled={busy || saveDisabled}>
+              {busy ? <Loader2Icon className="size-3.5 animate-spin" /> : null}
+              {saveLabel}
+            </Button>
+          )}
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
           <div className="mx-auto flex max-w-5xl flex-col gap-4">
-            {children}
+            {readOnly ? (
+              <fieldset disabled className="contents">
+                {children}
+              </fieldset>
+            ) : (
+              children
+            )}
             {error ? (
               <p role="alert" className="text-sm text-destructive">
                 {error}

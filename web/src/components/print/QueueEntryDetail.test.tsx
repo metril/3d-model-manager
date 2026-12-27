@@ -9,7 +9,9 @@ vi.mock("@/api/queue", () => ({
   useCancelQueueSlice: () => ({ mutate: cancelMock, isPending: false }),
 }));
 
-const base = { id: 7, model_id: 1, position: 1, added_at: "2026-01-01T00:00:00Z", model: {} } as unknown as QueueEntry;
+vi.mock("@/api/auth", () => ({ useAuth: () => ({ can: () => true, data: { id: 1, role: "member" } }) }));
+
+const base = { id: 7, model_id: 1, position: 1, added_at: "2026-01-01T00:00:00Z", model: {}, created_by: { id: 1, username: "me" } } as unknown as QueueEntry;
 
 beforeEach(() => cancelMock.mockReset());
 

@@ -56,6 +56,8 @@ class ProfileOut(BaseModel):
     # "orca" / "bambu" for a profile synced from a cloud account, else None.
     cloud_source: str | None = None
     created_by_user_id: int | None = None
+    can_edit: bool = False
+    created_by_username: str | None = None
     created_at: datetime
     updated_at: datetime
     # Omitted from list responses unless ``?full=1``; always present on
@@ -106,6 +108,8 @@ class ProfileSettingsOut(BaseModel):
     kind: ProfileKind
     source: ProfileSource
     read_only: bool
+    can_edit: bool = False
+    created_by_username: str | None = None
     inherits: str | None = None
     parent: ProfileParentOut | None = None
     changed_count: int
@@ -141,6 +145,8 @@ class ProfileImportOut(BaseModel):
     created: int
     updated: int
     skipped: int = 0
+    # Names left alone because they are someone else's (counted in ``skipped``).
+    not_owner: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class RecipeIn(BaseModel):
@@ -191,6 +197,8 @@ class RecipeOut(BaseModel):
     fanout: Fanout
     n: int | None = None
     created_by_user_id: int | None = None
+    can_edit: bool = False
+    created_by_username: str | None = None
     created_at: datetime
     # The process profile the recipe slices with (it replaces the model
     # file's own process settings) and its layer height.

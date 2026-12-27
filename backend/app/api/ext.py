@@ -35,7 +35,7 @@ from app.models.enums import ImportSite
 from app.models.system import Import
 from app.schemas.imports import ImportCreate, ImportOut, NonEmptyStr
 from app.services import collections as collections_svc
-from app.services import import_tokens, remote_collections
+from app.services import import_tokens, ownership, remote_collections
 from app.services.collections import list_followed
 from app.services.imports import start_import_with_options
 from app.services.permissions import load_grants
@@ -183,11 +183,15 @@ async def me(
 
 @router.get("/local-collections", response_model=list[ExtLocalCollectionOut])
 async def local_collections(
-    db: AsyncSession = Depends(get_db), _: AuthContext = Depends(_LIB_WRITE)
+    db: AsyncSession = Depends(get_db), ctx: AuthContext = Depends(_LIB_WRITE)
 ) -> list[ExtLocalCollectionOut]:
     """Followed (local) collections, for the extension's save-to picker."""
     rows = await list_followed(db)
-    return [ExtLocalCollectionOut(id=r.id, name=r.title) for r in rows]
+    return [
+        ExtLocalCollectionOut(id=r.id, name=r.title)
+        for r in rows
+        if ownership.owns(ctx, r.created_by_user_id)
+    ]
 
 
 @router.get("/tags", response_model=list[ExtTagOut])
@@ -209,7 +213,7 @@ async def create_import(
     -- same ``start_import`` call, same 200-vs-201 dedup signal -- reused
     verbatim rather than reimplemented so the two entry points can't drift.
     """
-    imp, created = await start_import_with_options(db, payload, ctx.user.id)
+    imp, created = await start_import_with_options(db, payload, ctx)
     if not created:
         response.status_code = status.HTTP_200_OK
     return ImportOut.from_model(imp)

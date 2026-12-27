@@ -20,6 +20,7 @@ import { SuppliersPanel } from "@/components/inventory/admin/SuppliersPanel";
 import { SpoolTable } from "@/components/inventory/SpoolTable";
 import { driedDetail } from "@/lib/spoolDried";
 import { formatDateTime } from "@/lib/format";
+import { canEditItem, readOnlyText } from "@/lib/permissions";
 import { SpoolmanLink } from "@/components/inventory/SpoolmanLink";
 import { SpoolUsageHistory } from "@/components/inventory/SpoolUsageHistory";
 import { useSpool } from "@/api/spools";
@@ -31,7 +32,15 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 const routeApi = getRouteApi("/authenticated/inventory/spools");
 
-function SpoolDetailSheet({ spoolId, onOpenChange }: { spoolId: number | null; onOpenChange: (open: boolean) => void }) {
+function SpoolDetailSheet({
+  spoolId,
+  onOpenChange,
+  onCopy,
+}: {
+  spoolId: number | null;
+  onOpenChange: (open: boolean) => void;
+  onCopy: (spool: SpoolOut) => void;
+}) {
   const { t } = useTranslation();
   const spool = useSpool(spoolId);
   const [editing, setEditing] = useState(false);
@@ -39,7 +48,8 @@ function SpoolDetailSheet({ spoolId, onOpenChange }: { spoolId: number | null; o
 
   return (
     <>
-      <Sheet open={spoolId != null} onOpenChange={onOpenChange}>
+      {/* The edit pane sits below a Sheet, so the Sheet steps aside while it's open. */}
+      <Sheet open={spoolId != null && !editing} onOpenChange={onOpenChange}>
         <SheetContent side="right" className="sm:max-w-lg">
           <SheetHeader>
             <SheetTitle>
@@ -52,11 +62,27 @@ function SpoolDetailSheet({ spoolId, onOpenChange }: { spoolId: number | null; o
               <Skeleton className="h-32 w-full rounded-lg" />
             ) : (
               <>
-                {can("inventory:write") ? (
+                {canEditItem(spool.data) ? (
                   <Button type="button" size="sm" variant="outline" onClick={() => setEditing(true)}>
                     {t("common.edit")}
                   </Button>
-                ) : null}
+                ) : (
+                  <div className="flex flex-col gap-2">
+                    <p className="text-sm text-muted-foreground">
+                      {readOnlyText(t, spool.data.created_by_username)}
+                    </p>
+                    <div className="flex gap-2">
+                      <Button type="button" size="sm" variant="outline" className="flex-1" onClick={() => setEditing(true)}>
+                        {t("ownership.view")}
+                      </Button>
+                      {can("inventory:write") ? (
+                        <Button type="button" size="sm" variant="outline" className="flex-1" onClick={() => onCopy(spool.data!)}>
+                          {t("ownership.makeCopy")}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                )}
                 <p className="text-sm text-muted-foreground">
                   {t("spoolsPage.lastDried", { date: formatDateTime(spool.data.last_dried_at) })}
                   {driedDetail(spool.data) ? ` (${driedDetail(spool.data)})` : ""}
@@ -84,6 +110,8 @@ export function SpoolsPage() {
   const { can } = useAuth();
   const [openId, setOpenId] = useState<number | null>(spoolParam ? Number(spoolParam) : null);
   const [addOpen, setAddOpen] = useState(false);
+  const [copying, setCopying] = useState<SpoolOut | undefined>();
+  const [copyOpen, setCopyOpen] = useState(false);
 
   return (
     <PageContainer width="default">
@@ -129,7 +157,16 @@ export function SpoolsPage() {
         <ColorCatalogPanel />
       )}
 
-      <SpoolDetailSheet spoolId={openId} onOpenChange={(open) => !open && setOpenId(null)} />
+      <SpoolDetailSheet
+        spoolId={openId}
+        onOpenChange={(open) => !open && setOpenId(null)}
+        onCopy={(spool) => {
+          setOpenId(null);
+          setCopying(spool);
+          setCopyOpen(true);
+        }}
+      />
+      <SpoolForm open={copyOpen} onOpenChange={setCopyOpen} copyOf={copying} onSaved={(s) => setOpenId(s.id)} />
       <SpoolForm open={addOpen} onOpenChange={setAddOpen} />
     </PageContainer>
   );

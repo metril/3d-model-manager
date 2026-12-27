@@ -194,7 +194,7 @@ async def delete_file(
 ) -> None:
     file = await db.get(File, file_id)
     if file is not None:  # unknown id falls through to the service's 404
-        require_owner_or_admin(ctx, file.created_by_user_id)
+        require_owner_or_admin(ctx, file.created_by_user_id, "delete", "file")
     await library.delete_file(db, settings, file_id)
 
 

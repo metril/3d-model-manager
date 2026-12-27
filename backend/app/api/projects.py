@@ -173,10 +173,12 @@ async def link_archives(
     payload: s.ArchiveIdsIn,
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
-) -> dict[str, int]:
-    return {
-        "linked": await svc.link_archives(db, ctx, project_id, payload.archive_ids, unlink=False)
-    }
+) -> dict[str, int | list[int]]:
+    """``skipped`` (only when non-empty): ids of prints that aren't the caller's."""
+    linked, skipped = await svc.link_archives(
+        db, ctx, project_id, payload.archive_ids, unlink=False
+    )
+    return {"linked": linked, **({"skipped": skipped} if skipped else {})}
 
 
 @router.post("/{project_id}/archives/remove", dependencies=_W)
@@ -186,9 +188,8 @@ async def unlink_archives(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> dict[str, int]:
-    return {
-        "unlinked": await svc.link_archives(db, ctx, project_id, payload.archive_ids, unlink=True)
-    }
+    n, _skipped = await svc.link_archives(db, ctx, project_id, payload.archive_ids, unlink=True)
+    return {"unlinked": n}
 
 
 @router.get("/{project_id}/timeline", response_model=list[s.TimelineEntry])

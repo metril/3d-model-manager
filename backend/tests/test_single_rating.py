@@ -156,7 +156,8 @@ async def test_patch_forbidden_names_action(member_client, admin_user, db_sessio
     db_session.add(row)
     await db_session.commit()
     r = await member_client.patch(f"/api/prints/{row.id}", json={"quality": "good"})
-    assert r.status_code == 403 and "edit this" in r.json()["detail"]
+    assert r.status_code == 403 and r.json()["detail"].endswith("or an admin can edit it.")
+    assert "this print" in r.json()["detail"]
 
 
 async def test_delete_latest_run_restores_previous_rating(authenticated_client, db_session):

@@ -23,6 +23,9 @@ export interface SlicerPipeline {
   plate: number | null;
   steps: PipelineStep[];
   created_by_user_id: number | null;
+  /** Whether the caller may change this row (ownership and permission). */
+  can_edit?: boolean;
+  created_by_username?: string | null;
   created_at: string;
 }
 

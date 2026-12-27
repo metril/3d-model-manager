@@ -82,7 +82,7 @@ export function SupplierListEditor({
             />
             {t("spoolAdmin.sup.sourceShort")}
           </label>
-          <Button
+          {disabled ? <span aria-hidden /> : <Button
             type="button"
             size="icon-sm"
             variant="ghost"
@@ -91,17 +91,19 @@ export function SupplierListEditor({
             onClick={() => onChange(value.filter((_, j) => j !== i))}
           >
             <Trash2 className="size-4" />
-          </Button>
+          </Button>}
         </div>
       ))}
-      <div>
-        <Button type="button" size="sm" variant="outline" disabled={disabled || options.length <= value.length} onClick={add}>
+      {disabled ? (
+        value.length === 0 ? <span className="text-xs text-muted-foreground">-</span> : null
+      ) : <div>
+        <Button type="button" size="sm" variant="outline" disabled={options.length <= value.length} onClick={add}>
           {t("spoolAdmin.sup.add")}
         </Button>
         {options.length === 0 && !suppliers.isLoading ? (
           <span className="ml-2 text-xs text-muted-foreground">{t("spoolAdmin.sup.noneDefined")}</span>
         ) : null}
-      </div>
+      </div>}
     </div>
   );
 }

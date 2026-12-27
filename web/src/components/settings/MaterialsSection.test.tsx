@@ -47,6 +47,8 @@ vi.mock("@/components/ui/select", () => ({
   ),
 }));
 
+vi.mock("@/api/auth", () => ({ useAuth: () => ({ can: () => true }) }));
+
 function material(overrides: Partial<MaterialOut> = {}): MaterialOut {
   return {
     id: 1,
@@ -56,6 +58,7 @@ function material(overrides: Partial<MaterialOut> = {}): MaterialOut {
     vendor: "Bambu",
     notes: null,
     print_count: 2,
+    can_edit: true,
     ...overrides,
   };
 }

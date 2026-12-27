@@ -27,6 +27,8 @@ from app.schemas.admin import (
     GroupOut,
     GroupPatchIn,
     GroupRef,
+    OwnershipAssignIn,
+    OwnershipAssignOut,
     PasswordResetIn,
     PrinterAccessIO,
     UserAdminOut,
@@ -34,7 +36,7 @@ from app.schemas.admin import (
     UserPatchIn,
 )
 from app.security import hash_password
-from app.services import two_factor
+from app.services import ownership_admin, two_factor
 from app.services.permissions import effective_perms
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_perm("admin"))])
@@ -198,6 +200,37 @@ async def delete_user(
     await db.flush()
     await _guard_last_admin(db)
     await db.commit()
+
+
+@router.post("/ownership/assign", response_model=OwnershipAssignOut)
+async def assign_ownership(
+    payload: OwnershipAssignIn,
+    ctx: AuthContext = Depends(require_session),
+    db: AsyncSession = Depends(get_db),
+) -> OwnershipAssignOut:
+    """Hand items over to another person (``dry_run`` only counts them)."""
+    target = await _get(db, payload.to_user)
+    if not target.is_active:
+        raise HTTPException(status.HTTP_409_CONFLICT, "that account is disabled")
+    count = await ownership_admin.assign(
+        db,
+        payload.type,
+        payload.to_user,
+        ids=payload.ids,
+        from_user=payload.from_user,
+        dry_run=payload.dry_run,
+    )
+    if not payload.dry_run:
+        db.add(
+            AuditLog(
+                user_id=ctx.user.id,
+                created_by_user_id=ctx.user.id,
+                action="ownership.assign",
+                payload={**payload.model_dump(exclude={"dry_run"}), "count": count},
+            )
+        )
+        await db.commit()
+    return OwnershipAssignOut(type=payload.type, count=count, dry_run=payload.dry_run)
 
 
 # --- groups -----------------------------------------------------------------

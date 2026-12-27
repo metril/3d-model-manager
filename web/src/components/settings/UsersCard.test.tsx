@@ -58,6 +58,22 @@ describe("UsersCard", () => {
     await waitFor(() => expect(postMock).toHaveBeenCalledWith("/admin/users/2/2fa/reset"));
   });
 
+  it("counts, then hands items over", async () => {
+    getMock.mockResolvedValue([bob, { ...bob, id: 3, username: "amy" }]);
+    postMock.mockImplementation((_path: string, body: { type: string; dry_run?: boolean }) =>
+      Promise.resolve({ type: body.type, count: body.type === "spools" ? 4 : 0, dry_run: !!body.dry_run }),
+    );
+    renderCard();
+    await screen.findByText("bob");
+    fireEvent.click(screen.getAllByRole("button", { name: "Hand over items…" })[0]);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("To"), { target: { value: "3" } });
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Hand over 4 items" }));
+    await waitFor(() =>
+      expect(postMock).toHaveBeenCalledWith("/admin/ownership/assign", { type: "spools", from_user: 2, to_user: 3 }),
+    );
+  });
+
   it("hides Reset 2FA on the admin's own row", async () => {
     getMock.mockImplementation((path: string) =>
       Promise.resolve(path === "/auth/me" ? { id: 2, permissions: [] } : [bob]),

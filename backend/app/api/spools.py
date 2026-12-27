@@ -16,7 +16,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
     AuthContext,
-    require_owner_or_admin,
     require_perm,
     require_session,
     visible_jobs,
@@ -38,7 +37,7 @@ from app.schemas.inventory import (
     SpoolUpdate,
     UsageRowOut,
 )
-from app.services import printer_events
+from app.services import ownership, printer_events
 from app.services.housekeeping import spool_suppliers
 
 router = APIRouter(prefix="/spools", tags=["spools"])
@@ -72,8 +71,21 @@ async def check_material(db: AsyncSession, material_id: int | None) -> None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "material not found")
 
 
-async def _out(db: AsyncSession, s: Spool) -> SpoolOut:
-    return SpoolOut.from_model(s, await _slot_for(db, s.id))
+async def _get_editable(db: AsyncSession, ctx: AuthContext, spool_id: int, action: str) -> Spool:
+    spool = await _get_or_404(db, spool_id)
+    ownership.require_edit(ctx, spool.created_by_user_id, "spool", action)
+    return spool
+
+
+async def _stamp(db: AsyncSession, ctx: AuthContext, outs: list[SpoolOut]) -> list[SpoolOut]:
+    await ownership.stamp(
+        db, ctx, [(o, o.created_by_user_id) for o in outs], perm="inventory:write"
+    )
+    return outs
+
+
+async def _out(db: AsyncSession, ctx: AuthContext, s: Spool) -> SpoolOut:
+    return (await _stamp(db, ctx, [SpoolOut.from_model(s, await _slot_for(db, s.id))]))[0]
 
 
 @router.get("", response_model=list[SpoolOut])
@@ -111,7 +123,7 @@ async def list_spools(
     out = [SpoolOut.from_model(s, slots.get(s.id)) for s in rows]
     if low_stock is not None:
         out = [o for o in out if o.low_stock == low_stock]
-    return out
+    return await _stamp(db, ctx, out)
 
 
 @router.post(
@@ -135,7 +147,7 @@ async def create_spool(
         await db.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, "tray_uuid already in use") from e
     await db.refresh(spool)
-    return await _out(db, spool)
+    return await _out(db, ctx, spool)
 
 
 @router.get("/{spool_id}", response_model=SpoolDetailOut)
@@ -187,7 +199,7 @@ async def get_spool(
     for u, *_named in rows:
         remaining = max(remaining - u.grams, 0.0)
         series.append(SeriesPoint(t=u.created_at, remaining_g=remaining))
-    base = await _out(db, spool)
+    base = await _out(db, ctx, spool)
     return SpoolDetailOut(
         **base.model_dump(),
         suppliers=await spool_suppliers(db, spool_id),
@@ -219,9 +231,10 @@ async def update_spool(
     spool_id: int,
     payload: SpoolUpdate,
     db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
     settings: Settings = Depends(get_settings),
 ) -> SpoolOut:
-    spool = await _get_or_404(db, spool_id)
+    spool = await _get_editable(db, ctx, spool_id, "edit")
     data = payload.model_dump(exclude_unset=True)
     archived = data.pop("archived", None)
     await _check_location(db, data.get("location_id"))
@@ -242,7 +255,7 @@ async def update_spool(
         raise HTTPException(status.HTTP_409_CONFLICT, "tray_uuid already in use") from e
     await _wake_slot_printers(db, settings, spool_id)
     await db.refresh(spool)
-    return await _out(db, spool)
+    return await _out(db, ctx, spool)
 
 
 @router.delete(
@@ -256,8 +269,7 @@ async def delete_spool(
     ctx: AuthContext = Depends(require_session),
     settings: Settings = Depends(get_settings),
 ) -> None:
-    spool = await _get_or_404(db, spool_id)
-    require_owner_or_admin(ctx, spool.created_by_user_id)
+    spool = await _get_editable(db, ctx, spool_id, "delete")
     has_usage = (
         await db.execute(select(SpoolUsage.id).where(SpoolUsage.spool_id == spool_id).limit(1))
     ).first()
@@ -280,9 +292,10 @@ async def add_manual_usage(
     spool_id: int,
     payload: ManualUsageIn,
     db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
     settings: Settings = Depends(get_settings),
 ) -> UsageRowOut:
-    spool = await _get_or_404(db, spool_id)
+    spool = await _get_editable(db, ctx, spool_id, "edit")
     row = SpoolUsage(spool_id=spool_id, grams=payload.grams, source=SpoolUsageSource.MANUAL)
     spool.weight_used_g += payload.grams
     db.add(row)

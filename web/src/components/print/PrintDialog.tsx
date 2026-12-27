@@ -47,7 +47,7 @@ import { BedFitChip } from "@/components/slice/BedFitChip";
 import { useCreateBatch, useDispatchBatch, useEnqueue, useEnqueuePlates } from "@/api/queue";
 import { useFeatures } from "@/api/features";
 import { useModelSearchQuery, useRecentModelsQuery } from "@/api/library";
-import { canPrinter as canOnPrinter, needsReview } from "@/lib/permissions";
+import { canPrinter as canOnPrinter, needsReview, mayJumpQueue } from "@/lib/permissions";
 import { amsSlotLabel } from "@/lib/amsSlot";
 import { asPrintHold, holdOfError } from "@/lib/printHold";
 import { useMountedWhileOpen } from "@/lib/useMountedWhileOpen";
@@ -734,7 +734,11 @@ function PrintDialogBody({
       () => {
         close();
         toast.success(
-          needsReview(auth.data, effectivePrinterId) ? t("printDialog.sentForReview") : t("printDialog.queuedNext"),
+          needsReview(auth.data, effectivePrinterId)
+            ? t("printDialog.sentForReview")
+            : mayJumpQueue(auth.data)
+              ? t("printDialog.queuedNext")
+              : t("ownership.queuedBeforeMine"),
         );
         onSent?.();
       },
@@ -839,7 +843,9 @@ function PrintDialogBody({
       },
       () => {
         close();
-        toast.success(t("printDialog.slicingThenSending", { printer: selectedPrinter?.name ?? t("printDialog.printerLower") }));
+        // Without the right to jump the queue, other people's prints still go first.
+        const key = mayJumpQueue(auth.data) ? "printDialog.slicingThenSending" : "ownership.slicingThenQueued";
+        toast.success(t(key, { printer: selectedPrinter?.name ?? t("printDialog.printerLower") }));
       },
     );
   }
@@ -1319,7 +1325,9 @@ function PrintDialogBody({
                           {sendPrint.isPending || enqueue.isPending
                             ? t("printDialog.sending")
                             : sendNext || schedActive
-                              ? t("printDialog.sendNext")
+                              ? mayJumpQueue(auth.data)
+                                ? t("printDialog.sendNext")
+                                : t("ownership.queueBeforeMine")
                               : t("printDialog.sendNow")}
                         </Button>
                         {sendNext ? (

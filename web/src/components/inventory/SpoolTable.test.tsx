@@ -54,6 +54,7 @@ function spool(overrides: Partial<SpoolOut> = {}): SpoolOut {
     archived_at: null,
     last_used_at: "2026-10-20T00:00:00Z",
     created_by_user_id: 1,
+    can_edit: true,
     created_at: "2026-01-01T00:00:00Z",
     remaining_g: 100,
     low_stock: true,
