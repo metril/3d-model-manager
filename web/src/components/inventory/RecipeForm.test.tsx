@@ -82,6 +82,7 @@ function recipe(overrides: Partial<PrintRecipe> = {}): PrintRecipe {
     fanout: "single",
     n: null,
     created_by_user_id: 1,
+    can_edit: true,
     created_at: "2026-01-01T00:00:00Z",
     ...overrides,
   };

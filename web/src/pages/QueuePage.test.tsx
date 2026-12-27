@@ -116,6 +116,7 @@ function entry(overrides: Partial<QueueEntry> = {}): QueueEntry {
     attempts: 0,
     last_error: null,
     file_name: null,
+    created_by: { id: 7, username: "me" },
     ...overrides,
   };
 }

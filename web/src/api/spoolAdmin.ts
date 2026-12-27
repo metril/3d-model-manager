@@ -242,7 +242,7 @@ export type BulkAction = "delete" | "archive" | "restore";
 export function useBulkSpoolAction(action: BulkAction) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (ids: number[]) => api.post<unknown>(`/spools/bulk-${action}`, { ids }),
+    mutationFn: (ids: number[]) => api.post<BulkResult>(`/spools/bulk-${action}`, { ids }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["spools"] }),
   });
 }
@@ -294,4 +294,3 @@ export function useDownloadLabels(kind: "spool" | "location" = "spool") {
     },
   });
 }
-

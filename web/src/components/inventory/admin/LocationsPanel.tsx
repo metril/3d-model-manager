@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { useAuth } from "@/api/auth";
+import { canEditItem } from "@/lib/permissions";
 import { ApiError } from "@/api/client";
 import {
   useCreateLocation,
@@ -327,7 +328,7 @@ function SensorSection({ location, canWrite }: { location: StorageLocation; canW
                   </span>
                   <span className="min-w-0 text-xs tabular-nums text-muted-foreground @min-[56rem]:truncate" title={formatDateTime(r?.last_changed_at ?? s.last_changed_at)}>{formatDateTime(r?.last_changed_at ?? s.last_changed_at)}</span>
                 </div>
-                {canWrite ? (
+                {canEditItem(s) ? (
                   <>
                     <Button
                       type="button"
@@ -464,27 +465,31 @@ export function LocationsPanel() {
                           >
                             {t("spoolAdmin.labels.print")}
                           </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            aria-label={t("spoolAdmin.common.editNamed", { name: l.name })}
-                            onClick={() => {
-                              setEditing(l);
-                              setDialogOpen(true);
-                            }}
-                          >
-                            {t("spoolAdmin.common.edit")}
-                          </Button>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            aria-label={t("spoolAdmin.common.deleteNamed", { name: l.name })}
-                            onClick={() => setDeleting(l)}
-                          >
-                            {t("spoolAdmin.common.delete")}
-                          </Button>
+                          {canEditItem(l) ? (
+                          <>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              aria-label={t("spoolAdmin.common.editNamed", { name: l.name })}
+                              onClick={() => {
+                                setEditing(l);
+                                setDialogOpen(true);
+                              }}
+                            >
+                              {t("spoolAdmin.common.edit")}
+                            </Button>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              aria-label={t("spoolAdmin.common.deleteNamed", { name: l.name })}
+                              onClick={() => setDeleting(l)}
+                            >
+                              {t("spoolAdmin.common.delete")}
+                            </Button>
+                            </>
+                          ) : null}
                         </>
                       ) : null}
                     </div>

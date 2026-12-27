@@ -60,6 +60,8 @@ The app tracks spools on its own. Connect Spoolman if you also want your usage a
 | **Mirror** | Usage and AMS locations are sent to Spoolman. The weights in this app win. |
 | **Spoolman authoritative** | Same as Mirror, but Spoolman's remaining weight overwrites the weight here. |
 
+Members can link and unlink their own spools. Changing the Spoolman settings, **Test connection** and **Sync now** need the permission to change settings.
+
 **Sync now** runs a sync right away. If Spoolman is down, printing carries on.
 
 ## Notifications

@@ -23,7 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { EntityTags } from "@/components/tags/EntityTags";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { canRateArchive } from "@/lib/permissions";
+import { canRateArchive, readOnlyText } from "@/lib/permissions";
 import { archiveRating } from "@/lib/rating";
 import { formatCost, formatDateTime, humanizeDuration, printerLabel } from "@/lib/format";
 
@@ -51,7 +51,8 @@ function Rating({ archive, canRate, canEditRun }: { archive: ArchiveOut; canRate
   const source = archive.user_verdict_source;
   return (
     <section className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
+      {/* Nothing to ask when the print is unrated and someone else's. */}
+      <div className={canRate || archive.user_verdict ? "flex items-center justify-between gap-3" : "hidden"}>
         <div className="min-w-0 text-xs text-muted-foreground">
           {archive.user_verdict ? (
             <>
@@ -180,6 +181,9 @@ function Body({ archive, onDeleted }: { archive: ArchiveOut; onDeleted: () => vo
         {archive.duration_s != null ? <span className="tabular-nums">{humanizeDuration(archive.duration_s)}</span> : null}
         <span>{formatDateTime(archive.finished_at ?? archive.created_at)}</span>
       </div>
+      {!canWriteArchive && archive.created_by_username ? (
+        <p className="text-muted-foreground">{readOnlyText(t, archive.created_by_username)}</p>
+      ) : null}
       {archive.model_id == null && canWriteArchive ? (
         <>
           <Button type="button" variant="outline" size="sm" onClick={() => setLinkOpen(true)}>

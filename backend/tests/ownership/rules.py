@@ -347,6 +347,7 @@ DELETE /api/notifications/templates/{template_id}
 # Admins (or billing managers) only.
 ADMIN = """
 POST /api/admin/users
+POST /api/admin/ownership/assign
 PATCH /api/admin/users/{user_id}
 POST /api/admin/users/{user_id}/password
 DELETE /api/admin/users/{user_id}

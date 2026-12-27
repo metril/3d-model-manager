@@ -167,12 +167,21 @@ describe("RunDetailSheet", () => {
     expect(screen.queryByRole("button", { name: "Good" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Actual grams")).not.toBeInTheDocument();
   });
-  it("lets members with print access to the printer rate others' runs", () => {
-    auth({ id: 2, canPrint: true });
+  const printMember = () =>
     authMock.mockReturnValue({
-      ...authMock(),
+      can: (p: string) => p === "printers:print",
       data: { id: 2, role: "member", permissions: ["printers:print"], printer_access: { "1": { print: true, control: false, requires_review: false } } },
     });
+  it("shows no rating buttons on someone else's run, even with print access to its printer", () => {
+    printMember();
+    archiveMock.mockReturnValue({ ...archive, can_edit: false, created_by_username: "sam" });
+    renderSheet();
+    expect(screen.queryByRole("button", { name: "Good" })).not.toBeInTheDocument();
+    expect(screen.getByText(/Added by sam/)).toBeInTheDocument();
+  });
+  it("lets members with print access to the printer rate a run without an owner", () => {
+    printMember();
+    archiveMock.mockReturnValue({ ...archive, created_by_user_id: null, can_edit: true });
     renderSheet();
     expect(screen.getByRole("button", { name: "Good" })).toBeInTheDocument();
   });

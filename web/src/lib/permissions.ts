@@ -1,3 +1,5 @@
+import type { TFunction } from "i18next";
+
 import type { Me } from "@/api/auth";
 
 export type Perm =
@@ -68,4 +70,21 @@ export function canRateArchive(
   if (archive.can_edit != null) return archive.can_edit;
   if (isOwnerOrAdmin(me, archive.created_by_user_id)) return true;
   return archive.created_by_user_id == null && archive.printer_id != null && canPrinter(me, archive.printer_id, "print");
+}
+
+/** `message`, plus how many bulk rows were left alone as someone else's. */
+export function withSkipped(t: TFunction, message: string, skipped: number): string {
+  if (!skipped) return message;
+  return `${message.replace(/\.$/, "")}. ${t("ownership.skipped", { count: skipped })}`;
+}
+
+/** Whether `me` may move queued prints ahead of other people's (server: admin or `queue:review`). */
+export function mayJumpQueue(me: Me | undefined): boolean {
+  return can(me, "queue:review") || can(me, "admin");
+}
+
+/** "Added by X. Only ... can change it." for a read-only view. */
+export function readOnlyText(t: TFunction, username: string | null | undefined): string {
+  const note = t("ownership.readOnly");
+  return username ? `${t("ownership.addedBy", { name: username })}. ${note}` : note;
 }

@@ -12,7 +12,10 @@ import { useSavePipeline, type PipelineStep, type SlicerPipeline } from "@/api/p
 import { usePrinters } from "@/api/printers";
 import { useRecipes } from "@/api/slicing";
 import { useOnOpen } from "@/hooks/useOnOpen";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { useAuth } from "@/api/auth";
+import { canEditItem, mayJumpQueue, readOnlyText } from "@/lib/permissions";
 import { EditorGrid, EditorPage } from "@/components/ui/editor-page";
 import { Input } from "@/components/ui/input";
 import { SettingsCard } from "@/components/ui/settings-card";
@@ -48,21 +51,32 @@ export function PipelineForm({
   open,
   onOpenChange,
   pipeline,
+  copy = false,
+  onCopy,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   pipeline?: SlicerPipeline;
+  /** `pipeline` only seeds a new one. */
+  copy?: boolean;
+  /** Shows "Make a copy" on a pipeline the user can't change. */
+  onCopy?: () => void;
 }) {
   const recipes = useRecipes();
   const printers = usePrinters();
   const { t } = useTranslation();
   const save = useSavePipeline();
-  const [f, setF] = useState(() => fieldsFor(pipeline));
-  const [baseline, setBaseline] = useState(() => JSON.stringify(fieldsFor(pipeline)));
+  const { data: me } = useAuth();
+  const seed = () => {
+    const f = fieldsFor(pipeline);
+    return copy ? { ...f, name: t("ownership.copyName", { name: f.name }) } : f;
+  };
+  const [f, setF] = useState(seed);
+  const [baseline, setBaseline] = useState(() => JSON.stringify(seed()));
 
   useOnOpen(open, () => {
-    setF(fieldsFor(pipeline));
-    setBaseline(JSON.stringify(fieldsFor(pipeline)));
+    setF(seed());
+    setBaseline(JSON.stringify(seed()));
   });
   useEffect(() => {
     if (open) {
@@ -71,7 +85,8 @@ export function PipelineForm({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset only when (re)opened
   }, [open]);
 
-  const isEdit = pipeline != null;
+  const isEdit = pipeline != null && !copy;
+  const readOnly = isEdit && !canEditItem(pipeline);
   const dirty = JSON.stringify(f) !== baseline;
   const plateN = f.plate.trim() === "" ? null : Number(f.plate);
   const plateValid = plateN === null || (Number.isInteger(plateN) && plateN >= 1);
@@ -102,7 +117,7 @@ export function PipelineForm({
       });
     save.mutate(
       {
-        id: pipeline?.id,
+        id: copy ? undefined : pipeline?.id,
         payload: {
           name: f.name.trim(),
           description: f.description.trim() || null,
@@ -139,7 +154,15 @@ export function PipelineForm({
       onOpenChange={onOpenChange}
       title={isEdit ? pipeline.name : t("pipelineForm.new")}
       chip={t("pipelineForm.chip")}
-      meta={t("pipelineForm.desc")}
+      meta={readOnly ? readOnlyText(t, pipeline.created_by_username) : t("pipelineForm.desc")}
+      readOnly={readOnly}
+      actions={
+        readOnly && onCopy ? (
+          <Button type="button" size="sm" onClick={onCopy}>
+            {t("ownership.makeCopy")}
+          </Button>
+        ) : null
+      }
       dirty={dirty}
       busy={save.isPending}
       saveLabel={save.isPending ? t("pipelineForm.saving") : isEdit ? t("pipelineForm.saveChanges") : t("pipelineForm.create")}
@@ -263,7 +286,7 @@ export function PipelineForm({
                   />
                 )}
               </SettingsRow>
-              <SettingsRow label={t("pipelineForm.front")} {...track("front", yesNo)}>
+              <SettingsRow label={mayJumpQueue(me) ? t("pipelineForm.front") : t("ownership.mineFirst")} {...track("front", yesNo)}>
                 {(id) => <Checkbox id={id} checked={f.front} onCheckedChange={(c) => setF({ ...f, front: c === true })} />}
               </SettingsRow>
               <SettingsRow label={t("pipelineForm.manual")} {...track("manualStart", yesNo)}>

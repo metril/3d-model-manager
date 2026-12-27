@@ -40,6 +40,7 @@ import {
   tabsOf,
   type Draft,
 } from "@/lib/profileEditor";
+import { canEditItem, readOnlyText } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 
 const KIND_CHIP: Record<string, string> = {
@@ -88,7 +89,8 @@ function Editor({ data }: { data: ProfileSettings }) {
   const navigate = useNavigate();
   const { can } = useAuth();
   const canWrite = can("inventory:write");
-  const readOnly = data.read_only || !canWrite;
+  const theirs = !data.read_only && canWrite && !canEditItem(data);
+  const readOnly = data.read_only || !canWrite || !canEditItem(data);
   const hasParent = data.parent != null;
 
   const [draft, setDraft] = useState<Draft>(emptyDraft);
@@ -249,7 +251,7 @@ function Editor({ data }: { data: ProfileSettings }) {
                   setSaveAsOpen(true);
                 }}
               >
-                {t("profileEditor.saveAsNew")}
+                {theirs ? t("ownership.makeCopy") : t("profileEditor.saveAsNew")}
               </Button>
               {!readOnly ? (
                 <Button type="button" size="sm" disabled={!dirty || update.isPending} onClick={save}>
@@ -263,7 +265,11 @@ function Editor({ data }: { data: ProfileSettings }) {
 
         {readOnly ? (
           <p className="rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-            {data.read_only ? t("profileEditor.readOnlyNote") : t("profileEditor.noPermission")}
+            {data.read_only
+              ? t("profileEditor.readOnlyNote")
+              : theirs
+                ? readOnlyText(t, data.created_by_username)
+                : t("profileEditor.noPermission")}
           </p>
         ) : null}
 

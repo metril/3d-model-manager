@@ -1,7 +1,8 @@
 import re
 from datetime import datetime
+from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.models.enums import MembershipSource, UserRole
 from app.services.permissions import validate_perms
@@ -168,3 +169,46 @@ class OidcProviderPatchIn(BaseModel):
     @classmethod
     def _v_url(cls, v: str | None) -> str | None:
         return None if v is None else _https(v)
+
+
+OwnedType = Literal[
+    "spools",
+    "models",
+    "notes",
+    "projects",
+    "collections",
+    "imports",
+    "prints",
+    "print_history",
+    "queue",
+    "batches",
+    "profiles",
+    "recipes",
+    "pipelines",
+    "slice_jobs",
+]
+
+
+class OwnershipAssignIn(BaseModel):
+    """Which items (``ids``, or everything of ``from_user``; ``null`` = items
+    without an owner) go to ``to_user``."""
+
+    type: OwnedType
+    ids: list[int] | None = Field(default=None, min_length=1, max_length=5000)
+    from_user: int | None = None
+    to_user: int
+    dry_run: bool = False
+
+    @model_validator(mode="after")
+    def _one_selector(self) -> "OwnershipAssignIn":
+        if (self.ids is None) == ("from_user" not in self.model_fields_set):
+            raise ValueError("send either ids or from_user")
+        if self.ids is not None and self.type == "slice_jobs":
+            raise ValueError("slice jobs can only be handed over by from_user")
+        return self
+
+
+class OwnershipAssignOut(BaseModel):
+    type: OwnedType
+    count: int
+    dry_run: bool

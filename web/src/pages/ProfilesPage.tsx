@@ -9,7 +9,7 @@
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
-import { CloudIcon, PencilIcon, PlusIcon, Trash2Icon, UploadIcon, WrenchIcon } from "lucide-react";
+import { CloudIcon, CopyIcon, EyeIcon, PencilIcon, PlusIcon, Trash2Icon, UploadIcon, WrenchIcon } from "lucide-react";
 
 import { useAuth } from "@/api/auth";
 import { useSidebarPrefs } from "@/hooks/useSidebarPrefs";
@@ -24,6 +24,7 @@ import { ProfileImportDialog } from "@/components/inventory/ProfileImportDialog"
 import { SyncProfilesButton } from "@/components/inventory/SyncProfilesButton";
 import { RecipeForm } from "@/components/inventory/RecipeForm";
 import { ProfileScopeSidebar, ScopeBadges, ScopeHeader } from "@/components/inventory/ProfileScopeBar";
+import { canEditItem } from "@/lib/permissions";
 import { isUniversal, profileModelText, profileNozzleText } from "@/lib/profileScope";
 import { parseProfilesSearch, type ProfilesSearch } from "@/pages/profilesSearch";
 import { Badge } from "@/components/ui/badge";
@@ -166,9 +167,14 @@ function ProfilesTab({
                       <Badge variant="outline">{p.cloud_source ? t("profilesPage.cloudSource", { source: p.cloud_source }) : p.source}</Badge>
                     </TableCell>
                     <TableCell className="text-right">
-                      <Button asChild size="icon-xs" variant="ghost" aria-label={t("profilesPage.editProfile", { name: p.name })}>
+                      <Button
+                        asChild
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={canEditItem(p) ? t("profilesPage.editProfile", { name: p.name }) : t("ownership.viewNamed", { name: p.name })}
+                      >
                         <Link to="/profiles/$id/edit" params={{ id: String(p.id) }}>
-                          <PencilIcon className="size-3.5" />
+                          {canEditItem(p) ? <PencilIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
                         </Link>
                       </Button>
                     </TableCell>
@@ -200,22 +206,26 @@ function RecipesTab({ scope, onAll, editId }: { scope: ProfileScope; onAll: (all
   const deleteRecipe = useDeleteRecipe();
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<PrintRecipe | undefined>(undefined);
+  const [copy, setCopy] = useState(false);
   // `?edit=<id>` (the print dialog's "Edit recipe" link): open that recipe once.
   const [openedEdit, setOpenedEdit] = useState<number | null>(null);
   const target = editId != null && openedEdit !== editId ? (recipes.data ?? []).find((r) => r.id === editId) : undefined;
   if (target) {
     setOpenedEdit(editId ?? null);
     setEditing(target);
+    setCopy(false);
     setFormOpen(true);
   }
 
   function openCreate() {
     setEditing(undefined);
+    setCopy(false);
     setFormOpen(true);
   }
 
-  function openEdit(recipe: PrintRecipe) {
+  function openEdit(recipe: PrintRecipe, asCopy = false) {
     setEditing(recipe);
+    setCopy(asCopy);
     setFormOpen(true);
   }
 
@@ -279,15 +289,28 @@ function RecipesTab({ scope, onAll, editId }: { scope: ProfileScope; onAll: (all
                     </TableCell>
                     {canWrite ? (
                       <TableCell className="text-right">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={t("profilesPage.deleteNamed", { name: r.name })}
-                          onClick={() => deleteRecipe.mutate(r.id)}
-                        >
-                          <Trash2Icon className="size-4" />
-                        </Button>
+                        {canEditItem(r) ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={t("profilesPage.deleteNamed", { name: r.name })}
+                            onClick={() => deleteRecipe.mutate(r.id)}
+                          >
+                            <Trash2Icon className="size-4" />
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={t("ownership.copyNamed", { name: r.name })}
+                            title={t("ownership.makeCopy")}
+                            onClick={() => openEdit(r, true)}
+                          >
+                            <CopyIcon className="size-4" />
+                          </Button>
+                        )}
                       </TableCell>
                     ) : null}
                   </TableRow>
@@ -298,7 +321,14 @@ function RecipesTab({ scope, onAll, editId }: { scope: ProfileScope; onAll: (all
         </CardContent>
       </Card>
 
-      <RecipeForm open={formOpen} onOpenChange={setFormOpen} recipe={editing} />
+      <RecipeForm
+        key={`${editing?.id ?? "new"}-${copy}`}
+        open={formOpen}
+        onOpenChange={setFormOpen}
+        recipe={editing}
+        copy={copy}
+        onCopy={canWrite ? () => setCopy(true) : undefined}
+      />
     </div>
   );
 }
@@ -312,6 +342,7 @@ function PipelinesTab({ scope }: { scope: ProfileScope }) {
   const remove = useDeletePipeline();
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<SlicerPipeline | undefined>(undefined);
+  const [copy, setCopy] = useState(false);
 
   return (
     <div className="flex flex-col gap-4">
@@ -322,6 +353,7 @@ function PipelinesTab({ scope }: { scope: ProfileScope }) {
             size="sm"
             onClick={() => {
               setEditing(undefined);
+              setCopy(false);
               setFormOpen(true);
             }}
           >
@@ -365,6 +397,7 @@ function PipelinesTab({ scope }: { scope: ProfileScope }) {
                           className="hover:underline"
                           onClick={() => {
                             setEditing(p);
+                            setCopy(false);
                             setFormOpen(true);
                           }}
                         >
@@ -390,15 +423,32 @@ function PipelinesTab({ scope }: { scope: ProfileScope }) {
                     </TableCell>
                     {canWrite ? (
                       <TableCell className="text-right">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={t("profilesPage.deleteNamed", { name: p.name })}
-                          onClick={() => remove.mutate(p.id)}
-                        >
-                          <Trash2Icon className="size-4" />
-                        </Button>
+                        {canEditItem(p) ? (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={t("profilesPage.deleteNamed", { name: p.name })}
+                            onClick={() => remove.mutate(p.id)}
+                          >
+                            <Trash2Icon className="size-4" />
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={t("ownership.copyNamed", { name: p.name })}
+                            title={t("ownership.makeCopy")}
+                            onClick={() => {
+                              setEditing(p);
+                              setCopy(true);
+                              setFormOpen(true);
+                            }}
+                          >
+                            <CopyIcon className="size-4" />
+                          </Button>
+                        )}
                       </TableCell>
                     ) : null}
                   </TableRow>
@@ -414,7 +464,14 @@ function PipelinesTab({ scope }: { scope: ProfileScope }) {
         </CardContent>
       </Card>
 
-      <PipelineForm open={formOpen} onOpenChange={setFormOpen} pipeline={editing} />
+      <PipelineForm
+        key={`${editing?.id ?? "new"}-${copy}`}
+        open={formOpen}
+        onOpenChange={setFormOpen}
+        pipeline={editing}
+        copy={copy}
+        onCopy={canWrite ? () => setCopy(true) : undefined}
+      />
     </div>
   );
 }

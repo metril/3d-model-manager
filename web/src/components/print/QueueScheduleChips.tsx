@@ -9,6 +9,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useAuth } from "@/api/auth";
+import { isOwnerOrAdmin } from "@/lib/permissions";
 import { useCancelSchedule, usePatchQueueEntry, useResumePrinterQueue, useStartQueueEntry } from "@/api/queue";
 import type { QueueEntry } from "@/api/types";
 import { SchedulingFields } from "@/components/print/SchedulingSection";
@@ -65,7 +66,8 @@ function SchedulePopover({ entry }: { entry: QueueEntry }) {
 
 export function ScheduleChips({ entry }: { entry: QueueEntry }) {
   const { t } = useTranslation();
-  const { can } = useAuth();
+  const { can, data: me } = useAuth();
+  const canManage = can("printers:print") && isOwnerOrAdmin(me, entry.created_by?.id);
   const start = useStartQueueEntry();
   const cancel = useCancelSchedule();
   const resume = useResumePrinterQueue();
@@ -86,17 +88,19 @@ export function ScheduleChips({ entry }: { entry: QueueEntry }) {
             <CalendarClockIcon className="size-3" />
             {t("queueSched.chip.scheduled", { when })}
           </Badge>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            aria-label={t("queueSched.chip.cancelSchedule")}
-            title={t("queueSched.chip.cancelSchedule")}
-            disabled={cancel.isPending}
-            onClick={() => cancel.mutate(entry.id)}
-          >
-            <XIcon className="size-3.5" />
-          </Button>
+          {canManage ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("queueSched.chip.cancelSchedule")}
+              title={t("queueSched.chip.cancelSchedule")}
+              disabled={cancel.isPending}
+              onClick={() => cancel.mutate(entry.id)}
+            >
+              <XIcon className="size-3.5" />
+            </Button>
+          ) : null}
         </span>
       ) : null}
       {awaitingRelease ? (
@@ -149,7 +153,7 @@ export function ScheduleChips({ entry }: { entry: QueueEntry }) {
           </Badge>
         </Link>
       ) : null}
-      {waiting ? <SchedulePopover entry={entry} /> : null}
+      {waiting && canManage ? <SchedulePopover entry={entry} /> : null}
     </>
   );
 }

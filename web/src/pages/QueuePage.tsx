@@ -49,7 +49,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatDate } from "@/lib/format";
 import type { TFunction } from "i18next";
 import { FORMAT_LABELS } from "@/lib/formatMeta";
-import { isOwnerOrAdmin } from "@/lib/permissions";
+import { isOwnerOrAdmin, mayJumpQueue } from "@/lib/permissions";
 
 // Wide enough for "Choose" and "Cancel" untruncated; `!` also beats DenseRow's stacked width.
 const QUEUE_SLOT = "w-[7.5rem]!";
@@ -143,6 +143,8 @@ function ReviewChips({ entry }: { entry: QueueEntry }) {
   const { t } = useTranslation();
   const retryEntry = useRetryQueueEntry();
   const overBudget = entry.hold_reason === "over_budget";
+  const { can, data: me } = useAuth();
+  const canRetry = can("printers:print") && isOwnerOrAdmin(me, entry.created_by?.id);
   return (
     <>
       {entry.review_state === "pending" ? (
@@ -160,15 +162,17 @@ function ReviewChips({ entry }: { entry: QueueEntry }) {
           <Badge variant="outline" className="border-warning bg-transparent text-warning">
             {t("queuePage.overBudget")}
           </Badge>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={retryEntry.isPending}
-            onClick={() => retryEntry.mutate(entry.id)}
-          >
-            {t("queuePage.retryBudget")}
-          </Button>
+          {canRetry ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={retryEntry.isPending}
+              onClick={() => retryEntry.mutate(entry.id)}
+            >
+              {t("queuePage.retryBudget")}
+            </Button>
+          ) : null}
         </span>
       ) : null}
     </>
@@ -338,7 +342,7 @@ function QueueLane({
             <ul>
               {entries.map((entry, index) => (
                 <Fragment key={entry.id}>
-                  <QueueRow entry={entry} prev={entries[index - 1]} next={entries[index + 1]} highlighted={entry.id === highlightId} />
+                  <QueueRow entry={entry} lane={entries} index={index} highlighted={entry.id === highlightId} />
                 </Fragment>
               ))}
             </ul>
@@ -373,13 +377,13 @@ function entryToEnqueueBody(entry: QueueEntry): QueueEnqueueBody {
 
 function QueueRow({
   entry,
-  prev,
-  next,
+  lane,
+  index,
   highlighted = false,
 }: {
   entry: QueueEntry;
-  prev: QueueEntry | undefined;
-  next: QueueEntry | undefined;
+  lane: QueueEntry[];
+  index: number;
   highlighted?: boolean;
 }) {
   const { t } = useTranslation();
@@ -389,8 +393,16 @@ function QueueRow({
   const retryEntry = useRetryQueueEntry();
   const cancelSlice = useCancelQueueSlice();
   const { can, data: me } = useAuth();
-  // PATCH /queue/{id} is for the entry's creator or an admin.
+  // Changing an entry is for its creator or an admin; reviewers may also reorder.
   const canAssign = can("printers:print") && isOwnerOrAdmin(me, entry.created_by?.id);
+  const jumps = mayJumpQueue(me);
+  const canReorder = canAssign || (can("printers:print") && jumps);
+  // Members move only among their own unfinished entries.
+  const own = (e: QueueEntry) => e.created_by?.id === me?.id && e.state !== "done";
+  const prev = jumps ? lane[index - 1] : lane.slice(0, index).findLast(own);
+  const next = jumps ? lane[index + 1] : lane.slice(index + 1).find(own);
+  // Down for a member is the next own entry moving up, so others keep their place.
+  const moveDown = () => next && moveEntry.mutate(jumps ? { entryId: entry.id, position: next.position } : { entryId: next.id, position: entry.position });
   const model = entry.model;
   const state = entry.state ?? "waiting";
   // A deleted printer's entry can't be retried until another one is chosen.
@@ -410,15 +422,15 @@ function QueueRow({
     if (needsAttention) setExpanded(true);
   }
 
-  const primary = needsPrinter
+  const primary = needsPrinter && canAssign
     ? {
         label: t("queuePage.choosePrinterShort"),
         aria: t("queuePage.choosePrinterNamed", { name }),
         icon: PrinterIcon,
         run: () => setExpanded(true),
-        disabled: !canAssign,
+        disabled: false,
       }
-    : canRetry
+    : canRetry && canAssign
     ? {
         label: t("common.retry"),
         aria: t("queuePage.retryNamed", { name }),
@@ -426,7 +438,7 @@ function QueueRow({
         run: () => retryEntry.mutate(entry.id),
         disabled: retryEntry.isPending,
       }
-    : state === "slicing"
+    : state === "slicing" && canAssign
       ? {
           label: t("common.cancel"),
           aria: t("queuePage.cancelSlicing", { name }),
@@ -522,7 +534,7 @@ function QueueRow({
       trailingWidth={QUEUE_SLOT}
       stack
       trailing={
-        <SplitButton
+        !canReorder && !primary ? null : <SplitButton
           fill
           primaryLabel={primary?.label}
           primaryIcon={primary?.icon}
@@ -531,7 +543,7 @@ function QueueRow({
           onPrimary={primary?.run}
           menuAriaLabel={t("common.moreActions")}
           groups={[
-            {
+            ...(canReorder ? [{
               items: [
                 {
                   id: "up",
@@ -545,11 +557,11 @@ function QueueRow({
                   label: t("queuePage.moveDownShort"),
                   icon: ArrowDownIcon,
                   disabled: !next || moveEntry.isPending,
-                  onSelect: () => next && moveEntry.mutate({ entryId: entry.id, position: next.position }),
+                  onSelect: moveDown,
                 },
               ],
-            },
-            {
+            }] : []),
+            ...(canAssign ? [{
               items: [
                 {
                   id: "remove",
@@ -567,7 +579,7 @@ function QueueRow({
                     }),
                 },
               ],
-            },
+            }] : []),
           ]}
         />
       }

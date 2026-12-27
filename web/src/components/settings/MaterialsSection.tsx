@@ -10,7 +10,9 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { useCreateMaterial, useDeleteMaterial, useMaterials, useUpdateMaterial } from "@/api/materials";
+import { useAuth } from "@/api/auth";
 import { ApiError } from "@/api/client";
+import { canEditItem } from "@/lib/permissions";
 import type { MaterialKind, MaterialOut } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -183,7 +185,18 @@ function MaterialPane({
   );
 }
 
-function MaterialRow({ material, onEdit, onDelete }: { material: MaterialOut; onEdit: () => void; onDelete: () => void }) {
+function MaterialRow({
+  material,
+  actions,
+  onEdit,
+  onDelete,
+}: {
+  material: MaterialOut;
+  /** Whether the table has an actions column (any row is editable). */
+  actions: boolean;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
   const { t } = useTranslation();
   const swatch = normalizeHex(material.color);
   return (
@@ -199,16 +212,16 @@ function MaterialRow({ material, onEdit, onDelete }: { material: MaterialOut; on
       <TableCell className="text-muted-foreground">{material.kind}</TableCell>
       <TableCell className="text-muted-foreground">{material.vendor ?? "—"}</TableCell>
       <TableCell className="text-muted-foreground">{material.print_count}</TableCell>
-      <TableCell className="whitespace-normal">
-        <div className="flex flex-wrap items-center gap-1.5">
+      {actions ? <TableCell className="whitespace-normal">
+        {canEditItem(material) ? <div className="flex flex-wrap items-center gap-1.5">
           <Button type="button" size="sm" variant="outline" onClick={onEdit}>
             {t("common.edit")}
           </Button>
           <Button type="button" size="sm" variant="destructive" onClick={onDelete}>
             {t("common.delete")}
           </Button>
-        </div>
-      </TableCell>
+        </div> : null}
+      </TableCell> : null}
     </TableRow>
   );
 }
@@ -224,6 +237,8 @@ export function MaterialsSection() {
     onError: (e) => toast.error(e instanceof ApiError ? e.detail : t("settingsMaterials.deleteError")),
   });
   const materials = (materialsQuery.data ?? []).filter((m) => !undo.hidden.has(m.id));
+  const { can } = useAuth();
+  const actions = materials.some(canEditItem);
 
   function remove(material: MaterialOut) {
     const name = material.name;
@@ -240,11 +255,13 @@ export function MaterialsSection() {
       <CardHeader>
         <CardTitle>{t("settingsMaterials.title")}</CardTitle>
         <CardDescription>{t("settingsMaterials.desc")}</CardDescription>
-        <CardAction>
-          <Button type="button" variant="outline" onClick={() => setTarget("new")}>
-            {t("settingsMaterials.addTitle")}
-          </Button>
-        </CardAction>
+        {can("inventory:write") ? (
+          <CardAction>
+            <Button type="button" variant="outline" onClick={() => setTarget("new")}>
+              {t("settingsMaterials.addTitle")}
+            </Button>
+          </CardAction>
+        ) : null}
       </CardHeader>
       <CardContent>
         {materialsQuery.isLoading ? (
@@ -272,12 +289,12 @@ export function MaterialsSection() {
                 <TableHead>{t("settingsMaterials.kind")}</TableHead>
                 <TableHead>{t("settingsMaterials.vendor")}</TableHead>
                 <TableHead>{t("settingsMaterials.colPrints")}</TableHead>
-                <TableHead>{t("settingsMaterials.colActions")}</TableHead>
+                {actions ? <TableHead>{t("settingsMaterials.colActions")}</TableHead> : null}
               </TableRow>
             </TableHeader>
             <TableBody>
               {materials.map((material) => (
-                <MaterialRow key={material.id} material={material} onEdit={() => setTarget(material)} onDelete={() => remove(material)} />
+                <MaterialRow key={material.id} material={material} actions={actions} onEdit={() => setTarget(material)} onDelete={() => remove(material)} />
               ))}
             </TableBody>
           </Table>

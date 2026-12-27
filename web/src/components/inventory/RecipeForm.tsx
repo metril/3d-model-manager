@@ -20,7 +20,9 @@ import { usePrinters, usePrinterStatus } from "@/api/printers";
 import { useProfiles, useSaveRecipe } from "@/api/slicing";
 import type { Fanout, PlanOptions, PrintRecipe, PrintRecipeIn, SlicerProfile } from "@/api/types";
 import { useOnOpen } from "@/hooks/useOnOpen";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { canEditItem, readOnlyText } from "@/lib/permissions";
 import { EditorGrid, EditorPage } from "@/components/ui/editor-page";
 import { Input } from "@/components/ui/input";
 import { SettingsCard } from "@/components/ui/settings-card";
@@ -112,28 +114,39 @@ export function RecipeForm({
   onOpenChange,
   recipe,
   onSaved,
+  copy = false,
+  onCopy,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   recipe?: PrintRecipe;
   onSaved?: (recipe: PrintRecipe) => void;
+  /** `recipe` only seeds a new one. */
+  copy?: boolean;
+  /** Shows "Make a copy" on a recipe the user can't change. */
+  onCopy?: () => void;
 }) {
   const { t } = useTranslation();
-  const isEdit = recipe !== undefined;
+  const isEdit = recipe !== undefined && !copy;
+  const readOnly = isEdit && !canEditItem(recipe);
+  const seed = () => {
+    const f = fieldsFor(recipe);
+    return copy ? { ...f, name: t("ownership.copyName", { name: f.name }) } : f;
+  };
   const printerProfiles = useProfiles("printer");
   const processProfiles = useProfiles("process");
   const filamentProfiles = useProfiles("filament");
   const printers = usePrinters();
   const saveRecipe = useSaveRecipe();
 
-  const [fields, setFields] = useState(() => fieldsFor(recipe));
-  const [baseline, setBaseline] = useState(() => JSON.stringify(fieldsFor(recipe)));
+  const [fields, setFields] = useState(seed);
+  const [baseline, setBaseline] = useState(() => JSON.stringify(seed()));
   const [touchedN, setTouchedN] = useState(false);
 
   const [showAll, setShowAll] = useState(false);
   useOnOpen(open, () => {
-    setFields(fieldsFor(recipe));
-    setBaseline(JSON.stringify(fieldsFor(recipe)));
+    setFields(seed());
+    setBaseline(JSON.stringify(seed()));
     setTouchedN(false);
     setShowAll(false);
   });
@@ -225,7 +238,7 @@ export function RecipeForm({
       n: nRequired ? nValue : null,
     };
     saveRecipe.mutate(
-      { id: recipe?.id, payload },
+      { id: copy ? undefined : recipe?.id, payload },
       { onSuccess: (r) => { onSaved?.(r); onOpenChange(false); } },
     );
   }
@@ -275,7 +288,15 @@ export function RecipeForm({
       onOpenChange={onOpenChange}
       title={isEdit ? recipe.name : t("recipeForm.newTitle")}
       chip={t("recipeForm.chip")}
-      meta={t("recipeForm.desc")}
+      meta={readOnly ? readOnlyText(t, recipe.created_by_username) : t("recipeForm.desc")}
+      readOnly={readOnly}
+      actions={
+        readOnly && onCopy ? (
+          <Button type="button" size="sm" onClick={onCopy}>
+            {t("ownership.makeCopy")}
+          </Button>
+        ) : null
+      }
       dirty={dirty}
       busy={saveRecipe.isPending}
       saveLabel={saveRecipe.isPending ? t("recipeForm.saving") : isEdit ? t("recipeForm.saveChanges") : t("recipeForm.create")}

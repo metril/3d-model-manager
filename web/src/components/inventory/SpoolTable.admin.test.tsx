@@ -18,7 +18,7 @@ function spool(id: number, color: string): SpoolOut {
   return {
     id, material_id: null, material_type: "PLA", brand: "Bambu", color_hex: "#ff0000", color_name: color,
     label_weight_g: 1000, empty_weight_g: 250, weight_used_g: 100, cost_per_kg: 20, location: "Shelf A", location_id: 3,
-    low_stock_g: 100, tray_uuid: null, archived_at: null, last_used_at: null, created_by_user_id: 1,
+    low_stock_g: 100, tray_uuid: null, archived_at: null, last_used_at: null, created_by_user_id: 1, can_edit: true,
     created_at: "2026-01-01T00:00:00Z", remaining_g: 900, low_stock: false, slot: null,
   };
 }

@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError } from "@/api/client";
 import { useAuth } from "@/api/auth";
 import type { SpoolOut } from "@/api/types";
+import { canEditItem } from "@/lib/permissions";
 import { useSpoolmanLink, useSpoolmanRemoteSpools } from "@/api/spoolman";
 import { Button } from "@/components/ui/button";
 import { nativeSelectClass } from "@/components/ui/native-select";
@@ -18,6 +19,11 @@ export function SpoolmanLink({ spool }: { spool: SpoolOut }) {
   const { link, unlink } = useSpoolmanLink();
 
   if (!can("inventory:write")) return null;
+  if (!canEditItem(spool)) {
+    return spool.spoolman_id != null ? (
+      <p className="rounded-md border px-3 py-2 text-sm">{t("spoolmanLink.linked", { id: spool.spoolman_id })}</p>
+    ) : null;
+  }
 
   if (spool.spoolman_id != null) {
     return (

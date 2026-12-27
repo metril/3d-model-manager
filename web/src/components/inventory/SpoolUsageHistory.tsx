@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sparkline } from "@/components/ui/sparkline";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { canEditItem } from "@/lib/permissions";
 import { EMPTY_VALUE, formatDateTime } from "@/lib/format";
 
 export function SpoolUsageHistory({
@@ -27,7 +28,7 @@ export function SpoolUsageHistory({
 }) {
   const { t } = useTranslation();
   const { can } = useAuth();
-  const canWrite = can("inventory:write");
+  const canWrite = can("inventory:write") && canEditItem(spool);
   const addUsage = useAddUsage(spool.id);
   const [grams, setGrams] = useState("");
 
