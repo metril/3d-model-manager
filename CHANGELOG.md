@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.48.0](https://github.com/metril/3d-model-manager/compare/v0.47.0...v0.48.0) (2026-12-27)
+
+
+### Features
+
+* API docs page, key expiry warnings and alerts ([#495](https://github.com/metril/3d-model-manager/issues/495)) ([a7ddcaf](https://github.com/metril/3d-model-manager/commit/a7ddcaffee7155041e4355ba24ba27fbfd13e90a))
+* **extension:** stop building the Safari version ([#497](https://github.com/metril/3d-model-manager/issues/497)) ([2f6849f](https://github.com/metril/3d-model-manager/commit/2f6849f0da90f7d9524ae58cce0e7d6dd5841ad7))
+
 ## [0.47.0](https://github.com/metril/3d-model-manager/compare/v0.46.0...v0.47.0) (2026-12-27)
 
 
