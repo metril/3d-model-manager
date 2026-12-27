@@ -31,7 +31,7 @@ from app.services.server_config import get_server_config
 
 MAX_BYTES = 8 * 1024
 AUTHORIZE_PER_MIN = 60
-TOKEN_PER_MIN = 300
+TOKEN_FAILURES_PER_MIN = 300
 FETCH_PER_MIN = 10
 _UNREADABLE = "This app's description could not be read, so it cannot be connected."
 _NO_STORE = {"Cache-Control": "no-store"}
@@ -166,7 +166,10 @@ async def authorize(request: Request, db: DB, settings: Config):
     pending = _pending(query, offer)
     if isinstance(pending, str):
         return _error_page(pending)
-    request_id = await oauth.save_request(settings, pending)
+    try:
+        request_id = await oauth.save_request(settings, pending)
+    except HTTPException as exc:
+        return _error_page("Sign-in is temporarily unavailable.", exc.status_code)
     return RedirectResponse(
         f"{offer.issuer}/oauth/consent?request={request_id}", status.HTTP_302_FOUND, _NO_STORE
     )
@@ -194,6 +197,20 @@ async def _form(request: Request) -> dict[str, str] | JSONResponse:
         return _token_error("invalid_request", "the form could not be read")
 
 
+async def _failed(settings: Settings, request: Request, response: JSONResponse) -> JSONResponse:
+    """Count a failed token call against its address. Only failures count: behind
+    a proxy that is not trusted every caller shares one address, and nobody's
+    junk may stop another's valid code or token."""
+    allowed, _, retry = await api_key_limit.hit(
+        settings.redis_url, _ip(request), TOKEN_FAILURES_PER_MIN, namespace="oauth-token"
+    )
+    if allowed:
+        return response
+    limited = _token_error("temporarily_unavailable", "too many requests", 429)
+    limited.headers["Retry-After"] = str(retry)
+    return limited
+
+
 @public_router.post("/oauth/token")
 async def token(request: Request, db: DB, settings: Config):
     cfg = await get_server_config(db, settings)
@@ -201,26 +218,24 @@ async def token(request: Request, db: DB, settings: Config):
     if offer is None:
         # Not ``invalid_grant``: a client keeps its tokens while sign-in is off.
         return _token_error("temporarily_unavailable", "sign-in is not available here", 503)
-    allowed, _, retry = await api_key_limit.hit(
-        settings.redis_url, _ip(request), TOKEN_PER_MIN, namespace="oauth-token"
-    )
-    if not allowed:
-        response = _token_error("temporarily_unavailable", "too many requests", 429)
-        response.headers["Retry-After"] = str(retry)
-        return response
     form = await _form(request)
     if isinstance(form, JSONResponse):
-        return form
+        return await _failed(settings, request, form)
     try:
         match form.get("grant_type"):
             case "authorization_code":
-                out = await oauth.exchange_code(db, cfg, offer, form)
+                out = await oauth.exchange_code(db, settings, cfg, offer, form)
             case "refresh_token":
                 out = await oauth.refresh_tokens(db, settings, cfg, offer, form)
             case _:
-                return _token_error("unsupported_grant_type", "unsupported grant type")
+                response = _token_error("unsupported_grant_type", "unsupported grant type")
+                return await _failed(settings, request, response)
     except oauth.TokenError as exc:
-        return _token_error(exc.error, exc.description)
+        response = _token_error(exc.error, exc.description, exc.status_code)
+        if exc.retry is not None:  # the connection's own limit
+            response.headers["Retry-After"] = str(exc.retry)
+            return response
+        return await _failed(settings, request, response)
     return JSONResponse(out, headers=_NO_STORE)
 
 
@@ -392,6 +407,7 @@ async def decide(
         answer["code"] = await oauth.create_grant(
             db,
             user_id=ctx.user.id,
+            session_id=str(ctx.session.id),
             client_id=record["client_id"],
             client_name=record["client_name"],
             redirect_uri=record["redirect_uri"],

@@ -71,6 +71,12 @@ If your proxy handles HTTPS, set **Public URL** to the `https://` address. An `h
 
 You can also set `FORWARDED_ALLOW_IPS` in `.env` to tell the app which proxy address to trust. The app may see Docker's gateway address instead of your proxy's. Use `*` only if nothing but the proxy can reach port 8080.
 
+If `FORWARDED_ALLOW_IPS` is unset, the app sees your proxy's address for every visitor, so limits counted per address are shared by everyone. For AI tool sign-in:
+
+- At most 60 new sign-ins a minute can be started. A flood from one visitor delays everyone's.
+- Failed token requests are limited to 300 a minute. Valid ones still get through.
+- Each connected tool also has its own limit, which others can't use up.
+
 ### What the proxy must let through
 
 Pass every path to the app, and keep the `Host` header. If a login wall (such as forward auth) sits in front of the app, AI tools can't get past it. Exempt these paths, which the app protects itself:

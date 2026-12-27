@@ -242,7 +242,10 @@ async def change_password(
             detail="Current password is incorrect",
         )
 
-    ctx.user.password_hash = await anyio.to_thread.run_sync(hash_password, payload.new_password)
+    password_hash = await anyio.to_thread.run_sync(hash_password, payload.new_password)
+    # Before anything is removed: an approval in progress must not outlive it.
+    await oauth.lock_user(db, ctx.user.id)
+    ctx.user.password_hash = password_hash
     await db.execute(
         delete(SessionModel).where(
             SessionModel.user_id == ctx.user.id,

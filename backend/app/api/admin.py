@@ -137,6 +137,7 @@ async def patch_user(
     user_id: int, payload: UserPatchIn, db: AsyncSession = Depends(get_db)
 ) -> UserAdminOut:
     user = await _get(db, user_id)
+    await oauth.lock_user(db, user.id)
     fields = payload.model_dump(exclude_unset=True)
     # Emailed codes go to this address, so moving it would move the second
     # factor. It takes a re-authenticated disable or an audited 2FA reset first.
@@ -179,7 +180,9 @@ async def reset_password(
     ctx: AuthContext = Depends(require_session),
 ) -> None:
     user = await _get(db, user_id)
-    user.password_hash = await anyio.to_thread.run_sync(hash_password, payload.new_password)
+    password_hash = await anyio.to_thread.run_sync(hash_password, payload.new_password)
+    await oauth.lock_user(db, user.id)
+    user.password_hash = password_hash
     stmt = delete(SessionModel).where(SessionModel.user_id == user.id)
     if user.id == ctx.user.id:
         stmt = stmt.where(SessionModel.id != ctx.session.id)  # keep the caller's own session
@@ -199,6 +202,7 @@ async def delete_user(
     user = await _get(db, user_id)
     if user.id == ctx.user.id:
         raise HTTPException(status.HTTP_409_CONFLICT, "cannot delete yourself")
+    await oauth.lock_user(db, user.id)
     await db.delete(user)
     await db.flush()
     await _guard_last_admin(db)

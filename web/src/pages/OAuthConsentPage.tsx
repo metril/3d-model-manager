@@ -30,6 +30,9 @@ function stateOf(error: unknown): State {
   return "failed";
 }
 
+/** The host without a leading `www.`. Deciding more than that takes a public suffix list. */
+const site = (host: string) => host.replace(/^www\./, "");
+
 function Shell({ title, children }: { title: ReactNode; children?: ReactNode }) {
   return (
     <main className="flex min-h-svh items-center justify-center p-4">
@@ -165,6 +168,11 @@ function Ask({ request }: { request: ConsentRequest }) {
           </Button>
         </div>
       </dl>
+      {!request.loopback && site(request.client_host) !== site(request.redirect_host) ? (
+        <p role="note" className="rounded-md border p-3 text-muted-foreground [overflow-wrap:anywhere]">
+          {t("mcpOAuth.consent.otherHost", { client: request.client_host, redirect: request.redirect_host })}
+        </p>
+      ) : null}
       {request.loopback ? (
         <div role="note" className="flex gap-2 rounded-md border border-warning/50 bg-warning/10 p-3">
           <TriangleAlertIcon aria-hidden className="size-4 shrink-0 translate-y-0.5 text-warning" />

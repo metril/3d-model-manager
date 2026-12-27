@@ -73,6 +73,18 @@ describe("OAuthConsentPage", () => {
     expect(screen.getByRole("switch", { name: "Slice your models" })).toBeDisabled();
   });
 
+  it.each([
+    ["tool.example.com", "other.example.net", false, true],
+    ["www.example.com", "example.com", false, false],
+    ["tool.example.com", "tool.example.com", false, false],
+    ["tool.example.com", "127.0.0.1", true, false],
+  ])("notes a return host that differs: %s to %s", async (client_host, redirect_host, loopback, noted) => {
+    getMock.mockResolvedValue({ ...REQUEST, client_host, redirect_host, loopback });
+    renderPage();
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByText(/but you'll be sent back to/) !== null).toBe(noted);
+  });
+
   it("sends the switched-on areas and follows the redirect", async () => {
     renderPage();
     fireEvent.click(await screen.findByRole("switch", { name: "Edit your spools" }));

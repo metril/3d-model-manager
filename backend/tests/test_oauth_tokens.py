@@ -55,7 +55,6 @@ async def _mcp(flow, tokens) -> int:
     "change",
     [
         {"code_verifier": "a" * 43},
-        {"code_verifier": ""},
         {"client_id": "https://other.example/c.json"},
         {"redirect_uri": "http://127.0.0.1:1/callback"},
     ],
@@ -68,6 +67,43 @@ async def test_a_code_gets_one_try(make_flow, db_session, change):
     r = await flow.token(**flow.code_form(code, verifier))
     assert r.status_code == 400 and r.json()["error"] == "invalid_grant"
     assert await _count(db_session, OAuthGrant) == 0
+
+
+@pytest.mark.parametrize(
+    "change", [{"code_verifier": ""}, {"code_verifier": "short"}, {"client_id": ""}, {"code": ""}]
+)
+async def test_a_malformed_request_keeps_the_code(make_flow, change):
+    _, flow = await make_flow()
+    code, verifier = await flow.code()
+    r = await flow.token(**{**flow.code_form(code, verifier), **change})
+    assert r.status_code == 400 and r.json()["error"] == "invalid_request"
+    form = flow.code_form(code, verifier)
+    del form["redirect_uri"]  # optional
+    assert (await flow.token(**form)).status_code == 200
+
+
+async def test_junk_from_one_address_stops_nobody_else(make_flow, monkeypatch):
+    from app.api import oauth as routes
+
+    monkeypatch.setattr(routes, "TOKEN_FAILURES_PER_MIN", 2)
+    _, flow = await make_flow()
+    code, verifier = await flow.code()
+    junk = [(await flow.refresh("tdmm_rt_junk")).status_code for _ in range(4)]
+    assert junk == [400, 400, 429, 429]
+    tokens = (await flow.token(**flow.code_form(code, verifier))).json()
+    assert (await flow.refresh(tokens["refresh_token"])).status_code == 200
+
+
+async def test_each_connection_has_its_own_limit(make_flow, monkeypatch):
+    _, flow = await make_flow()
+    one, two = await flow.connect(), await flow.connect()
+    monkeypatch.setattr(oauth, "TOKEN_PER_GRANT_PER_MIN", 2)
+    # The code exchange was each connection's first call.
+    r = await flow.refresh(one["refresh_token"])
+    assert r.status_code == 200
+    limited = await flow.refresh(r.json()["refresh_token"])
+    assert limited.status_code == 429 and limited.headers["retry-after"]
+    assert (await flow.refresh(two["refresh_token"])).status_code == 200
 
 
 async def test_code_target_expiry_and_replay(make_flow, db_session, clock):

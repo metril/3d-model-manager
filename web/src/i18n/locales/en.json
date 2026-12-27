@@ -5851,6 +5851,7 @@
       "callsItself": "It calls itself",
       "sendsBack": "Sends you back to",
       "account": "Signed in as",
+      "otherHost": "The tool is from {{client}}, but you'll be sent back to {{redirect}}. Some tools work this way. Allow it only if you expect both.",
       "notYou": "Not you?",
       "loopback": "This goes to a program on this computer. Any program here could ask. Only allow it if you just started connecting a tool.",
       "allows": "Let it",

@@ -4,13 +4,15 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
-from app.models import OAuthGrant, OAuthToken
+from app.models import OAuthGrant, OAuthToken, Session, User
 from app.models.enums import UserRole
+from app.services import oauth
 from app.tasks.auth import sweep_ephemeral
 from tests.auth_fixtures import DEFAULT_PASSWORD
 from tests.oauth_helpers import (  # noqa: F401  (fixtures)
@@ -50,6 +52,71 @@ async def test_ends_a_connection(make_flow, db_session, how):
     assert (await flow.refresh(tokens["refresh_token"])).json()["error"] == "invalid_grant"
     assert (await flow.token(**flow.code_form(pending, verifier))).status_code == 400
     assert await db_session.scalar(select(OAuthGrant)) is None
+
+
+@pytest.mark.parametrize("how", ["password", "reset", "deactivate", "delete"])
+async def test_an_approval_in_progress_does_not_survive(make_flow, db_session, monkeypatch, how):
+    user, flow = await make_flow()
+    _, elsewhere = await make_flow(user=user)  # the same person, signed in again
+    _, admin = await make_flow("admin")
+    request_id = await flow.start(pkce()[1])
+    nonce = (await flow.show(request_id)).json()["nonce"]
+    paused, resume = asyncio.Event(), asyncio.Event()
+    real = oauth.create_grant
+
+    async def late(*args, **kwargs):
+        paused.set()
+        await resume.wait()
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(oauth, "create_grant", late)
+    deciding = asyncio.create_task(flow.decide(request_id, nonce))
+    await asyncio.wait_for(paused.wait(), 10)
+    url = f"/api/admin/users/{user.id}"
+    if how == "password":
+        r = await elsewhere.browser.post(
+            "/api/auth/password",
+            json={"current_password": DEFAULT_PASSWORD, "new_password": "another long one"},
+        )
+    elif how == "reset":
+        r = await admin.browser.post(f"{url}/password", json={"new_password": "another long one"})
+    elif how == "deactivate":
+        r = await admin.browser.patch(url, json={"is_active": False})
+    else:
+        r = await admin.browser.delete(url)
+    assert r.status_code < 300, r.text
+    resume.set()
+    assert (await deciding).status_code == 401
+    assert await db_session.scalar(select(OAuthGrant)) is None
+
+
+@pytest.mark.parametrize("how", ["signed_out", "deactivated"])
+async def test_the_exchange_checks_the_sign_in_again(make_flow, db_session, how):
+    user, flow = await make_flow()
+    code, verifier = await flow.code()
+    if how == "signed_out":
+        await db_session.execute(delete(Session).where(Session.user_id == user.id))
+    else:  # without the removal that the admin route also does
+        await db_session.execute(update(User).where(User.id == user.id).values(is_active=False))
+    await db_session.commit()
+    r = await flow.token(**flow.code_form(code, verifier))
+    assert r.status_code == 400 and r.json()["error"] == "invalid_grant"
+    assert await db_session.scalar(select(OAuthGrant)) is None
+
+
+async def test_without_redis(make_flow, monkeypatch):
+    from app.services.redis_pool import get_async_redis
+
+    _, flow = await make_flow()
+    request_id = await flow.start(pkce()[1])
+    monkeypatch.setattr(
+        oauth, "get_async_redis", lambda *a, **k: get_async_redis("redis://127.0.0.1:1/0")
+    )
+    r = await flow.authorize(pkce()[1])
+    assert r.status_code == 503 and "text/html" in r.headers["content-type"]
+    r = await flow.show(request_id)
+    assert r.status_code == 503 and r.json()["detail"]
+    assert (await flow.decide(request_id, "x")).status_code == 503
 
 
 async def test_role_change_applies_at_once(make_flow, db_session):

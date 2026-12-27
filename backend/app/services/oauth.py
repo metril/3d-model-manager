@@ -13,6 +13,7 @@ import hmac
 import json
 import re
 import secrets
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -20,12 +21,13 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, status
+from redis.exceptions import RedisError
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.crypto import derive_subkey
-from app.models import AuditLog, OAuthGrant, OAuthToken, User
+from app.models import AuditLog, OAuthGrant, OAuthToken, Session, User
 from app.services import api_key_limit, api_tokens, key_auth
 from app.services.mcp_guard import deny_over_mcp
 from app.services.oauth_clients import LOOPBACK_HOSTS
@@ -47,9 +49,12 @@ IDLE_TTL = timedelta(days=90)
 REUSE_GRACE = timedelta(seconds=30)
 REQUEST_TTL_S = 15 * 60
 RATE_PER_MIN = 120
+# Token calls per connection; per address only failed ones are counted.
+TOKEN_PER_GRANT_PER_MIN = 60
 LAST_USED_THROTTLE = timedelta(seconds=60)
 
 _LOOPBACK_HOST = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?")
+_VERIFIER = re.compile(r"[A-Za-z0-9._~-]{43,128}")
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 
 
@@ -190,6 +195,10 @@ async def _redis(settings: Settings) -> AsyncIterator:
     r = get_async_redis(settings.redis_url, socket_timeout=2, socket_connect_timeout=2)
     try:
         yield r
+    except (RedisError, OSError):
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "sign-in is temporarily unavailable"
+        ) from None
     finally:
         await r.aclose()
 
@@ -233,10 +242,14 @@ async def claim_request(settings: Settings, request_id: str) -> bool:
 
 
 class TokenError(Exception):
-    def __init__(self, error: str, description: str) -> None:
+    def __init__(
+        self, error: str, description: str, *, status_code: int = 400, retry: int | None = None
+    ) -> None:
         super().__init__(description)
         self.error = error
         self.description = description
+        self.status_code = status_code
+        self.retry = retry
 
 
 def _invalid_grant() -> TokenError:
@@ -253,10 +266,32 @@ def _token(grant_id: int, kind: str, value: str, ttl: timedelta, **payload) -> O
     )
 
 
+async def lock_user(db: AsyncSession, user_id: int) -> User | None:
+    """The user's row, locked and read afresh. Approving or exchanging takes it,
+    and so does everything that ends a user's connections, before removing them.
+    ``NO KEY UPDATE``: rows that merely refer to the user are not held up."""
+    return await db.get(User, user_id, with_for_update={"key_share": True}, populate_existing=True)
+
+
+async def _signed_in(db: AsyncSession, user: User | None, session_id: str) -> bool:
+    """Whether the sign-in that approved is still good."""
+    if user is None or not user.is_active:
+        return False
+    found = await db.scalar(
+        select(Session.id).where(
+            Session.id == uuid.UUID(session_id),
+            Session.user_id == user.id,
+            Session.expires_at > _now(),
+        )
+    )
+    return found is not None
+
+
 async def create_grant(
     db: AsyncSession,
     *,
     user_id: int,
+    session_id: str,
     client_id: str,
     client_name: str,
     redirect_uri: str,
@@ -264,7 +299,10 @@ async def create_grant(
     scopes: list[str],
     code_challenge: str,
 ) -> str:
-    """Record the approval and return its authorization code."""
+    """Record the approval and return its authorization code. 401 if the
+    sign-in ended while it was being made."""
+    if not await _signed_in(db, await lock_user(db, user_id), session_id):
+        raise _unauthorized()
     grant = OAuthGrant(
         user_id=user_id,
         client_id=client_id,
@@ -285,6 +323,7 @@ async def create_grant(
             CODE_TTL,
             code_challenge=code_challenge,
             redirect_uri=redirect_uri,
+            session_id=session_id,
         )
     )
     add_audit(db, "connect", grant, scopes=scopes)
@@ -292,13 +331,28 @@ async def create_grant(
     return code
 
 
-async def _locked(db: AsyncSession, value: str, kind: str) -> tuple[OAuthGrant, OAuthToken]:
+async def _locked(
+    db: AsyncSession, settings: Settings, value: str, kind: str
+) -> tuple[OAuthGrant, OAuthToken]:
     """The token and its grant, the grant row locked first: everything done
-    with one connection's tokens happens in turn."""
+    with one connection's tokens happens in turn. A code locks the user before
+    that (the order in which connections are removed)."""
     where = (OAuthToken.token_hash == sha256(value), OAuthToken.kind == kind)
     grant_id = await db.scalar(select(OAuthToken.grant_id).where(*where))
     if grant_id is None:
         raise _invalid_grant()
+    allowed, _, retry = await api_key_limit.hit(
+        settings.redis_url, grant_id, TOKEN_PER_GRANT_PER_MIN, namespace="oauth-grant"
+    )
+    if not allowed:
+        raise TokenError(
+            "temporarily_unavailable", "too many requests", status_code=429, retry=retry
+        )
+    if kind == "code":
+        user_id = await db.scalar(select(OAuthGrant.user_id).where(OAuthGrant.id == grant_id))
+        if user_id is None:
+            raise _invalid_grant()
+        await lock_user(db, user_id)
     grant = await db.get(OAuthGrant, grant_id, with_for_update=True, populate_existing=True)
     row = await db.scalar(
         select(OAuthToken).where(*where).with_for_update().execution_options(populate_existing=True)
@@ -338,24 +392,34 @@ def _response(grant: OAuthGrant, access: str, refresh: str) -> dict:
 
 
 def _verifier_matches(verifier: str, expected: str) -> bool:
-    if not re.fullmatch(r"[A-Za-z0-9._~-]{43,128}", verifier):
-        return False
     return hmac.compare_digest(_b64(hashlib.sha256(verifier.encode()).digest()), expected)
 
 
 async def exchange_code(
-    db: AsyncSession, cfg: ServerConfig, offer: Offer, form: dict[str, str]
+    db: AsyncSession,
+    settings: Settings,
+    cfg: ServerConfig,
+    offer: Offer,
+    form: dict[str, str],
 ) -> dict:
     deny_over_mcp()
-    grant, row = await _locked(db, form.get("code", ""), "code")
+    # A malformed request leaves the code unused.
+    verifier = form.get("code_verifier", "")
+    if not (form.get("code") and form.get("client_id") and _VERIFIER.fullmatch(verifier)):
+        raise TokenError("invalid_request", "code, client_id and code_verifier are required")
+    grant, row = await _locked(db, settings, form["code"], "code")
     if row.used_at is not None:
         await _remove(db, grant, "reuse_detected", token="code")
         raise _invalid_grant()
     ok = (
         row.expires_at > _now()
-        and form.get("client_id") == grant.client_id
-        and form.get("redirect_uri") == row.payload["redirect_uri"]
-        and _verifier_matches(form.get("code_verifier", ""), row.payload["code_challenge"])
+        and form["client_id"] == grant.client_id
+        # May be left out: PKCE already ties the code to whoever asked for it.
+        and form.get("redirect_uri") in (None, row.payload["redirect_uri"])
+        and _verifier_matches(verifier, row.payload["code_challenge"])
+        and await _signed_in(
+            db, await db.get(User, grant.user_id), row.payload.get("session_id", "")
+        )
     )
     if not ok:  # one try per code
         await db.delete(grant)
@@ -382,7 +446,7 @@ async def refresh_tokens(
     form: dict[str, str],
 ) -> dict:
     old = form.get("refresh_token", "")
-    grant, row = await _locked(db, old, "refresh")
+    grant, row = await _locked(db, settings, old, "refresh")
     now = _now()
     if row.used_at is not None and now - row.used_at > REUSE_GRACE:
         await _remove(db, grant, "reuse_detected", token="refresh")
