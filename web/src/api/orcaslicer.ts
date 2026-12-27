@@ -33,6 +33,8 @@ export interface OpenInOrcaSlicerOut {
   iframe_path: string;
   replaced_session: boolean;
   files: OrcaSlicerSessionFile[];
+  /** Script/print-host settings left out of the session's copies (key names). */
+  removed_settings?: string[];
 }
 
 /** An enabled printer the user can see, with the colours loaded in it. */
@@ -50,6 +52,7 @@ export interface AddToOrcaSlicerOut {
   file: OrcaSlicerSessionFile;
   /** Filament preload outcome of this add; filaments apply on the next OrcaSlicer launch. */
   preload?: "applied" | "skipped" | "failed" | null;
+  removed_settings?: string[];
 }
 
 /** Formats OrcaSlicer can open (the backend answers 400 for anything else). */

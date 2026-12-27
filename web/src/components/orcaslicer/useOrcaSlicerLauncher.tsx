@@ -58,6 +58,10 @@ export function useOrcaSlicerLauncher(slug: string, enabled: boolean): OrcaSlice
     toast.error(key ? t(key) : e instanceof ApiError ? e.detail : fallback);
   }
 
+  function warnRemoved(keys: string[] | undefined) {
+    if (keys?.length) toast.warning(t("orcaslicer.removedSettings", { keys: keys.join(", ") }), { duration: 15_000 });
+  }
+
   function run(files: FileOut[], mode: OrcaSlicerOpenMode) {
     if (isInsecureOrcaSlicerContext()) toast.warning(t("orcaslicer.insecure"));
     // A pop-out's click activates the pop-out, not the main window: open through its window.
@@ -69,6 +73,7 @@ export function useOrcaSlicerLauncher(slug: string, enabled: boolean): OrcaSlice
       {
         onSuccess: (out) => {
           toast.success(out.files.length === 1 ? t("orcaslicer.opening", { name: out.files[0].name }) : t("orcaslicer.openingFiles", { count: out.files.length }));
+          warnRemoved(out.removed_settings);
         },
         onError: (e) => fail(e, t("orcaslicer.errGeneric")),
       },
@@ -87,11 +92,13 @@ export function useOrcaSlicerLauncher(slug: string, enabled: boolean): OrcaSlice
     let added = 0;
     let last: "handoff" | "import" = "handoff";
     let preload: string | null = null;
+    const removed = new Set<string>();
     for (const f of files) {
       try {
         const out = await addMut.mutateAsync(f.id);
         last = out.mode;
         preload = out.preload ?? preload;
+        out.removed_settings?.forEach((k) => removed.add(k));
         added += 1;
       } catch (e) {
         fail(e, t("orcaslicer.errAdd"));
@@ -101,6 +108,7 @@ export function useOrcaSlicerLauncher(slug: string, enabled: boolean): OrcaSlice
     if (added === 0) return;
     if (added > 1) toast.success(t("orcaslicer.addedMany", { count: added }));
     else toast.success(t(last === "import" ? "orcaslicer.addedImport" : "orcaslicer.addedHandoff"));
+    warnRemoved([...removed].sort());
     // a running OrcaSlicer reads its filament config only at start (no relaunch endpoint to offer)
     if (last === "handoff" && preload === "applied") toast.info(t("orcaslicer.filamentsNextLaunch"));
   }

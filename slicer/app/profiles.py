@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from app.sanitize import UNSAFE_KEYS
+
 KINDS = ("printer", "process", "filament")
 _DIR_BY_KIND = {"printer": "machine", "process": "process", "filament": "filament"}
 MAX_DEPTH = 16
@@ -13,24 +15,7 @@ MAX_DEPTH = 16
 _HELPER_STEMS = {"filament_name_map", "filaments_color_codes", "filament_id_map"}
 
 
-# Orca/Prusa-family keys that make the slicer run external commands or contact
-# hosts. Client-supplied profiles are untrusted, so these are always dropped:
-# `post_process` executes arbitrary scripts on the exported G-code.
-UNSAFE_KEYS = frozenset(
-    {
-        "post_process",
-        "print_host",
-        "print_host_webui",
-        "printhost_apikey",
-        "printhost_authorization_type",
-        "printhost_cafile",
-        "printhost_password",
-        "printhost_port",
-        "printhost_ssl_ignore_revoke",
-        "printhost_user",
-        "host_type",
-    }
-)
+# Client-supplied profiles are untrusted: UNSAFE_KEYS (scripts, hosts) are always dropped.
 
 
 # App-side bookkeeping stored inside profile data (e.g. ``tdmm_generated_by``);

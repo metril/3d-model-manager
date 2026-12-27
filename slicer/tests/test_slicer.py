@@ -194,6 +194,14 @@ def api(monkeypatch, fake_cli, bbl):
     return TestClient(main.app)
 
 
+def _zip(entries) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, data in entries.items() if isinstance(entries, dict) else entries:
+            z.writestr(name, data)
+    return buf.getvalue()
+
+
 def _body(model=b"ok", **over):
     mod = _client_module()
     req = mod._build_slice_request(
@@ -232,7 +240,7 @@ def test_slice_without_process_profile_uses_printer_only(api, monkeypatch):
     monkeypatch.setattr(runner, "run_slice", spy)
     mod = _client_module()
     req = mod._build_slice_request(
-        model=b"ok",
+        model=_zip({"3D/3dmodel.model": "<model/>"}),
         filename="cube.3mf",
         printer_profile={"name": "A1M 0.4", "inherits": "base", "printer_model": "A1M"},
         process_profile=None,

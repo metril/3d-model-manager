@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import secrets
 import shutil
@@ -23,15 +24,19 @@ from pathlib import Path
 import anyio
 import httpx
 import redis.asyncio as aioredis
+from blake3 import blake3
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.models.library import File, Model, Revision
+from app.pipeline.sanitize3mf import QUIET_KEYS, UnsafeModel, sanitize_model
 from app.services.launcher_token import launcher_headers
 from app.services.server_config import ServerConfig
 from app.services.slicer_naming import _safe_basename
 from app.services.storage_backends import resolve_backend_for_file
+
+logger = logging.getLogger(__name__)
 
 SESSION_TTL_S = 24 * 3600
 ACTIVE_KEY = "tdmm:orcaslicer:active"
@@ -55,6 +60,7 @@ class CreatedSession:
     token: str
     replaced: bool
     files: list[dict]  # [{"id", "name"}]
+    removed_settings: list[str]
 
     @property
     def file_name(self) -> str:
@@ -94,14 +100,41 @@ def unique_basenames(rel_paths: list[str], taken: set[str] | None = None) -> lis
     return out
 
 
-def _copy_in(backend, storage_path: str, dest: Path) -> None:
+def _copy_in(backend, storage_path: str, dest: Path) -> tuple[str, list[str]]:
+    """Writes the session's copy of a library file, without any script/print-host
+    settings it carries. Returns ``(hash of the copy, key names removed)``. The copy
+    appears at ``dest`` only once checked. Blocking: run in a thread."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     for d in (dest.parent.parent, dest.parent):
         d.chmod(0o775)  # mkdir's mode is umask-masked
-    with dest.open("wb") as fh:
-        for chunk in backend.read(storage_path):
-            fh.write(chunk)
-    dest.chmod(0o664)
+    # dot name: hidden from the exchange watcher; same suffix for the sanitizer
+    tmp = dest.with_name(f".{secrets.token_hex(8)}{dest.suffix}")
+    try:
+        with tmp.open("wb") as fh:
+            for chunk in backend.read(storage_path):
+                fh.write(chunk)
+        try:
+            removed = sanitize_model(tmp)
+        except UnsafeModel as exc:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail={
+                    "code": "unsafe_model",
+                    "message": f"{dest.name} was not opened in OrcaSlicer because it could "
+                    f"not be checked for embedded scripts: {exc}.",
+                },
+            ) from None
+        hasher = blake3()
+        with tmp.open("rb") as fh:
+            while chunk := fh.read(1 << 20):
+                hasher.update(chunk)
+        tmp.chmod(0o664)
+        tmp.replace(dest)
+    finally:
+        tmp.unlink(missing_ok=True)
+    if removed:
+        logger.warning("removed embedded settings from %s: %s", dest.name, ", ".join(removed))
+    return hasher.hexdigest(), [k for k in removed if k not in QUIET_KEYS]
 
 
 async def _launcher(
@@ -200,10 +233,14 @@ async def _create(
     }
     if filaments:
         open_body["filaments"] = filaments
+    removed: set[str] = set()
     try:
-        for f, n in zip(files, names, strict=True):
+        for f, n, entry in zip(files, names, record["files"], strict=True):
             backend = await resolve_backend_for_file(db, settings, f)
-            await anyio.to_thread.run_sync(_copy_in, backend, f.storage_path, root / "in" / n)
+            entry["copy_hash"], keys = await anyio.to_thread.run_sync(
+                _copy_in, backend, f.storage_path, root / "in" / n
+            )
+            removed.update(keys)
         await r.set(session_key(token), json.dumps(record), ex=SESSION_TTL_S)
         resp = await _launcher(
             cfg,
@@ -228,6 +265,7 @@ async def _create(
         token=token,
         replaced=prev is not None,
         files=[{"id": f["id"], "name": f["name"]} for f in record["files"]],
+        removed_settings=sorted(removed),
     )
 
 
@@ -272,8 +310,11 @@ async def add(
         (name,) = unique_basenames([file.rel_path], taken)
         dest = in_dir / name
         backend = await resolve_backend_for_file(db, settings, file)
-        await anyio.to_thread.run_sync(_copy_in, backend, file.storage_path, dest)
-        files = [*files, {"id": file.id, "name": name, "source_hash": file.blob_hash}]
+        copy_hash, removed = await anyio.to_thread.run_sync(
+            _copy_in, backend, file.storage_path, dest
+        )
+        entry = {"id": file.id, "name": name, "source_hash": file.blob_hash}
+        files = [*files, {**entry, "copy_hash": copy_hash}]
         new_rec = {k: v for k, v in rec.items() if k not in ("token", "expires_at")}
         for legacy in ("file_id", "file_name", "source_hash"):
             new_rec.pop(legacy, None)
@@ -303,6 +344,7 @@ async def add(
         return {
             "mode": mode,
             "preload": preload,
+            "removed_settings": removed,
             "token": token,
             "file": {"id": file.id, "name": name},
             "files": [{"id": f["id"], "name": f["name"]} for f in files],

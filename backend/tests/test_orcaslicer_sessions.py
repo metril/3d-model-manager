@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import time
+import zipfile
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +26,7 @@ from app.models.printing import Printer
 from app.printers.base import state_key
 from app.services import orcaslicer_sessions as ss
 from app.services import server_config as sc
+from app.services.storage_backends import resolve_backend_for_file
 from app.tasks.orcaslicer_exchange import scan_orcaslicer_exchange
 
 LAUNCHER = "http://launcher.test:3010"
@@ -113,7 +116,7 @@ async def test_create_session(authenticated_client, db_session, seed_file, excha
     }
     assert rds.get(ss.ACTIVE_KEY).decode() == token
     assert json.loads(rds.get(ss.session_key(token)))["files"] == [
-        {"id": f.id, "name": "part.stl", "source_hash": f.blob_hash}
+        {"id": f.id, "name": "part.stl", "source_hash": f.blob_hash, "copy_hash": f.blob_hash}
     ]
     assert 0 < rds.ttl(ss.session_key(token)) <= ss.SESSION_TTL_S
 
@@ -418,6 +421,7 @@ async def test_multi_file_create_dedupes_basenames(
     assert (exchange / tok / "in" / "part (2).stl").read_bytes() == b"solid 2\nendsolid 2\n"
     rec = json.loads(rds.get(ss.session_key(tok)))
     assert [x["source_hash"] for x in rec["files"]] == [f1.blob_hash, f2.blob_hash]
+    assert [x["copy_hash"] for x in rec["files"]] == [f1.blob_hash, f2.blob_hash]
     assert (
         await authenticated_client.post(
             f"/api/models/{model.slug}/orcaslicer", json={"file_ids": []}
@@ -445,6 +449,7 @@ async def test_add_to_session(authenticated_client, db_session, seed_file, excha
         "mode": "handoff",
         "file": {"id": f2.id, "name": "second.stl"},
         "preload": None,
+        "removed_settings": [],
     }
     assert json.loads(add.calls.last.request.content) == {"path": f"/exchange/{tok}/in/second.stl"}
     assert (exchange / tok / "in" / "second.stl").exists()
@@ -769,3 +774,71 @@ async def test_orcaslicer_printers_list(authenticated_client, db_session, rds) -
             "connected": False,
         }
     ]
+
+
+# -- embedded scripts never reach the session -------------------------------
+
+
+def _3mf(**settings) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("3D/3dmodel.model", "<model/>")
+        z.writestr("Metadata/project_settings.config", json.dumps(settings))
+        z.writestr("Metadata/process_settings_1.config", json.dumps(settings))
+    return buf.getvalue()
+
+
+SCRIPTED = _3mf(post_process=["/usr/bin/touch /tmp/marker"], printer_agent="x", layer_height="0.2")
+
+
+def _cleaned(path: Path) -> bool:
+    with zipfile.ZipFile(path) as z:
+        return all(b"post_process" not in z.read(n) for n in z.namelist())
+
+
+@respx.mock
+async def test_session_copies_have_no_scripts(
+    authenticated_client, db_session, seed_file, exchange, rds
+) -> None:
+    model, rev, f = await _model(db_session, seed_file, "st-clean", "plain.stl")
+    bad = await seed_file(model, rev, "bad.3mf", SCRIPTED)
+    also = await seed_file(model, rev, "also.3mf", _3mf(post_process=["x"], n="2"))
+    broken = await seed_file(model, rev, "broken.3mf", b"not a zip")
+    await _enable()
+    opened = respx.post(f"{LAUNCHER}/open").respond(202, json={})
+    respx.post(f"{LAUNCHER}/add").respond(202, json={"mode": "handoff"})
+    respx.post(f"{LAUNCHER}/provision").respond(200, json={})
+    base = f"/api/models/{model.slug}/files"
+
+    r = await authenticated_client.post(f"{base}/{broken.id}/orcaslicer")
+    assert r.status_code == 422 and r.json()["detail"]["code"] == "unsafe_model"
+    assert "broken.3mf was not opened" in r.json()["detail"]["message"]
+    assert not opened.called and rds.get(ss.ACTIVE_KEY) is None
+
+    r = await authenticated_client.post(f"{base}/{bad.id}/orcaslicer")
+    assert r.status_code == 201, r.text
+    assert r.json()["removed_settings"] == ["post_process"]
+    token = r.json()["token"]
+    in_dir = exchange / token / "in"
+    assert _cleaned(in_dir / "bad.3mf")
+
+    r = await authenticated_client.post(f"{base}/{also.id}/orcaslicer/add")
+    assert r.status_code == 200 and r.json()["removed_settings"] == ["post_process"]
+    assert _cleaned(in_dir / "also.3mf")
+    r = await authenticated_client.post(f"{base}/{broken.id}/orcaslicer/add")
+    assert r.status_code == 422
+    assert sorted(p.name for p in in_dir.iterdir()) == ["also.3mf", "bad.3mf"]
+
+    # the library originals are untouched, and nothing the user didn't change comes back
+    backend = await resolve_backend_for_file(db_session, get_settings(), bad)
+    assert b"".join(backend.read(bad.storage_path)) == SCRIPTED
+    before = len((await db_session.execute(select(File.id))).all())
+    for p in in_dir.iterdir():
+        _drop(p, p.read_bytes())
+    _drop(exchange / token / "copy.3mf", (in_dir / "bad.3mf").read_bytes())
+    scan_orcaslicer_exchange()
+    assert len((await db_session.execute(select(File.id))).all()) == before
+    # a real save is still imported
+    _drop(in_dir / "bad.3mf", _3mf(layer_height="0.3"), age=1800)
+    scan_orcaslicer_exchange()
+    assert len((await db_session.execute(select(File.id))).all()) == before + 1
