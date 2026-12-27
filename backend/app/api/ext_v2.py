@@ -15,19 +15,21 @@ printing behave exactly as in the UI.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import (
     APIRouter,
     Body,
     Depends,
     HTTPException,
+    Path,
     Query,
     Request,
     Response,
     status,
 )
 from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -57,15 +59,16 @@ from app.schemas.printers import (
 )
 from app.schemas.queue import QueueEnqueueIn, QueueReorderIn
 from app.schemas.slicing import SliceJobIn
-from app.services import api_tokens, camera_http, derivatives, library
+from app.services import api_tokens, camera_http, derivatives, ext_openapi, library
 from app.services import queue as queue_service
 from app.services import slice_jobs as slice_service
 from app.services.app_config import get_app_config
+from app.services.ext_openapi import errors
 from app.services.key_auth import KeyAuth, require_key
 from app.services.key_auth import audit as _audit
 from app.services.printer_status import active_job_rows
 
-router = APIRouter(prefix="/ext/v2", tags=["ext-v2"])
+router = APIRouter(prefix="/ext/v2")
 
 # Control commands a key may issue through the command bus (generic
 # ``gcode``/``jog``/``extrude``/AMS/k-profile/firmware stay session-only).
@@ -101,6 +104,7 @@ def need(scope: Literal["read", "control", "queue", "upload"]):
         yield auth
         await _audit(db, request, auth, f"api_key:{request.method.lower()}")
 
+    dep.x_scope = scope  # read by services.ext_openapi
     return dep
 
 
@@ -109,6 +113,31 @@ _READ = need("read")
 _CONTROL = need("control")
 _QUEUE = need("queue")
 _UPLOAD = need("upload")
+
+PrinterId = Annotated[int, Path(description="Printer id.")]
+ModelId = Annotated[int, Path(description="Model id.")]
+EntryId = Annotated[int, Path(description="Queue entry id.")]
+
+_NO_PRINTER = "No such printer, or it is not in the key's printer list."
+_NO_ENTRY = "No such queue entry."
+
+
+def _example(value: dict) -> dict:
+    return {"requestBody": {"content": {"application/json": {"example": value}}}}
+
+
+class ControlBody(BaseModel):
+    """Documents the body of ``control``; the command bus validates it."""
+
+    target: Literal["nozzle", "bed", "chamber"] | None = Field(
+        None, description="temperature: which heater."
+    )
+    value: int | None = Field(None, description="temperature: degrees C.")
+    fan: Literal["part", "aux", "chamber"] | None = Field(None, description="fan: which fan.")
+    pct: int | None = Field(None, ge=0, le=100, description="fan: speed in percent.")
+    on: bool | None = Field(None, description="light: on or off.")
+    level: int | None = Field(None, ge=1, le=4, description="speed: level 1 to 4.")
+    mode: Literal["cooling", "heating"] | None = Field(None, description="airduct: the mode.")
 
 
 def _visible(auth: KeyAuth, printer_id: int) -> None:
@@ -126,7 +155,19 @@ def _own_or_admin(auth: KeyAuth, created_by: int | None) -> None:
 # -- meta ---------------------------------------------------------------------
 
 
-@router.get("/ping")
+@router.get("/openapi.json", include_in_schema=False)
+async def openapi_document(request: Request) -> dict:
+    """Public, like the app's own ``/openapi.json``."""
+    return ext_openapi.cached(request.app)
+
+
+@router.get(
+    "/ping",
+    tags=["Key"],
+    summary="Check the key",
+    description="Works with any key. Shows its scopes, printer list and expiry.",
+    response_description="The key.",
+)
 async def ping(auth: KeyAuth = Depends(require_key)) -> dict:
     k = auth.key
     return {
@@ -145,7 +186,14 @@ async def ping(auth: KeyAuth = Depends(require_key)) -> dict:
 # -- printers: status (read) + control ----------------------------------------
 
 
-@router.get("/printers", response_model=list[PrinterOut])
+@router.get(
+    "/printers",
+    response_model=list[PrinterOut],
+    tags=["Printers"],
+    summary="List printers",
+    description="The printers this key can reach.",
+    response_description="The printers.",
+)
 async def list_printers(
     db: AsyncSession = Depends(get_db), auth: KeyAuth = Depends(_READ)
 ) -> list[PrinterOut]:
@@ -160,9 +208,17 @@ async def list_printers(
     return [PrinterOut.from_model(p) for p in rows]
 
 
-@router.get("/printers/{printer_id}/status", response_model=PrinterStatusOut)
+@router.get(
+    "/printers/{printer_id}/status",
+    response_model=PrinterStatusOut,
+    tags=["Printers"],
+    summary="Get live status",
+    description="Temperatures, progress, AMS and the current job.",
+    response_description="The status.",
+    responses=errors({404: _NO_PRINTER}),
+)
 async def printer_status(
-    printer_id: int,
+    printer_id: PrinterId,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     auth: KeyAuth = Depends(_READ),
@@ -193,9 +249,25 @@ async def _camera_options(db: AsyncSession, settings: Settings, printer_id: int)
     return dict(printer.options or {})
 
 
-@router.get("/printers/{printer_id}/camera/snapshot")
+@router.get(
+    "/printers/{printer_id}/camera/snapshot",
+    response_class=Response,
+    tags=["Printers"],
+    summary="Get one camera picture",
+    description="The current frame. Needs print access to the printer.",
+    responses={
+        200: {"description": "A JPEG picture.", "content": {"image/jpeg": {}}},
+        **errors(
+            {
+                403: "The key's owner has no print access to this printer.",
+                404: "No such printer, or it has no supported camera.",
+                503: "The camera is warming up (see Retry-After), or printers are turned off.",
+            }
+        ),
+    },
+)
 async def camera_snapshot(
-    printer_id: int,
+    printer_id: PrinterId,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     auth: KeyAuth = Depends(_READ),
@@ -205,10 +277,28 @@ async def camera_snapshot(
     return await camera_http.snapshot_response(settings, printer_id, options)
 
 
-@router.get("/printers/{printer_id}/camera/stream")
+@router.get(
+    "/printers/{printer_id}/camera/stream",
+    response_class=StreamingResponse,
+    tags=["Printers"],
+    summary="Watch the camera",
+    description="A live MJPEG stream. Needs print access to the printer.",
+    responses={
+        200: {"description": "The stream.", "content": {"multipart/x-mixed-replace": {}}},
+        **errors(
+            {
+                403: "The key's owner has no print access to this printer.",
+                404: "No such printer, or it has no supported camera.",
+                503: "Printers are turned off.",
+            }
+        ),
+    },
+)
 async def camera_stream(
-    printer_id: int,
-    fps: int | None = Query(default=None, ge=1, le=camera_http.MAX_FPS),
+    printer_id: PrinterId,
+    fps: int | None = Query(
+        default=None, ge=1, le=camera_http.MAX_FPS, description="Frames per second."
+    ),
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     auth: KeyAuth = Depends(_READ),
@@ -220,9 +310,18 @@ async def camera_stream(
     return await camera_http.stream_response(settings, printer_id, options, fps)
 
 
-@router.post("/printers/{printer_id}/camera/token", response_model=CameraUrlsOut)
+@router.post(
+    "/printers/{printer_id}/camera/token",
+    response_model=CameraUrlsOut,
+    tags=["Printers"],
+    summary="Get camera links",
+    response_description="The stream and snapshot links and when they stop working.",
+    responses=errors(
+        {403: "The key's owner has no print access to this printer.", 404: _NO_PRINTER}
+    ),
+)
 async def camera_token(
-    printer_id: int,
+    printer_id: PrinterId,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     auth: KeyAuth = Depends(_READ),
@@ -232,9 +331,20 @@ async def camera_token(
     return await printers_api.mint_camera_token(printer_id, db, settings, auth.ctx)
 
 
-@router.get("/printers/{printer_id}/thumbnail")
+@router.get(
+    "/printers/{printer_id}/thumbnail",
+    response_class=Response,
+    tags=["Printers"],
+    summary="Get the current plate picture",
+    responses={
+        200: {"description": "A PNG picture of the plate.", "content": {"image/png": {}}},
+        **errors(
+            {304: "Not modified.", 404: "No such printer, or no picture for the current job."}
+        ),
+    },
+)
 async def printer_thumbnail(
-    printer_id: int,
+    printer_id: PrinterId,
     request: Request,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -260,11 +370,19 @@ async def printer_thumbnail(
 # -- print jobs (read) + direct print (queue) ---------------------------------
 
 
-@router.get("/print-jobs", response_model=list[PrintJobOut])
+@router.get(
+    "/print-jobs",
+    response_model=list[PrintJobOut],
+    tags=["Printers"],
+    summary="List print jobs",
+    description="Print history of the printers this key can reach, newest first.",
+    response_description="The jobs.",
+    responses=errors({404: _NO_PRINTER}),
+)
 async def list_print_jobs(
-    printer_id: int | None = Query(default=None),
-    limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    printer_id: int | None = Query(default=None, description="Only this printer."),
+    limit: int = Query(50, ge=1, le=200, description="Jobs to return."),
+    offset: int = Query(0, ge=0, description="Jobs to skip."),
     db: AsyncSession = Depends(get_db),
     auth: KeyAuth = Depends(_READ),
 ) -> list[PrintJobOut]:
@@ -287,9 +405,22 @@ async def list_print_jobs(
     "/printers/{printer_id}/print",
     status_code=status.HTTP_201_CREATED,
     response_model=PrintJobOut,
+    tags=["Printers"],
+    summary="Start a print",
+    description="Sends a sliced file to a printer. When the queue must be used, this answers "
+    "409 queue_required.",
+    response_description="The new print job.",
+    responses=errors(
+        {
+            404: "No such printer or file.",
+            409: "The printer is not ready, is disabled, or the print is held.",
+            503: "The print could not be queued. Retry.",
+        }
+    ),
+    openapi_extra=_example({"file_id": 42, "plate": 1, "use_ams": False}),
 )
 async def start_print(
-    printer_id: int,
+    printer_id: PrinterId,
     payload: PrintRequest,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -333,7 +464,7 @@ async def _command(
 
 def _simple(command: str):
     async def endpoint(
-        printer_id: int,
+        printer_id: PrinterId,
         db: AsyncSession = Depends(get_db),
         settings: Settings = Depends(get_settings),
         auth: KeyAuth = Depends(_CONTROL),
@@ -344,14 +475,56 @@ def _simple(command: str):
     return endpoint
 
 
+_PENDING = "Sent, but the printer has not answered yet."
+_COMMAND_ERRORS = errors(
+    {202: _PENDING, 404: _NO_PRINTER, 409: "The printer is offline or refuses in its state."}
+)
+
 for _cmd in ("pause", "resume", "stop"):
-    router.add_api_route(f"/printers/{{printer_id}}/{_cmd}", _simple(_cmd), methods=["POST"])
+    router.add_api_route(
+        f"/printers/{{printer_id}}/{_cmd}",
+        _simple(_cmd),
+        methods=["POST"],
+        tags=["Printers"],
+        summary=f"{_cmd.title()} the print",
+        description=f"{_cmd.title()}s the running print.",
+        response_description="The printer accepted the command.",
+        responses=_COMMAND_ERRORS,
+    )
 
 
-@router.post("/printers/{printer_id}/control/{name}")
+@router.post(
+    "/printers/{printer_id}/control/{name}",
+    tags=["Printers"],
+    summary="Send a control",
+    description="The body depends on the name:\n\n"
+    '- ``temperature``: ``{"target": "nozzle" | "bed" | "chamber", "value": 60}``\n'
+    '- ``fan``: ``{"fan": "part" | "aux" | "chamber", "pct": 50}``\n'
+    '- ``light``: ``{"on": true}``\n'
+    '- ``speed``: ``{"level": 2}`` (1 to 4)\n'
+    '- ``airduct``: ``{"mode": "cooling" | "heating"}``\n'
+    "- ``home``, ``clear-hms``: no body",
+    response_description="The printer accepted the command.",
+    responses={
+        **_COMMAND_ERRORS,
+        **errors(
+            {
+                404: "No such printer or control name.",
+                422: "A bad value, or something this printer model does not have.",
+            }
+        ),
+    },
+    openapi_extra=_example({"target": "bed", "value": 60}),
+)
 async def control(
-    printer_id: int,
-    name: str,
+    printer_id: PrinterId,
+    name: Annotated[
+        str,
+        Path(
+            description="temperature, fan, light, speed, airduct, home or clear-hms.",
+            json_schema_extra={"enum": sorted(CONTROL_COMMANDS)},
+        ),
+    ],
     body: dict = _BODY,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -366,12 +539,21 @@ async def control(
     return await _command(db, settings, auth, printer_id, command, body)
 
 
+control.body_model = ControlBody  # read by services.ext_openapi
+
+
 # -- queue --------------------------------------------------------------------
 
 
-@router.get("/queue")
+@router.get(
+    "/queue",
+    tags=["Queue and slicing"],
+    summary="List the queue",
+    description="Queue entries this key can see, in order.",
+    response_description="The entries.",
+)
 async def list_queue(
-    include_done: bool = False,
+    include_done: Annotated[bool, Query(description="Also show finished entries.")] = False,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     auth: KeyAuth = Depends(_READ),
@@ -388,9 +570,15 @@ async def list_queue(
     return out
 
 
-@router.get("/models/{model_id}/printables")
+@router.get(
+    "/models/{model_id}/printables",
+    tags=["Queue and slicing"],
+    summary="List printable files",
+    response_description="The sliced files.",
+    responses=errors({404: "No such model."}),
+)
 async def model_printables(
-    model_id: int,
+    model_id: ModelId,
     db: AsyncSession = Depends(get_db),
     auth: KeyAuth = Depends(_READ),
 ) -> list[dict]:
@@ -426,7 +614,22 @@ async def model_printables(
     ]
 
 
-@router.post("/queue", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/queue",
+    status_code=status.HTTP_201_CREATED,
+    tags=["Queue and slicing"],
+    summary="Add to the queue",
+    description="Queues a file, or a model. A key with a printer list must send printer_id.",
+    response_description="The new entry.",
+    responses=errors(
+        {
+            200: "The model was already queued: the existing entry.",
+            404: "No such model, file, printer or recipe.",
+            409: "It cannot be queued in the current state.",
+        }
+    ),
+    openapi_extra=_example({"file_id": 42, "model_id": 7, "printer_id": 1, "copies": 1}),
+)
 async def enqueue(
     payload: QueueEnqueueIn,
     response: Response,
@@ -462,9 +665,18 @@ async def _guard_entry(db: AsyncSession, auth: KeyAuth, entry_id: int) -> None:
     _own_or_admin(auth, entry.created_by_user_id)
 
 
-@router.patch("/queue/{entry_id}")
+@router.patch(
+    "/queue/{entry_id}",
+    tags=["Queue and slicing"],
+    summary="Change a queue entry",
+    description="Moves, retargets or reschedules an entry you created (admins: any). Only the "
+    "fields sent are applied.",
+    response_description="The queue after the change.",
+    responses=errors({404: _NO_ENTRY, 409: "The entry cannot be changed in its state."}),
+    openapi_extra=_example({"position": 1}),
+)
 async def reorder(
-    entry_id: int,
+    entry_id: EntryId,
     payload: QueueReorderIn,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -474,9 +686,17 @@ async def reorder(
     return await queue_service.update_entry(db, settings, entry_id, payload, auth.ctx)
 
 
-@router.delete("/queue/{entry_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/queue/{entry_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    tags=["Queue and slicing"],
+    summary="Remove a queue entry",
+    description="Removes an entry you created (admins: any).",
+    response_description="Removed.",
+    responses=errors({404: _NO_ENTRY, 409: "It is slicing or printing: cancel that first."}),
+)
 async def cancel(
-    entry_id: int,
+    entry_id: EntryId,
     db: AsyncSession = Depends(get_db),
     auth: KeyAuth = Depends(_QUEUE),
 ) -> None:
@@ -487,9 +707,23 @@ async def cancel(
 # -- slice-only jobs -----------------------------------------------------------
 
 
-@router.post("/files/{file_id}/slice", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/files/{file_id}/slice",
+    status_code=status.HTTP_201_CREATED,
+    tags=["Queue and slicing"],
+    summary="Slice a file",
+    description="Starts a slice job on a file of your own model (admins: any model).",
+    response_description="The slice job.",
+    responses=errors(
+        {
+            404: "No such file or recipe.",
+            409: "The slicer is off, or the file does not fit.",
+        }
+    ),
+    openapi_extra=_example({"recipe_id": 3, "plate": 1}),
+)
 async def start_slice(
-    file_id: int,
+    file_id: Annotated[int, Path(description="File id.")],
     payload: SliceJobIn,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -501,9 +735,16 @@ async def start_slice(
     return await slice_service.create_job(db, settings, file_id, payload, auth.ctx.user.id)
 
 
-@router.get("/slice-jobs/{job_id}")
+@router.get(
+    "/slice-jobs/{job_id}",
+    tags=["Queue and slicing"],
+    summary="Get a slice job",
+    description="Progress and result of a slice job.",
+    response_description="The slice job.",
+    responses=errors({404: "No such slice job."}),
+)
 async def get_slice_job(
-    job_id: str,
+    job_id: Annotated[str, Path(description="Slice job id.")],
     db: AsyncSession = Depends(get_db),
     auth: KeyAuth = Depends(_READ),
 ):
@@ -519,7 +760,16 @@ async def get_slice_job(
 # -- library: models, upload, import ---------------------------------------------
 
 
-@router.post("/models", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/models",
+    status_code=status.HTTP_201_CREATED,
+    tags=["Upload and import"],
+    summary="Create a model",
+    description="Creates an empty model you own.",
+    response_description="The new model.",
+    responses=errors({503: "Storage is not connected."}),
+    openapi_extra=_example({"name": "Benchy"}),
+)
 async def create_model(
     payload: ModelCreate,
     db: AsyncSession = Depends(get_db),
@@ -530,9 +780,18 @@ async def create_model(
     return await models_api.create_model(payload, db, backend, settings, auth.ctx)
 
 
-@router.post("/models/{model_id}/revisions", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/models/{model_id}/revisions",
+    status_code=status.HTTP_201_CREATED,
+    tags=["Upload and import"],
+    summary="Add a revision",
+    description="Adds a revision to your own model (admins: any model).",
+    response_description="The new revision.",
+    responses=errors({404: "No such model.", 503: "Storage is not connected."}),
+    openapi_extra=_example({"name": "v2", "note": "Thicker walls"}),
+)
 async def create_revision(
-    model_id: int,
+    model_id: ModelId,
     payload: RevisionCreate,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
@@ -542,14 +801,39 @@ async def create_revision(
     return await revisions_api.create_revision(model_id, payload, db, backend, settings, auth.ctx)
 
 
-@router.put("/uploads", status_code=status.HTTP_201_CREATED)
+@router.put(
+    "/uploads",
+    status_code=status.HTTP_201_CREATED,
+    tags=["Upload and import"],
+    summary="Upload a file",
+    description="Send the file as the raw body. replace=true overwrites the file at that path.",
+    response_description="The stored file.",
+    responses=errors(
+        {
+            400: "The body is empty.",
+            404: "No such model or revision.",
+            409: "The path exists, or the library already has this content (send "
+            "allow_duplicate=true).",
+            413: "The file is too large.",
+            503: "The upload could not be stored or queued. Retry.",
+        }
+    ),
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"application/octet-stream": {"schema": {"format": "binary"}}},
+        }
+    },
+)
 async def upload_file(
     request: Request,
-    model_id: int,
-    revision_id: int,
-    rel_path: str,
-    replace: bool = False,
-    allow_duplicate: bool = False,
+    model_id: Annotated[int, Query(description="Model id.")],
+    revision_id: Annotated[int, Query(description="Revision id of that model.")],
+    rel_path: Annotated[str, Query(description="Path of the file inside the revision.")],
+    replace: Annotated[bool, Query(description="Overwrite the file at that path.")] = False,
+    allow_duplicate: Annotated[
+        bool, Query(description="Store it even if the library already has this content.")
+    ] = False,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     auth: KeyAuth = Depends(_UPLOAD),
@@ -559,7 +843,17 @@ async def upload_file(
     )
 
 
-@router.post("/imports", status_code=status.HTTP_201_CREATED, response_model=ImportOut)
+@router.post(
+    "/imports",
+    status_code=status.HTTP_201_CREATED,
+    response_model=ImportOut,
+    tags=["Upload and import"],
+    summary="Import from a URL",
+    description="Imports a model from a gallery page.",
+    response_description="The new import.",
+    responses=errors({200: "This URL was already imported: the existing import."}),
+    openapi_extra=_example({"url": "https://www.printables.com/model/3161-3d-benchy"}),
+)
 async def create_import(
     payload: ImportCreate,
     response: Response,

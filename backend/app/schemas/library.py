@@ -65,8 +65,8 @@ def _validate_metadata(value: dict[str, str] | None) -> dict[str, str] | None:
 
 
 class ModelCreate(BaseModel):
-    name: ModelName
-    description: Text | None = None
+    name: ModelName = Field(description="Model name.")
+    description: Text | None = Field(None, description="Model description.")
 
 
 class ModelPatch(BaseModel):
@@ -462,8 +462,8 @@ class NoteOut(BaseModel):
 
 
 class RevisionCreate(BaseModel):
-    name: RevisionName | None = None
-    note: Text | None = None
+    name: RevisionName | None = Field(None, description="Revision name.")
+    note: Text | None = Field(None, description="What changed.")
 
 
 class RevisionSummary(BaseModel):

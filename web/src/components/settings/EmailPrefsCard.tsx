@@ -11,6 +11,8 @@ const ROWS: { key: keyof EmailPrefs; label: string }[] = [
   { key: "notify_print_complete", label: "emailPrefs.complete" },
   { key: "notify_print_failed", label: "emailPrefs.failed" },
   { key: "notify_print_stopped", label: "emailPrefs.stopped" },
+  // Shown only when the server returns it.
+  { key: "api_key_expiry", label: "emailPrefs.keyExpiry" },
 ];
 
 export function EmailPrefsCard() {
@@ -23,16 +25,12 @@ export function EmailPrefsCard() {
 function Form({ data }: { data: EmailPrefsOut }) {
   const { t } = useTranslation();
   const update = useUpdateEmailPrefs();
-  const pick = (d: EmailPrefs) => ({
-    notify_print_start: d.notify_print_start,
-    notify_print_complete: d.notify_print_complete,
-    notify_print_failed: d.notify_print_failed,
-    notify_print_stopped: d.notify_print_stopped,
-  });
+  const rows = ROWS.filter(({ key }) => data[key] !== undefined);
+  const pick = (d: EmailPrefs) => Object.fromEntries(rows.map(({ key }) => [key, d[key]])) as unknown as EmailPrefs;
   const [staged, setStaged] = useState<Partial<Record<keyof EmailPrefs, boolean>>>({});
   const value = (key: keyof EmailPrefs) => (staged[key] ?? data[key]) as boolean;
-  const count = ROWS.filter(({ key }) => value(key) !== data[key]).length;
-  const body = () => ({ ...pick(data), ...Object.fromEntries(ROWS.map(({ key }) => [key, value(key)])) });
+  const count = rows.filter(({ key }) => value(key) !== data[key]).length;
+  const body = () => ({ ...pick(data), ...Object.fromEntries(rows.map(({ key }) => [key, value(key)])) });
   const { managed } = useSettingsFormEntry("email-prefs", {
     count,
     save: async () => {
@@ -55,7 +53,7 @@ function Form({ data }: { data: EmailPrefsOut }) {
       </CardHeader>
       <CardContent className="space-y-2">
         {!data.has_email && <p className="text-sm text-muted-foreground">{t("emailPrefs.noEmail")}</p>}
-        {ROWS.map(({ key, label }) => (
+        {rows.map(({ key, label }) => (
           <label key={key} className="flex items-center gap-2 text-sm">
             <input
               type="checkbox"

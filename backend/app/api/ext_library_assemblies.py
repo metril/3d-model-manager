@@ -4,30 +4,64 @@ translate HTTP; the rules are in ``services.assemblies`` and
 
 from __future__ import annotations
 
-import anyio
-from fastapi import APIRouter, Request, Response, status
+from typing import Annotated
 
-from app.api.ext_library import DB, Config, Key, LibraryRoute
+import anyio
+from fastapi import APIRouter, Query, Request, Response, status
+
+from app.api.ext_library import DB, Config, FileId, Key, LibraryRoute, VersionId
 from app.schemas.assemblies import (
     MAX_BODY,
+    AssemblyIn,
     AssemblyOut,
+    DesignSourceIn,
     DesignSourceOut,
     FilePartsOut,
 )
 from app.services import assemblies, assembly_views, design_sources
+from app.services.ext_openapi import errors
 from app.services.library import OpError
 
-router = APIRouter(prefix="/ext/v2/library", tags=["library"], route_class=LibraryRoute)
+router = APIRouter(prefix="/ext/v2/library", tags=["Library"], route_class=LibraryRoute)
 
 _BODY_TIMEOUT_S = 60
 
-_PUT = {
-    "parameters": [
-        {"name": name, "in": "header", "required": False, "schema": {"type": "string"}}
-        for name in ("If-Match", "If-None-Match")
-    ],
-    "requestBody": {"required": True, "content": {"application/json": {"schema": {}}}},
+_HEADERS = {
+    "If-Match": 'To update: the version you read, such as "v3".',
+    "If-None-Match": "To create: *.",
 }
+
+
+def _put(example: dict) -> dict:
+    return {
+        "parameters": [
+            {
+                "name": name,
+                "in": "header",
+                "required": False,
+                "description": text,
+                "schema": {"type": "string"},
+            }
+            for name, text in _HEADERS.items()
+        ],
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": {}, "example": example}},
+        },
+    }
+
+
+def _put_errors(missing: str, *, conflict: str | None = None) -> dict:
+    described = {
+        403: "Only the model's creator can change it.",
+        404: missing,
+        408: "The body stalled.",
+        412: "Someone else changed the record first.",
+        428: "Send If-Match or If-None-Match.",
+    }
+    if conflict:
+        described[409] = conflict
+    return errors(described)
 
 
 async def read_body(request: Request) -> bytes:
@@ -55,21 +89,46 @@ def etag(response: Response, version: int | None) -> None:
         response.headers["ETag"] = f'"v{version}"'
 
 
-@router.get("/files/{file_id}/parts", response_model=FilePartsOut)
-async def get_file_parts(file_id: int, db: DB, settings: Config, actor: Key):
+@router.get(
+    "/files/{file_id}/parts",
+    response_model=FilePartsOut,
+    summary="List the parts of a file",
+    description="The parts inside a multi-part file, once it has been processed.",
+    response_description="The parts and whether they are ready.",
+    responses=errors({404: "No such file."}),
+)
+async def get_file_parts(file_id: FileId, db: DB, settings: Config, actor: Key):
     return await assemblies.get_file_parts(db, settings, actor, file_id)
 
 
-@router.get("/files/{file_id}/design-source", response_model=DesignSourceOut)
-async def get_design_source(file_id: int, response: Response, db: DB, settings: Config, actor: Key):
+@router.get(
+    "/files/{file_id}/design-source",
+    response_model=DesignSourceOut,
+    summary="Get CAD details",
+    description="The CAD details of a file. ETag carries its version.",
+    response_description="The record.",
+    responses=errors({404: "No such file, or it is not a design source."}),
+)
+async def get_design_source(
+    file_id: FileId, response: Response, db: DB, settings: Config, actor: Key
+):
     out = await design_sources.get_design_source(db, settings, actor, file_id)
     etag(response, out.version)
     return out
 
 
-@router.put("/files/{file_id}/design-source", response_model=DesignSourceOut, openapi_extra=_PUT)
+@router.put(
+    "/files/{file_id}/design-source",
+    response_model=DesignSourceOut,
+    summary="Set CAD details",
+    description="Replaces the whole record; a field left out is cleared. Send If-None-Match: * "
+    'to create it, or If-Match: "v3" with the version you read to update it.',
+    response_description="The stored record.",
+    responses=_put_errors("No such file."),
+    openapi_extra=_put({"tool": "FreeCAD", "design_name": "Desk hook", "units": "mm"}),
+)
 async def put_design_source(
-    file_id: int, request: Request, response: Response, db: DB, settings: Config, actor: Key
+    file_id: FileId, request: Request, response: Response, db: DB, settings: Config, actor: Key
 ):
     version = expected(request)
     await db.commit()  # hold nothing while the body arrives
@@ -80,16 +139,42 @@ async def put_design_source(
     return out
 
 
-@router.get("/versions/{version_id}/assembly", response_model=AssemblyOut)
-async def get_assembly(version_id: int, response: Response, db: DB, settings: Config, actor: Key):
+@router.get(
+    "/versions/{version_id}/assembly",
+    response_model=AssemblyOut,
+    summary="Get an assembly",
+    description="The assembly and exploded views of a version. ETag carries its version.",
+    response_description="The assembly.",
+    responses=errors({404: "No such version, or it has no assembly."}),
+)
+async def get_assembly(
+    version_id: VersionId, response: Response, db: DB, settings: Config, actor: Key
+):
     out = await assemblies.get_assembly(db, settings, actor, version_id)
     etag(response, out.version)
     return out
 
 
-@router.put("/versions/{version_id}/assembly", response_model=AssemblyOut, openapi_extra=_PUT)
+@router.put(
+    "/versions/{version_id}/assembly",
+    response_model=AssemblyOut,
+    summary="Set an assembly",
+    description="Replaces the whole assembly of the current version. Send If-None-Match: * to "
+    'create it, or If-Match: "v3" with the version you read to update it.',
+    response_description="The stored assembly.",
+    responses=_put_errors(
+        "No such version.",
+        conflict="The version is not current, or a referenced file is still being processed.",
+    ),
+    openapi_extra=_put({"components": [{"id": "lid", "name": "Lid", "ref": {"path": "lid.stl"}}]}),
+)
 async def put_assembly(
-    version_id: int, request: Request, response: Response, db: DB, settings: Config, actor: Key
+    version_id: VersionId,
+    request: Request,
+    response: Response,
+    db: DB,
+    settings: Config,
+    actor: Key,
 ):
     version = expected(request)
     await db.commit()
@@ -100,25 +185,39 @@ async def put_assembly(
     return out
 
 
+put_design_source.body_model = DesignSourceIn  # read by services.ext_openapi
+put_assembly.body_model = AssemblyIn
+
+
 _IMAGE_RESPONSES = {
-    200: {"content": {"image/png": {}}},
-    202: {"description": "Being drawn: ask again after Retry-After"},
-    304: {"description": "Not modified"},
+    200: {"description": "The picture.", "content": {"image/png": {}}},
+    **errors(
+        {
+            202: "Being drawn: ask again after Retry-After",
+            304: "Not modified",
+            404: "No such version, assembly or view.",
+            409: "It cannot be drawn yet. See the error code.",
+            503: "The picture could not be queued. Retry.",
+        }
+    ),
 }
 
 
 @router.get(
     "/versions/{version_id}/assembly/image",
     response_class=Response,
+    summary="Get an assembly picture",
+    description="A 1024 px PNG, assembled, or fully exploded with ``view``. Answers 202 while "
+    "it is being drawn.",
     responses=_IMAGE_RESPONSES,
 )
 async def get_assembly_image(
-    version_id: int,
+    version_id: VersionId,
     request: Request,
     db: DB,
     settings: Config,
     actor: Key,
-    view: str | None = None,
+    view: Annotated[str | None, Query(description="Id of an exploded view.")] = None,
 ):
     """1024 px PNG: assembled, or with ``view`` fully exploded."""
     image = await assembly_views.lookup(db, settings, actor, version_id, view)

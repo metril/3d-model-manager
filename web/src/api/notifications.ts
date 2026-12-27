@@ -224,6 +224,8 @@ export interface EmailPrefs {
   notify_print_complete: boolean;
   notify_print_failed: boolean;
   notify_print_stopped: boolean;
+  /** Absent on a server that doesn't send expiry mail. */
+  api_key_expiry?: boolean;
 }
 export interface EmailPrefsOut extends EmailPrefs {
   smtp_configured: boolean;

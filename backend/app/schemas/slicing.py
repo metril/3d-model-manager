@@ -236,17 +236,19 @@ class SlicerHealthOut(BaseModel):
 
 
 class SliceJobIn(BaseModel):
-    recipe_id: int | None = None
-    plate: int | None = Field(None, ge=1)
+    recipe_id: int | None = Field(None, description="Recipe to slice with.")
+    plate: int | None = Field(None, ge=1, description="Plate number.")
     # Slice even when the part doesn't fit the recipe's printer bed.
-    force: bool = False
+    force: bool = Field(False, description="Slice even if the part does not fit the bed.")
     # Deprecated alias for ``base="file"``.
-    file_settings: bool = False
-    base: SliceBase | None = None
-    overrides: SliceOverrides | None = None
+    file_settings: bool = Field(False, description='Deprecated alias for base="file".')
+    base: SliceBase | None = Field(
+        None, description="Slice from the file's own settings or the recipe."
+    )
+    overrides: SliceOverrides | None = Field(None, description="Settings to change for this slice.")
     # The printer the slice targets (resolves the printer profile for a
     # recipe-less file-settings slice).
-    printer_id: int | None = None
+    printer_id: int | None = Field(None, description="Printer the slice is for.")
 
 
 class SliceJobOut(BaseModel):

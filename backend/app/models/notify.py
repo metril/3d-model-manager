@@ -98,6 +98,10 @@ class UserEmailPreference(Base):
     notify_print_stopped: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )
+    # Sent to the key's owner, not a job's starter.
+    api_key_expiry: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
     created_by_user_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

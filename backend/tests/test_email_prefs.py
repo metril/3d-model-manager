@@ -17,6 +17,7 @@ PREFS = {
     "notify_print_complete": True,
     "notify_print_failed": False,
     "notify_print_stopped": True,
+    "api_key_expiry": True,
 }
 
 
@@ -42,6 +43,7 @@ async def test_get_defaults_without_row(make_user, login_as):
         "notify_print_complete": False,
         "notify_print_failed": False,
         "notify_print_stopped": False,
+        "api_key_expiry": False,
         "smtp_configured": False,
         "has_email": True,
     }

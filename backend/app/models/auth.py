@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Identity,
     Integer,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -99,6 +100,10 @@ class ApiToken(Base):
     expires_at: Mapped[datetime | None] = mapped_column(nullable=True)
     rate_limit_per_min: Mapped[int | None] = mapped_column(nullable=True)
     key_prefix: Mapped[str | None] = mapped_column(String, nullable=True)
+    # Last expiry alert dealt with: 0 none, 1 week, 2 day, 3 expired.
+    expiry_notified: Mapped[int] = mapped_column(
+        SmallInteger, nullable=False, server_default=text("0")
+    )
 
 
 class Group(Base):

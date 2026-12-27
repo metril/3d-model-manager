@@ -223,6 +223,37 @@ _EVENTS: dict[str, tuple[str, str, str, str, dict[str, Any]]] = {
         "({{ direction|default('out of range') }} {{ threshold }} W).",
         {"plug_name": "Printer plug", "power_w": 2, "direction": "below", "threshold": 5},
     ),
+    "api_key_expiring": (
+        "API key expiring",
+        "An API key expires in 7 days, then in 1 day.",
+        "API key expiring: {{ label|default('key') }}",
+        "{{ owner|default('Someone') }}'s API key {{ label|default('') }} expires on "
+        "{{ expires_on|default('soon') }} (days left: {{ days_left|default('?') }}; "
+        "{{ last_used|default('never used') }}).",
+        {
+            "label": "Home Assistant",
+            "owner": "alice",
+            "expires_at": "2026-12-20T12:00:00+00:00",
+            "expires_on": "Dec 20, 2026",
+            "days_left": 7,
+            "last_used": "last used Dec 12, 2026",
+        },
+    ),
+    "api_key_expired": (
+        "API key expired",
+        "An API key has expired.",
+        "API key expired: {{ label|default('key') }}",
+        "{{ owner|default('Someone') }}'s API key {{ label|default('') }} expired on "
+        "{{ expires_on|default('an earlier date') }} ({{ last_used|default('never used') }}).",
+        {
+            "label": "Home Assistant",
+            "owner": "alice",
+            "expires_at": "2026-12-20T12:00:00+00:00",
+            "expires_on": "Dec 20, 2026",
+            "days_left": 0,
+            "last_used": "never used",
+        },
+    ),
 }
 
 EVENT_IDS = tuple(_EVENTS)

@@ -34,6 +34,7 @@ VIEWER_ALLOWLIST: set[tuple[str, str]] = {
     ("POST", "/api/settings/api-keys"),
     ("DELETE", "/api/settings/api-keys/{key_id}"),
     ("POST", "/api/settings/api-keys/{key_id}/rotate"),
+    ("POST", "/api/settings/api-keys/{key_id}/extend"),
     # MCP sign-in: what may be granted is checked per scope, and a connection
     # is removed by its owner or an admin.
     ("POST", "/api/oauth/requests/{request_id}/decision"),

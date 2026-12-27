@@ -34,6 +34,10 @@ class ApiKeyCreateIn(BaseModel):
     rate_limit_per_min: int | None = Field(default=None, ge=1, le=api_tokens.MAX_RATE_LIMIT)
 
 
+class ApiKeyExtendIn(BaseModel):
+    expires_in_days: int = Field(ge=1, le=3650)
+
+
 class ApiKeyOut(BaseModel):
     id: int
     label: str
@@ -160,3 +164,29 @@ async def rotate_api_key(
     key, row = result
     out = ApiKeyOut.from_model(row, auth.user.username)
     return ApiKeyMintOut(**out.model_dump(), key=key)
+
+
+@router.post("/api-keys/{key_id}/extend", response_model=ApiKeyOut)
+async def extend_api_key(
+    key_id: int,
+    payload: ApiKeyExtendIn,
+    db: AsyncSession = Depends(get_db),
+    auth: AuthContext = Depends(require_session),
+) -> ApiKeyOut:
+    """Owner-only, like rotate. The secret stays the same."""
+    try:
+        row = await api_tokens.extend_key(
+            db, key_id, user_id=auth.user.id, days=payload.expires_in_days
+        )
+    except api_tokens.KeyExpiredError:
+        raise HTTPException(status.HTTP_409_CONFLICT, "key expired; create a new one") from None
+    except api_tokens.KeyNeverExpiresError:
+        raise HTTPException(status.HTTP_409_CONFLICT, "this key never expires") from None
+    except api_tokens.NotLaterError:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "the new expiry must be later than the current one",
+        ) from None
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"api key {key_id} not found")
+    return ApiKeyOut.from_model(row, auth.user.username)

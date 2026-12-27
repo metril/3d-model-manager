@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 from datetime import datetime
-from typing import Annotated, Any, Literal, get_args
+from typing import Annotated, Any, ClassVar, Literal, get_args
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -115,6 +115,12 @@ class View(_In):
 
 
 class AssemblyIn(_In):
+    field_docs: ClassVar[dict[str, str]] = {
+        "groups": "Named groups of components.",
+        "components": "Parts and where they sit.",
+        "views": "Exploded views.",
+        "accept_changed": "Accept referenced files that changed.",
+    }
     groups: list[Group] = Field(default_factory=list, max_length=200)
     components: list[Component] = Field(default_factory=list, max_length=500)
     views: list[View] = Field(default_factory=list, max_length=20)
@@ -185,6 +191,18 @@ class DesignSourceIn(_In):
     """The whole record; a field left out is cleared. ``{"marked": false}``
     unmarks the file."""
 
+    field_docs: ClassVar[dict[str, str]] = {
+        "marked": "false unmarks the file.",
+        "tool": "CAD tool.",
+        "tool_version": "Its version.",
+        "design_name": "Name of the design.",
+        "units": "Units, for information only.",
+        "url": "https address of the design. Never fetched.",
+        "notes": "Free text.",
+        "parameters": "Design parameters.",
+        "extra": "Other values.",
+        "links": "Files this design produced.",
+    }
     marked: bool = True
     tool: _text(100, strip=True) | None = None
     tool_version: _text(50, strip=True) | None = None

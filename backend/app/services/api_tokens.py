@@ -22,6 +22,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import ApiToken
+from app.services import key_expiry
 
 TOKEN_BYTES = 32
 
@@ -118,22 +119,29 @@ async def mint_key(
         expires_at=expires_at,
         rate_limit_per_min=rate_limit_per_min,
         key_prefix=key[:10],
+        # A key shorter than a warning window never gets that warning.
+        expiry_notified=key_expiry.stage_at(expires_at, datetime.now(UTC)),
     )
     db.add(row)
     await db.commit()
     await db.refresh(row)
+    await key_expiry.changed()
     return key, row
 
 
 class KeyExpiredError(Exception):
-    """Raised by ``rotate_key`` for a key past its ``expires_at``."""
+    """Raised by ``rotate_key`` / ``extend_key`` for a key past its ``expires_at``."""
 
 
-async def rotate_key(db: AsyncSession, key_id: int, *, user_id: int) -> tuple[str, ApiToken] | None:
-    """Issue a new secret for the owner's scoped key in place: the old secret
-    stops verifying at once (lookup is by hash). Returns ``None`` for an
-    unknown / not-owned / legacy-token id; raises ``KeyExpiredError`` if the
-    key has expired."""
+class KeyNeverExpiresError(Exception):
+    """Raised by ``extend_key`` for a key with no expiry."""
+
+
+class NotLaterError(Exception):
+    """Raised by ``extend_key`` when the new expiry would not be later."""
+
+
+async def _owned_key_for_update(db: AsyncSession, key_id: int, user_id: int) -> ApiToken | None:
     stmt = (
         select(ApiToken)
         .where(
@@ -143,7 +151,15 @@ async def rotate_key(db: AsyncSession, key_id: int, *, user_id: int) -> tuple[st
         )
         .with_for_update()
     )
-    row = (await db.execute(stmt)).scalar_one_or_none()
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def rotate_key(db: AsyncSession, key_id: int, *, user_id: int) -> tuple[str, ApiToken] | None:
+    """Issue a new secret for the owner's scoped key in place: the old secret
+    stops verifying at once (lookup is by hash). Returns ``None`` for an
+    unknown / not-owned / legacy-token id; raises ``KeyExpiredError`` if the
+    key has expired."""
+    row = await _owned_key_for_update(db, key_id, user_id)
     if row is None:
         return None
     if row.expires_at is not None and row.expires_at <= datetime.now(UTC):
@@ -155,7 +171,44 @@ async def rotate_key(db: AsyncSession, key_id: int, *, user_id: int) -> tuple[st
     row.last_used_at = None
     await db.commit()
     await db.refresh(row)
+    await key_expiry.changed()
     return key, row
+
+
+async def extend_key(db: AsyncSession, key_id: int, *, user_id: int, days: int) -> ApiToken | None:
+    """Move the expiry of the owner's scoped key to ``days`` from now, keeping
+    its secret. Returns ``None`` like ``rotate_key``."""
+    row = await _owned_key_for_update(db, key_id, user_id)
+    if row is None:
+        return None
+    now = datetime.now(UTC)
+    expires_at = now + timedelta(days=days)
+    error: type[Exception] | None = None
+    if row.expires_at is None:
+        error = KeyNeverExpiresError
+    elif row.expires_at <= now:
+        error = KeyExpiredError
+    elif expires_at <= row.expires_at:
+        error = NotLaterError
+    if error:
+        await db.rollback()
+        raise error
+    row.expires_at = expires_at
+    row.expiry_notified = key_expiry.stage_at(expires_at, now)
+    await db.commit()
+    await db.refresh(row)
+    await key_expiry.changed()
+    return row
+
+
+async def expired_key(db: AsyncSession, token: str) -> ApiToken | None:
+    """The scoped key ``token`` belongs to, if it is past its expiry."""
+    row = (
+        await db.execute(select(ApiToken).where(ApiToken.token_hash == _hash(token)))
+    ).scalar_one_or_none()
+    if row is None or row.scopes is None or row.expires_at is None:
+        return None
+    return row if row.expires_at <= datetime.now(UTC) else None
 
 
 async def verify(db: AsyncSession, token: str) -> ApiToken | None:
@@ -208,4 +261,6 @@ async def revoke(
         stmt = stmt.where(ApiToken.scopes.is_(None))
     result = await db.execute(stmt)
     await db.commit()
+    if result.rowcount > 0:
+        await key_expiry.changed()
     return result.rowcount > 0

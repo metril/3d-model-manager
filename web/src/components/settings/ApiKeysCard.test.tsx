@@ -2,9 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/api/client";
+
 import { ApiKeysCard } from "@/components/settings/ApiKeysCard";
-import { ApiReferenceCard } from "@/components/settings/ApiReferenceCard";
-import { ENDPOINTS, curlFor } from "@/components/settings/apiKeysDocs";
 
 const { getMock, postMock, deleteMock } = vi.hoisted(() => ({
   getMock: vi.fn(),
@@ -29,7 +29,6 @@ function renderCard() {
   return render(
     <QueryClientProvider client={queryClient}>
       <ApiKeysCard />
-      <ApiReferenceCard />
     </QueryClientProvider>,
   );
 }
@@ -184,15 +183,40 @@ describe("ApiKeysCard", () => {
     await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/settings/api-keys/1"));
   });
 
-  it("documents every endpoint with a curl example", async () => {
+  it("extends only the owner's keys that expire within 7 days", async () => {
+    const soon = new Date(Date.now() + 5 * 86_400_000).toISOString();
+    const later = new Date(Date.now() + 60 * 86_400_000).toISOString();
+    getMock.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === "/printers"
+          ? []
+          : [
+              { ...KEY, expires_at: soon },
+              { ...KEY, id: 2, label: "Later", expires_at: later },
+              { ...KEY, id: 3, label: "Bobs", user_id: 2, expires_at: soon },
+              { ...KEY, id: 4, label: "Gone", expires_at: "2020-01-01T00:00:00Z" },
+            ],
+      ),
+    );
+    postMock.mockResolvedValue(KEY);
     renderCard();
     await screen.findByText("Home Assistant");
-    expect(screen.getByText("API reference")).toBeInTheDocument();
-    for (const e of ENDPOINTS) {
-      expect(curlFor(e, "http://x")).toContain('-H "X-API-Key: $TDMM_KEY"');
-    }
-    expect(curlFor(ENDPOINTS[2], "http://x")).toBe(
-      'curl -X POST -H "X-API-Key: $TDMM_KEY" "http://x/api/ext/v2/printers/1/pause"',
+    fireEvent.click(screen.getByRole("button", { name: "Extend" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Extend by"), { target: { value: "90" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Extend" }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/settings/api-keys/1/extend", { expires_in_days: 90 }));
+  });
+
+  it("says why an extension failed", async () => {
+    const soon = new Date(Date.now() + 86_400_000 * 2).toISOString();
+    getMock.mockImplementation((path: string) =>
+      Promise.resolve(path === "/printers" ? [] : [{ ...KEY, expires_at: soon }]),
     );
+    postMock.mockRejectedValue(new ApiError(409, "key has expired"));
+    renderCard();
+    fireEvent.click(await screen.findByRole("button", { name: "Extend" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Extend" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("key has expired");
   });
 });

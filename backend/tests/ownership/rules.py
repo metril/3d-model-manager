@@ -432,6 +432,7 @@ DELETE /api/settings/api-tokens/{token_id}
 POST /api/settings/api-keys
 DELETE /api/settings/api-keys/{key_id}
 POST /api/settings/api-keys/{key_id}/rotate
+POST /api/settings/api-keys/{key_id}/extend
 POST /api/oauth/requests/{request_id}/decision
 DELETE /api/settings/connections/{connection_id}
 PUT /api/user-notifications/preferences
