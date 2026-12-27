@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from starlette.routing import Route
 
 from app.api import api_router
+from app.api.oauth import public_router as oauth_router
 from app.api.orcaslicer_proxy import close_client as close_orcaslicer_client
 from app.api.orcaslicer_proxy import router as orcaslicer_router
 from app.config import get_settings
@@ -134,6 +135,8 @@ def create_app() -> FastAPI:
     app.include_router(api_router, prefix="/api")
     # OrcaSlicer sidecar proxy: outside /api, before the SPA catch-all.
     app.include_router(orcaslicer_router)
+    # OAuth sign-in for /mcp: its paths are fixed by the specifications.
+    app.include_router(oauth_router)
     # MCP server for the library API: also before the SPA catch-all.
     app.state.mcp = McpEndpoint(app)
     app.router.routes.append(Route(MCP_PATH, app.state.mcp))

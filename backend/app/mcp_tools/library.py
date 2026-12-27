@@ -42,8 +42,10 @@ from app.schemas.ext_library import (
     VersionDetail,
     VersionOut,
 )
-from app.services import assemblies, assembly_views, design_sources, library_ops
+from app.services import assemblies, assembly_views, design_sources, library_ops, transfer_tickets
+from app.services.key_auth import KeyAuth
 from app.services.library_ops import Actor
+from app.services.transfer_tickets import download_target, upload_target
 
 SCOPE = "library"
 # How long get_assembly_image waits for a picture that is being drawn.
@@ -62,6 +64,13 @@ def _fit(png: bytes) -> bytes:
         picture.save(out, format="PNG")
         png = out.getvalue()
     return png
+
+
+def _authorization(auth: KeyAuth, settings: Settings, target: list) -> str:
+    """A signed-in connection gets a ticket; a key's owner fills in the key."""
+    if auth.kind == "key":
+        return _KEY_PLACEHOLDER
+    return f"Bearer {transfer_tickets.mint(settings, auth.key.id, target)}"
 
 
 def register(tool: Callable, app: FastAPI) -> None:
@@ -266,7 +275,8 @@ def register(tool: Callable, app: FastAPI) -> None:
 
     @tool(
         "How to upload one NEW path to the current version: send the returned request with the "
-        "file as the raw body and your own key. An existing path is refused: call "
+        "file as the raw body. Where Authorization says <your key>, put your API key there. "
+        "An existing path is refused: call "
         "create_version with replace_paths first. If the upload answers 409 'duplicate' "
         "(another model has the same bytes) and that is intended, add &allow_duplicate=true.",
         read_only=True,
@@ -281,7 +291,9 @@ def register(tool: Callable, app: FastAPI) -> None:
                 method="PUT",
                 url=url,
                 headers={
-                    "Authorization": _KEY_PLACEHOLDER,
+                    "Authorization": _authorization(
+                        state["mcp_auth"], settings, upload_target(version_id, path)
+                    ),
                     "Content-Type": "application/octet-stream",
                 },
                 max_bytes=state["mcp_max_upload"],
@@ -290,7 +302,8 @@ def register(tool: Callable, app: FastAPI) -> None:
         return await write(app, ctx, "get_upload_instructions", build, audit=False)
 
     @tool(
-        "How to download a file: send the returned request with your own key.",
+        "How to download a file: send the returned request. Where Authorization says "
+        "<your key>, put your API key there.",
         read_only=True,
     )
     async def get_download_url(ctx: Context, file_id: int) -> Transfer:
@@ -301,7 +314,11 @@ def register(tool: Callable, app: FastAPI) -> None:
             return Transfer(
                 method="GET",
                 url=f"{state['mcp_origin']}{_API}/files/{file_id}/content",
-                headers={"Authorization": _KEY_PLACEHOLDER},
+                headers={
+                    "Authorization": _authorization(
+                        state["mcp_auth"], settings, download_target(file_id)
+                    )
+                },
             )
 
         return await read(app, ctx, build)

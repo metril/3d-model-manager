@@ -9,12 +9,14 @@ export const SELKIES_THEME_KEY = "theme";
 type Mode = "dark" | "light";
 const isMode = (v: unknown): v is Mode => v === "dark" || v === "light";
 
-/** One-time: carry the old shared `theme` value into the app's own key. Run before render. */
+/** One-time: carry the old shared `theme` value into the app's own key. Run before render.
+ * With nothing to carry, `system` is written: otherwise the next load would take the value
+ * the app itself mirrored into `theme`, and pin a `system` user to it. */
 export function migrateThemeKey(): void {
   try {
     if (localStorage.getItem(APP_THEME_KEY) !== null) return;
     const old = localStorage.getItem(SELKIES_THEME_KEY);
-    if (old === "dark" || old === "light" || old === "system") localStorage.setItem(APP_THEME_KEY, old);
+    localStorage.setItem(APP_THEME_KEY, isMode(old) || old === "system" ? old : "system");
   } catch {
     /* storage unavailable */
   }

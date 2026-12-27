@@ -66,6 +66,7 @@ from app.models.notify import (
     NotificationTemplate,
     UserEmailPreference,
 )
+from app.models.oauth import OAuthGrant, OAuthToken
 from app.models.ops import BackupRun, MaintenanceLog, MaintenanceTask, SmartPlug
 from app.models.overlay_token import OverlayToken
 from app.models.printing import AmsLabel, PlateReference, PrintArchive, Printer, PrintJob
@@ -120,6 +121,8 @@ __all__ = [
     "NotificationLog",
     "NotificationTemplate",
     "AuthEphemeralToken",
+    "OAuthGrant",
+    "OAuthToken",
     "OidcProvider",
     "UserOtpCode",
     "UserEmailPreference",

@@ -58,3 +58,11 @@ See [OrcaSlicer troubleshooting](orcaslicer.md#troubleshooting).
 ## API and AI tools
 
 For 401, 403, 404, 405, 421 and 429 errors, see the [MCP error table](mcp.md#errors). Key scopes are explained in [API](api.md#create-a-key).
+
+**The tool asks for a key instead of signing in.** Look at **Settings > API**, **Sign-in for AI tools**: it says what is missing. If it says **Ready**, check that your proxy [lets the sign-in paths through](configuration.md#what-the-proxy-must-let-through). Some tools, such as Gemini CLI, can't use this sign-in. [Use a key](mcp.md#use-an-api-key).
+
+**The sign-in page says "Couldn't check this tool".** The app could not read the tool's description from its website. Check that the app's container has outgoing HTTPS and DNS.
+
+**The sign-in page says the request has expired.** A request lasts 15 minutes. Start connecting again from the tool.
+
+**The tool stopped working.** Look under **Settings > API**, **Connected tools**. If it is gone, connect it again. See [when a connection ends](mcp.md#connected-tools).

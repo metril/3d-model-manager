@@ -6,46 +6,92 @@ The app has an [MCP](https://modelcontextprotocol.io) server built in. There is 
 
 ## Get started
 
-### 1. Create a key
+Connect by signing in. Your AI tool opens the app in your browser, and you choose what it may do. There is no key to copy.
 
-Open **Settings > API** and create a key. Tick the **Manage my models** scope (`library`). You can add **Read status** (`read`), but no other scope.
+Sign-in has been built to the MCP specification, but of the tools on this page only Claude Code has been tried with it, on the same computer as the app. If yours does not work, [use an API key](#use-an-api-key).
 
-Copy the key right away. It is shown only once. Then put it in an environment variable:
+### 1. Check that sign-in is available
+
+It needs one of these:
+
+- A **Public URL** under **Settings > Server** that starts with `https://` and has no path, for example `https://models.example.com`.
+- No Public URL, and a tool on the same computer as the app, using `http://localhost:8080`.
+
+An admin can see the state, and switch sign-in off, under **Settings > API**, **Sign-in for AI tools**. It is on by default.
+
+### 2. Add the server
+
+The address is your app's URL followed by `/mcp`, with no slash at the end. Give your tool the address and no key. For Claude Code:
 
 ```sh
-export MODELS_MCP_KEY='tdmm_your_key_here'
+claude mcp add --transport http --scope user 3d-models https://models.example.com/mcp
+claude mcp login 3d-models
 ```
 
-### 2. Connect
+See [Set up your client](#set-up-your-client) for other tools.
 
-The address is your app's URL followed by `/mcp`, with no slash at the end. For Claude Code:
+### 3. Allow it
 
-```sh
-claude mcp add --transport http --scope user 3d-models https://models.example.com/mcp \
-  --header "Authorization: Bearer $MODELS_MCP_KEY"
-```
+Your browser opens the app. Sign in if asked. The page shows:
 
-On your home network without HTTPS, use something like `http://192.0.2.10:8080/mcp`. The key then travels unencrypted.
+- The address of the tool that is asking. The name it gives itself can be anything, so go by the address.
+- Where it sends you back to, and which account you are using.
+- A switch for each thing the tool asks to do, all on at the start. **Manage your models** is always on.
 
-If you set a **Public URL** under **Settings > Server**, you have to use that hostname. See [Errors](#errors).
+Choose **Allow** or **Deny**. If the page warns that the tool is a program on this computer, allow it only if you just started connecting it yourself.
 
-### 3. Try it
+### 4. Try it
 
 Ask your AI tool:
 
 > List the ten models I changed most recently.
 
+## Connected tools
+
+**Settings > API**, **Connected tools** lists each tool you allowed, what it may do and when it was last used. **Remove** stops it at once. Admins see and can remove everyone's.
+
+A connection also ends when:
+
+- You change your password, or an admin resets it.
+- Your account is deactivated or deleted.
+- It is not used for 90 days.
+- The tool signs out, or an old sign-in token of its is used again, which can mean it was copied.
+
+It stops working while sign-in is switched off, or after the Public URL changes. To let a tool do more than you first allowed, connect it again.
+
+## Use an API key
+
+Use a key for tools that cannot sign in, such as Gemini CLI, and for scripts.
+
+Open **Settings > API** and create a key. Tick the **Manage your models** scope (`library`). You can also add **Read status** (`read`).
+
+Copy the key right away. It is shown only once. Then put it in an environment variable:
+
+```sh
+export MODELS_MCP_KEY='tdmm_your_key_here'
+claude mcp add --transport http --scope user 3d-models https://models.example.com/mcp \
+  --header "Authorization: Bearer $MODELS_MCP_KEY"
+```
+
+Send the key as `Authorization: Bearer <key>` or `X-API-Key: <key>`.
+
+On your home network without HTTPS, use something like `http://192.0.2.10:8080/mcp`. The key then travels unencrypted.
+
+If you set a **Public URL**, you have to use that hostname. See [Errors](#errors).
+
 ## Set up your client
 
-Any client works if it speaks streamable HTTP and lets you send a header. Send the key as `Authorization: Bearer <key>` or `X-API-Key: <key>`. There is no OAuth sign-in.
+Any client works if it speaks streamable HTTP, and either signs in or lets you send a header.
 
-Claude Code is tested with this app. The other setups follow each vendor's documentation and are untested.
+Claude Code is tested with this app, with a key and with sign-in. All other setups follow each vendor's documentation and are untested.
 
 ### Claude Code
 
-The command in [Connect](#2-connect) expands the variable right away, so the key itself is saved in `~/.claude.json`.
+Sign in with the two commands under [Add the server](#2-add-the-server), or run `/mcp` inside Claude Code and follow the steps.
 
-To keep the key out of the file, put this in a `.mcp.json` file in your project:
+On a computer with no browser, run `claude mcp login --no-browser 3d-models`.
+
+With a key, the command under [Use an API key](#use-an-api-key) expands the variable right away, so the key itself is saved in `~/.claude.json`. To keep the key out of the file, put this in a `.mcp.json` file in your project:
 
 ```json
 {
@@ -61,9 +107,23 @@ To keep the key out of the file, put this in a `.mcp.json` file in your project:
 
 [Claude Code MCP docs](https://code.claude.com/docs/en/mcp)
 
+### claude.ai and Claude Desktop connectors
+
+Go to **Customize > Connectors > Add custom connector** and enter your `/mcp` address. Then sign in when asked.
+
+Your server has to be reachable from the public internet with HTTPS on port 443.
+
+[Custom connector docs](https://claude.com/docs/connectors/custom/remote-mcp)
+
+### ChatGPT
+
+Add a custom app (connector) with your `/mcp` address and choose OAuth. Your server has to be reachable from the public internet with HTTPS. ChatGPT does not accept API keys.
+
+[ChatGPT sign-in docs](https://developers.openai.com/plugins/build/auth)
+
 ### Claude Desktop with a server on your network
 
-Claude Desktop reaches a local server through [mcp-remote](https://github.com/punkpeye/mcp-remote), which needs Node.js. Add this to `claude_desktop_config.json`:
+This way uses a key. Claude Desktop reaches a local server through [mcp-remote](https://github.com/punkpeye/mcp-remote), which needs Node.js. Add this to `claude_desktop_config.json`:
 
 ```json
 {
@@ -84,17 +144,11 @@ Keep the colon in `Authorization:${AUTH_HEADER}` without a space after it.
 
 If your address starts with `http://` and is not `localhost`, add `"--allow-http"` to `args`. Only do that on a network you trust.
 
-### claude.ai and Claude Desktop connectors
-
-Go to **Customize > Connectors > Add custom connector** and enter your `/mcp` address. Give the API key as a bearer token in the `Authorization` header.
-
-Your server has to be reachable from the public internet on port 443. On Team and Enterprise plans, an owner adds one key that everyone shares, so everyone acts as that key's user.
-
-[Custom connector docs](https://claude.com/docs/connectors/custom/remote-mcp)
-
 ### Cursor
 
-`~/.cursor/mcp.json`:
+`~/.cursor/mcp.json`. To sign in, leave out `headers`.
+
+With a key:
 
 ```json
 {
@@ -109,7 +163,9 @@ Your server has to be reachable from the public internet on port 443. On Team an
 
 ### VS Code
 
-`.vscode/mcp.json`. VS Code asks you for the key.
+`.vscode/mcp.json`. To sign in, leave out `inputs` and `headers`.
+
+With a key, VS Code asks you for it:
 
 ```json
 {
@@ -128,7 +184,14 @@ Your server has to be reachable from the public internet on port 443. On Team an
 
 ### Codex
 
-`~/.codex/config.toml`:
+To sign in:
+
+```sh
+codex mcp add 3d-models --url https://models.example.com/mcp
+codex mcp login 3d-models
+```
+
+With a key, in `~/.codex/config.toml`:
 
 ```toml
 [mcp_servers.3d-models]
@@ -138,7 +201,7 @@ bearer_token_env_var = "MODELS_MCP_KEY"
 
 ### Gemini CLI
 
-`~/.gemini/settings.json`:
+Use a key. In `~/.gemini/settings.json`:
 
 ```json
 {
@@ -150,10 +213,6 @@ bearer_token_env_var = "MODELS_MCP_KEY"
   }
 }
 ```
-
-### ChatGPT
-
-ChatGPT on the web cannot connect, because it does not accept API keys.
 
 ## Things to ask
 
@@ -203,7 +262,7 @@ See [your library](library.md) for what versions, assemblies and design sources 
 It can:
 
 - See and download every model in the library, including other users' models.
-- Create models. They belong to the user who made the key.
+- Create models. They belong to the user who made the key or allowed the tool.
 - Edit that user's own models. This applies to admins too.
 
 It cannot:
@@ -211,21 +270,21 @@ It cannot:
 - Print, queue, slice or control a printer.
 - Delete anything.
 - Overwrite a file. A changed file goes into a new version, and the old version stays.
-- Create or change anything if the key's user has lost permission to edit the library.
+- Create or change anything if that user has lost permission to edit the library.
 
 It can rename models, change their details, replace a model's tags, and replace an assembly or design source record. Ask it to show you the change first if that matters to you.
 
-Writes are recorded in the audit log. You can revoke the key under **Settings > API** at any time, and it stops working at once. Changing your password removes all your keys, so create a new one afterwards.
+Writes are recorded in the audit log. You can revoke a key or remove a connected tool under **Settings > API** at any time, and it stops working at once. Changing your password removes all your keys and connections.
 
 ## How uploads and downloads work
 
-File contents do not pass through MCP. The AI asks for instructions, gets back an HTTP request, and sends the file itself with your key.
+File contents do not pass through MCP. The AI asks for instructions, gets back an HTTP request, and sends the file itself. With a key, the request uses your key. With sign-in, the instructions include a header that works for that one kind of request and expires after 10 minutes.
 
 The request is a `PUT` with the file as the raw body. It adds one new path to the model's current version. If the path already exists, the AI has to create a new version first and name the path in `replace_paths`.
 
 If another model already holds the same file, the upload is refused as a duplicate. If you meant to do that, the AI can add `&allow_duplicate=true` to the address.
 
-Claude Code may refuse to run a `curl` command that contains `$MODELS_MCP_KEY`. Put the header in a file that only you can read, and tell it to use that file:
+With a key, Claude Code may refuse to run a `curl` command that contains `$MODELS_MCP_KEY`. Put the header in a file that only you can read, and tell it to use that file:
 
 ```sh
 (umask 077; echo "Authorization: Bearer $MODELS_MCP_KEY" > ~/.3d-models-header)
@@ -238,15 +297,16 @@ The upload size limit is 4 GiB unless you changed **Max upload (MB)** under **Se
 
 | Error | Cause | Fix |
 |---|---|---|
-| 401 | Missing, wrong, expired or revoked key, or a disabled user | Check the header and the environment variable. Create a new key if needed |
-| 403 `missing_scope` | The key lacks the `library` scope | Create a key with **Manage my models** |
+| 401 | Missing, wrong, expired or revoked key or sign-in, or a disabled user | With a key, check the header and the environment variable. Otherwise connect the tool again |
+| 403 `missing_scope` | The key lacks the `library` scope | Create a key with **Manage your models** |
+| 404 on a `/.well-known/` address | Sign-in is off or not available | See [Check that sign-in is available](#1-check-that-sign-in-is-available) |
 | 403 `no_permission` | The key's user may no longer edit the library | Ask an admin to check the user's role |
 | 403 `not_owner` | The model belongs to someone else | Only its creator's key can change it |
 | 403 `Origin not allowed` | The request has an `Origin` header that does not match the **Public URL** | Use a client that sends no `Origin`, or set **Public URL** to that origin |
 | 405 | There is a slash after `/mcp` | Remove it |
 | 404 | Wrong address, or no such model, version or file | Check the address and the ID |
 | 421 `unexpected Host` | A **Public URL** is set and you used another hostname or a LAN IP | Connect with the **Public URL** hostname. Behind a reverse proxy, pass the `Host` header through |
-| 429 | Over the key's rate limit (120 requests a minute by default) | Wait for the time in `Retry-After`, or create a key with a higher limit |
+| 429 | Over the rate limit: 120 requests a minute for a connected tool, or the key's own limit | Wait for the time in `Retry-After`. For a key, you can set a higher limit |
 
 Without a **Public URL**, any hostname works, but every request with an `Origin` header is refused.
 

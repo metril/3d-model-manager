@@ -20,6 +20,13 @@ describe("theme key", () => {
     expect(localStorage.getItem(APP_THEME_KEY)).toBe("system");
   });
 
+  it("keeps a first-time visitor on the system theme across reloads", () => {
+    migrateThemeKey();
+    localStorage.setItem("theme", "light"); // what the app mirrors after rendering
+    migrateThemeKey();
+    expect(localStorage.getItem(APP_THEME_KEY)).toBe("system");
+  });
+
   function mount() {
     const out = { resolved: "", pref: "" };
     function Probe() {

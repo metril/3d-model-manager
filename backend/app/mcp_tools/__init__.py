@@ -68,7 +68,7 @@ class ScopedServer(MCPServer):
         """Around every message: nothing may print, queue or delete, and only
         the tools of the key's scopes are listed."""
         auth = ctx.request.scope["state"]["mcp_auth"]
-        with mcp_guard.over_mcp(mcp_guard.Origin("key", auth.key.id, auth.key.label)):
+        with mcp_guard.over_mcp(mcp_guard.Origin(auth.kind, auth.key.id, auth.key.label)):
             result = await call_next(ctx)
         if ctx.method == "tools/list":
             result["tools"] = [t for t in result["tools"] if self._open(auth, t["name"])]

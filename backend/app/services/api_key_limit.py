@@ -10,14 +10,16 @@ from app.services.redis_pool import get_async_redis
 WINDOW_S = 60
 
 
-async def hit(redis_url: str, key_id: int, limit: int) -> tuple[bool, int, int]:
+async def hit(
+    redis_url: str, key_id: int | str, limit: int, *, namespace: str = "apikey"
+) -> tuple[bool, int, int]:
     """Count one request. Returns ``(allowed, remaining, retry_after_s)``."""
     now = int(time.time())
     window = now // WINDOW_S
     retry = WINDOW_S - now % WINDOW_S
     client = get_async_redis(redis_url, socket_timeout=2, socket_connect_timeout=2)
     try:
-        k = f"apikey:rl:{key_id}:{window}"
+        k = f"{namespace}:rl:{key_id}:{window}"
         count = await client.incr(k)
         if count == 1:
             await client.expire(k, WINDOW_S + 5)

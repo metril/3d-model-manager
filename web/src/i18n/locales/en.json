@@ -2356,7 +2356,7 @@
         "hint": "create models, upload files, import from URL"
       },
       "library": {
-        "label": "Manage my models",
+        "label": "Manage your models",
         "hint": "Browse and download all models; create and edit only your own, adding files and versions. Never overwrites. Combines only with Read status."
       }
     },
@@ -3614,7 +3614,7 @@
     "updating": "Updating…",
     "submit": "Change password",
     "mismatch": "Passwords don't match.",
-    "deletesKeys": "Changing your password also deletes your API keys, including browser extension tokens.",
+    "deletesKeys": "Changing your password also deletes your API keys, including browser extension tokens, and disconnects AI tools.",
     "error": "Could not update the password.",
     "success": "Password updated."
   },
@@ -4341,7 +4341,7 @@
     "activate": "Activate",
     "confirmDelete": "Confirm delete",
     "newPasswordFor": "New password for {{name}}",
-    "resetDeletesKeys": "Resetting the password also deletes {{name}}'s API keys, including browser extension tokens.",
+    "resetDeletesKeys": "Resetting the password also deletes {{name}}'s API keys, including browser extension tokens, and disconnects their AI tools.",
     "email": "Email",
     "emailFor": "Email for {{name}}",
     "editEmail": "Edit email",
@@ -5842,6 +5842,88 @@
       "noName": "Every value needs a name.",
       "duplicateName": "Names must be different.",
       "noFile": "Choose a file or remove the empty row."
+    }
+  },
+  "mcpOAuth": {
+    "consent": {
+      "documentTitle": "Connect a tool",
+      "title": "{{host}} wants to connect",
+      "callsItself": "It calls itself",
+      "sendsBack": "Sends you back to",
+      "account": "Signed in as",
+      "otherHost": "The tool is from {{client}}, but you'll be sent back to {{redirect}}. Some tools work this way. Allow it only if you expect both.",
+      "notYou": "Not you?",
+      "loopback": "This goes to a program on this computer. Any program here could ask. Only allow it if you just started connecting a tool.",
+      "allows": "Let it",
+      "libraryHint": "Always on. Sees and downloads all models, adds your own.",
+      "notYours": "Your account can't do this.",
+      "never": "It can't print, queue or delete files.",
+      "allow": "Allow",
+      "deny": "Deny",
+      "allowed": {
+        "title": "Allowed",
+        "body": "Sending you back to the tool. If this page stays open, you can close it. If the tool didn't connect, start again from it."
+      },
+      "denied": {
+        "title": "Denied",
+        "body": "Nothing was allowed. If this page stays open, you can close it."
+      },
+      "refused": "Couldn't confirm it was you. Reload the page and try again.",
+      "sendFailed": "Couldn't send your answer. Try again.",
+      "openApp": "Open 3D Model Manager",
+      "setUp2fa": "Set up two-factor sign-in",
+      "framed": {
+        "title": "Can't show this here",
+        "body": "This page doesn't open inside another page. Open it in its own tab."
+      },
+      "expired": {
+        "title": "This request has expired",
+        "body": "Go back to the tool and start connecting again."
+      },
+      "decided": {
+        "title": "Already answered",
+        "body": "This request was already allowed or denied. Go back to the tool."
+      },
+      "unreadable": {
+        "title": "Couldn't check this tool",
+        "body": "Its details couldn't be read. Nothing was allowed."
+      },
+      "enroll": {
+        "title": "Set up two-factor sign-in first",
+        "body": "Finish that, then start connecting again from the tool."
+      },
+      "failed": {
+        "title": "Something went wrong",
+        "body": "Nothing was allowed. Try again, or start over from the tool."
+      }
+    },
+    "connections": {
+      "title": "Connected tools",
+      "desc": "AI tools that signed in to use the library. To add one, give it this app's address followed by /mcp.",
+      "none": "No connected tools.",
+      "loadError": "Couldn't load connected tools.",
+      "connected": "Connected",
+      "lastUsed": "Last used",
+      "newest": "Newest",
+      "user": "User {{user}}",
+      "removeLabel": "Remove {{host}}, connected {{date}}",
+      "removeTitle": "Remove {{host}}?",
+      "removeDesc": "It stops working at once. To use it again, sign in from the tool.",
+      "removeDescOther": "It stops working at once for {{user}}.",
+      "removeError": "Couldn't remove this tool."
+    },
+    "signIn": {
+      "title": "Sign-in for AI tools",
+      "desc": "Tools can connect by signing in, without an API key.",
+      "label": "Allow sign-in",
+      "setUrl": "Set the Public URL",
+      "status": {
+        "ready": "Ready.",
+        "off": "Off. Connections are paused, not removed. API keys still work.",
+        "needs_https_public_url": "Sign-in isn't working yet: it needs an https:// Public URL.",
+        "public_url_has_path": "Sign-in isn't working yet: the Public URL has a path.",
+        "local_only": "No Public URL: sign-in only works on the server's own computer."
+      }
     }
   }
 }

@@ -34,6 +34,10 @@ VIEWER_ALLOWLIST: set[tuple[str, str]] = {
     ("POST", "/api/settings/api-keys"),
     ("DELETE", "/api/settings/api-keys/{key_id}"),
     ("POST", "/api/settings/api-keys/{key_id}/rotate"),
+    # MCP sign-in: what may be granted is checked per scope, and a connection
+    # is removed by its owner or an admin.
+    ("POST", "/api/oauth/requests/{request_id}/decision"),
+    ("DELETE", "/api/settings/connections/{connection_id}"),
     # Mints a signed download link for a file the viewer can already read.
     ("POST", "/api/files/{file_id}/slicer-link"),
     # P5 spool tray plan: a plan preview mutates nothing -- per-printer

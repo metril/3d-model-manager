@@ -1,0 +1,74 @@
+"""Short-lived tickets with which a signed-in connection sends the file
+requests the MCP tools hand out. A ticket is good for one method on one file or
+path, goes in ``Authorization`` (URLs get logged) and is accepted only by the
+library upload and download routes."""
+
+from __future__ import annotations
+
+import hmac
+import time
+
+from fastapi import HTTPException, status
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import Request
+
+from app.config import Settings
+from app.models import OAuthGrant
+from app.services import key_auth, oauth
+from app.services.server_config import get_server_config
+
+PREFIX = "tdmm_tk_"
+TTL_S = 600
+
+
+def upload_target(version_id: int, path: str) -> list:
+    return ["PUT", "upload", version_id, path]
+
+
+def download_target(file_id: int) -> list:
+    return ["GET", "download", file_id]
+
+
+def _sign(settings: Settings, grant_id: int, expires: int, target: list) -> str:
+    return oauth.mac(settings, "ticket", grant_id, expires, *target)
+
+
+def mint(settings: Settings, grant_id: int, target: list) -> str:
+    expires = int(time.time()) + TTL_S
+    return f"{PREFIX}{grant_id}.{expires}.{_sign(settings, grant_id, expires, target)}"
+
+
+def _target(request: Request) -> list | None:
+    """What the request does, as a ticket names it."""
+    try:
+        if request.method == "PUT" and "version_id" in request.path_params:
+            path = request.query_params.get("path")
+            return upload_target(int(request.path_params["version_id"]), path)
+        if request.method == "GET" and "file_id" in request.path_params:
+            return download_target(int(request.path_params["file_id"]))
+    except ValueError:
+        pass
+    return None
+
+
+async def authenticate(
+    db: AsyncSession, settings: Settings, request: Request, ticket: str
+) -> key_auth.KeyAuth:
+    refused = HTTPException(
+        status.HTTP_401_UNAUTHORIZED, "Not authenticated", {"WWW-Authenticate": "Bearer"}
+    )
+    parts = ticket.removeprefix(PREFIX).split(".")
+    target = _target(request)
+    if target is None or len(parts) != 3 or not all(p.isascii() for p in parts):
+        raise refused
+    grant_id, expires, signature = parts
+    if not all(n.isdecimal() and len(n) < 19 for n in (grant_id, expires)):
+        raise refused
+    expected = _sign(settings, int(grant_id), int(expires), target)
+    if not hmac.compare_digest(signature, expected) or int(expires) <= time.time():
+        raise refused
+    offer = oauth.oauth_offer(await get_server_config(db, settings), request)
+    grant = await db.get(OAuthGrant, int(grant_id))
+    if offer is None or grant is None:
+        raise refused
+    return await oauth.grant_auth(db, settings, offer, grant)

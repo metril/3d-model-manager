@@ -45,6 +45,10 @@ class SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
 
+        # Sign-in pages are never framed, whatever ``frame_ancestors`` allows.
+        # The web app's router ignores case and extra slashes, so this does too.
+        oauth = scope["path"].lstrip("/").lower().startswith("oauth")
+
         async def send_wrapper(message: Message) -> None:
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
@@ -56,6 +60,10 @@ class SecurityHeadersMiddleware:
                     headers.setdefault("X-Frame-Options", "SAMEORIGIN")
                 elif "x-frame-options" in headers:
                     del headers["x-frame-options"]
+                if oauth:
+                    headers["Content-Security-Policy"] = "frame-ancestors 'none'"
+                    headers["X-Frame-Options"] = "DENY"
+                    headers["Referrer-Policy"] = "no-referrer"
             await send(message)
 
         await self.app(scope, receive, send_wrapper)

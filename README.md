@@ -87,15 +87,14 @@ Then [set up a backup](docs/backup.md).
 
 ## Connect an AI tool
 
-The app has an MCP server built in, so tools like Claude Code can search and organize your library. Create a key under **Settings > API** with the **Manage my models** scope, then:
+The app has an MCP server built in, so tools like Claude Code can search and organize your library. Set an `https://` **Public URL** under **Settings > Server**, then add the server and sign in:
 
 ```sh
-export MODELS_MCP_KEY='tdmm_your_key_here'
-claude mcp add --transport http --scope user 3d-models https://models.example.com/mcp \
-  --header "Authorization: Bearer $MODELS_MCP_KEY"
+claude mcp add --transport http --scope user 3d-models https://models.example.com/mcp
+claude mcp login 3d-models
 ```
 
-[Use your library from AI tools](docs/mcp.md) covers other clients and what an AI can and cannot do.
+[Use your library from AI tools](docs/mcp.md) covers API keys for tools that can't sign in, other clients, and what an AI can and cannot do.
 
 ## Documentation
 
