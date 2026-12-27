@@ -2,7 +2,7 @@
 
 This extension lets you save a MakerWorld, Thingiverse or Printables model to your own 3D Model Manager library while you are looking at it.
 
-It works in Chrome 121 or newer, Firefox 115 or newer, and Safari on macOS. It is not in any extension store, so you install it by hand.
+It works in Chrome 121 or newer and Firefox 115 or newer. It is not in any extension store, so you install it by hand.
 
 ## Install
 
@@ -28,18 +28,6 @@ Download the file for your browser from the [latest release](https://github.com/
 3. Press **Load Temporary Add-on** and choose `manifest.json` in the unzipped folder.
 
 The extension is unsigned, so Firefox removes it when you restart. Load it again the same way.
-
-### Safari on macOS
-
-The Safari build is an unsigned app that Apple has not notarized.
-
-1. Unzip `tdmm-extension-safari-<version>.zip`.
-2. In Terminal, run `xattr -dr com.apple.quarantine "3D Model Manager.app"`, then open the app once.
-3. In Safari, open **Settings > Advanced** and turn on **Show features for web developers**.
-4. In the **Develop** menu, choose **Allow Unsigned Extensions**. You have to do this again every time Safari restarts.
-5. Under **Settings > Extensions**, enable **3D Model Manager** and always allow it on your server and the model sites.
-
-To build it yourself on a Mac, run `extension/safari/build.sh`.
 
 ## Connect it to your app
 
@@ -91,7 +79,6 @@ The extension has the same version number as the app. Update them together.
 
 - **Chrome:** unpack the new zip over the same folder, then press **Reload** on the extension's card.
 - **Firefox:** load the new folder as a temporary add-on.
-- **Safari:** replace the app and open it once.
 
 ## Permissions
 
