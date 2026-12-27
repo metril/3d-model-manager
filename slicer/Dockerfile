@@ -30,8 +30,10 @@ COPY app /srv/app
 RUN useradd -u 10001 -m slicer && mkdir -p /home/slicer/.config && chown -R slicer /home/slicer
 USER 10001
 WORKDIR /srv
+# Orca's bundled libraries are for the CLI only (runner.py passes them on): its
+# older libexpat would crash the API's own XML parser.
 ENV SLICER_DIR=/opt/orca SLICER_VERSION=${ORCA_VERSION} HOME=/home/slicer LC_ALL=C \
-    LD_LIBRARY_PATH=/opt/orca/lib/orca-runtime:/opt/orca/bin PATH=/opt/venv/bin:$PATH SLICER_USE_XVFB=1 SLICER_MAX_JOBS=1 SLICER_JOB_TIMEOUT_S=600
+    ORCA_LIBRARY_PATH=/opt/orca/lib/orca-runtime:/opt/orca/bin PATH=/opt/venv/bin:$PATH SLICER_USE_XVFB=1 SLICER_MAX_JOBS=1 SLICER_JOB_TIMEOUT_S=600
 EXPOSE 3001
 HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=5 \
     CMD python3 -c "import urllib.request as u; u.urlopen('http://localhost:3001/health', timeout=3)"

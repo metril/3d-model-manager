@@ -180,6 +180,8 @@ async def run_slice(
     home = job.dir / "home"
     home.mkdir(exist_ok=True)
     env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
+    if libs := os.environ.get("ORCA_LIBRARY_PATH"):
+        env["LD_LIBRARY_PATH"] = libs
     proc = await asyncio.create_subprocess_exec(
         *argv,
         env=env,

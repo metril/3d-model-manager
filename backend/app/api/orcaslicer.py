@@ -129,6 +129,7 @@ async def _open(
         "printer_id": printer.id if printer else None,
         "files": created.files,
         "file": created.files[0],
+        "removed_settings": created.removed_settings,
     }
 
 
@@ -209,7 +210,12 @@ async def add_to_orcaslicer(
             "files": res["files"],
         },
     )
-    return {"mode": res["mode"], "file": res["file"], "preload": res.get("preload")}
+    return {
+        "mode": res["mode"],
+        "file": res["file"],
+        "preload": res.get("preload"),
+        "removed_settings": res["removed_settings"],
+    }
 
 
 @router.get(

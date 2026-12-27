@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import os
 from pathlib import Path
 
@@ -15,6 +16,10 @@ from starlette.datastructures import UploadFile
 
 from app import runner
 from app.profiles import KINDS, ProfileError, ProfileIndex
+from app.sanitize import QUIET_KEYS, UnsafeModel, sanitize_model
+
+logger = logging.getLogger("uvicorn.error")
+
 
 def _env(*names: str, default: str = "") -> str:
     """First set env var among `names` (the BAMBU_* names are legacy aliases)."""
@@ -201,6 +206,19 @@ async def slice_(request: Request):
             await _spool_part(model, job_model, MAX_UPLOAD)
         except OverflowError:
             return _err(413, "too_large", f"upload exceeds {MAX_UPLOAD} bytes")
+        # The model may carry its own scripts/print hosts, whatever the base.
+        try:
+            removed = await asyncio.to_thread(sanitize_model, job_model)
+        except UnsafeModel as exc:
+            return _err(400, "bad_request", str(exc))
+        note = ""
+        if removed:
+            logger.warning("removed embedded settings from upload: %s", ", ".join(removed))
+        if told := [k for k in removed if k not in QUIET_KEYS]:
+            note = (
+                "Removed from the file's own settings before slicing (they can run programs "
+                f"or contact other machines): {', '.join(told)}\n"
+            )
         # No process profile (absent or `{}`): Orca keeps the 3MF's embedded
         # process settings; printer + filament profiles still apply.
         use_process = bool(raw.get("process_profile"))
@@ -251,10 +269,10 @@ async def slice_(request: Request):
         except runner.SliceTimeout as exc:
             return _err(504, "timeout", exc.message, None, exc.log_tail)
         except runner.SliceFailed as exc:
-            return _err(422, "slice_failed", exc.message, exc.exit_code, exc.log_tail)
+            return _err(422, "slice_failed", exc.message, exc.exit_code, note + exc.log_tail)
         # Header values can't hold newlines, so the log tail rides base64'd.
         # Capped well under typical 8-64 KiB header limits.
-        log_b64 = base64.b64encode(handle.log_tail.encode()[-4096:]).decode()
+        log_b64 = base64.b64encode(note.encode() + handle.log_tail.encode()[-(4096 - len(note)) :]).decode()
         return Response(
             out, media_type="application/octet-stream", headers={"X-Slice-Log": log_b64}
         )
