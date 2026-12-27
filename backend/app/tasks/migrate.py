@@ -18,18 +18,66 @@ from __future__ import annotations
 import logging
 
 import blake3
+from billiard.exceptions import SoftTimeLimitExceeded
 
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.services import jobs, storage_config
-from app.services.storage_backends import list_backends_sync, location_for_id_sync
+from app.services.pending_deletes import shares_folder
+from app.services.storage_backends import (
+    backend_opener_sync,
+    bounded,
+    known_locations,
+    list_backends_sync,
+)
 from app.services.storage_config import resolve_backend_sync, set_active_config_sync
+from app.storage.base import StorageBackend
 from app.storage.config import parse_storage_config
-from app.storage.location import location_of
+from app.storage.location import Location, location_of
 from app.storage.registry import get_backend
 from app.tasks import base
 from app.tasks.celery_app import LONG_SOFT_TIME_LIMIT_S, LONG_TIME_LIMIT_S, celery_app
 
 logger = logging.getLogger(__name__)
+PROBE_TIMEOUT_S = 20.0
+
+
+def _refuse_shared_target(
+    settings: Settings,
+    source: StorageBackend,
+    dest: StorageBackend,
+    here: Location,
+    there: Location,
+) -> None:
+    """The copy must not land on the current files or another backend's: by
+    the saved settings, or by a probe (two host names for one NAS)."""
+    if bounded("migrate-source", lambda: shares_folder(dest, "x", source, "x"), PROBE_TIMEOUT_S):
+        raise RuntimeError("the new location overlaps the current one (it is the same folder)")
+    with base.sync_session() as s:
+        rows = list_backends_sync(s)
+        places = known_locations(settings, rows)
+        others = [
+            (row.name, places[row.id], backend_opener_sync(s, settings, row.id))
+            for row in rows
+            if not row.is_default and row.id in places and not places[row.id].same(here)
+        ]
+    for name, place, open_other in others:
+        shared = there.overlaps(place)
+        if not shared:
+            try:
+                shared = bounded(
+                    ("migrate", name),
+                    lambda o=open_other: shares_folder(dest, "x", o(), "x"),
+                    PROBE_TIMEOUT_S,
+                )
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception:
+                logger.warning("could not check storage backend %r", name, exc_info=True)
+        if shared:
+            raise RuntimeError(
+                f"the new location overlaps storage backend {name!r}; "
+                "choose a separate folder, bucket or prefix"
+            )
 
 
 @celery_app.task(
@@ -56,16 +104,8 @@ def migrate_storage(job_id: str, target: dict) -> None:
             raise RuntimeError(
                 "the new location overlaps the current one (one is inside the other)"
             )
-        # The copy must not land on another backend's files.
         if not there.same(here):
-            with base.sync_session() as s:
-                for row in list_backends_sync(s):
-                    other = location_for_id_sync(s, settings, row.id)
-                    if not row.is_default and there.overlaps(other) and not other.same(here):
-                        raise RuntimeError(
-                            f"the new location overlaps storage backend {row.name!r}; "
-                            "choose a separate folder, bucket or prefix"
-                        )
+            _refuse_shared_target(settings, source, dest, here, there)
         # Same folder: nothing to copy, only the saved settings change.
         for entry in [] if there.same(here) else source.walk(""):
             # One streaming pass: hash the source bytes WHILE feeding them to

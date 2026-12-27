@@ -32,6 +32,7 @@ from app.printers.base import RemoteFile
 from app.printers.connection import connection_from_printer
 from app.printers.registry import build_adapter
 from app.services import camera_state as cs
+from app.services import layer_timelapse
 from app.services.archive import _ensure_blob, archive_path
 from app.services.archive_lookup import archive_for_job
 from app.services.derivatives import publish_bytes, publish_path, sha256_file
@@ -101,10 +102,10 @@ def attach_snapshot(
     waiting briefly for a live frame when that copy is missing (e.g. the
     supervisor hadn't started a worker yet). Idempotent: a no-op once
     ``arc.snapshot_blob`` is already set."""
-    if arc.snapshot_blob or job.printer_id is None:
+    if arc.snapshot_blob:
         return
-    frame = r.get(cs.job_frame_key(job.printer_id, job.id))
-    if frame is None:
+    frame = r.get(cs.job_frame_key(layer_timelapse.working_id(job.printer_id), job.id))
+    if frame is None and job.printer_id is not None:
         frame = cs.wait_for_frame(r, job.printer_id, timeout=timeout, viewer_id=f"archive:{job.id}")
     if frame is None:
         arc.media_note = "no camera frame"

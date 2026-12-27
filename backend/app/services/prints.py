@@ -88,6 +88,12 @@ async def create_print(
     return PrintOut.from_model(row)
 
 
+def visible_prints(visible: ColumnElement[bool]) -> ColumnElement[bool]:
+    """``visible_jobs`` over ``prints`` outer-joined to ``print_jobs``: manual
+    entries and rows with no job behind them are everyone's."""
+    return or_(Print.source == PrintSource.MANUAL, Print.print_job_id.is_(None), visible)
+
+
 async def list_prints(
     db: AsyncSession, model_id: int, visible: ColumnElement[bool] | None = None
 ) -> list[PrintOut]:
@@ -106,9 +112,7 @@ async def list_prints(
         .order_by(Print.printed_at.desc(), Print.id.desc())
     )
     if visible is not None:
-        stmt = stmt.where(
-            or_(Print.source == PrintSource.MANUAL, Print.print_job_id.is_(None), visible)
-        )
+        stmt = stmt.where(visible_prints(visible))
     rows = (await db.execute(stmt)).scalars().all()
     return [PrintOut.from_model(row) for row in rows]
 

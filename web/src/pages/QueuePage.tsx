@@ -29,7 +29,7 @@ import { PLATE_NOT_EMPTY } from "@/api/plateCheck";
 import { usePrinters } from "@/api/printers";
 import { useCancelQueueSlice, useEnqueue, useMoveQueueEntry, usePatchQueueEntry, useQueue, useRemoveQueueEntry, useRetryQueueEntry } from "@/api/queue";
 import type { PrinterOut, QueueEnqueueBody, QueueEntry, QueueState } from "@/api/types";
-import { DenseHeader, DenseRow, TRAILING_SLOT_FLEX, type DenseColumn } from "@/components/ui/dense-row";
+import { DenseHeader, DenseRow, type DenseColumn } from "@/components/ui/dense-row";
 import { PrinterPicker } from "@/components/slice/PrinterPicker";
 import { SplitButton } from "@/components/ui/split-button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -51,6 +51,8 @@ import type { TFunction } from "i18next";
 import { FORMAT_LABELS } from "@/lib/formatMeta";
 import { isOwnerOrAdmin } from "@/lib/permissions";
 
+// Wide enough for "Choose" and "Cancel" untruncated; `!` also beats DenseRow's stacked width.
+const QUEUE_SLOT = "w-[7.5rem]!";
 const ANY_PRINTER = "any" as const;
 const PRINTER_DELETED = "printer_deleted";
 
@@ -319,7 +321,7 @@ function QueueLane({
 }) {
   const { t } = useTranslation();
   return (
-    <Card className="w-full min-w-0 shrink-0 sm:w-[32rem]">
+    <Card className="w-full min-w-0 shrink-0 sm:max-w-3xl sm:flex-[1_0_32rem]">
       <CardHeader>
         <div className="flex items-center justify-between gap-2">
           <CardTitle className="text-sm">{title}</CardTitle>
@@ -332,7 +334,7 @@ function QueueLane({
           <EmptyState icon={ListOrderedIcon} title={t("dash.empty.queue")} />
         ) : (
           <div className="@container/files">
-            <DenseHeader className="@max-md/files:hidden" expander thumb nameLabel={t("queueSched.batches.cols.name")} columns={queueColumns(t, null)} trailingWidth={TRAILING_SLOT_FLEX} />
+            <DenseHeader className="@max-md/files:hidden" expander thumb nameLabel={t("queueSched.batches.cols.name")} columns={queueColumns(t, null)} trailingWidth={QUEUE_SLOT} />
             <ul>
               {entries.map((entry, index) => (
                 <Fragment key={entry.id}>
@@ -517,7 +519,7 @@ function QueueRow({
       }
       nameTitle={name}
       columns={queueColumns(t, entry, state)}
-      trailingWidth={TRAILING_SLOT_FLEX}
+      trailingWidth={QUEUE_SLOT}
       stack
       trailing={
         <SplitButton

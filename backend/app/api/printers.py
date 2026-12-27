@@ -20,7 +20,6 @@ import ipaddress
 import json
 import logging
 import secrets
-import shutil
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -110,7 +109,7 @@ from app.services.print_plan import create_job
 from app.services.printer_overview import build_overview
 from app.services.printer_state import read_state_async
 from app.services.printer_status import build_status, fill_tray_spools
-from app.services.redis_pool import get_async_redis
+from app.services.redis_pool import get_async_redis, get_sync_redis
 from app.tasks import base
 
 # AMS slot coordinates: unit 0-3 (a real AMS unit) or the 255/254
@@ -402,19 +401,17 @@ async def _hold_pinned_work(db: AsyncSession, printer: Printer) -> None:
         batch.notes = f"On hold: {reason}. Choose a printer.\n{batch.notes or ''}".strip()
 
 
-async def _drop_live_files(settings: Settings, printer_id: int) -> None:
-    """A deleted printer's frame cache and timelapse working files. Archived
-    media lives elsewhere and stays. Best-effort: the delete is committed."""
-    frames = layer_timelapse.printer_dir(settings, printer_id)
-    await anyio.to_thread.run_sync(lambda: shutil.rmtree(frames, ignore_errors=True))
-    client = get_async_redis(settings.redis_url)
+async def _refile_live_files(settings: Settings, printer_id: int) -> None:
+    """Drop a deleted printer's live state, keeping finished jobs' frames for
+    the archive tasks still to run. Best-effort: the delete is committed."""
+
+    def refile() -> None:
+        layer_timelapse.keep_for_history(get_sync_redis(settings.redis_url), settings, printer_id)
+
     try:
-        async for key in client.scan_iter(match=f"printer:{printer_id}:*"):
-            await client.delete(key)
-    except RedisError:
-        logger.warning("could not clear live keys of printer %s", printer_id, exc_info=True)
-    finally:
-        await client.aclose()
+        await anyio.to_thread.run_sync(refile)
+    except (OSError, RedisError):
+        logger.warning("could not tidy live files of printer %s", printer_id, exc_info=True)
 
 
 @router.delete(
@@ -449,7 +446,7 @@ async def delete_printer(printer_id: int, db: AsyncSession = Depends(get_db)) ->
     )
     await db.delete(printer)
     await db.commit()
-    await _drop_live_files(get_settings(), printer_id)
+    await _refile_live_files(get_settings(), printer_id)
     await orcaslicer_proxy.resync(db, get_settings())
     await events.publish_event(get_settings().redis_url, {"type": "orcaslicer.printers_changed"})
 

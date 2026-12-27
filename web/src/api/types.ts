@@ -1350,7 +1350,7 @@ export interface ImportOut {
   meta: Record<string, unknown> | null;
   /** Set when the user dismissed this failed import (stops counting in the nav badge). */
   dismissed_at: string | null;
-  /** Who started it; null for collection sync and watched-folder imports. */
+  /** Who started it, or followed the synced collection; null is admin-only. */
   created_by_user_id: number | null;
   /** Present on list rows whose import produced a model (for linking). */
   model_slug?: string | null;

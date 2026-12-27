@@ -333,7 +333,7 @@ async def _smtp(cfg: ServerConfig) -> dict[str, ServiceStatus]:
 async def _storage(db: AsyncSession, settings: Settings) -> dict[str, ServiceStatus]:
     """Present only when storage locations overlap."""
     rows = await list_backends(db)
-    found = overlapping_backends(settings, rows)
+    found = await anyio.to_thread.run_sync(overlapping_backends, settings, rows)
     if not found:
         return {}
     names = ", ".join(sorted(r.name for r in rows if r.id in found))

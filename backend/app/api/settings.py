@@ -369,7 +369,9 @@ async def list_storage_backends(
     db: AsyncSession = Depends(get_db), settings: Settings = Depends(get_settings)
 ) -> list[StorageBackendOut]:
     rows = await storage_backends_service.list_backends(db)
-    overlaps = storage_backends_service.overlapping_backends(settings, rows)
+    overlaps = await anyio.to_thread.run_sync(
+        storage_backends_service.overlapping_backends, settings, rows
+    )
     return [StorageBackendOut.from_row(row, settings, overlaps.get(row.id)) for row in rows]
 
 

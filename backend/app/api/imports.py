@@ -260,8 +260,9 @@ async def list_imports(
 
 
 def _actionable_failed(ctx: AuthContext) -> list:
-    """Failed, not-dismissed imports the caller may retry or dismiss. An import
-    with no creator (collection sync, watched folder) is admin-only."""
+    """Failed, not-dismissed imports the caller may retry or dismiss. A collection
+    sync's imports belong to whoever follows the list; one with no creator is
+    admin-only."""
     where = [Import.state == ImportState.FAILED, Import.dismissed_at.is_(None)]
     if not ctx.is_admin:
         where.append(Import.created_by_user_id == ctx.user.id)

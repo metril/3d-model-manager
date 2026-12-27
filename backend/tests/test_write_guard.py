@@ -3,6 +3,9 @@ overlaps were refused): no write may replace bytes another row uses."""
 
 from __future__ import annotations
 
+import asyncio
+import threading
+import time
 import uuid
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -10,17 +13,20 @@ from types import SimpleNamespace
 import blake3
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.config import get_settings
+from app.importers.download import StagedFile, stage_local_file
 from app.models import Blob, File, FileLocation, Job, Model, Revision
 from app.models.enums import BlobFormat, BlobKind
+from app.models.storage import StorageBackendRow
 from app.services import jobs as jobs_service
 from app.services import layout, library, pending_deletes, storage_config
 from app.services import storage_backends as sb
 from app.storage.config import LocalConfig
 from app.storage.local import LocalStorageBackend
-from app.tasks import base
+from app.storage.location import Location
+from app.tasks import base, relocate
 from app.tasks.importing import _replace_file
 from app.tasks.ingest import store_to_backend
 from app.tasks.migrate import migrate_storage
@@ -170,7 +176,6 @@ async def test_redownload_replace(authenticated_client, db_session, pair):
 
     spool = get_settings().data_dir / "new.stl"
     spool.write_bytes(OWNER + b" ")
-    from app.importers.download import StagedFile
 
     staged = StagedFile(
         token=uuid.uuid4(),
@@ -373,3 +378,190 @@ async def test_separate_backends_are_untouched(authenticated_client, db_session,
     with base.sync_session() as one, base.sync_session() as two:
         pending_deletes.lock_sync(one, ["a/part.stl"])
         pending_deletes.lock_sync(two, ["b/part.stl"])  # shared: no waiting
+
+
+async def _two(db_session, tmp_path, second: bool = True):
+    settings = get_settings()
+    main = await sb.create_backend(
+        db_session, settings, "main", LocalConfig(root=str(tmp_path / "a")), is_default=True
+    )
+    nas = None
+    if second:
+        nas = await sb.create_backend(
+            db_session, settings, "nas", LocalConfig(root=str(tmp_path / "nas"))
+        )
+    return main, nas
+
+
+async def test_hung_mount_does_not_stall_uploads(
+    authenticated_client, db_session, tmp_path, monkeypatch
+):
+    await _two(db_session, tmp_path)
+    model = await _model(authenticated_client)
+    release = threading.Event()
+    real = sb.location_of
+
+    def hang(settings, config):
+        if getattr(config, "root", "").endswith("/nas"):
+            release.wait(30)  # lstat of a dead mount
+        return real(settings, config)
+
+    monkeypatch.setattr(sb, "location_of", hang)
+    # Long enough to stand out from a loaded machine's own pauses.
+    monkeypatch.setattr(sb, "LOCATE_TIMEOUT_S", 4.0)
+    # Eager tasks would run the whole processing pipeline on this loop.
+    monkeypatch.setattr("app.api.uploads.store_to_backend.apply_async", lambda **_kw: None)
+    gaps: list[float] = []
+
+    async def tick():
+        last = time.monotonic()
+        while True:
+            await asyncio.sleep(0.02)
+            gaps.append(time.monotonic() - last)
+            last = time.monotonic()
+
+    ticker = asyncio.create_task(tick())
+    try:
+        started = time.monotonic()
+        first = await authenticated_client.put(_url(model), content=corpus.box_stl())
+        rows = await authenticated_client.get("/api/settings/storage/backends")
+        took = time.monotonic() - started
+        second = await authenticated_client.put(
+            _url(model, "b.stl") + "&allow_duplicate=true", content=corpus.box_stl()
+        )
+    finally:
+        ticker.cancel()
+        release.set()
+
+    assert first.status_code == second.status_code == 201, first.text
+    assert rows.status_code == 200
+    assert took < 2 * sb.LOCATE_TIMEOUT_S  # waited for once, not per check
+    assert max(gaps) < 0.8 * sb.LOCATE_TIMEOUT_S
+
+
+async def test_unreadable_row_does_not_fail_uploads(authenticated_client, db_session, tmp_path):
+    _main, nas = await _two(db_session, tmp_path)
+    nas_id = nas.id
+    model = await _model(authenticated_client)
+    await db_session.execute(
+        update(StorageBackendRow)
+        .where(StorageBackendRow.id == nas_id)
+        .values(scheme="smb", config={"host": "x"})
+    )
+    await db_session.commit()
+
+    r = await authenticated_client.put(_url(model), content=corpus.box_stl())
+
+    assert r.status_code == 201, r.text
+    with base.sync_session() as s:
+        pending_deletes.lock_sync(s, ["a/part.stl"])
+
+
+@pytest.mark.parametrize("second", [False, True])
+async def test_redownload_may_change_the_case_of_a_name(
+    authenticated_client, db_session, tmp_path, monkeypatch, second
+):
+    resolve = LocalStorageBackend._resolve
+    monkeypatch.setattr(
+        LocalStorageBackend, "_resolve", lambda self, key: resolve(self, key.lower())
+    )
+    await _two(db_session, tmp_path, second)
+    model = await _model(authenticated_client)
+    r = await authenticated_client.put(_url(model, "Part.STL"), content=corpus.box_stl())
+    assert r.status_code == 201, r.text
+    source = tmp_path / "n.stl"
+    source.write_bytes(corpus.box_stl() + b" ")
+    staged = stage_local_file(get_settings(), source, rel_path="part.stl")
+
+    with base.sync_session() as s:
+        row = s.get(Model, model["id"])
+        rev = s.get(Revision, row.current_revision_id)
+        [prior] = s.scalars(select(File).where(File.revision_id == rev.id))
+        _replace_file(s, get_settings(), row, rev, staged, prior, None)
+
+    assert [f.rel_path for f in await _rows(db_session, model)] == ["part.stl"]
+
+
+async def test_relocate_holds_no_name_lock_when_it_takes_the_model(
+    authenticated_client, db_session, tmp_path, monkeypatch
+):
+    """An upload takes the model row and then the name lock."""
+    shared = tmp_path / "shared"
+    settings = get_settings()
+    main = await sb.create_backend(
+        db_session, settings, "main", LocalConfig(root=str(shared)), is_default=True
+    )
+    await sb.create_backend(db_session, settings, "old", LocalConfig(root=str(shared)))
+    src = await sb.create_backend(
+        db_session, settings, "src", LocalConfig(root=str(tmp_path / "src"))
+    )
+    main_id, src_id = main.id, src.id
+    model = await _model(authenticated_client)
+    key = await _key(db_session, model)
+    data = corpus.box_stl()
+    LocalStorageBackend(tmp_path / "src").write(key, [data])
+    digest = blake3.blake3(data).hexdigest()
+    db_session.add(Blob(hash=digest, size=len(data), kind=BlobKind.MESH, format=BlobFormat.STL))
+    db_session.add(
+        File(
+            revision_id=model["current_revision"]["id"],
+            blob_hash=digest,
+            rel_path="part.stl",
+            storage_path=key,
+            backend_id=src_id,
+            verified_at=datetime.now(UTC),
+        )
+    )
+    await db_session.commit()
+    job_id = uuid.uuid4()
+    await jobs_service.create_job(
+        db_session,
+        id=job_id,
+        type="relocate_model_storage",
+        subject_type="model",
+        subject_id=model["id"],
+    )
+    free: list[bool] = []
+    real = relocate.lock_model_row_sync
+
+    def lock_model(s, model_id):
+        with base.sync_session() as other:
+            name = pending_deletes._lock_name(key)
+            free.append(other.scalar(pending_deletes._EXCLUSIVE, {"name": name}))
+        return real(s, model_id)
+
+    monkeypatch.setattr(relocate, "lock_model_row_sync", lock_model)
+
+    relocate_model_storage(str(job_id), model["id"], main_id, "move")
+
+    assert free == [True]
+    [file] = await _rows(db_session, model)
+    assert file.backend_id == main_id
+
+
+@pytest.mark.parametrize("alias_of", ["main", "other"])
+async def test_migrate_to_an_unnamed_alias_is_refused(db_session, tmp_path, monkeypatch, alias_of):
+    """Two names for one folder, which the settings cannot show (a symlink
+    with path resolution off stands in for two host names for one NAS)."""
+    settings = get_settings()
+    for name, default in (("main", True), ("other", False)):
+        await sb.create_backend(
+            db_session, settings, name, LocalConfig(root=str(tmp_path / name)), is_default=default
+        )
+        (tmp_path / name).mkdir(exist_ok=True)
+    (tmp_path / "alias").symlink_to(tmp_path / alias_of)
+
+    def by_name(_settings, config):
+        return Location(("local",), tuple(str(config.root).split("/")))
+
+    monkeypatch.setattr("app.tasks.migrate.location_of", by_name)
+    monkeypatch.setattr(sb, "location_of", by_name)
+    with base.sync_session() as s:
+        storage_config.set_active_config_sync(s, settings, LocalConfig(root=str(tmp_path / "main")))
+    job = await jobs_service.create_job(
+        db_session, id=uuid.uuid4(), type="migrate_storage", subject_type="storage", subject_id=None
+    )
+
+    with pytest.raises(RuntimeError, match="the new location overlaps"):
+        migrate_storage(str(job.id), {"backend": "local", "root": str(tmp_path / "alias")})
+    assert not list((tmp_path / alias_of).glob(".tdmm-probe-*"))

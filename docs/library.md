@@ -16,7 +16,7 @@ To add files to a model you already have, open it and use **Add files**, or drop
 
 The app recognizes STL, 3MF, sliced `.gcode.3mf` and `.gcode`, OBJ, STEP, IGES, PNG, JPG, WebP, PDF, Markdown, text and Word files. New files are processed in the background to make previews and read print details.
 
-Only the person who started an import, or an admin, can retry or dismiss it if it fails. Imports started by collection sync or the watched folder are for admins.
+Only the person who started an import, or an admin, can retry or dismiss it if it fails. An import from collection sync counts as started by the person who followed the collection. Imports from the watched folder are for admins.
 
 ### Import from a watched folder
 

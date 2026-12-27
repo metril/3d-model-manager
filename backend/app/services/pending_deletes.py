@@ -51,7 +51,10 @@ from app.models.library import File, Model, storage_name_fold_sql
 from app.models.storage import FileLocation, PendingStorageDelete, StorageBackendRow
 from app.services import layout
 from app.services.storage_backends import (
+    Unanswered,
     backend_for_id_sync,
+    backend_opener_sync,
+    bounded,
     get_default_backend_row_sync,
     location_for_id_sync,
     overlapping_backends,
@@ -67,6 +70,8 @@ log = logging.getLogger(__name__)
 GIVE_UP_AFTER = timedelta(days=30)
 # How long a writer waits for a delete in progress before giving up.
 _WRITER_WAIT = "15s"
+# How long asking whether two backends share a folder may take.
+_PROBE_TIMEOUT_S = 20.0
 # Pauses before a background writer asks for a busy lock again.
 _WRITER_BACKOFF_S = (2, 5, 10)
 # OS errors that condemn the whole backend, not one object.
@@ -115,6 +120,14 @@ def _locations_overlap(session: Session) -> bool:
     return bool(overlapping_backends(get_settings(), rows))
 
 
+async def _locations_overlap_async(db: AsyncSession) -> bool:
+    """``_locations_overlap`` with the disk work off the event loop."""
+    rows = (await db.scalars(select(StorageBackendRow))).all()
+    if len(rows) < 2:
+        return False
+    return bool(await anyio.to_thread.run_sync(overlapping_backends, get_settings(), rows))
+
+
 def _lock_steps(keys: Iterable[str], sole: bool) -> list[tuple]:
     return [
         (text(f"SET LOCAL lock_timeout = '{_WRITER_WAIT}'"), {}),
@@ -156,7 +169,7 @@ def lock_sync(session: Session, keys: Iterable[str]) -> None:
 
 
 async def lock_async(db: AsyncSession, keys: Iterable[str]) -> None:
-    sole = await db.run_sync(_locations_overlap)
+    sole = await _locations_overlap_async(db)
     with _busy_as_503():
         for stmt, params in _lock_steps(keys, sole):
             await db.execute(stmt, params)
@@ -376,20 +389,32 @@ def _same_object(
         return False
     if other_id in down:
         raise _Skipped
-    other = None
-    try:
-        other = backend_for_id_sync(session, settings, other_id)
-        # Probe from the other side: the disk being emptied may have no room.
+    open_other = backend_opener_sync(session, settings, other_id)
+
+    def probe() -> bool:
+        with _blaming(open_other):
+            other = open_other()
         try:
-            shared = shares_folder(other, other_key, backend, key)
-        except SoftTimeLimitExceeded:
-            raise
+            # Probe from the other side: the disk being emptied may have no room.
+            try:
+                return shares_folder(other, other_key, backend, key)
+            except SoftTimeLimitExceeded:
+                raise
+            except Exception as exc:
+                if getattr(exc, "unreachable_backend", None) is other:
+                    raise
+                return shares_folder(backend, key, other, other_key)
         except Exception as exc:
             if getattr(exc, "unreachable_backend", None) is other:
-                raise
-            shared = shares_folder(backend, key, other, other_key)
+                exc.unreachable_backend = open_other
+            raise
+
+    try:
+        shared = bounded(("probe", other_id), probe, _PROBE_TIMEOUT_S)
     except Exception as exc:
-        if other is None or getattr(exc, "unreachable_backend", None) is not other:
+        if not (
+            isinstance(exc, Unanswered) or getattr(exc, "unreachable_backend", None) is open_other
+        ):
             raise
         log.warning("backend %s is unreachable; deletes that need it wait", other_id, exc_info=True)
         mark_down(down, other_id, exc)
@@ -426,8 +451,13 @@ def _in_use(
     for row in session.execute(columns.where(match)):
         if row.id in exclude or (blob_hash is not None and row.blob_hash == blob_hash):
             continue
-        # The row a new write under the same key is replacing.
-        if blob_hash is not None and row.storage_path == key and _TOMBSTONE.search(row.rel_path):
+        # The row a new write under the same key is replacing. Folded: storage
+        # that ignores case takes a new spelling for the same name.
+        if (
+            blob_hash is not None
+            and _fold(row.storage_path) == _fold(key)
+            and _TOMBSTONE.search(row.rel_path)
+        ):
             continue
         theirs = [_fold(p) for p in PurePosixPath(row.storage_path).parts]
         n = min(len(mine), len(theirs))

@@ -454,6 +454,7 @@ def store_imported_file_sync(
     inherit_part_links: Sequence[int] = (),
     inline: bool = False,
     created: list[int] | None = None,
+    replacing: Sequence[int] = (),
 ) -> File:
     """The §3a ingest seam for one staged import file (SYNC twin of the
     ``finalize_upload`` + ``create_job`` + ``store_to_backend.apply_async``
@@ -508,7 +509,7 @@ def store_imported_file_sync(
         storage_path = layout.file_key(model.slug, revision.dir_name, rel_path)
         pending_deletes.lock_sync(session, [storage_path])
         if not pending_deletes.shared(
-            session, get_settings(), None, storage_path, staged.blob_hash
+            session, get_settings(), None, storage_path, staged.blob_hash, replacing
         ):
             break
         taken.append(rel_path)  # another file's object: try the next name

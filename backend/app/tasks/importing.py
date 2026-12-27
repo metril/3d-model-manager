@@ -711,6 +711,7 @@ def _replace_file(s, settings: Settings, model, revision, sf, prior, source_meta
             source_meta=source_meta,
             inline=True,
             created=created,
+            replacing=[] if prior is None else [prior.id],
         )
     except Exception as exc:  # noqa: BLE001 -- the new row decides what happened
         error = exc

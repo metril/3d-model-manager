@@ -161,6 +161,9 @@ def _sync_one(session, collection: FollowedCollection) -> None:
                     collections_svc.drop_pending_sync(session, collection, item.external_id)
                     continue
                 imp = failed
+                if imp.created_by_user_id is None:
+                    imp.created_by_user_id = collection.created_by_user_id
+                    session.commit()
             else:
                 imp = Import(
                     url=item.url,
@@ -168,6 +171,8 @@ def _sync_one(session, collection: FollowedCollection) -> None:
                     external_id=item.external_id,
                     state=ImportState.PENDING,
                     collection_id=collection.id,
+                    # Whoever followed the list may retry or dismiss a failure.
+                    created_by_user_id=collection.created_by_user_id,
                 )
                 session.add(imp)
                 session.commit()

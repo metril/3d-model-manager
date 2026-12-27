@@ -22,8 +22,6 @@ You change almost everything in the app, under **Settings**. You don't need to r
 
 Tags and categories are shared by everyone, so only admins can rename, recolor, merge or delete them. Anyone who can edit the library can still create them and add them to their own items.
 
-Give each storage backend its own folder. If two of them share one, the app shows a warning and won't replace a file that another entry uses.
-
 ## The .env file
 
 Run `docker compose up -d` after you edit it.
@@ -166,6 +164,8 @@ Add the file to the end of `COMPOSE_FILE` in `.env`, then run `docker compose up
 ```sh
 COMPOSE_FILE=compose.yaml:compose.prod.yaml:compose.override.yaml
 ```
+
+Give each storage backend its own folder. If two of them share one, the app shows a warning and won't replace a file that another entry uses.
 
 ## Schedules and background jobs
 

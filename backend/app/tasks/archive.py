@@ -74,9 +74,9 @@ def _claim_media_schedule(settings: Settings, print_job_id: int) -> bool:
 def _has_layer_frames(settings: Settings, print_job_id: int) -> bool:
     with base.sync_session() as session:
         job = session.get(PrintJob, print_job_id)
-        printer_id = job.printer_id if job is not None else None
-    if printer_id is None:
-        return False
+        if job is None:
+            return False
+        printer_id = layer_timelapse.working_id(job.printer_id)
     return layer_timelapse.frame_count(settings, printer_id, print_job_id) > 0
 
 
@@ -220,6 +220,7 @@ def archive_sweep() -> int:
     down, daemon crash) -- no ``print_archives`` row after a grace period.
     Jobs that never reached the printer (the send failed, or the start timed
     out) never ran and are skipped."""
+    layer_timelapse.sweep_kept(get_settings())
     cutoff = datetime.now(UTC) - timedelta(seconds=_SWEEP_GRACE_S)
     with base.sync_session() as session:
         rows = session.execute(

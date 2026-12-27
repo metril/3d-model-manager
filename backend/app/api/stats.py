@@ -34,9 +34,11 @@ router = APIRouter(tags=["stats"])
 
 @router.get("/stats", response_model=StatsOut)
 async def get_stats(
-    db: AsyncSession = Depends(get_db), settings: Settings = Depends(get_settings)
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
 ) -> StatsOut:
-    return await stats_service.get_stats(db, settings)
+    return await stats_service.get_stats(db, settings, visible_jobs(ctx))
 
 
 @router.get("/stats/filament", response_model=FilamentStatsOut)

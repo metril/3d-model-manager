@@ -124,8 +124,9 @@ def assemble_layer_timelapse(print_job_id: int) -> str:
     finally:
         with base.sync_session() as session:
             job = session.get(PrintJob, print_job_id)
-            if job is not None and job.printer_id is not None:
-                layer_timelapse.clear(r, settings, job.printer_id, job.id)
+            if job is not None:
+                pid = layer_timelapse.working_id(job.printer_id)
+                layer_timelapse.clear(r, settings, pid, job.id)
         r.close()
     if not ok:
         from app.tasks.archive import fetch_timelapse
