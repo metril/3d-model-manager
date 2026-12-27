@@ -25,8 +25,8 @@ from app.services import jobs as jobs_service
 from app.services.import_dedup import find_model_by_blob_hash
 from app.services.layout import classify_blob
 from app.services.server_config import get_server_config
+from app.services.storage_backends import wait_for_write
 from app.services.storage_config import resolve_backend
-from app.storage.local import LocalStorageBackend
 from app.tasks.ingest import store_to_backend
 
 router = APIRouter(tags=["uploads"])
@@ -101,9 +101,8 @@ async def receive_upload(
     # store_to_backend: deleted on success, kept on failure for retry).
     max_size = (await get_server_config(db)).max_upload_bytes
     # The store job writes later: refuse now, while the client can be told.
-    backend = await resolve_backend(db, settings)
-    if isinstance(backend, LocalStorageBackend):
-        await anyio.to_thread.run_sync(backend.check_connected)
+    await wait_for_write(db, await resolve_backend(db, settings))
+    await db.commit()
     # Hand the pooled connection back: the body may take a long time.
     await db.commit()
     token, path, blob_hash, size = await spool.stream_to_spool(request, settings, max_size=max_size)

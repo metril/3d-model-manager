@@ -36,6 +36,7 @@ from app.services import layout, pending_deletes, spool
 from app.services.storage_backends import (
     get_default_backend_row_sync,
     resolve_backend_for_file_sync,
+    resolve_default_backend_sync,
 )
 
 log = logging.getLogger(__name__)
@@ -111,10 +112,55 @@ def _delete(
     maybe_enqueue_assembly_sync(session, blob_hash=blob_hash)
 
 
+def _requeue_waiting(session: SyncSession, settings: Settings) -> None:
+    """Run again the store jobs that waited for storage, if it answers now."""
+    waiting = session.execute(
+        select(Job, File)
+        .join(File, File.id == Job.subject_id)
+        .where(
+            Job.subject_type == "file",
+            Job.type == "store_to_backend",
+            Job.state == jobs_service.STATE_QUEUED,
+            Job.error.startswith(jobs_service.WAITING_FOR_STORAGE),
+        )
+    ).all()
+    if not waiting:
+        return
+    from app.tasks.ingest import store_to_backend
+
+    try:
+        backend, _ = resolve_default_backend_sync(session, settings)
+        backend.exists(waiting[0][1].storage_path)
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:
+        log.warning("%d store jobs still wait for storage", len(waiting), exc_info=True)
+        return
+    for job, file in waiting:
+        job_id, file_id = str(job.id), file.id
+        path = spool.spool_path(settings, job.id)
+        if not path.is_file():
+            jobs_service.mark_failed(session, job_id, "spool file no longer exists")
+            continue
+        # A new age: if it now fails for another reason, give it the usual hour.
+        job.created_at = func.now()
+        job.error = None
+        session.commit()
+        try:
+            store_to_backend.apply_async(args=[job_id, file_id, str(path)], task_id=job_id)
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception:
+            session.rollback()
+            log.exception("could not queue store job %s again", job_id)
+            jobs_service.mark_waiting(session, job_id, "could not queue the store")
+
+
 def reap_unverified_files_sync(
     session: SyncSession, settings: Settings, now: datetime | None = None
 ) -> int:
     down: set[int] = set()  # backends that did not answer in this run
+    _requeue_waiting(session, settings)
     pending_deletes.retry_sync(session, settings, down)
     default = get_default_backend_row_sync(session)
     default_id = default.id if default else None

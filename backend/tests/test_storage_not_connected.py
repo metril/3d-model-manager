@@ -149,8 +149,18 @@ async def test_scan_says_not_connected_instead_of_marking_missing(
 ):
     root, model, row, file_id, _ = await _stored(authenticated_client, db_session, tmp_path)
     shutil.rmtree(root)
-    with base.sync_session() as s, pytest.raises(StorageNotConnected):
-        scanner.run_scan_all_backends(s, get_settings(), _scan_run(s).id)
+    other = tmp_path / "other"
+    await sb.create_backend(db_session, get_settings(), "usb", LocalConfig(root=str(other)))
+    (other / "dropped").mkdir()
+    (other / "dropped" / "new.stl").write_bytes(corpus.box_stl())
+
+    with base.sync_session() as s:
+        run_id = _scan_run(s).id
+        scanner.run_scan_all_backends(s, get_settings(), run_id)
+        run = s.get(ScanRun, run_id)
+
+    assert run.state == "done" and run.missing == 0 and run.adopted == 1, run.report
+    assert [e["storage_path"] for e in run.report["errors"]] == ["storage backend 'nas'"]
     assert not root.exists()
 
 

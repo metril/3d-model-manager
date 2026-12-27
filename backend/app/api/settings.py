@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import uuid
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
@@ -65,6 +66,7 @@ from app.services.storage_probe import probe_backend
 from app.storage.base import StorageBackend
 from app.storage.config import (
     SECRET_FIELD_BY_BACKEND,
+    LocalConfig,
     S3Config,
     StorageConfig,
     parse_storage_config,
@@ -206,15 +208,26 @@ def _check_saveable(settings: Settings, config: StorageConfig) -> None:
         ) from None
 
 
-def _no_files_there() -> JSONResponse:
+_ADDRESS_PROBLEMS = {
+    "files_not_found": "None of the files recorded on this location were found at the new "
+    "address. Move or copy them there first, or save the address anyway.",
+    "unreachable": "Could not connect to the new address. Check it, or save it anyway.",
+}
+
+
+def _ask_first(code: str) -> JSONResponse:
     return JSONResponse(
-        {
-            "code": "files_not_found",
-            "detail": "None of the files recorded on this location were found at the new "
-            "address. Move or copy them there first, or save the address anyway.",
-        },
-        status_code=status.HTTP_409_CONFLICT,
+        {"code": code, "detail": _ADDRESS_PROBLEMS[code]}, status_code=status.HTTP_409_CONFLICT
     )
+
+
+def _is_new_folder(root: Path) -> bool:
+    try:
+        return storage_backends_service.bounded(
+            ("new", root), lambda: not root.exists(), storage_backends_service.LOCATE_TIMEOUT_S
+        )
+    except OSError:
+        return False  # the probe says what is wrong
 
 
 async def _probe(settings: Settings, build: Callable[[], StorageBackend]) -> ConnectionTestOut:
@@ -248,12 +261,10 @@ async def put_storage_settings(
     await storage_backends_service.reject_overlapping_location(
         db, settings, config, exclude_id=default.id if default else None
     )
-    if (
-        default is not None
-        and not confirm
-        and await storage_backends_service.files_missing_at(db, settings, default, config)
-    ):
-        return _no_files_there()
+    if default is not None and not confirm:
+        problem = await storage_backends_service.address_problem(db, settings, default, config)
+        if problem:
+            return _ask_first(problem)
     await storage_config.set_active_config(db, settings, config)
     return StorageConfigOut.from_config(config)
 
@@ -266,6 +277,15 @@ async def test_storage_settings(
 ) -> ConnectionTestOut:
     merged = await _merge_stored_secrets(db, settings, payload.backend, payload.config)
     config = _parse(payload.backend, merged)
+    if isinstance(config, LocalConfig):
+        await db.commit()
+        root = Path(config.root or settings.library_root)
+        if await anyio.to_thread.run_sync(_is_new_folder, root):
+            return ConnectionTestOut(
+                ok=True,
+                detail="This folder does not exist yet; it is created when you add it.",
+                latency_ms=0,
+            )
     return await _probe(settings, lambda: get_backend(settings, config))
 
 
@@ -388,12 +408,13 @@ async def list_storage_backends(
     db: AsyncSession = Depends(get_db), settings: Settings = Depends(get_settings)
 ) -> list[StorageBackendOut]:
     rows = await storage_backends_service.list_backends(db)
+    await db.commit()  # the folder checks below may wait on a mount
     overlaps = await anyio.to_thread.run_sync(
         storage_backends_service.overlapping_backends, settings, rows
     )
-    down = await anyio.to_thread.run_sync(storage_backends_service.disconnected, settings, rows)
+    found = await anyio.to_thread.run_sync(storage_backends_service.connections, settings, rows)
     return [
-        StorageBackendOut.from_row(row, settings, overlaps.get(row.id), row.id not in down)
+        StorageBackendOut.from_row(row, settings, overlaps.get(row.id), found.get(row.id, True))
         for row in rows
     ]
 
@@ -434,10 +455,10 @@ async def update_storage_backend(
         await storage_backends_service.reject_overlapping_location(
             db, settings, config, exclude_id=backend_id
         )
-        if not confirm and await storage_backends_service.files_missing_at(
-            db, settings, row, config
-        ):
-            return _no_files_there()
+        if not confirm:
+            problem = await storage_backends_service.address_problem(db, settings, row, config)
+            if problem:
+                return _ask_first(problem)
     row = await storage_backends_service.update_backend(
         db, settings, backend_id, name=payload.name, config=config
     )

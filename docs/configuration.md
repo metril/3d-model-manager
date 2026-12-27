@@ -175,13 +175,17 @@ The easy way is to add a backend and use **Move all here**. If you move the file
 2. Tell the app where they are, in one of two ways. `docker compose up -d` starts the app again.
    - For the default `./library`, change the left side of `./library:/library` on every line of `compose.yaml` that has it.
    - For any other backend, start the app first, click **Edit** and change its address. Don't add a second backend for the same files.
+
+   A new local folder must be mounted into every container that has `/library`.
 3. Run **Scan library**.
 
 When you save a new address, the app looks for some of your files there and asks before saving if it finds none.
 
 ### Storage not connected
 
-A local folder that is missing, or empty although the app has files recorded in it, is treated as a drive that isn't mounted. The app refuses new files and keeps its records, so nothing lands on the server's own disk by mistake. Mount the drive, or fix the folder in the Docker mount.
+A local folder that is missing, or empty although the app has files recorded in it, is treated as a drive that isn't mounted. The app refuses new files and keeps its records, so nothing lands on the server's own disk by mistake. Mount the drive on the host, then restart the containers (`docker compose restart`): a running container doesn't see a drive mounted afterwards. Or fix the folder in the Docker mount.
+
+Files accepted just before the drive went away wait in the upload spool and are stored once it is back. An unreachable SMB or S3 backend works the same way.
 
 If the folder is meant to be empty (for example you restored the database and the files are gone), create any folder inside it.
 

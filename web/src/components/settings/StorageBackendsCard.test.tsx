@@ -69,3 +69,19 @@ describe("moving a backend", () => {
     );
   });
 });
+
+describe("slow or unreachable storage", () => {
+  it("says it is checking, not that the folder is down", async () => {
+    await show([{ ...row(1, "Local"), connected: null }]);
+    expect(screen.getByText("Checking the folder…")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says it could not connect to an unreachable address", async () => {
+    putMock.mockRejectedValueOnce(new ApiError(409, "Could not connect", "unreachable"));
+    await show([row(1, "Local")]);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByRole("heading", { name: "Could not connect" })).toBeInTheDocument();
+  });
+});

@@ -146,7 +146,8 @@ class StorageBackendOut(BaseModel):
     # Names of the other backends whose folder this one is, holds or sits in.
     overlaps: list[str] = []
     # False: a local folder that is missing, or empty although files are on it.
-    connected: bool = True
+    # None: a slow drive has not answered yet.
+    connected: bool | None = True
 
     @classmethod
     def from_row(
@@ -154,7 +155,7 @@ class StorageBackendOut(BaseModel):
         row: StorageBackendRow,
         settings: Settings,
         overlaps: list[str] | None = None,
-        connected: bool = True,
+        connected: bool | None = True,
     ) -> StorageBackendOut:
         from app.services.storage_config import decrypt_config_row
         from app.storage.config import parse_storage_config, redacted

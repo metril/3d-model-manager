@@ -547,8 +547,9 @@ export interface StorageBackendOut {
   config: Record<string, unknown>;
   created_at: string;
   overlaps?: string[];
-  /** False when a local folder is missing or an empty mount point. */
-  connected?: boolean;
+  /** False when a local folder is missing or an empty mount point; null while a
+   * slow drive has not answered yet. */
+  connected?: boolean | null;
 }
 
 export interface StorageBackendCreateIn {

@@ -31,7 +31,7 @@ from app.services.launcher_token import launcher_headers
 from app.services.mqtt_relay_config import STATUS_KEY as RELAY_STATUS_KEY
 from app.services.mqtt_relay_config import get_relay_config
 from app.services.server_config import ServerConfig, get_server_config
-from app.services.storage_backends import disconnected, list_backends, overlapping_backends
+from app.services.storage_backends import connections, list_backends, overlapping_backends
 from app.text import plural
 
 BEAT_KEY = "tdmm:hb:beat"
@@ -333,9 +333,14 @@ async def _smtp(cfg: ServerConfig) -> dict[str, ServiceStatus]:
 async def _storage(db: AsyncSession, settings: Settings) -> dict[str, ServiceStatus]:
     """Present only when a folder is not connected or locations overlap."""
     rows = await list_backends(db)
-    if down := await anyio.to_thread.run_sync(disconnected, settings, rows):
-        names = ", ".join(sorted(r.name for r in rows if r.id in down))
-        return {"storage": _st("down", f"{names}: storage not connected")}
+    await db.commit()  # no connection held while the folders are looked at
+    found = await anyio.to_thread.run_sync(connections, settings, rows)
+    for state, level, what in (
+        (False, "down", "storage not connected"),
+        (None, "warn", "checking the folder"),
+    ):
+        if names := sorted(r.name for r in rows if found.get(r.id, True) is state):
+            return {"storage": _st(level, f"{', '.join(names)}: {what}")}
     found = await anyio.to_thread.run_sync(overlapping_backends, settings, rows)
     if not found:
         return {}

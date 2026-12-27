@@ -90,8 +90,10 @@ function BackendFormDialog({ trigger, backend }: { trigger: ReactNode; backend?:
   const createBackend = useCreateBackend();
   const updateBackend = useUpdateBackend();
   const mutation = isEdit ? updateBackend : createBackend;
-  // The server found none of this backend's files at the new address.
-  const notFound = updateBackend.error instanceof ApiError && updateBackend.error.code === "files_not_found";
+  // The new address holds none of this backend's files, or does not answer.
+  const code = updateBackend.error instanceof ApiError ? updateBackend.error.code : undefined;
+  const unreachable = code === "unreachable";
+  const askFirst = unreachable || code === "files_not_found";
 
   const missing = missingRequiredFields(draft, backend ? asConfigOut(backend) : undefined, t);
   const nameMissing = name.trim().length === 0;
@@ -195,12 +197,12 @@ function BackendFormDialog({ trigger, backend }: { trigger: ReactNode; backend?:
     {confirm}
     {isEdit ? (
       <ConfirmDialog
-        open={notFound}
+        open={askFirst}
         onOpenChange={(next) => {
           if (!next) updateBackend.reset();
         }}
-        title={t("settingsStorage.notFoundTitle")}
-        description={t("settingsStorage.notFoundDesc")}
+        title={t(unreachable ? "settingsStorage.unreachableTitle" : "settingsStorage.notFoundTitle")}
+        description={t(unreachable ? "settingsStorage.unreachableDesc" : "settingsStorage.notFoundDesc")}
         confirmLabel={t("settingsStorage.saveAnyway")}
         destructive
         onConfirm={() => update(backend.id, true)}
@@ -235,6 +237,11 @@ function BackendRow({ backend }: { backend: StorageBackendOut }) {
         {backend.connected === false ? (
           <p role="alert" className="max-w-72 text-sm font-normal whitespace-normal text-destructive">
             {t("settingsStorage.notConnected")}
+          </p>
+        ) : null}
+        {backend.connected === null ? (
+          <p className="max-w-72 text-sm font-normal whitespace-normal text-muted-foreground">
+            {t("settingsStorage.checking")}
           </p>
         ) : null}
         {backend.overlaps?.length ? (

@@ -21,14 +21,20 @@ staging temp file before the atomic replace.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import fcntl
 import os
 import shutil
 import tempfile
+import threading
+import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
+import anyio
 from blake3 import blake3
 
 from app.storage.base import EntryInfo, StatResult, WriteResult, is_system_dir
@@ -57,6 +63,77 @@ def is_empty(root: Path) -> bool:
         return all(is_system_dir(e.name) or e.name == "lost+found" for e in entries)
 
 
+# How long a write waits for a slow drive to answer (a spin-up takes seconds),
+# and how long a status page does.
+WRITE_TIMEOUT_S = 30.0
+STATUS_TIMEOUT_S = 1.0
+# Callers that may wait on one folder at once; more are refused, so a hung
+# mount cannot collect every request.
+_MAX_WAITERS = 8
+
+
+class _Look:
+    """One look at a root, in its own thread and shared by all who ask while it
+    runs: a call stuck in the kernel cannot be stopped."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = self.root = path
+        self.started = time.monotonic()
+        self.done = threading.Event()
+        self.state = "missing"
+        self.error: BaseException | None = None
+
+    def run(self) -> None:
+        try:
+            self.root = self.path.resolve()
+            self.state = "empty" if is_empty(self.root) else "ok"
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except BaseException as exc:  # noqa: BLE001 -- handed to the callers
+            self.error = exc
+        finally:
+            self.done.set()
+
+    def left(self) -> float:
+        return max(0.0, self.started + WRITE_TIMEOUT_S - time.monotonic())
+
+
+_looks_lock = threading.Lock()
+_looks: dict[Path, _Look] = {}
+_waiting: Counter[Path] = Counter()
+_connected: dict[Path, bool] = {}  # the last answer, for status pages
+
+
+def _look(path: Path) -> _Look:
+    with _looks_lock:
+        look = _looks.get(path)
+        if look is None or look.done.is_set():
+            look = _looks[path] = _Look(path)
+            threading.Thread(target=look.run, daemon=True).start()
+        return look
+
+
+@contextlib.contextmanager
+def _turn(look: _Look) -> Iterator[float]:
+    """How long this caller may wait for ``look``."""
+    with _looks_lock:
+        allowed = look.done.is_set() or _waiting[look.path] < _MAX_WAITERS
+        _waiting[look.path] += 1
+    try:
+        yield look.left() if allowed else 0.0
+    finally:
+        with _looks_lock:
+            _waiting[look.path] -= 1
+
+
+def _on_event_loop() -> bool:
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return False
+    return True
+
+
 def _utc(timestamp: float) -> datetime:
     return datetime.fromtimestamp(timestamp, tz=UTC)
 
@@ -65,36 +142,73 @@ class LocalStorageBackend:
     """Stores files under a single ``root`` directory on local disk."""
 
     def __init__(self, root: Path | str) -> None:
-        # Never created here: a missing folder is a drive that isn't there.
-        self.root = Path(root).resolve()
+        # No disk access here (a hung mount would hang the caller), and never
+        # created: a missing folder is a drive that isn't there.
+        self._path = Path(root)
+        self._root: Path | None = None
         self.label = "local storage"
         # Whether the database records files here; asked only about an empty root.
         self.records_files: Callable[[], bool] = lambda: False
 
-    def check_connected(self) -> None:
-        """Raise ``StorageNotConnected`` if the root is missing, or is empty
-        although files are recorded on it."""
-        from app.services.storage_backends import LOCATE_TIMEOUT_S, Unanswered, bounded
+    @property
+    def root(self) -> Path:
+        if self._root is None:
+            self._root = self._path.resolve()
+        return self._root
 
+    def check_connected(self) -> None:
+        """Raise ``StorageNotConnected`` if the root does not answer, is missing,
+        or is empty although files are recorded on it."""
+        look = _look(self._path)
+        if not look.done.is_set():
+            with _turn(look) as timeout:
+                if _on_event_loop():  # every other request is waiting on us
+                    timeout = min(timeout, STATUS_TIMEOUT_S)
+                look.done.wait(timeout)
+        self._judge(look)
+
+    async def wait_connected(self) -> None:
+        """``check_connected`` for a request: holds no thread while it waits."""
+        look = _look(self._path)
+        with _turn(look) as timeout:
+            deadline = time.monotonic() + timeout
+            while not look.done.is_set() and time.monotonic() < deadline:
+                await anyio.sleep(0.02)
+        await anyio.to_thread.run_sync(self._judge, look)
+
+    def status(self) -> bool | None:
+        """Connected or not, for a status page; ``None`` while a slow drive has
+        not answered and nothing is known from before."""
+        look = _look(self._path)
+        look.done.wait(min(look.left(), STATUS_TIMEOUT_S))
+        if not look.done.is_set():
+            return _connected.get(self._path) if look.left() else False
         try:
-            empty = bounded(("root", self.root), lambda: is_empty(self.root), LOCATE_TIMEOUT_S)
-        except Unanswered:
+            self._judge(look)
+        except (StorageNotConnected, OSError):
+            return False
+        return True
+
+    def _judge(self, look: _Look) -> None:
+        if not look.done.is_set():
             raise StorageNotConnected(
                 f"Storage not connected: the folder of {self.label} does not answer. "
                 "Check the mount."
-            ) from None
-        except (FileNotFoundError, NotADirectoryError):
-            missing = True
-        else:
-            if not empty or not self.records_files():
-                return
-            missing = False
+            )
+        if look.error is not None:
+            raise look.error
+        missing = look.state == "missing"
+        down = missing or (look.state == "empty" and self.records_files())
+        _connected[self._path] = not down
+        if not down:
+            self._root = look.root
+            return
         raise StorageNotConnected(
             f"Storage not connected: the folder of {self.label} is "
             f"{'missing' if missing else 'empty although files are recorded in it'}. "
-            "Reconnect the drive or fix the Docker mount. If you moved the files, point this "
-            "location at the new folder in Settings > Storage. To start over with an empty "
-            "folder, create any folder inside it."
+            "Mount the drive and restart the containers, or fix the Docker mount. If you "
+            "moved the files, point this location at the new folder in Settings > Storage. "
+            "To start over with an empty folder, create any folder inside it."
         )
 
     # -- key safety -----------------------------------------------------
@@ -149,8 +263,8 @@ class LocalStorageBackend:
     # -- write / read -----------------------------------------------------
 
     def write(self, key: str, chunks: Iterable[bytes]) -> WriteResult:
-        dest = self._resolve(key)
         self.check_connected()
+        dest = self._resolve(key)
         dest.parent.mkdir(parents=True, exist_ok=True)
 
         tmp_fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=_TMP_PREFIX, suffix=".tmp")

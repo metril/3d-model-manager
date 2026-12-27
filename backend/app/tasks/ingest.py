@@ -68,7 +68,12 @@ def store_to_backend(job_id: str, file_id: int, spool_path: str) -> None:
             storage_path = file.storage_path
             expected_hash = file.blob_hash
 
-        pending_deletes.ensure_free([(default_backend_id, storage_path, expected_hash)], [file_id])
+        backend.exists(storage_path)  # raises when the storage is away
+        pending_deletes.ensure_free(
+            [(default_backend_id, storage_path, expected_hash)],
+            [file_id],
+            raise_unreachable=True,
+        )
         result = backend.write(storage_path, _spool_chunks(path))
 
         if result.hash != expected_hash:
@@ -129,6 +134,11 @@ def store_to_backend(job_id: str, file_id: int, spool_path: str) -> None:
             # so.
             pipeline.start_pipeline_sync(session, blob_hash=expected_hash, file_id=file_id)
     except Exception as exc:
+        if pending_deletes.unreachable(exc) and path.is_file():
+            logger.warning("store job %s waits for storage: %s", job_id, exc)
+            with base.sync_session() as session:
+                jobs.mark_waiting(session, job_id, str(exc))
+            return  # The reaper queues it again once the storage is back.
         with base.sync_session() as session:
             jobs.mark_failed(session, job_id, str(exc))
         # Spool intentionally left on disk for retry/debug.

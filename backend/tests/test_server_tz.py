@@ -4,6 +4,9 @@ billing month maths and every Celery crontab entry."""
 from __future__ import annotations
 
 import logging
+import os
+import subprocess
+import sys
 
 from celery.schedules import crontab
 
@@ -44,14 +47,15 @@ def test_celery_runs_crontabs_in_server_zone_keeping_utc_timestamps():
 
 
 def test_celery_zone_follows_tz_env_at_import(monkeypatch):
-    import importlib
 
-    import app.tasks.celery_app as mod
-
-    monkeypatch.setenv("TZ", "America/New_York")
-    try:
-        importlib.reload(mod)
-        assert mod.celery_app.conf.timezone == "America/New_York"
-    finally:
-        monkeypatch.undo()
-        importlib.reload(mod)
+    # A new interpreter: reloading the module here would leave every other test
+    # holding the old ``celery_app``.
+    code = "from app.tasks.celery_app import celery_app; print(celery_app.conf.timezone)"
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        env={**os.environ, "TZ": "America/New_York"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert out.stdout.split()[-1] == "America/New_York"

@@ -86,6 +86,7 @@ from app.services.storage_backends import (
 )
 from app.storage.base import StorageBackend
 from app.storage.errors import StorageKeyNotFound
+from app.storage.local import LocalStorageBackend
 from app.text import noun
 
 if TYPE_CHECKING:
@@ -308,6 +309,8 @@ async def create_model(
     409, an unexpected storage error) rolls back the model too, instead of
     leaving an orphan, file-less Model durably committed on its own.
     """
+    if isinstance(backend, LocalStorageBackend):
+        await backend.wait_connected()
     slug = await _unique_slug(db, backend, name)
     # `tags=[]` marks the relationship collection as already-loaded on this
     # (about to become persistent) instance -- without it, a bare
@@ -1760,6 +1763,8 @@ async def create_revision(
     case). ``backend`` is still used as the mkdirs target for a fresh, empty
     revision (no old files to inherit a backend from).
     """
+    if isinstance(backend, LocalStorageBackend):
+        await backend.wait_connected()
     await lock_model_row(db, model)
     max_number = await db.scalar(
         select(func.max(Revision.number)).where(Revision.model_id == model.id)

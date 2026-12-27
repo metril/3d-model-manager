@@ -493,6 +493,7 @@ def shared(
     key: str,
     blob_hash: str,
     exclude: Iterable[int] = (),
+    raise_unreachable: bool = False,
 ) -> bool:
     """Whether writing ``blob_hash`` to ``key`` could change bytes another row
     uses; True when in doubt. ``backend_id`` None is the default backend. Take
@@ -510,7 +511,9 @@ def shared(
         )
     except SoftTimeLimitExceeded:
         raise
-    except Exception:
+    except Exception as exc:
+        if raise_unreachable and unreachable(exc):
+            raise
         log.warning("could not tell whether %s is shared; not writing it", key, exc_info=True)
         return True
 
@@ -525,7 +528,12 @@ class SharedObject(HTTPException):
         return SHARED_OBJECT_MESSAGE
 
 
-def ensure_free(writes: Iterable[tuple[int | None, str, str]], exclude: Iterable[int] = ()) -> None:
+def ensure_free(
+    writes: Iterable[tuple[int | None, str, str]],
+    exclude: Iterable[int] = (),
+    *,
+    raise_unreachable: bool = False,
+) -> None:
     """Raise ``SharedObject`` if any ``(backend_id, key, blob_hash)`` is
     ``shared``. ``exclude``: the rows being written or replaced."""
     from app.tasks import base
@@ -533,7 +541,7 @@ def ensure_free(writes: Iterable[tuple[int | None, str, str]], exclude: Iterable
     settings, exclude = get_settings(), frozenset(exclude)
     with base.sync_session() as s:
         for backend_id, key, blob_hash in writes:
-            if shared(s, settings, backend_id, key, blob_hash, exclude):
+            if shared(s, settings, backend_id, key, blob_hash, exclude, raise_unreachable):
                 raise SharedObject
 
 

@@ -51,8 +51,8 @@ from app.storage.config import (
     StorageConfig,
     parse_storage_config,
 )
-from app.storage.errors import StorageError, StorageNotConnected
-from app.storage.local import LocalStorageBackend
+from app.storage.errors import StorageError
+from app.storage.local import WRITE_TIMEOUT_S, LocalStorageBackend
 from app.storage.location import Location, location_of
 from app.storage.registry import get_backend
 from app.text import noun, plural
@@ -215,20 +215,27 @@ def open_row(settings: Settings, row_id: int, name: str, config: StorageConfig) 
     return backend
 
 
-def disconnected(settings: Settings, rows: Sequence[StorageBackendRow]) -> set[int]:
-    """The local rows whose folder is not connected."""
-    down = set()
+def connections(settings: Settings, rows: Sequence[StorageBackendRow]) -> dict[int, bool | None]:
+    """The local rows whose folder is not connected (``False``) or has not
+    answered yet (``None``). Blocking: hold no database connection meanwhile."""
+    found: dict[int, bool | None] = {}
     for row in rows:
         try:
             data, _ = decrypt_config_row(settings, dict(row.config))
             backend = open_row(settings, row.id, row.name, parse_storage_config(data))
-            if isinstance(backend, LocalStorageBackend):
-                backend.check_connected()
-        except StorageNotConnected:
-            down.add(row.id)
+            state = backend.status() if isinstance(backend, LocalStorageBackend) else True
+            if state is not True:
+                found[row.id] = state
         except Exception:  # noqa: BLE001 -- a status page must still render
             log.warning("could not check storage backend %r", row.name, exc_info=True)
-    return down
+    return found
+
+
+async def wait_for_write(db: AsyncSession, backend: StorageBackend) -> None:
+    """503 before taking a file in for a local folder that is not connected."""
+    if isinstance(backend, LocalStorageBackend):
+        await db.commit()  # a slow drive may take a while: hold no connection
+        await backend.wait_connected()
 
 
 def _address(settings: Settings, config: StorageConfig) -> tuple[object, ...]:
@@ -245,9 +252,12 @@ def _moved(settings: Settings, row: StorageBackendRow, config: StorageConfig) ->
     return _address(settings, parse_storage_config(data)) != _address(settings, config)
 
 
-def _holds(settings: Settings, config: StorageConfig, sample: list[tuple[str, int, str]]) -> bool:
+def _holds(
+    settings: Settings, config: StorageConfig, sample: list[tuple[str, int, str]]
+) -> bool | None:
     """Whether ``config`` has any of ``sample``'s ``(key, size, hash)``: sizes
-    first, then the content of the smallest few, all within one time limit."""
+    first, then the content of the smallest few, all within one time limit.
+    ``None``: it could not be reached."""
     sized: list[tuple[int, str, str]] = []
     rejected: list[str] = []
 
@@ -270,18 +280,19 @@ def _holds(settings: Settings, config: StorageConfig, sample: list[tuple[str, in
     try:
         return bounded(("sample", config.model_dump_json()), look, _SAMPLE_TIMEOUT_S)
     except Unanswered:
-        return bool(sized) and not rejected
-    except Exception:  # noqa: BLE001 -- an address that cannot be read holds nothing
+        return (bool(sized) and not rejected) if sized else None
+    except Exception:  # noqa: BLE001 -- refused, no such host, bad credentials
         log.warning("could not look for files at the new address", exc_info=True)
-        return False
+        return None
 
 
-async def files_missing_at(
+async def address_problem(
     db: AsyncSession, settings: Settings, row: StorageBackendRow, config: StorageConfig
-) -> bool:
-    """Whether ``config`` moves ``row`` to a place that has none of its files."""
+) -> str | None:
+    """Why ``config`` should not replace ``row``'s address without asking:
+    ``"files_not_found"``, ``"unreachable"`` or ``None``."""
     if not _moved(settings, row, config):
-        return False
+        return None
     found = await db.execute(
         select(File.storage_path, Blob.size, Blob.hash)
         .join(FileLocation, FileLocation.file_id == File.id)
@@ -291,7 +302,13 @@ async def files_missing_at(
         .limit(_SAMPLE)
     )
     sample = [tuple(r) for r in found]
-    return bool(sample) and not await anyio.to_thread.run_sync(_holds, settings, config, sample)
+    if not sample:
+        return None
+    await db.commit()  # no connection held while the new address is read
+    found = await anyio.to_thread.run_sync(_holds, settings, config, sample)
+    if found:
+        return None
+    return "unreachable" if found is None else "files_not_found"
 
 
 def make_root(settings: Settings, config: StorageConfig) -> None:
@@ -300,13 +317,22 @@ def make_root(settings: Settings, config: StorageConfig) -> None:
         return
     root = _root_of(settings, config)
     try:
-        bounded(("make", root), lambda: root.mkdir(parents=True, exist_ok=True), LOCATE_TIMEOUT_S)
+        bounded(("make", root), lambda: root.mkdir(parents=True, exist_ok=True), WRITE_TIMEOUT_S)
     except OSError:
         log.warning("could not create the storage folder %s", root, exc_info=True)
 
 
 async def prepare_first_run(db: AsyncSession, settings: Settings) -> None:
-    """Create the default folder of an install that has never held a file."""
+    """Create the default folder of an install that has never held a file.
+    Never stops the start: a row that cannot be read is logged."""
+    try:
+        await _first_run(db, settings)
+    except Exception:  # noqa: BLE001
+        await db.rollback()
+        log.warning("could not prepare the default storage folder", exc_info=True)
+
+
+async def _first_run(db: AsyncSession, settings: Settings) -> None:
     row = await _ensure_default_backend_row(db, settings)
     used = await db.scalar(select(File.id).limit(1))
     if used is None and len(await list_backends(db)) == 1:
@@ -364,6 +390,14 @@ def overlapping_backends(
         for row, here in places
     }
     return {i: names for i, names in found.items() if names}
+
+
+def configured_location(settings: Settings, row: StorageBackendRow) -> Location:
+    """A local ``row``'s folder as written, without touching the disk."""
+    data, _ = decrypt_config_row(settings, dict(row.config))
+    config = parse_storage_config(data)
+    assert isinstance(config, LocalConfig)
+    return Location(("local",), _root_of(settings, config).absolute().parts)
 
 
 def location_for_id_sync(session: Session, settings: Settings, backend_id: int) -> Location:

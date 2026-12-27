@@ -358,6 +358,19 @@ def mark_done(session: SyncSession, job_id: str) -> None:
     _publish(job)
 
 
+# A queued store job that starts with this is run again once storage answers.
+WAITING_FOR_STORAGE = "Waiting for storage: "
+
+
+def mark_waiting(session: SyncSession, job_id: str, error: str) -> None:
+    """Back to queued: nothing is wrong with the job, its storage is away."""
+    job = _load_job(session, job_id)
+    job.state = STATE_QUEUED
+    job.error = f"{WAITING_FOR_STORAGE}{error}"
+    session.commit()
+    _publish(job)
+
+
 def mark_failed(session: SyncSession, job_id: str, error: str) -> None:
     """Mark a job failed -- or, if it has already run ``max_attempts`` times,
     auto-park it ``dead`` instead (Task 8: formal dead-letter state).

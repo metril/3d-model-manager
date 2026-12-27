@@ -238,6 +238,12 @@ def run_scan_all_backends(session: Session, settings: Settings, scan_run_id: int
             places[row.id] = storage_backends_service.location_for_id_sync(
                 session, settings, row.id
             )
+        except storage_backends_service.LocationUnknown as exc:
+            if not isinstance(exc.__cause__, TimeoutError):
+                exc.add_note(f"storage backend {row.name!r}")
+                raise
+            # A hung mount: its folder as configured still keeps others out of it.
+            places[row.id] = storage_backends_service.configured_location(settings, row)
         except Exception as exc:
             exc.add_note(f"storage backend {row.name!r}")
             raise
@@ -250,14 +256,19 @@ def run_scan_all_backends(session: Session, settings: Settings, scan_run_id: int
         inside = [
             (other_id, p) for other_id, o in places.items() if (p := o.prefix_to(mine)) is not None
         ]
+        name = row.name
         try:
             backend = storage_backends_service.backend_for_id_sync(session, settings, row.id)
             _reconcile_against_backend(
                 session, backend, row, now, counters, report, owned_elsewhere, inside
             )
         except Exception as exc:
-            exc.add_note(f"storage backend {row.name!r}")
-            raise
+            if not pending_deletes.unreachable(exc):
+                exc.add_note(f"storage backend {name!r}")
+                raise
+            # Skipped whole: an unfinished walk marks nothing missing.
+            session.rollback()
+            _record_error(report, f"storage backend {name!r}", exc)
 
     scan_run.files_seen = counters["files_seen"]
     scan_run.files_hashed = counters["files_hashed"]

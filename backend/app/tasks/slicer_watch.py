@@ -59,6 +59,8 @@ from app.services.layout import infer_blob_kind_format
 from app.services.redis_pool import get_sync_redis
 from app.services.slicer_naming import _safe_basename
 from app.services.storage_backends import resolve_default_backend_sync
+from app.storage.errors import StorageNotConnected
+from app.storage.local import LocalStorageBackend
 from app.tasks import base
 from app.tasks.celery_app import celery_app
 
@@ -176,6 +178,13 @@ def _scan_once(settings: Settings, watch_dir: Path) -> None:
         _move_to(entry, imported_dir)
 
 
+def _require_storage(settings: Settings) -> None:
+    with base.sync_session() as s:
+        backend, _ = resolve_default_backend_sync(s, settings)
+    if isinstance(backend, LocalStorageBackend):
+        backend.check_connected()
+
+
 @celery_app.task(name="app.tasks.slicer_watch.scan_slicer_watch")
 def scan_slicer_watch() -> None:
     settings = get_settings()
@@ -188,7 +197,10 @@ def scan_slicer_watch() -> None:
     if not lock.acquire(blocking=False):
         return  # another poll is still in flight; picked back up next tick
     try:
+        _require_storage(settings)
         _scan_once(settings, watch_dir)
+    except StorageNotConnected as exc:
+        logger.warning("slicer watch: files stay in the watch folder: %s", exc)
     finally:
         with contextlib.suppress(Exception):
             lock.release()
