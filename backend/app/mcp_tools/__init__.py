@@ -14,11 +14,11 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 
-from app.mcp_tools import library
+from app.mcp_tools import files, inventory, library, profiles, slicing
 from app.mcp_tools.common import audit_call, request_state, session, tool_scope
 from app.services import api_tokens, mcp_guard
 
-MODULES = (library,)
+MODULES = (library, inventory, slicing, files, profiles)
 
 
 class ScopedServer(MCPServer):

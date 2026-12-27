@@ -1,0 +1,118 @@
+/** "Changed by AI" badge and the history dialog of a profile or recipe. */
+import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
+
+import { ApiError } from "@/api/client";
+import { useRestoreVersion, useSlicerHistory, type HistoryOwner } from "@/api/slicerHistory";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Skeleton } from "@/components/ui/skeleton";
+import { formatDateTime } from "@/lib/format";
+
+export function AiBadge({ row }: { row: { changed_by_ai?: boolean; changed_by?: string | null } }) {
+  const { t } = useTranslation();
+  if (!row.changed_by_ai) return null;
+  return (
+    <Badge variant="secondary" title={row.changed_by ?? undefined}>
+      {t("slicerHistory.byAi")}
+    </Badge>
+  );
+}
+
+function text(value: unknown): string {
+  if (value == null || value === "") return "—";
+  if (Array.isArray(value)) return value.map(text).join(", ");
+  const out = typeof value === "object" ? JSON.stringify(value) : String(value);
+  return out.length > 120 ? `${out.slice(0, 120)}…` : out;
+}
+
+export function HistoryDialog({
+  owner,
+  id,
+  name,
+  canEdit,
+  open,
+  onOpenChange,
+  onRestored,
+}: {
+  owner: HistoryOwner;
+  id: number;
+  name: string;
+  canEdit: boolean;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onRestored?: () => void;
+}) {
+  const { t } = useTranslation();
+  const history = useSlicerHistory(owner, id, open);
+  const restore = useRestoreVersion(owner, id);
+
+  function undo(version: number) {
+    restore.mutate(version, {
+      onSuccess: () => {
+        toast.success(t("slicerHistory.restored"));
+        onRestored?.();
+      },
+      onError: (e) => toast.error(e instanceof ApiError ? e.detail : t("slicerHistory.restoreFailed")),
+    });
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle className="pr-6 break-words">{t("slicerHistory.title", { name })}</DialogTitle>
+        </DialogHeader>
+        {history.isLoading ? (
+          <Skeleton className="h-24 w-full" />
+        ) : history.isError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {history.error instanceof ApiError ? history.error.detail : t("slicerHistory.loadFailed")}
+          </p>
+        ) : (history.data ?? []).length === 0 ? (
+          <p className="text-sm text-muted-foreground">{t("slicerHistory.empty")}</p>
+        ) : (
+          <ul className="flex min-w-0 flex-col divide-y">
+            {(history.data ?? []).map((entry, i) => (
+              <li key={entry.version} className="flex min-w-0 flex-col gap-1 py-2 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{entry.by ?? t("slicerHistory.someone")}</span>
+                  <span className="text-xs text-muted-foreground">{formatDateTime(entry.at)}</span>
+                  {entry.by_ai ? (
+                    <Badge variant="secondary" title={entry.via_label ?? undefined}>
+                      {t("slicerHistory.byAi")}
+                    </Badge>
+                  ) : null}
+                  {canEdit && !entry.created ? (
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="outline"
+                      className="ml-auto"
+                      disabled={restore.isPending}
+                      onClick={() => undo(entry.version)}
+                    >
+                      {i === 0 ? t("slicerHistory.undo") : t("slicerHistory.restoreBefore")}
+                    </Button>
+                  ) : null}
+                </div>
+                {entry.created ? (
+                  <span className="text-muted-foreground">{t("slicerHistory.created")}</span>
+                ) : (
+                  <ul className="text-xs break-all text-muted-foreground">
+                    {entry.changes.map((c) => (
+                      <li key={c.key}>
+                        <span className="font-mono text-foreground">{c.key}</span>: {text(c.before)} → {text(c.after)}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}

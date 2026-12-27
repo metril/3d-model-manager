@@ -22,6 +22,7 @@ from app.models.enums import BlobFormat, ProfileKind
 from app.models.slicing import SlicerProfile
 from app.pipeline import plates3mf
 from app.schemas.slice_overrides import layer_height_problem
+from app.services.profile_names import is_ai_name
 
 _CACHE_MAX = 512
 # blob hash -> embedded summary (``None`` = none). Blobs are content-addressed,
@@ -179,7 +180,9 @@ def resolve_printer_profile(
             and slicer_profiles.nozzle_fits(p.nozzle_mm, nozzle)
         ]
         if cands:
-            return next((p for p in cands if p.name == wanted), min(cands, key=lambda p: p.name))
+            # An AI-made copy is picked only when nothing else fits.
+            first = min(cands, key=lambda p: (is_ai_name(p.name), p.name))
+            return next((p for p in cands if p.name == wanted), first)
     if printer is not None:
         return None  # a target printer never silently falls back to the file's own
     if wanted:

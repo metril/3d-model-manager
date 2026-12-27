@@ -3376,6 +3376,20 @@
     "importFailed": "Import failed.",
     "viewLibrary": "View library"
   },
+  "slicerHistory": {
+    "button": "History",
+    "open": "History of {{name}}",
+    "title": "History · {{name}}",
+    "byAi": "Changed by AI",
+    "undo": "Undo",
+    "restoreBefore": "Restore before",
+    "restored": "Restored.",
+    "restoreFailed": "Couldn't restore.",
+    "loadFailed": "Couldn't load the history.",
+    "empty": "No changes yet.",
+    "created": "Created",
+    "someone": "Someone"
+  },
   "profilesPage": {
     "kind": {
       "all": "All",

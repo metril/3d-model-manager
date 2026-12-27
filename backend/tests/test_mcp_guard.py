@@ -172,6 +172,7 @@ CONDITIONAL = set(
         "services.archive_sources:_attach",
         "services.cloud_presets:_upsert_once",
         "services.library:finalize_upload",
+        "services.slice_jobs:create_job",
         "services.slicer_intake:resolve_and_attach_sync",
         "services.slicer_profiles:upsert_profiles",
     ]
@@ -335,7 +336,7 @@ _EXEMPT: dict[str, str] = {
         services.queue:_change_printer
         services.queue:_move_among_own
         services.queue:_send_to_back
-        services.slicer_history:record
+        services.slicer_history:_add
         services.tags:_merge_into
         services.tags:_replace
         services.trash:_hold_queue_entries
@@ -408,6 +409,7 @@ _EXEMPT: dict[str, str] = {
         tasks.relocate:relocate_all_models
     """,
     "processing a stored or new file: adds, and replaces only its own output": """
+        tasks.relocate:copy_model_file
         api.combine:combine_files
         services.blob_parts:release
         services.jobs:create_job
@@ -427,6 +429,8 @@ _EXEMPT: dict[str, str] = {
         tasks.slicing:slice_job
     """,
     "moving and renaming files is allowed": """
+        services.file_ops:move_files
+        services.library:dispatch_file_moves
         api.files:move_file
         api.models:move_model_files
         api.storage_tree:move_folder
@@ -436,6 +440,7 @@ _EXEMPT: dict[str, str] = {
         tasks.relocate:relocate_model_storage
     """,
     "editing model metadata, tags and CAD marks is what the tools are for": """
+        services.file_ops:set_cover
         api.ext_library:create_model
         api.ext_library:update_model
         api.ext_v2:create_model
@@ -457,12 +462,18 @@ _EXEMPT: dict[str, str] = {
         services.library_ops:update_model
     """,
     "editing profiles and slicing are allowed and print nothing": """
+        api.profiles:restore_profile_version
+        api.profiles:restore_recipe_version
+        services.profile_ops:restore
+        services.profile_ops:restore_for_person
+        services.profile_ops:update_settings
+        services.recipe_ops:_restore
+        services.recipe_ops:restore_for_person
         api.profiles:create_recipe_from_file_settings
         api.profiles:update_profile_settings
         api.slice_jobs:cancel_slice_job
         services.queue:requeue_retargeted
         services.slice_jobs:cancel_job
-        services.slice_jobs:create_job
         services.slice_jobs:stop_slice
         services.slicer_client:SlicerClient.cancel
     """,

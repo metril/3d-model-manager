@@ -497,6 +497,8 @@ def store_imported_file_sync(
     created: list[int] | None = None,
     replacing: Sequence[int] = (),
     replaces_hash: str | None = None,
+    exact: bool = False,
+    created_by_user_id: int | None = None,
 ) -> File:
     """The §3a ingest seam for one staged import file (SYNC twin of the
     ``finalize_upload`` + ``create_job`` + ``store_to_backend.apply_async``
@@ -507,7 +509,8 @@ def store_imported_file_sync(
     re-finds the spool), mirroring ``app.api.uploads``.
 
     The stored ``rel_path`` may differ from ``staged.rel_path`` (see
-    ``_importable_rel_path``). ``inline`` runs the store job in this process,
+    ``_importable_rel_path``), unless ``exact``: then a path that is not
+    free raises ``SharedObject``. ``inline`` runs the store job in this process,
     so a failed write raises here or leaves ``verified_at`` NULL."""
     from app.services import jobs as jobs_service
     from app.tasks import celery_app as _celery_app  # noqa: F401  (must load before ingest: cycle)
@@ -558,6 +561,8 @@ def store_imported_file_sync(
         taken.append(rel_path)  # another file's object: try the next name
     else:
         raise pending_deletes.SharedObject
+    if exact and rel_path != staged.rel_path:
+        raise pending_deletes.SharedObject
     gone = session.scalars(_forget_pending_deletes(storage_path)).all()
     replaces_hash = replaces_hash or next(filter(None, gone), None)
     file = File(
@@ -568,6 +573,7 @@ def store_imported_file_sync(
         verified_at=None,
         replaces_hash=replaces_hash,
         source_meta=source_meta,
+        created_by_user_id=created_by_user_id,
     )
     session.add(file)
     if inherit_part_links:  # a replacement keeps the prints that pointed at the old file
@@ -2596,7 +2602,6 @@ async def enqueue_file_moves(
 ) -> Job:
     """Validate + authorize a move batch and dispatch ``move_model_files``."""
     from app.api.deps import require_owner_or_admin
-    from app.tasks.relocate import move_model_files
 
     model, planned = await plan_file_moves(
         db,
@@ -2604,13 +2609,22 @@ async def enqueue_file_moves(
         model_id=model_id,
         authorize=lambda m: require_owner_or_admin(ctx, m.created_by_user_id, "modify", "model"),
     )
+    return await dispatch_file_moves(db, model.id, planned)
+
+
+async def dispatch_file_moves(
+    db: AsyncSession, model_id: int, planned: list[tuple[int, str]]
+) -> Job:
+    """The job for a batch that ``plan_file_moves`` checked."""
+    from app.tasks.relocate import move_model_files
+
     job = await jobs_service.create_job(
-        db, id=uuid.uuid4(), type="move_model_files", subject_type="model", subject_id=model.id
+        db, id=uuid.uuid4(), type="move_model_files", subject_type="model", subject_id=model_id
     )
     if planned:
         try:
             move_model_files.apply_async(
-                args=[str(job.id), model.id, [[fid, rel] for fid, rel in planned]],
+                args=[str(job.id), model_id, [[fid, rel] for fid, rel in planned]],
                 task_id=str(job.id),
             )
         except Exception as exc:

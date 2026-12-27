@@ -13,7 +13,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, require_perm, require_session
-from app.api.profiles import _ilike_escape, resolve_scope
 from app.api.queue import _notify_enqueued
 from app.config import Settings, get_settings
 from app.db import get_db
@@ -29,6 +28,7 @@ from app.schemas.slicing import SliceJobOut
 from app.services import ownership, pipelines, slice_jobs
 from app.services.mcp_guard import deny_over_mcp
 from app.services.print_plan import recipe_compatibility_reason, recipe_scope_reason
+from app.services.profile_ops import ilike_escape, resolve_scope
 
 router = APIRouter(prefix="/slicer-pipelines", tags=["slicer-pipelines"])
 
@@ -81,7 +81,7 @@ async def list_pipelines(
     whose recipe fits it (model + nozzle scope)."""
     stmt = select(SlicerPipeline).order_by(SlicerPipeline.name)
     if q and q.strip():
-        stmt = stmt.where(SlicerPipeline.name.ilike(_ilike_escape(q.strip()), escape="\\"))
+        stmt = stmt.where(SlicerPipeline.name.ilike(ilike_escape(q.strip()), escape="\\"))
     rows = (await db.execute(stmt)).scalars().all()
     if printer_id is not None:
         printer_key, nozzle, _source = await resolve_scope(db, settings, ctx, printer_id, nozzle_mm)

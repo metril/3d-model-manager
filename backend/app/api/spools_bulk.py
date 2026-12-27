@@ -27,7 +27,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, require_perm, require_session
-from app.api.spools import check_material
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.models import AuditLog
@@ -50,6 +49,7 @@ from app.services import ownership, spool_csv, spool_labels
 from app.services.housekeeping import spool_suppliers
 from app.services.redis_pool import get_async_redis
 from app.services.server_config import get_server_config
+from app.services.spool_ops import check_material
 from app.text import noun
 
 router = APIRouter(prefix="/spools", tags=["spools"])

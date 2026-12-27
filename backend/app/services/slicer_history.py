@@ -6,13 +6,16 @@ from __future__ import annotations
 
 import copy
 
+from fastapi import HTTPException, status
 from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.models import PrintRecipe, SlicerProfile, SlicerVersion
 from app.models.enums import ProfileSource
 from app.pipeline.sanitize3mf import UNSAFE_KEYS
 from app.services.mcp_guard import current_origin
+from app.services.ownership import usernames
 from app.services.profile_sanitize import sanitize_profile
 
 KEEP = 50
@@ -58,6 +61,17 @@ def record(
     ``lock`` and commits. A row still ``synced`` is a copy of the slicer's own."""
     if snapshot(row) == before or getattr(row, "source", None) is ProfileSource.SYNCED:
         return
+    _add(session, row, before, user_id)
+
+
+def record_created(session: Session, row: SlicerProfile | PrintRecipe, user_id: int | None) -> None:
+    """Note who made a new row over MCP: a version with nothing before it."""
+    _add(session, row, {}, user_id)
+
+
+def _add(
+    session: Session, row: SlicerProfile | PrintRecipe, before: dict, user_id: int | None
+) -> None:
     owner = "profile_id" if isinstance(row, SlicerProfile) else "recipe_id"
     mine = getattr(SlicerVersion, owner) == row.id
     version = (session.scalar(select(func.max(SlicerVersion.version)).where(mine)) or 0) + 1
@@ -74,3 +88,86 @@ def record(
         )
     )
     session.execute(delete(SlicerVersion).where(mine, SlicerVersion.version <= version - KEEP))
+
+
+async def stamp(db: AsyncSession, owner, pairs: list[tuple[object, int]]) -> None:
+    """Fill ``changed_by`` and ``changed_by_ai`` of ``(response, row id)`` pairs
+    from each row's newest version; ``owner`` is the version's foreign key."""
+    ids = [row_id for _, row_id in pairs]
+    if not ids:
+        return
+    newest = await db.execute(
+        select(owner, SlicerVersion.user_id, SlicerVersion.via)
+        .where(owner.in_(ids))
+        .order_by(owner, SlicerVersion.version.desc())
+        .distinct(owner)
+    )
+    found = {row_id: (user_id, via) for row_id, user_id, via in newest.all()}
+    names = await usernames(db, [user_id for user_id, _ in found.values()])
+    for out, row_id in pairs:
+        if row_id in found:
+            user_id, via = found[row_id]
+            out.changed_by = names.get(user_id)
+            out.changed_by_ai = via != "app"
+
+
+async def version_of(db: AsyncSession, owner, row_id: int, version: int) -> dict:
+    """What ``version`` replaced."""
+    found = await db.scalar(
+        select(SlicerVersion.snapshot).where(owner == row_id, SlicerVersion.version == version)
+    )
+    if found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "version not found")
+    if not found:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "nothing came before this version"
+        )
+    return found
+
+
+def _changes(before: dict, after: dict) -> list[dict]:
+    out = []
+    for field, old in before.items():
+        new = after.get(field)
+        if old == new:
+            continue
+        if field != "data":
+            out.append({"key": field, "before": old, "after": new})
+            continue
+        for key in sorted((old or {}).keys() | (new or {}).keys()):
+            a, b = (old or {}).get(key), (new or {}).get(key)
+            if a != b:
+                out.append({"key": key, "before": a, "after": b})
+    return out
+
+
+async def entries(
+    db: AsyncSession, row: SlicerProfile | PrintRecipe, *, limit: int = KEEP
+) -> list[dict]:
+    """Newest first: who changed what. ``version`` is what a restore takes."""
+    owner = SlicerVersion.profile_id if isinstance(row, SlicerProfile) else SlicerVersion.recipe_id
+    rows = (
+        await db.scalars(
+            select(SlicerVersion)
+            .where(owner == row.id)
+            .order_by(SlicerVersion.version.desc())
+            .limit(limit)
+        )
+    ).all()
+    names = await usernames(db, [v.user_id for v in rows])
+    after = snapshot(row)
+    out = []
+    for v in rows:
+        out.append(
+            {
+                "version": v.version,
+                "at": v.created_at.isoformat(),
+                "by": names.get(v.user_id),
+                "by_ai": v.via != "app",
+                "via_label": v.via_label,
+                "created": not v.snapshot,
+                "changes": _changes(v.snapshot, after)[:20] if v.snapshot else [],
+            }
+        )
+        after = v.snapshot
+    return out

@@ -5,7 +5,8 @@
  */
 import { useRef, useState } from "react";
 import { Link, useBlocker, useNavigate, useParams } from "@tanstack/react-router";
-import { ArrowLeftIcon, Columns2Icon, Loader2Icon, SearchIcon } from "lucide-react";
+import { ArrowLeftIcon, Columns2Icon, HistoryIcon, Loader2Icon, SearchIcon } from "lucide-react";
+import { AiBadge, HistoryDialog } from "@/components/inventory/SlicerHistory";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -73,6 +74,8 @@ export function ProfileEditorPage() {
   const { id } = useParams({ strict: false }) as { id: string };
   const { t } = useTranslation();
   const query = useProfileSettings(Number(id));
+  // A restore starts the editor over with the restored values.
+  const [restores, setRestores] = useState(0);
   if (query.isLoading) return <Skeleton className="mx-auto h-96 w-full max-w-6xl rounded-xl" />;
   if (query.isError || !query.data) {
     return (
@@ -81,10 +84,16 @@ export function ProfileEditorPage() {
       </p>
     );
   }
-  return <Editor key={query.data.id} data={query.data} />;
+  return (
+    <Editor
+      key={`${query.data.id}:${restores}`}
+      data={query.data}
+      onRestored={() => setRestores((n) => n + 1)}
+    />
+  );
 }
 
-function Editor({ data }: { data: ProfileSettings }) {
+function Editor({ data, onRestored }: { data: ProfileSettings; onRestored: () => void }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const { can } = useAuth();
@@ -99,6 +108,7 @@ function Editor({ data }: { data: ProfileSettings }) {
   const [q, setQ] = useState("");
   const [modifiedOnly, setModifiedOnly] = useState(false);
   const [compare, setCompare] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
   const [saveAsName, setSaveAsName] = useState("");
   const [saveAsError, setSaveAsError] = useState<string | null>(null);
@@ -200,6 +210,7 @@ function Editor({ data }: { data: ProfileSettings }) {
               <Badge variant="outline" className={cn("border-transparent font-mono text-[10px] uppercase", chip)}>
                 {t(`profileEditor.kind.${data.kind}`)}
               </Badge>
+              <AiBadge row={data} />
             </div>
             <p className="text-xs text-muted-foreground">
               {data.read_only ? t("profileEditor.systemProfile") : t("profileEditor.userProfile")}
@@ -230,6 +241,12 @@ function Editor({ data }: { data: ProfileSettings }) {
             {t("profileEditor.modifiedOnly")}
             <Switch checked={modifiedOnly} onCheckedChange={setModifiedOnly} aria-label={t("profileEditor.modifiedOnly")} />
           </label>
+          {data.changed_by ? (
+            <Button type="button" size="sm" variant="outline" disabled={dirty} onClick={() => setHistoryOpen(true)}>
+              <HistoryIcon className="size-3.5" />
+              {t("slicerHistory.button")}
+            </Button>
+          ) : null}
           <Button type="button" size="sm" variant={compare ? "secondary" : "outline"} aria-pressed={compare} onClick={() => setCompare((c) => !c)}>
             <Columns2Icon className="size-3.5" />
             {t("profileEditor.compare")}
@@ -262,6 +279,16 @@ function Editor({ data }: { data: ProfileSettings }) {
             </>
           ) : null}
         </header>
+
+        <HistoryDialog
+          owner="profiles"
+          id={data.id}
+          name={data.name}
+          canEdit={!readOnly}
+          open={historyOpen}
+          onOpenChange={setHistoryOpen}
+          onRestored={onRestored}
+        />
 
         {readOnly ? (
           <p className="rounded-lg border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">

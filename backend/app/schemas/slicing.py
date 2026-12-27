@@ -63,6 +63,9 @@ class ProfileOut(BaseModel):
     # Omitted from list responses unless ``?full=1``; always present on
     # ``GET /profiles/{id}``.
     data: dict | None = None
+    # From the newest history entry: who changed it, and whether over MCP.
+    changed_by: str | None = None
+    changed_by_ai: bool = False
 
 
 class ProfileListOut(BaseModel):
@@ -116,6 +119,9 @@ class ProfileSettingsOut(BaseModel):
     section_counts: list[SectionCount]
     sections: list[SectionMap]
     settings: dict[str, SettingOut]
+    # From the newest history entry: who changed it, and whether over MCP.
+    changed_by: str | None = None
+    changed_by_ai: bool = False
 
 
 class ProfileSettingsPatch(BaseModel):
@@ -210,6 +216,9 @@ class RecipeOut(BaseModel):
     # Set only when listed with ``?printer_id=``; ``None`` otherwise.
     compatible: bool | None = None
     incompatible_reason: str | None = None
+    # From the newest history entry: who changed it, and whether over MCP.
+    changed_by: str | None = None
+    changed_by_ai: bool = False
 
 
 class SlicerHealthOut(BaseModel):
@@ -259,3 +268,22 @@ class SliceJobOut(BaseModel):
     meta: dict | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class HistoryChange(BaseModel):
+    key: str
+    before: Any = None
+    after: Any = None
+
+
+class HistoryEntryOut(BaseModel):
+    """One edit of a profile or recipe; restoring ``version`` undoes it and
+    every later one."""
+
+    version: int
+    at: datetime
+    by: str | None = None
+    by_ai: bool = False
+    via_label: str | None = None
+    created: bool = False  # the row was made by this; nothing to restore
+    changes: list[HistoryChange] = []
