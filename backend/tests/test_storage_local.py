@@ -19,6 +19,7 @@ from app.storage.local import LocalStorageBackend
 
 @pytest.fixture
 def backend(tmp_path: Path) -> LocalStorageBackend:
+    (tmp_path / "library").mkdir()
     return LocalStorageBackend(tmp_path / "library")
 
 

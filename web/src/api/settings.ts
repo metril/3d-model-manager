@@ -56,8 +56,8 @@ export function useCreateBackend() {
 export function useUpdateBackend() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, payload }: { id: number; payload: StorageBackendUpdateIn }) =>
-      api.put<StorageBackendOut>(`/settings/storage/backends/${id}`, payload),
+    mutationFn: ({ id, payload, confirm }: { id: number; payload: StorageBackendUpdateIn; confirm?: boolean }) =>
+      api.put<StorageBackendOut>(`/settings/storage/backends/${id}${confirm ? "?confirm=true" : ""}`, payload),
     onSuccess: () => invalidateBackends(queryClient),
   });
 }

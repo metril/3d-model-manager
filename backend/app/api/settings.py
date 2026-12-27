@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 import anyio
 import pydantic
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -205,6 +206,17 @@ def _check_saveable(settings: Settings, config: StorageConfig) -> None:
         ) from None
 
 
+def _no_files_there() -> JSONResponse:
+    return JSONResponse(
+        {
+            "code": "files_not_found",
+            "detail": "None of the files recorded on this location were found at the new "
+            "address. Move or copy them there first, or save the address anyway.",
+        },
+        status_code=status.HTTP_409_CONFLICT,
+    )
+
+
 async def _probe(settings: Settings, build: Callable[[], StorageBackend]) -> ConnectionTestOut:
     try:
         backend = build()
@@ -225,9 +237,10 @@ async def get_storage_settings(
 @router.put("/storage", response_model=StorageConfigOut, dependencies=_ADMIN)
 async def put_storage_settings(
     payload: StorageConfigIn,
+    confirm: bool = False,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
-) -> StorageConfigOut:
+) -> StorageConfigOut | JSONResponse:
     merged = await _merge_stored_secrets(db, settings, payload.backend, payload.config)
     config = _parse(payload.backend, merged)
     _check_saveable(settings, config)
@@ -235,6 +248,12 @@ async def put_storage_settings(
     await storage_backends_service.reject_overlapping_location(
         db, settings, config, exclude_id=default.id if default else None
     )
+    if (
+        default is not None
+        and not confirm
+        and await storage_backends_service.files_missing_at(db, settings, default, config)
+    ):
+        return _no_files_there()
     await storage_config.set_active_config(db, settings, config)
     return StorageConfigOut.from_config(config)
 
@@ -372,7 +391,11 @@ async def list_storage_backends(
     overlaps = await anyio.to_thread.run_sync(
         storage_backends_service.overlapping_backends, settings, rows
     )
-    return [StorageBackendOut.from_row(row, settings, overlaps.get(row.id)) for row in rows]
+    down = await anyio.to_thread.run_sync(storage_backends_service.disconnected, settings, rows)
+    return [
+        StorageBackendOut.from_row(row, settings, overlaps.get(row.id), row.id not in down)
+        for row in rows
+    ]
 
 
 @router.post(
@@ -398,9 +421,10 @@ async def create_storage_backend(
 async def update_storage_backend(
     backend_id: int,
     payload: StorageBackendUpdateIn,
+    confirm: bool = False,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
-) -> StorageBackendOut:
+) -> StorageBackendOut | JSONResponse:
     row = await storage_backends_service.get_backend_row(db, backend_id)
     config: StorageConfig | None = None
     if payload.config is not None:
@@ -410,6 +434,10 @@ async def update_storage_backend(
         await storage_backends_service.reject_overlapping_location(
             db, settings, config, exclude_id=backend_id
         )
+        if not confirm and await storage_backends_service.files_missing_at(
+            db, settings, row, config
+        ):
+            return _no_files_there()
     row = await storage_backends_service.update_backend(
         db, settings, backend_id, name=payload.name, config=config
     )

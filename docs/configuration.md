@@ -167,6 +167,24 @@ COMPOSE_FILE=compose.yaml:compose.prod.yaml:compose.override.yaml
 
 Give each storage backend its own folder. If two of them share one, the app shows a warning and won't replace a file that another entry uses.
 
+### Moving your files
+
+The easy way is to add a backend and use **Move all here**. If you move the files yourself instead:
+
+1. Stop the app, then move everything inside the old folder to the new one.
+2. Tell the app where they are, in one of two ways. `docker compose up -d` starts the app again.
+   - For the default `./library`, change the left side of `./library:/library` on every line of `compose.yaml` that has it.
+   - For any other backend, start the app first, click **Edit** and change its address. Don't add a second backend for the same files.
+3. Run **Scan library**.
+
+When you save a new address, the app looks for some of your files there and asks before saving if it finds none.
+
+### Storage not connected
+
+A local folder that is missing, or empty although the app has files recorded in it, is treated as a drive that isn't mounted. The app refuses new files and keeps its records, so nothing lands on the server's own disk by mistake. Mount the drive, or fix the folder in the Docker mount.
+
+If the folder is meant to be empty (for example you restored the database and the files are gone), create any folder inside it.
+
 ## Schedules and background jobs
 
 Under **Settings > General**, **Automation & scheduling**, you set how often the app scans the library, syncs followed collections and checks the watched folder. These are in seconds, and `0` turns a job off. A newly enabled job first runs after one full interval. To run a scan or sync now, use its button.

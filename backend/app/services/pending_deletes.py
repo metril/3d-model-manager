@@ -61,7 +61,7 @@ from app.services.storage_backends import (
     resolve_default_backend_sync,
 )
 from app.storage.base import StorageBackend
-from app.storage.errors import StorageKeyNotFound
+from app.storage.errors import StorageKeyNotFound, StorageNotConnected
 from app.storage.s3 import S3StorageBackend
 from app.storage.smb import SmbStorageBackend
 
@@ -234,7 +234,7 @@ def pending_keys(session: Session, keys: Iterable[str]) -> set[str]:
 
 def unreachable(exc: BaseException) -> bool:
     """Whether ``exc`` means the backend itself cannot be reached."""
-    if isinstance(exc, (ConnectionError, TimeoutError, socket.gaierror)):
+    if isinstance(exc, (ConnectionError, TimeoutError, socket.gaierror, StorageNotConnected)):
         return True
     if isinstance(exc, (BotoConnectionError, HTTPClientError)):
         return True

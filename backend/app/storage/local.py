@@ -25,14 +25,14 @@ import fcntl
 import os
 import shutil
 import tempfile
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from blake3 import blake3
 
 from app.storage.base import EntryInfo, StatResult, WriteResult, is_system_dir
-from app.storage.errors import StorageError, StorageKeyNotFound
+from app.storage.errors import StorageError, StorageKeyNotFound, StorageNotConnected
 
 _READ_CHUNK_SIZE = 1024 * 1024  # 1 MiB
 
@@ -51,6 +51,12 @@ except AttributeError:  # pragma: no cover - depends on platform/python build
     _FICLONE = 0x40049409
 
 
+def is_empty(root: Path) -> bool:
+    """Whether ``root`` holds nothing of the user's. Stops at the first entry."""
+    with os.scandir(root) as entries:
+        return all(is_system_dir(e.name) or e.name == "lost+found" for e in entries)
+
+
 def _utc(timestamp: float) -> datetime:
     return datetime.fromtimestamp(timestamp, tz=UTC)
 
@@ -59,8 +65,37 @@ class LocalStorageBackend:
     """Stores files under a single ``root`` directory on local disk."""
 
     def __init__(self, root: Path | str) -> None:
+        # Never created here: a missing folder is a drive that isn't there.
         self.root = Path(root).resolve()
-        self.root.mkdir(parents=True, exist_ok=True)
+        self.label = "local storage"
+        # Whether the database records files here; asked only about an empty root.
+        self.records_files: Callable[[], bool] = lambda: False
+
+    def check_connected(self) -> None:
+        """Raise ``StorageNotConnected`` if the root is missing, or is empty
+        although files are recorded on it."""
+        from app.services.storage_backends import LOCATE_TIMEOUT_S, Unanswered, bounded
+
+        try:
+            empty = bounded(("root", self.root), lambda: is_empty(self.root), LOCATE_TIMEOUT_S)
+        except Unanswered:
+            raise StorageNotConnected(
+                f"Storage not connected: the folder of {self.label} does not answer. "
+                "Check the mount."
+            ) from None
+        except (FileNotFoundError, NotADirectoryError):
+            missing = True
+        else:
+            if not empty or not self.records_files():
+                return
+            missing = False
+        raise StorageNotConnected(
+            f"Storage not connected: the folder of {self.label} is "
+            f"{'missing' if missing else 'empty although files are recorded in it'}. "
+            "Reconnect the drive or fix the Docker mount. If you moved the files, point this "
+            "location at the new folder in Settings > Storage. To start over with an empty "
+            "folder, create any folder inside it."
+        )
 
     # -- key safety -----------------------------------------------------
 
@@ -115,6 +150,7 @@ class LocalStorageBackend:
 
     def write(self, key: str, chunks: Iterable[bytes]) -> WriteResult:
         dest = self._resolve(key)
+        self.check_connected()
         dest.parent.mkdir(parents=True, exist_ok=True)
 
         tmp_fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=_TMP_PREFIX, suffix=".tmp")
@@ -153,6 +189,7 @@ class LocalStorageBackend:
     def read(self, key: str, start: int = 0, end: int | None = None) -> Iterator[bytes]:
         path = self._resolve(key)
         if not path.is_file():
+            self.check_connected()
             raise StorageKeyNotFound(key)
         return self._read_range(path, start, end)
 
@@ -177,18 +214,23 @@ class LocalStorageBackend:
     def stat(self, key: str) -> StatResult:
         path = self._resolve(key)
         if not path.is_file():
+            self.check_connected()
             raise StorageKeyNotFound(key)
         st = path.stat()
         return StatResult(size=st.st_size, mtime=_utc(st.st_mtime))
 
     def exists(self, key: str) -> bool:
-        return self._resolve(key).is_file()
+        if self._resolve(key).is_file():
+            return True
+        self.check_connected()
+        return False
 
     def delete(self, key: str) -> None:
         path = self._resolve(key)
         try:
             path.unlink()
         except FileNotFoundError as e:
+            self.check_connected()
             raise StorageKeyNotFound(key) from e
         except IsADirectoryError as e:
             raise StorageError(f"storage key is a directory, not a file: {key!r}") from e
@@ -196,6 +238,7 @@ class LocalStorageBackend:
     # -- move / copy -------------------------------------------------------
 
     def move(self, src: str, dst: str) -> None:
+        self.check_connected()
         src_path = self._resolve(src)
         dst_path = self._resolve(dst)
         if not src_path.is_file():
@@ -204,6 +247,7 @@ class LocalStorageBackend:
         os.replace(src_path, dst_path)
 
     def copy(self, src: str, dst: str) -> None:
+        self.check_connected()
         src_path = self._resolve(src)
         dst_path = self._resolve(dst)
         if not src_path.is_file():
@@ -251,6 +295,7 @@ class LocalStorageBackend:
     # -- walk / mkdirs -------------------------------------------------------
 
     def walk(self, prefix: str = "") -> Iterator[EntryInfo]:
+        self.check_connected()
         start_dir = self._resolve_prefix(prefix)
         return self._walk_dir(start_dir)
 
@@ -283,4 +328,5 @@ class LocalStorageBackend:
             return sorted(it, key=lambda e: e.name)
 
     def mkdirs(self, key_prefix: str) -> None:
+        self.check_connected()
         self._resolve_prefix(key_prefix).mkdir(parents=True, exist_ok=True)

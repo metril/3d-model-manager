@@ -36,6 +36,7 @@ from app.storage.local import LocalStorageBackend
 def storage_backend(request: pytest.FixtureRequest, tmp_path):
     """Yield an empty ``StorageBackend`` for each backend under test."""
     if request.param == "local":
+        (tmp_path / "library").mkdir()
         return LocalStorageBackend(tmp_path / "library")
     if request.param == "smb":
         return request.getfixturevalue("smb_backend")
