@@ -37,6 +37,7 @@ from app.schemas.admin import (
 )
 from app.security import hash_password
 from app.services import ownership_admin, two_factor
+from app.services.mcp_guard import deny_over_mcp
 from app.services.permissions import effective_perms
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(require_perm("admin"))])
@@ -387,6 +388,7 @@ async def put_members(
 async def put_printer_access(
     group_id: int, payload: list[PrinterAccessIO], db: AsyncSession = Depends(get_db)
 ) -> GroupOut:
+    deny_over_mcp()
     group = await _get_group(db, group_id)
     rows = {r.printer_id: r for r in payload if r.can_print or r.can_control or r.requires_review}
     pids = {r.printer_id for r in payload}

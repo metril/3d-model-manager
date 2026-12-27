@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.services import settings_store as store
+from app.services.mcp_guard import deny_over_mcp
 
 PURGE_KEY = "archive_purge"
 CONFIRM_KEY = "confirm"
@@ -76,6 +77,7 @@ def get_purge(session: Session) -> PurgeConfig:
 
 
 async def set_purge_async(db: AsyncSession, cfg: PurgeConfig) -> PurgeConfig:
+    deny_over_mcp()
     old = await store.get_value(db, PURGE_KEY) or {}
     value = {**{k: v for k, v in old.items() if k in _STAT_FIELDS}, **cfg.model_dump()}
     await store.put_value(db, PURGE_KEY, value)
@@ -86,6 +88,7 @@ async def set_purge_async(db: AsyncSession, cfg: PurgeConfig) -> PurgeConfig:
 async def patch_purge_async(db: AsyncSession, patch: PurgePatch) -> PurgeConfig:
     """Merge the sent fields into the stored row under a row lock (stats and
     every field not sent are preserved)."""
+    deny_over_mcp()
     from app.services import schedules  # local: schedules imports this module
 
     sent = patch.model_dump(exclude_unset=True, exclude_none=True)
@@ -121,6 +124,7 @@ def get_confirm(session: Session) -> ConfirmConfig:
 
 
 async def set_confirm_async(db: AsyncSession, cfg: ConfirmConfig) -> ConfirmConfig:
+    deny_over_mcp()
     await store.put_value(db, CONFIRM_KEY, cfg.model_dump())
     await db.commit()
     return cfg

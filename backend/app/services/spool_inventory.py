@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.models import PrintJob, Spool, SpoolSlot, SpoolUsage
 from app.models.enums import ArchiveResult, SpoolUsageSource
 from app.services.costing import charged_grams
+from app.services.mcp_guard import deny_over_mcp
 
 EXTERNAL_UNIT = 255
 EXTERNAL_SLOT = 254
@@ -72,6 +73,7 @@ def assign_slot(
     """Point a printer's AMS slot at ``spool_id`` (or clear it on ``None``).
     A spool occupies at most one slot: assigning it elsewhere frees its old
     slot first."""
+    deny_over_mcp()
     existing = _slot_row(session, printer_id, unit, slot)
     if spool_id is None:
         if existing is not None:

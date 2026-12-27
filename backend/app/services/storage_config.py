@@ -40,6 +40,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.crypto import decrypt_secret, encrypt_secret
 from app.models import Setting, StorageBackendRow
+from app.services.mcp_guard import deny_over_mcp
 from app.storage.base import StorageBackend
 from app.storage.config import (  # noqa: F401 -- S3Config/LocalConfig re-exported for callers
     SECRET_FIELD_BY_BACKEND,
@@ -131,6 +132,7 @@ async def set_active_config(db: AsyncSession, settings: Settings, config: Storag
     # `migrate_storage` cutover a no-op (the job reported "done" while reads kept
     # hitting the old backend; an operator then deleting the source per the
     # migrate docs would lose the only live copy). Repoint onto the default row.
+    deny_over_mcp()
     from app.services.storage_backends import _ensure_default_backend_row, update_backend
 
     row = await _ensure_default_backend_row(db, settings)
@@ -138,6 +140,7 @@ async def set_active_config(db: AsyncSession, settings: Settings, config: Storag
 
 
 def set_active_config_sync(session: Session, settings: Settings, config: StorageConfig) -> None:
+    deny_over_mcp()
     from app.services.storage_backends import (
         _ensure_default_backend_row_sync,
         update_backend_sync,

@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import ClassVar, Protocol
 
 from app.models.enums import PrinterKind, PrintJobState
+from app.services.mcp_guard import deny_over_mcp
 
 
 class CameraSource(Protocol):
@@ -203,6 +204,7 @@ def request_command_sync(
     worker) and poll for printerd's result. Always returns a result dict:
     printerd's own, or ``{"ok": False, "code": "no_printerd" | "timeout"}``
     when nobody is listening / no result arrived within ``wait_s``."""
+    deny_over_mcp()
     request_id = uuid.uuid4().hex
     ps = redis_client.pubsub()
     try:

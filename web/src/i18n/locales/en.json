@@ -2356,9 +2356,16 @@
       },
       "library": {
         "label": "Manage my models",
-        "hint": "Browse and download all models; create and edit only your own, adding files and versions. Never overwrites, deletes or prints. Combines only with Read status."
+        "hint": "Browse and download all models; create and edit only your own, adding files and versions. Never overwrites. Combines only with Read status."
       }
     },
+    "area": {
+      "profiles": "Change print settings",
+      "inventory": "Edit your spools",
+      "slice": "Slice your models",
+      "files": "Rename, move and copy your files"
+    },
+    "neverPrints": "Can't print, queue or delete files.",
     "expiry": {
       "never": "Never",
       "d30": "30 days",

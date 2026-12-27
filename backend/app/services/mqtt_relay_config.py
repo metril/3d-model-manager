@@ -15,6 +15,7 @@ from app.config import Settings
 from app.crypto import encrypt_secret
 from app.models import Setting
 from app.services import settings_store as store
+from app.services.mcp_guard import deny_over_mcp
 
 SETTINGS_KEY = "mqtt_relay"
 STATUS_KEY = "relay:status"
@@ -110,6 +111,7 @@ def get_relay_config_sync(session: Session, settings: Settings) -> MqttRelayConf
 
 
 async def set_relay_config(db: AsyncSession, settings: Settings, patch: dict) -> MqttRelayConfig:
+    deny_over_mcp()
     row = await db.get(Setting, SETTINGS_KEY)
     value: dict = dict(row.value) if row is not None else {}
     for field in _PLAIN:

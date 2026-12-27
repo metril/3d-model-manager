@@ -29,6 +29,7 @@ from app.services.drying_settings import (
     get_drying_config,
     set_drying_config,
 )
+from app.services.mcp_guard import deny_over_mcp
 
 router = APIRouter(tags=["drying"])
 _control = Depends(require_printer_access("control"))
@@ -54,6 +55,7 @@ async def get_drying_settings(db: AsyncSession = Depends(get_db)) -> DryingConfi
 async def put_drying_settings(
     payload: DryingConfig, db: AsyncSession = Depends(get_db)
 ) -> DryingConfig:
+    deny_over_mcp()
     return await set_drying_config(db, payload.model_dump())
 
 
@@ -133,6 +135,7 @@ async def create_schedule(
     settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_session),
 ) -> ScheduledDrying:
+    deny_over_mcp()
     printer = await _get_enabled_or_404(db, printer_id)
     caps = capabilities_for(printer.model, printer.serial)
     ok, screen_only, _ = drying.check_drying_supported(caps.model_key, None, require_firmware=False)
@@ -173,6 +176,7 @@ async def cancel_schedule(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> ScheduledDrying:
+    deny_over_mcp()
     row = await db.get(ScheduledDrying, sid)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "schedule not found")

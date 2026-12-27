@@ -49,6 +49,7 @@ from app.services.ha_config import (
     set_ha_config,
 )
 from app.services.ha_entities import csv, fetch_ha, filter_entities, filter_services
+from app.services.mcp_guard import deny_over_mcp
 from app.services.permissions import load_grants
 from app.services.power_source import power_link_shadow
 from app.services.redis_pool import get_async_redis
@@ -177,6 +178,7 @@ async def put_ha_settings(
     settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_session),
 ) -> HaSettingsOut:
+    deny_over_mcp()
     patch = payload.model_dump(exclude_unset=True)
     require_secret_on_target_change(await get_ha_config(db, settings), patch)
     actor_id = patch.get("ha_actor_user_id")
@@ -375,6 +377,7 @@ async def create_link(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> HaLinkOut:
+    deny_over_mcp()
     await _require_printer(db, payload.printer_id)
     link = HaLink(
         printer_id=payload.printer_id,
@@ -399,6 +402,7 @@ async def patch_link(
     payload: HaLinkPatchIn,
     db: AsyncSession = Depends(get_db),
 ) -> HaLinkOut:
+    deny_over_mcp()
     link = await _get_link_or_404(db, link_id)
     patch = payload.model_dump(exclude_unset=True)
 
@@ -446,6 +450,7 @@ async def patch_link(
 
 @router.delete("/links/{link_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_link(link_id: int, db: AsyncSession = Depends(get_db)) -> None:
+    deny_over_mcp()
     link = await _get_link_or_404(db, link_id)
     await db.delete(link)
     await db.commit()

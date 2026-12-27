@@ -30,6 +30,7 @@ from app.schemas.queue import QueueEnqueueIn
 from app.schemas.slicing import SliceJobIn
 from app.services import queue as queue_service
 from app.services import slice_jobs
+from app.services.mcp_guard import deny_over_mcp
 from app.services.print_plan import recipe_compatibility_reason
 
 logger = logging.getLogger(__name__)
@@ -125,6 +126,7 @@ async def run_pipeline(
     plate: int | None,
     force: bool = False,
 ) -> PipelineRunOut:
+    deny_over_mcp()
     pipeline = await db.get(SlicerPipeline, pipeline_id)
     if pipeline is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"pipeline {pipeline_id} not found")

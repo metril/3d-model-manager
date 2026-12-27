@@ -41,6 +41,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.models import Setting
 from app.services import settings_store as store
+from app.services.mcp_guard import deny_over_mcp
 
 SETTINGS_KEY = "app"
 
@@ -146,6 +147,7 @@ def get_app_config_sync(session: Session, settings: Settings) -> AppConfig:
 async def set_app_config(db: AsyncSession, settings: Settings, config: AppConfig) -> AppConfig:
     # Whole-config replace (tests and seeding helpers; production writers patch
     # single keys via ``settings_store.patch_value``). Locked and freshly loaded.
+    deny_over_mcp()
     row = await store.lock_row(db, SETTINGS_KEY)
     value = config.model_dump()
     if row is None:
@@ -162,6 +164,7 @@ async def set_app_config(db: AsyncSession, settings: Settings, config: AppConfig
 def set_app_config_sync(
     session: Session, settings: Settings, config: AppConfig, *, commit: bool = True
 ) -> AppConfig:
+    deny_over_mcp()
     row = store.lock_row_sync(session, SETTINGS_KEY)
     value = config.model_dump()
     if row is None:

@@ -1,0 +1,2939 @@
+[
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "Find models, newest change first. page_size is at most 100.",
+  "inputSchema": {
+   "properties": {
+    "category_id": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "mine": {
+     "default": false,
+     "type": "boolean"
+    },
+    "page": {
+     "default": 1,
+     "type": "integer"
+    },
+    "page_size": {
+     "default": 50,
+     "type": "integer"
+    },
+    "q": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "tag": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "type": "object"
+  },
+  "name": "search_models",
+  "outputSchema": {
+   "$defs": {
+    "LibraryModelSummary": {
+     "properties": {
+      "category_id": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "created_at": {
+       "format": "date-time",
+       "type": "string"
+      },
+      "current_version_id": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "description": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "editable": {
+       "type": "boolean"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      },
+      "slug": {
+       "type": "string"
+      },
+      "tags": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "updated_at": {
+       "format": "date-time",
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "slug",
+      "name",
+      "description",
+      "category_id",
+      "tags",
+      "created_at",
+      "updated_at",
+      "current_version_id",
+      "editable"
+     ],
+     "title": "LibraryModelSummary",
+     "type": "object"
+    }
+   },
+   "properties": {
+    "items": {
+     "items": {
+      "$ref": "#/$defs/LibraryModelSummary"
+     },
+     "type": "array"
+    },
+    "total": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "items",
+    "total"
+   ],
+   "title": "LibraryModelPage",
+   "type": "object"
+  }
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "One model, with current_version_id. You can change it only if editable is true.",
+  "inputSchema": {
+   "properties": {
+    "model_id": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "model_id"
+   ],
+   "type": "object"
+  },
+  "name": "get_model",
+  "outputSchema": {
+   "$defs": {
+    "ModelCategoryOut": {
+     "description": "The nested `category` a `ModelSummary`/`ModelDetail` carries -- the\nfull CRUD shape (with `model_count`) lives in `app.schemas.categories`.",
+     "properties": {
+      "color": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "title": "ModelCategoryOut",
+     "type": "object"
+    }
+   },
+   "properties": {
+    "category": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/ModelCategoryOut"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "category_id": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "created_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "current_version_id": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "description": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "editable": {
+     "type": "boolean"
+    },
+    "id": {
+     "type": "integer"
+    },
+    "metadata": {
+     "anyOf": [
+      {
+       "additionalProperties": {
+        "type": "string"
+       },
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "name": {
+     "type": "string"
+    },
+    "slug": {
+     "type": "string"
+    },
+    "tags": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "updated_at": {
+     "format": "date-time",
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "slug",
+    "name",
+    "description",
+    "category_id",
+    "tags",
+    "created_at",
+    "updated_at",
+    "current_version_id",
+    "editable",
+    "category",
+    "metadata"
+   ],
+   "title": "LibraryModelDetail",
+   "type": "object"
+  }
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "A model's versions; is_current marks the only writable one.",
+  "inputSchema": {
+   "properties": {
+    "model_id": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "model_id"
+   ],
+   "type": "object"
+  },
+  "name": "list_versions",
+  "outputSchema": {
+   "$defs": {
+    "VersionOut": {
+     "properties": {
+      "created_at": {
+       "format": "date-time",
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "is_current": {
+       "type": "boolean"
+      },
+      "name": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "note": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "number": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "id",
+      "number",
+      "name",
+      "note",
+      "created_at",
+      "is_current"
+     ],
+     "title": "VersionOut",
+     "type": "object"
+    }
+   },
+   "properties": {
+    "result": {
+     "items": {
+      "$ref": "#/$defs/VersionOut"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "result"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "A version's files (id, path, size, hash, design_source) and their conversion state. Poll this after uploading.",
+  "inputSchema": {
+   "properties": {
+    "version_id": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "version_id"
+   ],
+   "type": "object"
+  },
+  "name": "get_version",
+  "outputSchema": {
+   "$defs": {
+    "BlobFormat": {
+     "description": "File format of a blob (SPEC ``blobs.format``).",
+     "enum": [
+      "stl",
+      "3mf",
+      "obj",
+      "step",
+      "iges",
+      "gcode_3mf",
+      "gcode",
+      "png",
+      "jpg",
+      "webp",
+      "pdf",
+      "md",
+      "txt",
+      "docx",
+      "mp4",
+      "avi",
+      "other"
+     ],
+     "title": "BlobFormat",
+     "type": "string"
+    },
+    "ConversionOut": {
+     "properties": {
+      "error": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "parts": {
+       "default": "none",
+       "enum": [
+        "pending",
+        "ok",
+        "single",
+        "too_large",
+        "failed",
+        "none"
+       ],
+       "type": "string"
+      },
+      "state": {
+       "enum": [
+        "pending",
+        "ready",
+        "failed",
+        "none"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "state"
+     ],
+     "title": "ConversionOut",
+     "type": "object"
+    },
+    "LibraryFileOut": {
+     "properties": {
+      "conversion": {
+       "$ref": "#/$defs/ConversionOut"
+      },
+      "design_source": {
+       "anyOf": [
+        {
+         "additionalProperties": true,
+         "type": "object"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "format": {
+       "$ref": "#/$defs/BlobFormat"
+      },
+      "hash": {
+       "type": "string"
+      },
+      "id": {
+       "type": "integer"
+      },
+      "path": {
+       "type": "string"
+      },
+      "size": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "id",
+      "path",
+      "size",
+      "hash",
+      "format",
+      "conversion"
+     ],
+     "title": "LibraryFileOut",
+     "type": "object"
+    }
+   },
+   "properties": {
+    "created_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "editable": {
+     "type": "boolean"
+    },
+    "files": {
+     "items": {
+      "$ref": "#/$defs/LibraryFileOut"
+     },
+     "type": "array"
+    },
+    "id": {
+     "type": "integer"
+    },
+    "is_current": {
+     "type": "boolean"
+    },
+    "model_id": {
+     "type": "integer"
+    },
+    "name": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "note": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "number": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "id",
+    "number",
+    "name",
+    "note",
+    "created_at",
+    "is_current",
+    "model_id",
+    "editable",
+    "files"
+   ],
+   "title": "VersionDetail",
+   "type": "object"
+  }
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "Category ids and names.",
+  "inputSchema": {
+   "properties": {},
+   "type": "object"
+  },
+  "name": "list_categories",
+  "outputSchema": {
+   "$defs": {
+    "NamedOut": {
+     "properties": {
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "title": "NamedOut",
+     "type": "object"
+    }
+   },
+   "properties": {
+    "result": {
+     "items": {
+      "$ref": "#/$defs/NamedOut"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "result"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "Existing tags.",
+  "inputSchema": {
+   "properties": {},
+   "type": "object"
+  },
+  "name": "list_tags",
+  "outputSchema": {
+   "$defs": {
+    "NamedOut": {
+     "properties": {
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "title": "NamedOut",
+     "type": "object"
+    }
+   },
+   "properties": {
+    "result": {
+     "items": {
+      "$ref": "#/$defs/NamedOut"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "result"
+   ],
+   "type": "object"
+  }
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "The parts inside a file. Use a part's key as ref.part in an assembly. If status is pending, try again shortly.",
+  "inputSchema": {
+   "properties": {
+    "file_id": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "file_id"
+   ],
+   "type": "object"
+  },
+  "name": "get_parts",
+  "outputSchema": {
+   "$defs": {
+    "PartOut": {
+     "properties": {
+      "bbox": {
+       "items": {
+        "items": {
+         "type": "number"
+        },
+        "type": "array"
+       },
+       "type": "array"
+      },
+      "color": {
+       "type": "string"
+      },
+      "key": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "path": {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      "transform": {
+       "items": {
+        "type": "number"
+       },
+       "type": "array"
+      },
+      "triangles": {
+       "type": "integer"
+      }
+     },
+     "required": [
+      "key",
+      "name",
+      "path",
+      "bbox",
+      "triangles",
+      "transform",
+      "color"
+     ],
+     "title": "PartOut",
+     "type": "object"
+    }
+   },
+   "properties": {
+    "error": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "parts": {
+     "items": {
+      "$ref": "#/$defs/PartOut"
+     },
+     "type": "array"
+    },
+    "status": {
+     "enum": [
+      "pending",
+      "ok",
+      "single",
+      "too_large",
+      "failed",
+      "none"
+     ],
+     "type": "string"
+    }
+   },
+   "required": [
+    "status",
+    "error",
+    "parts"
+   ],
+   "title": "FilePartsOut",
+   "type": "object"
+  }
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "A version's assembly: components, placements, saved exploded views, and its version number for set_assembly. Error code no_assembly means there is none yet.",
+  "inputSchema": {
+   "properties": {
+    "version_id": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "version_id"
+   ],
+   "type": "object"
+  },
+  "name": "get_assembly",
+  "outputSchema": {
+   "$defs": {
+    "ComponentOut": {
+     "properties": {
+      "bbox": {
+       "anyOf": [
+        {
+         "items": {
+          "items": {
+           "type": "number"
+          },
+          "type": "array"
+         },
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "blob_hash": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "file_id": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "format": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "group": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "id": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "node": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "placements": {
+       "items": {
+        "$ref": "#/$defs/Placement"
+       },
+       "type": "array"
+      },
+      "ref": {
+       "$ref": "#/$defs/Ref"
+      },
+      "status": {
+       "enum": [
+        "ok",
+        "changed",
+        "missing",
+        "pending"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name",
+      "group",
+      "ref",
+      "placements",
+      "status"
+     ],
+     "title": "ComponentOut",
+     "type": "object"
+    },
+    "Group": {
+     "additionalProperties": false,
+     "properties": {
+      "id": {
+       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+       "type": "string"
+      },
+      "name": {
+       "maxLength": 200,
+       "minLength": 1,
+       "type": "string"
+      },
+      "parent": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "title": "Group",
+     "type": "object"
+    },
+    "Move": {
+     "additionalProperties": false,
+     "properties": {
+      "component": {
+       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+       "type": "string"
+      },
+      "direction": {
+       "items": {
+        "maximum": 100000,
+        "minimum": -100000,
+        "type": "number"
+       },
+       "maxItems": 3,
+       "minItems": 3,
+       "type": "array"
+      },
+      "distance": {
+       "maximum": 100000,
+       "minimum": 0,
+       "type": "number"
+      },
+      "step": {
+       "anyOf": [
+        {
+         "maximum": 999,
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      }
+     },
+     "required": [
+      "component",
+      "direction",
+      "distance"
+     ],
+     "title": "Move",
+     "type": "object"
+    },
+    "Placement": {
+     "additionalProperties": false,
+     "properties": {
+      "position": {
+       "default": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "items": {
+        "maximum": 100000,
+        "minimum": -100000,
+        "type": "number"
+       },
+       "maxItems": 3,
+       "minItems": 3,
+       "type": "array"
+      },
+      "rotation": {
+       "default": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+       ],
+       "items": {
+        "maximum": 100000,
+        "minimum": -100000,
+        "type": "number"
+       },
+       "maxItems": 4,
+       "minItems": 4,
+       "type": "array"
+      }
+     },
+     "title": "Placement",
+     "type": "object"
+    },
+    "Ref": {
+     "additionalProperties": false,
+     "properties": {
+      "part": {
+       "anyOf": [
+        {
+         "maxLength": 500,
+         "minLength": 1,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "path": {
+       "maxLength": 1024,
+       "minLength": 1,
+       "type": "string"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "title": "Ref",
+     "type": "object"
+    },
+    "View": {
+     "additionalProperties": false,
+     "properties": {
+      "id": {
+       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+       "type": "string"
+      },
+      "moves": {
+       "items": {
+        "$ref": "#/$defs/Move"
+       },
+       "maxItems": 500,
+       "type": "array"
+      },
+      "name": {
+       "maxLength": 200,
+       "minLength": 1,
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "title": "View",
+     "type": "object"
+    }
+   },
+   "properties": {
+    "components": {
+     "items": {
+      "$ref": "#/$defs/ComponentOut"
+     },
+     "type": "array"
+    },
+    "groups": {
+     "items": {
+      "$ref": "#/$defs/Group"
+     },
+     "type": "array"
+    },
+    "revision_id": {
+     "type": "integer"
+    },
+    "version": {
+     "type": "integer"
+    },
+    "views": {
+     "items": {
+      "$ref": "#/$defs/View"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "version",
+    "revision_id",
+    "groups",
+    "components",
+    "views"
+   ],
+   "title": "AssemblyOut",
+   "type": "object"
+  }
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "A picture of a version's assembly, seen from the front right and above: assembled, or with view (a view id from get_assembly) fully exploded. Use it to check an assembly. Components it had to leave out are named. If it is still being drawn, call again after the time given.",
+  "inputSchema": {
+   "properties": {
+    "version_id": {
+     "type": "integer"
+    },
+    "view": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "version_id"
+   ],
+   "type": "object"
+  },
+  "name": "get_assembly_image"
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "The CAD design details of a file, with the version number for set_design_source.",
+  "inputSchema": {
+   "properties": {
+    "file_id": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "file_id"
+   ],
+   "type": "object"
+  },
+  "name": "get_design_source",
+  "outputSchema": {
+   "$defs": {
+    "Ref": {
+     "additionalProperties": false,
+     "properties": {
+      "part": {
+       "anyOf": [
+        {
+         "maxLength": 500,
+         "minLength": 1,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "path": {
+       "maxLength": 1024,
+       "minLength": 1,
+       "type": "string"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "title": "Ref",
+     "type": "object"
+    }
+   },
+   "description": "``marked: false`` (after unmarking) carries no other details.",
+   "properties": {
+    "design_name": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "extra": {
+     "additionalProperties": true,
+     "default": {},
+     "type": "object"
+    },
+    "file_id": {
+     "type": "integer"
+    },
+    "label": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "links": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/Ref"
+     },
+     "type": "array"
+    },
+    "marked": {
+     "type": "boolean"
+    },
+    "notes": {
+     "default": "",
+     "type": "string"
+    },
+    "parameters": {
+     "additionalProperties": true,
+     "default": {},
+     "type": "object"
+    },
+    "path": {
+     "type": "string"
+    },
+    "tool": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "tool_version": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "units": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "updated_at": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "url": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "version": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "marked",
+    "file_id",
+    "path"
+   ],
+   "title": "DesignSourceOut",
+   "type": "object"
+  }
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false,
+   "readOnlyHint": false
+  },
+  "description": "Create an empty model that you own. Search first to avoid a duplicate. Returns current_version_id to upload to.",
+  "inputSchema": {
+   "properties": {
+    "model": {
+     "additionalProperties": false,
+     "properties": {
+      "category_id": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Category Id"
+      },
+      "description": {
+       "anyOf": [
+        {
+         "maxLength": 20000,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Description"
+      },
+      "metadata": {
+       "anyOf": [
+        {
+         "additionalProperties": {
+          "type": "string"
+         },
+         "type": "object"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Metadata"
+      },
+      "name": {
+       "maxLength": 200,
+       "minLength": 1,
+       "title": "Name",
+       "type": "string"
+      },
+      "tags": {
+       "anyOf": [
+        {
+         "items": {
+          "maxLength": 100,
+          "minLength": 1,
+          "type": "string"
+         },
+         "maxItems": 100,
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Tags"
+      }
+     },
+     "required": [
+      "name"
+     ],
+     "title": "LibraryModelCreate",
+     "type": "object"
+    }
+   },
+   "required": [
+    "model"
+   ],
+   "type": "object"
+  },
+  "name": "create_model",
+  "outputSchema": {
+   "$defs": {
+    "ModelCategoryOut": {
+     "description": "The nested `category` a `ModelSummary`/`ModelDetail` carries -- the\nfull CRUD shape (with `model_count`) lives in `app.schemas.categories`.",
+     "properties": {
+      "color": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "title": "ModelCategoryOut",
+     "type": "object"
+    }
+   },
+   "properties": {
+    "category": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/ModelCategoryOut"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "category_id": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "created_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "current_version_id": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "description": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "editable": {
+     "type": "boolean"
+    },
+    "id": {
+     "type": "integer"
+    },
+    "metadata": {
+     "anyOf": [
+      {
+       "additionalProperties": {
+        "type": "string"
+       },
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "name": {
+     "type": "string"
+    },
+    "slug": {
+     "type": "string"
+    },
+    "tags": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "updated_at": {
+     "format": "date-time",
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "slug",
+    "name",
+    "description",
+    "category_id",
+    "tags",
+    "created_at",
+    "updated_at",
+    "current_version_id",
+    "editable",
+    "category",
+    "metadata"
+   ],
+   "title": "LibraryModelDetail",
+   "type": "object"
+  }
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": false,
+   "openWorldHint": false,
+   "readOnlyHint": false
+  },
+  "description": "Make a new version before uploading changed files: list them in replace_paths (they are left out of the new version; upload them to it). base_version_id is the current version. The old version stays as it is.",
+  "inputSchema": {
+   "properties": {
+    "model_id": {
+     "type": "integer"
+    },
+    "new_version": {
+     "additionalProperties": false,
+     "properties": {
+      "base_version_id": {
+       "title": "Base Version Id",
+       "type": "integer"
+      },
+      "name": {
+       "anyOf": [
+        {
+         "maxLength": 100,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Name"
+      },
+      "note": {
+       "anyOf": [
+        {
+         "maxLength": 2000,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Note"
+      },
+      "replace_paths": {
+       "items": {
+        "type": "string"
+       },
+       "maxItems": 100,
+       "title": "Replace Paths",
+       "type": "array"
+      }
+     },
+     "required": [
+      "base_version_id"
+     ],
+     "title": "VersionCreate",
+     "type": "object"
+    }
+   },
+   "required": [
+    "model_id",
+    "new_version"
+   ],
+   "type": "object"
+  },
+  "name": "create_version",
+  "outputSchema": {
+   "properties": {
+    "awaiting_paths": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "created_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "id": {
+     "type": "integer"
+    },
+    "is_current": {
+     "type": "boolean"
+    },
+    "name": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "note": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "number": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "id",
+    "number",
+    "name",
+    "note",
+    "created_at",
+    "is_current",
+    "awaiting_paths"
+   ],
+   "title": "VersionCreated",
+   "type": "object"
+  }
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": false
+  },
+  "description": "Change a model's name, description, category, tags or metadata. Only the fields sent change; tags replaces the whole set. Call get_model first.",
+  "inputSchema": {
+   "properties": {
+    "changes": {
+     "additionalProperties": false,
+     "description": "Only the fields sent are applied; ``tags`` replaces the model's set.",
+     "properties": {
+      "category_id": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Category Id"
+      },
+      "description": {
+       "anyOf": [
+        {
+         "maxLength": 20000,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Description"
+      },
+      "metadata": {
+       "anyOf": [
+        {
+         "additionalProperties": {
+          "type": "string"
+         },
+         "type": "object"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Metadata"
+      },
+      "name": {
+       "anyOf": [
+        {
+         "maxLength": 200,
+         "minLength": 1,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Name"
+      },
+      "tags": {
+       "anyOf": [
+        {
+         "items": {
+          "maxLength": 100,
+          "minLength": 1,
+          "type": "string"
+         },
+         "maxItems": 100,
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Tags"
+      }
+     },
+     "title": "LibraryModelPatch",
+     "type": "object"
+    },
+    "model_id": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "model_id",
+    "changes"
+   ],
+   "type": "object"
+  },
+  "name": "update_model",
+  "outputSchema": {
+   "$defs": {
+    "ModelCategoryOut": {
+     "description": "The nested `category` a `ModelSummary`/`ModelDetail` carries -- the\nfull CRUD shape (with `model_count`) lives in `app.schemas.categories`.",
+     "properties": {
+      "color": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "id": {
+       "type": "integer"
+      },
+      "name": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "title": "ModelCategoryOut",
+     "type": "object"
+    }
+   },
+   "properties": {
+    "category": {
+     "anyOf": [
+      {
+       "$ref": "#/$defs/ModelCategoryOut"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "category_id": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "created_at": {
+     "format": "date-time",
+     "type": "string"
+    },
+    "current_version_id": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "description": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "editable": {
+     "type": "boolean"
+    },
+    "id": {
+     "type": "integer"
+    },
+    "metadata": {
+     "anyOf": [
+      {
+       "additionalProperties": {
+        "type": "string"
+       },
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "name": {
+     "type": "string"
+    },
+    "slug": {
+     "type": "string"
+    },
+    "tags": {
+     "items": {
+      "type": "string"
+     },
+     "type": "array"
+    },
+    "updated_at": {
+     "format": "date-time",
+     "type": "string"
+    }
+   },
+   "required": [
+    "id",
+    "slug",
+    "name",
+    "description",
+    "category_id",
+    "tags",
+    "created_at",
+    "updated_at",
+    "current_version_id",
+    "editable",
+    "category",
+    "metadata"
+   ],
+   "title": "LibraryModelDetail",
+   "type": "object"
+  }
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": false
+  },
+  "description": "Replace the current version's whole assembly. Call get_assembly first and send everything you want to keep. expected_version is the version you read, 0 to create. Millimetres, Z up. accept_changed clears 'changed' warnings; use it only after checking those parts.",
+  "inputSchema": {
+   "properties": {
+    "assembly": {
+     "additionalProperties": false,
+     "properties": {
+      "accept_changed": {
+       "default": false,
+       "title": "Accept Changed",
+       "type": "boolean"
+      },
+      "components": {
+       "items": {
+        "additionalProperties": false,
+        "properties": {
+         "group": {
+          "anyOf": [
+           {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "title": "Group"
+         },
+         "id": {
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+         },
+         "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+         },
+         "placements": {
+          "items": {
+           "additionalProperties": false,
+           "properties": {
+            "position": {
+             "default": [
+              0.0,
+              0.0,
+              0.0
+             ],
+             "items": {
+              "maximum": 100000,
+              "minimum": -100000,
+              "type": "number"
+             },
+             "maxItems": 3,
+             "minItems": 3,
+             "title": "Position",
+             "type": "array"
+            },
+            "rotation": {
+             "default": [
+              0.0,
+              0.0,
+              0.0,
+              1.0
+             ],
+             "items": {
+              "maximum": 100000,
+              "minimum": -100000,
+              "type": "number"
+             },
+             "maxItems": 4,
+             "minItems": 4,
+             "title": "Rotation",
+             "type": "array"
+            }
+           },
+           "title": "Placement",
+           "type": "object"
+          },
+          "maxItems": 200,
+          "minItems": 1,
+          "title": "Placements",
+          "type": "array"
+         },
+         "ref": {
+          "additionalProperties": false,
+          "properties": {
+           "part": {
+            "anyOf": [
+             {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null,
+            "title": "Part"
+           },
+           "path": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+           }
+          },
+          "required": [
+           "path"
+          ],
+          "title": "Ref",
+          "type": "object"
+         }
+        },
+        "required": [
+         "id",
+         "name",
+         "ref"
+        ],
+        "title": "Component",
+        "type": "object"
+       },
+       "maxItems": 500,
+       "title": "Components",
+       "type": "array"
+      },
+      "groups": {
+       "items": {
+        "additionalProperties": false,
+        "properties": {
+         "id": {
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+         },
+         "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+         },
+         "parent": {
+          "anyOf": [
+           {
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "title": "Parent"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ],
+        "title": "Group",
+        "type": "object"
+       },
+       "maxItems": 200,
+       "title": "Groups",
+       "type": "array"
+      },
+      "views": {
+       "items": {
+        "additionalProperties": false,
+        "properties": {
+         "id": {
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+         },
+         "moves": {
+          "items": {
+           "additionalProperties": false,
+           "properties": {
+            "component": {
+             "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+             "title": "Component",
+             "type": "string"
+            },
+            "direction": {
+             "items": {
+              "maximum": 100000,
+              "minimum": -100000,
+              "type": "number"
+             },
+             "maxItems": 3,
+             "minItems": 3,
+             "title": "Direction",
+             "type": "array"
+            },
+            "distance": {
+             "maximum": 100000,
+             "minimum": 0,
+             "title": "Distance",
+             "type": "number"
+            },
+            "step": {
+             "anyOf": [
+              {
+               "maximum": 999,
+               "minimum": 1,
+               "type": "integer"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null,
+             "title": "Step"
+            }
+           },
+           "required": [
+            "component",
+            "direction",
+            "distance"
+           ],
+           "title": "Move",
+           "type": "object"
+          },
+          "maxItems": 500,
+          "title": "Moves",
+          "type": "array"
+         },
+         "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ],
+        "title": "View",
+        "type": "object"
+       },
+       "maxItems": 20,
+       "title": "Views",
+       "type": "array"
+      }
+     },
+     "title": "AssemblyIn",
+     "type": "object"
+    },
+    "expected_version": {
+     "type": "integer"
+    },
+    "version_id": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "version_id",
+    "assembly",
+    "expected_version"
+   ],
+   "type": "object"
+  },
+  "name": "set_assembly",
+  "outputSchema": {
+   "$defs": {
+    "ComponentOut": {
+     "properties": {
+      "bbox": {
+       "anyOf": [
+        {
+         "items": {
+          "items": {
+           "type": "number"
+          },
+          "type": "array"
+         },
+         "type": "array"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "blob_hash": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "file_id": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "format": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "group": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      },
+      "id": {
+       "type": "string"
+      },
+      "name": {
+       "type": "string"
+      },
+      "node": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "placements": {
+       "items": {
+        "$ref": "#/$defs/Placement"
+       },
+       "type": "array"
+      },
+      "ref": {
+       "$ref": "#/$defs/Ref"
+      },
+      "status": {
+       "enum": [
+        "ok",
+        "changed",
+        "missing",
+        "pending"
+       ],
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name",
+      "group",
+      "ref",
+      "placements",
+      "status"
+     ],
+     "title": "ComponentOut",
+     "type": "object"
+    },
+    "Group": {
+     "additionalProperties": false,
+     "properties": {
+      "id": {
+       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+       "type": "string"
+      },
+      "name": {
+       "maxLength": 200,
+       "minLength": 1,
+       "type": "string"
+      },
+      "parent": {
+       "anyOf": [
+        {
+         "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "title": "Group",
+     "type": "object"
+    },
+    "Move": {
+     "additionalProperties": false,
+     "properties": {
+      "component": {
+       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+       "type": "string"
+      },
+      "direction": {
+       "items": {
+        "maximum": 100000,
+        "minimum": -100000,
+        "type": "number"
+       },
+       "maxItems": 3,
+       "minItems": 3,
+       "type": "array"
+      },
+      "distance": {
+       "maximum": 100000,
+       "minimum": 0,
+       "type": "number"
+      },
+      "step": {
+       "anyOf": [
+        {
+         "maximum": 999,
+         "minimum": 1,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      }
+     },
+     "required": [
+      "component",
+      "direction",
+      "distance"
+     ],
+     "title": "Move",
+     "type": "object"
+    },
+    "Placement": {
+     "additionalProperties": false,
+     "properties": {
+      "position": {
+       "default": [
+        0.0,
+        0.0,
+        0.0
+       ],
+       "items": {
+        "maximum": 100000,
+        "minimum": -100000,
+        "type": "number"
+       },
+       "maxItems": 3,
+       "minItems": 3,
+       "type": "array"
+      },
+      "rotation": {
+       "default": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+       ],
+       "items": {
+        "maximum": 100000,
+        "minimum": -100000,
+        "type": "number"
+       },
+       "maxItems": 4,
+       "minItems": 4,
+       "type": "array"
+      }
+     },
+     "title": "Placement",
+     "type": "object"
+    },
+    "Ref": {
+     "additionalProperties": false,
+     "properties": {
+      "part": {
+       "anyOf": [
+        {
+         "maxLength": 500,
+         "minLength": 1,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "path": {
+       "maxLength": 1024,
+       "minLength": 1,
+       "type": "string"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "title": "Ref",
+     "type": "object"
+    },
+    "View": {
+     "additionalProperties": false,
+     "properties": {
+      "id": {
+       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+       "type": "string"
+      },
+      "moves": {
+       "items": {
+        "$ref": "#/$defs/Move"
+       },
+       "maxItems": 500,
+       "type": "array"
+      },
+      "name": {
+       "maxLength": 200,
+       "minLength": 1,
+       "type": "string"
+      }
+     },
+     "required": [
+      "id",
+      "name"
+     ],
+     "title": "View",
+     "type": "object"
+    }
+   },
+   "properties": {
+    "components": {
+     "items": {
+      "$ref": "#/$defs/ComponentOut"
+     },
+     "type": "array"
+    },
+    "groups": {
+     "items": {
+      "$ref": "#/$defs/Group"
+     },
+     "type": "array"
+    },
+    "revision_id": {
+     "type": "integer"
+    },
+    "version": {
+     "type": "integer"
+    },
+    "views": {
+     "items": {
+      "$ref": "#/$defs/View"
+     },
+     "type": "array"
+    }
+   },
+   "required": [
+    "version",
+    "revision_id",
+    "groups",
+    "components",
+    "views"
+   ],
+   "title": "AssemblyOut",
+   "type": "object"
+  }
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": false
+  },
+  "description": "Mark a file as the CAD source of a design, replacing the whole record: call get_design_source first. expected_version is the version you read, 0 to create. {\"marked\": false} unmarks. The file is never touched and url is never fetched.",
+  "inputSchema": {
+   "properties": {
+    "design_source": {
+     "additionalProperties": false,
+     "description": "The whole record; a field left out is cleared. ``{\"marked\": false}``\nunmarks the file.",
+     "properties": {
+      "design_name": {
+       "anyOf": [
+        {
+         "maxLength": 200,
+         "minLength": 0,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Design Name"
+      },
+      "extra": {
+       "additionalProperties": true,
+       "title": "Extra",
+       "type": "object"
+      },
+      "links": {
+       "items": {
+        "additionalProperties": false,
+        "properties": {
+         "part": {
+          "anyOf": [
+           {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "title": "Part"
+         },
+         "path": {
+          "maxLength": 1024,
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+         }
+        },
+        "required": [
+         "path"
+        ],
+        "title": "Ref",
+        "type": "object"
+       },
+       "maxItems": 500,
+       "title": "Links",
+       "type": "array"
+      },
+      "marked": {
+       "default": true,
+       "title": "Marked",
+       "type": "boolean"
+      },
+      "notes": {
+       "anyOf": [
+        {
+         "maxLength": 10000,
+         "minLength": 0,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Notes"
+      },
+      "parameters": {
+       "additionalProperties": true,
+       "title": "Parameters",
+       "type": "object"
+      },
+      "tool": {
+       "anyOf": [
+        {
+         "maxLength": 100,
+         "minLength": 0,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Tool"
+      },
+      "tool_version": {
+       "anyOf": [
+        {
+         "maxLength": 50,
+         "minLength": 0,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Tool Version"
+      },
+      "units": {
+       "anyOf": [
+        {
+         "enum": [
+          "mm",
+          "cm",
+          "m",
+          "um",
+          "in",
+          "ft",
+          "yd"
+         ],
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Units"
+      },
+      "url": {
+       "anyOf": [
+        {
+         "maxLength": 2000,
+         "minLength": 0,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null,
+       "title": "Url"
+      }
+     },
+     "title": "DesignSourceIn",
+     "type": "object"
+    },
+    "expected_version": {
+     "type": "integer"
+    },
+    "file_id": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "file_id",
+    "design_source",
+    "expected_version"
+   ],
+   "type": "object"
+  },
+  "name": "set_design_source",
+  "outputSchema": {
+   "$defs": {
+    "Ref": {
+     "additionalProperties": false,
+     "properties": {
+      "part": {
+       "anyOf": [
+        {
+         "maxLength": 500,
+         "minLength": 1,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "path": {
+       "maxLength": 1024,
+       "minLength": 1,
+       "type": "string"
+      }
+     },
+     "required": [
+      "path"
+     ],
+     "title": "Ref",
+     "type": "object"
+    }
+   },
+   "description": "``marked: false`` (after unmarking) carries no other details.",
+   "properties": {
+    "design_name": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "extra": {
+     "additionalProperties": true,
+     "default": {},
+     "type": "object"
+    },
+    "file_id": {
+     "type": "integer"
+    },
+    "label": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "links": {
+     "default": [],
+     "items": {
+      "$ref": "#/$defs/Ref"
+     },
+     "type": "array"
+    },
+    "marked": {
+     "type": "boolean"
+    },
+    "notes": {
+     "default": "",
+     "type": "string"
+    },
+    "parameters": {
+     "additionalProperties": true,
+     "default": {},
+     "type": "object"
+    },
+    "path": {
+     "type": "string"
+    },
+    "tool": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "tool_version": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "units": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "updated_at": {
+     "anyOf": [
+      {
+       "format": "date-time",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "url": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    },
+    "version": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null
+    }
+   },
+   "required": [
+    "marked",
+    "file_id",
+    "path"
+   ],
+   "title": "DesignSourceOut",
+   "type": "object"
+  }
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "How to upload one NEW path to the current version: send the returned request with the file as the raw body and your own key. An existing path is refused: call create_version with replace_paths first. If the upload answers 409 'duplicate' (another model has the same bytes) and that is intended, add &allow_duplicate=true.",
+  "inputSchema": {
+   "properties": {
+    "path": {
+     "type": "string"
+    },
+    "version_id": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "version_id",
+    "path"
+   ],
+   "type": "object"
+  },
+  "name": "get_upload_instructions",
+  "outputSchema": {
+   "properties": {
+    "headers": {
+     "additionalProperties": {
+      "type": "string"
+     },
+     "type": "object"
+    },
+    "max_bytes": {
+     "type": "integer"
+    },
+    "method": {
+     "type": "string"
+    },
+    "url": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "method",
+    "url",
+    "headers",
+    "max_bytes"
+   ],
+   "title": "UploadTransfer",
+   "type": "object"
+  }
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "How to download a file: send the returned request with your own key.",
+  "inputSchema": {
+   "properties": {
+    "file_id": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "file_id"
+   ],
+   "type": "object"
+  },
+  "name": "get_download_url",
+  "outputSchema": {
+   "description": "An HTTP request for the client to send itself.",
+   "properties": {
+    "headers": {
+     "additionalProperties": {
+      "type": "string"
+     },
+     "type": "object"
+    },
+    "method": {
+     "type": "string"
+    },
+    "url": {
+     "type": "string"
+    }
+   },
+   "required": [
+    "method",
+    "url",
+    "headers"
+   ],
+   "title": "Transfer",
+   "type": "object"
+  }
+ }
+]

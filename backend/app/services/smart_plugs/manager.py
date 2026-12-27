@@ -24,6 +24,7 @@ from app.models.enums import HaRole, PrintJobState
 from app.printers.base import state_key
 from app.services.drying import ACTIVE_DRY_STATUSES
 from app.services.ha_state import energy_acc_key, energy_key
+from app.services.mcp_guard import deny_over_mcp
 from app.services.notify import events
 from app.services.printer_state import read_state_sync
 from app.services.redis_pool import get_sync_redis
@@ -388,6 +389,7 @@ def wake_for_queue(session: Session, settings: Settings, r: Redis, printer_ids: 
 
 def command(session: Session, settings: Settings, plug: SmartPlug, action: str) -> SmartPlug:
     """Run ``on``/``off`` now and record the resulting state."""
+    deny_over_mcp()
     drv = driver_for(session, settings, plug)
     getattr(drv, action)()
     if action == "on":

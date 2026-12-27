@@ -31,6 +31,7 @@ from app.config import Settings, get_settings
 from app.db import get_db
 from app.models import FailureDetection, Printer, Setting
 from app.services import camera_state, obico
+from app.services.mcp_guard import deny_over_mcp
 from app.services.obico import ObicoConfig, PrinterDetection
 from app.services.obico_ml import MlError, score_frame
 from app.services.redis_pool import get_async_redis, get_sync_redis
@@ -187,6 +188,7 @@ async def put_obico_settings(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> ObicoSettingsOut:
+    deny_over_mcp()
     cfg = ObicoConfig(**payload.model_dump())
     cfg.url = cfg.url.strip().rstrip("/")
     # A blank callback keeps the currently resolved one (never reads env).
@@ -380,6 +382,7 @@ async def put_printer_detection(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> PrinterDetectionOut:
+    deny_over_mcp()
     await _get_or_404(db, printer_id)
     await obico.put_printer(db, printer_id, payload)
     return await get_printer_detection(printer_id, db, settings)

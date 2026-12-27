@@ -21,6 +21,7 @@ import {
 import { useAuth } from "@/api/auth";
 import { usePrinters } from "@/api/printers";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { MCP_AREAS, type McpArea } from "@/components/settings/apiKeyAreas";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -34,10 +35,11 @@ import { nativeSelectClass } from "@/components/ui/native-select";
 
 const SCOPES: ApiKeyScope[] = ["read", "control", "queue", "upload", "library"];
 
-// `library` combines only with `read` (the API answers 422 otherwise).
+// `library` combines only with `read` and the MCP areas, which need it (the
+// API answers 422 otherwise).
 function excluded(scope: ApiKeyScope, chosen: ApiKeyScope[]): boolean {
   if (scope === "read") return false;
-  if (scope === "library") return chosen.some((s) => s !== "read" && s !== "library");
+  if (scope === "library") return chosen.some((s) => s === "control" || s === "queue" || s === "upload");
   return chosen.includes("library");
 }
 
@@ -177,6 +179,13 @@ function CreateForm({
     return list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
   }
 
+  function toggleScope(scope: ApiKeyScope) {
+    setScopes((cur) => {
+      const next = toggle(cur, scope);
+      return next.includes("library") ? next : next.filter((s) => !MCP_AREAS.includes(s as McpArea));
+    });
+  }
+
   function submit() {
     create.mutate(
       {
@@ -212,7 +221,7 @@ function CreateForm({
               id={`api-key-scope-${s}`}
               checked={scopes.includes(s)}
               disabled={excluded(s, scopes)}
-              onCheckedChange={() => setScopes((cur) => toggle(cur, s))}
+              onCheckedChange={() => toggleScope(s)}
             />
             <Label htmlFor={`api-key-scope-${s}`} className="flex flex-col items-start gap-0">
               <span>{t(`apiKeys.scope.${s}.label`)}</span>
@@ -220,6 +229,20 @@ function CreateForm({
             </Label>
           </div>
         ))}
+        <div className="space-y-2 pl-6">
+          {MCP_AREAS.map((a) => (
+            <div key={a} className="flex items-center gap-2">
+              <Checkbox
+                id={`api-key-scope-${a}`}
+                checked={scopes.includes(a)}
+                disabled={!scopes.includes("library")}
+                onCheckedChange={() => toggleScope(a)}
+              />
+              <Label htmlFor={`api-key-scope-${a}`}>{t(`apiKeys.area.${a}`)}</Label>
+            </div>
+          ))}
+          <p className="text-xs text-muted-foreground">{t("apiKeys.neverPrints")}</p>
+        </div>
       </fieldset>
       {printers.data && printers.data.length > 0 && (
         <fieldset className="space-y-2">

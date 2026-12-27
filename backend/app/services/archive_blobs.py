@@ -12,6 +12,7 @@ from app.config import Settings
 from app.models import File, Model, Print, PrintArchive, PrintJob
 from app.models.enums import BlobFormat
 from app.models.library import Blob
+from app.services.mcp_guard import deny_over_mcp
 
 
 def blob_ext(fmt: BlobFormat) -> str:
@@ -122,6 +123,7 @@ def delete_archives(session: Session, settings: Settings, ids: list[int]) -> int
     """Delete archive rows (never ``print_jobs``) and release their blobs.
     Returns bytes freed; commits. The runs' jobs are tombstoned so
     ``archive_sweep`` doesn't re-archive them."""
+    deny_over_mcp()
     hashes: set[str] = set()
     for arc in session.scalars(select(PrintArchive).where(PrintArchive.id.in_(ids))):
         hashes |= blob_hashes(arc)

@@ -21,6 +21,7 @@ from app.models import AuditLog, PlateReference
 from app.printers.camera_select import camera_kind
 from app.services import camera_state as cs
 from app.services import plate_detection as pd
+from app.services.mcp_guard import deny_over_mcp
 from app.services.redis_pool import get_async_redis
 
 router = APIRouter(prefix="/printers", tags=["plate-check"])
@@ -170,6 +171,7 @@ async def capture_reference(
     settings: Settings = Depends(get_settings),
 ) -> ReferenceOut:
     """Capture the current camera frame as an empty-plate reference."""
+    deny_over_mcp()
     await _get_enabled_or_404(db, printer_id)
     frame = await grab_frame(settings, printer_id)
     if frame is None:
@@ -214,6 +216,7 @@ async def reference_image(
 async def delete_reference(
     printer_id: int, ref_id: int, ctx: AuthContext = _control, db: AsyncSession = Depends(get_db)
 ) -> None:
+    deny_over_mcp()
     res = await db.execute(
         delete(PlateReference).where(
             PlateReference.id == ref_id, PlateReference.printer_id == printer_id

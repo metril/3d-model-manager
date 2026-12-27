@@ -45,6 +45,7 @@ from app.services import tags as tags_svc
 from app.services import trash as trash_service
 from app.services.bed_fit import fit_for_selection
 from app.services.http_names import content_disposition_attachment
+from app.services.mcp_guard import deny_over_mcp
 from app.storage.base import StorageBackend
 from app.tasks.importing import redownload_model as redownload_model_task
 from app.tasks.ingest import store_to_backend
@@ -182,6 +183,7 @@ async def bulk_delete_models(
     parsed as a slug. Moves the models to the trash (all-or-nothing: an
     unknown id 404s, a model the caller may not delete 403s).
     """
+    deny_over_mcp()
     deleted = await trash_service.move_to_trash(db, ctx, payload.ids)
     return ModelBulkDeleteOut(deleted=deleted)
 
@@ -265,6 +267,7 @@ async def set_model_cover(
     leaking into file listings/zip export/storage totals and potentially
     winning the "first ok thumb by rel_path" gallery fallback.
     """
+    deny_over_mcp()
     model = await library.get_model_by_slug(db, slug)
     require_owner_or_admin(ctx, model.created_by_user_id, "set the cover of", "model")
     if model.current_revision_id is None:
@@ -349,6 +352,7 @@ async def delete_model(
     """Moves the model to the trash (restorable; purged after the retention
     window or on demand via ``/trash``). Distinct from archive
     (``PATCH {"is_archived": true}``)."""
+    deny_over_mcp()
     model = await library.get_model_by_slug(db, slug)
     await trash_service.move_to_trash(db, ctx, [model.id])
 
@@ -381,6 +385,7 @@ async def redownload_model(
     creates a new Model, so the guard doesn't apply: it's model-scoped by
     design, not source-scoped.
     """
+    deny_over_mcp()
     model = await library.get_model_by_slug(db, slug)
     action = "replace files of" if payload.mode == "replace" else "add a revision to"
     require_owner_or_admin(ctx, model.created_by_user_id, action, "model")

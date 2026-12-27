@@ -26,6 +26,7 @@ from app.models.library import Blob, File, Model, PrintQueueEntry, Revision
 from app.schemas.trash import TrashItemOut, TrashListOut
 from app.services import assembly_views, layout, library, pending_deletes
 from app.services.app_config import get_app_config
+from app.services.mcp_guard import deny_over_mcp
 from app.storage.base import StorageBackend
 from app.text import noun
 
@@ -90,6 +91,7 @@ async def _release_queue_entries(db: AsyncSession, model_ids: list[int]) -> None
 
 
 async def move_to_trash(db: AsyncSession, ctx: AuthContext, ids: list[int]) -> int:
+    deny_over_mcp()
     models = await _load(db, ids, trashed=False)
     for m in models:
         require_owner_or_admin(ctx, m.created_by_user_id, "delete", "model")
@@ -110,6 +112,7 @@ async def move_to_trash(db: AsyncSession, ctx: AuthContext, ids: list[int]) -> i
 
 
 async def restore(db: AsyncSession, ctx: AuthContext, ids: list[int]) -> int:
+    deny_over_mcp()
     models = await _load(db, ids, trashed=True)
     for m in models:
         require_owner_or_admin(ctx, m.created_by_user_id, "restore", "model")
@@ -130,6 +133,7 @@ async def purge(
     ctx: AuthContext,
     ids: list[int],
 ) -> int:
+    deny_over_mcp()
     models = await _load(db, ids, trashed=True)
     for m in models:
         require_owner_or_admin(ctx, m.created_by_user_id, "delete", "model")
@@ -156,6 +160,7 @@ async def purge_all(
     db: AsyncSession, backend: StorageBackend, settings: Settings, ctx: AuthContext
 ) -> int:
     """Empty the trash. Admins purge everything; others only their own."""
+    deny_over_mcp()
     stmt = select(Model.id).where(Model.deleted_at.is_not(None))
     if not ctx.is_admin:
         stmt = stmt.where(Model.created_by_user_id == ctx.user.id)
@@ -226,6 +231,7 @@ def purge_model_sync(
     False (nothing touched) while any file still has a ``store_to_backend``
     job in flight -- same guard as ``library.bulk_hard_delete_models``; the
     next auto-purge run retries."""
+    deny_over_mcp()
     files = list(
         session.execute(
             select(File)
@@ -249,6 +255,7 @@ def purge_model_sync(
 
 def auto_purge_sync(session: SyncSession, settings: Settings) -> int:
     """Purge trashed models older than the retention window (0 = keep forever)."""
+    deny_over_mcp()
     from app.services import schedules  # local: avoids an import cycle
 
     # The strict read, right before deleting: invalid settings raise, no default.

@@ -24,6 +24,7 @@ from app.services import file_parts, library, spool
 from app.services import jobs as jobs_service
 from app.services.import_dedup import find_model_by_blob_hash
 from app.services.layout import classify_blob
+from app.services.mcp_guard import deny_over_mcp
 from app.services.server_config import get_server_config
 from app.tasks.ingest import store_to_backend
 
@@ -94,6 +95,8 @@ async def receive_upload(
     """Spool the request body and record it as ``rel_path`` of ``revision``.
     The caller has already authorised the upload; ``before_finalize`` runs
     once the body is in, for checks that must hold under the model lock."""
+    if replace:
+        deny_over_mcp()
     # Any failure between here and the job dispatch below must not orphan
     # the spool file (once dispatched, the spool's lifecycle belongs to
     # store_to_backend: deleted on success, kept on failure for retry).

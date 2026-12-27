@@ -13,6 +13,7 @@ from app.api.deps import require_perm
 from app.config import Settings, get_settings
 from app.services import schedules, tz
 from app.services import settings_store as store
+from app.services.mcp_guard import deny_over_mcp
 from app.tasks import base
 
 router = APIRouter(
@@ -160,6 +161,7 @@ def _put_tz(name: str) -> None:
 
 @router.put("/timezone", response_model=TimezoneOut)
 async def put_timezone(body: TimezoneIn) -> TimezoneOut:
+    deny_over_mcp()
     name = body.timezone.strip()
     if name and not tz.valid_zone(name):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown time zone")
@@ -181,6 +183,7 @@ def _put_job(settings: Settings, job_id: str, body: JobIn) -> JobOut:
 
 @router.put("/jobs/{job_id}", response_model=JobOut)
 async def put_job(job_id: str, body: JobIn, settings: Settings = Depends(get_settings)) -> JobOut:
+    deny_over_mcp()
     if job_id not in schedules.BY_ID:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "unknown job")
     return await run_in_threadpool(_put_job, settings, job_id, body)
@@ -204,6 +207,7 @@ def _check_runnable(job: schedules.Job) -> None:
 
 @router.post("/jobs/{job_id}/run", status_code=status.HTTP_202_ACCEPTED)
 async def run_job_now(job_id: str) -> dict:
+    deny_over_mcp()
     from app.tasks.schedules import is_running, send_run
 
     job = schedules.BY_ID.get(job_id)

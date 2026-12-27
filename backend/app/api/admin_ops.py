@@ -34,6 +34,7 @@ from app.schemas.ops import (
 from app.services import backup as backup_svc
 from app.services import blob_sweep, schedules, service_status, updates
 from app.services.log_stream import redact_line
+from app.services.mcp_guard import deny_over_mcp
 from app.services.notify import events
 from app.services.ops_settings import get_ops_config, get_update_cache, set_ops_config
 from app.services.redis_pool import get_async_redis
@@ -117,6 +118,7 @@ async def cleanup_leftover_blobs(
 
 @router.post("/backups/run", response_model=BackupRunOut, status_code=status.HTTP_202_ACCEPTED)
 async def run_backup(ctx: AuthContext = _admin, db: AsyncSession = Depends(get_db)) -> BackupRun:
+    deny_over_mcp()
     now = datetime.now(UTC)
     stale = await db.execute(
         update(BackupRun)

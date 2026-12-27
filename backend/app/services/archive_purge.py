@@ -14,6 +14,7 @@ from app.models.enums import ArchiveResult
 from app.models.library import Blob
 from app.services import archive_settings
 from app.services.archive_blobs import blob_hashes, delete_archives
+from app.services.mcp_guard import deny_over_mcp
 
 
 def candidates(session: Session, cfg: archive_settings.PurgeConfig) -> list[PrintArchive]:
@@ -59,6 +60,7 @@ def preview(session: Session, cfg: archive_settings.PurgeConfig) -> tuple[int, i
 def run_purge(
     session: Session, settings: Settings, cfg: archive_settings.PurgeConfig
 ) -> tuple[int, int]:
+    deny_over_mcp()
     rows = candidates(session, cfg)
     n = len(rows)
     freed = delete_archives(session, settings, [a.id for a in rows])

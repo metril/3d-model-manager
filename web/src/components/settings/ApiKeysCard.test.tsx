@@ -19,6 +19,9 @@ vi.mock("@/api/client", async (importOriginal) => {
 
 vi.mock("@/api/auth", () => ({ useAuth: () => ({ data: { id: 1 } }) }));
 
+const { areas } = vi.hoisted(() => ({ areas: [] as string[] }));
+vi.mock("@/components/settings/apiKeyAreas", () => ({ MCP_AREAS: areas }));
+
 const writeText = vi.fn().mockResolvedValue(undefined);
 
 function renderCard() {
@@ -107,6 +110,31 @@ describe("ApiKeysCard", () => {
     fireEvent.click(box(/Manage my models/));
     for (const name of [/Control printers/, /Manage queue/, /Upload \/ import/]) expect(box(name)).toBeDisabled();
     expect(box(/^Read status/)).toBeEnabled();
+  });
+
+  it("offers the offered MCP areas under the library scope only", async () => {
+    areas.push("profiles");
+    postMock.mockResolvedValue({ ...KEY, key: "tdmm_AREAS" });
+    renderCard();
+    await screen.findByText("Home Assistant");
+    fireEvent.click(screen.getByRole("button", { name: "Create key" }));
+    const dialog = await screen.findByRole("dialog");
+    const box = (name: RegExp) => within(dialog).getByRole("checkbox", { name });
+    expect(within(dialog).getByText("Can't print, queue or delete files.")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("checkbox", { name: /Slice your models/ })).not.toBeInTheDocument();
+    expect(box(/Change print settings/)).toBeDisabled();
+    fireEvent.click(box(/Manage my models/));
+    fireEvent.click(box(/Change print settings/));
+    // Unchecking library takes its areas with it.
+    fireEvent.click(box(/Manage my models/));
+    expect(box(/Change print settings/)).not.toBeChecked();
+    fireEvent.click(box(/Manage my models/));
+    fireEvent.click(box(/Change print settings/));
+    fireEvent.change(within(dialog).getByLabelText("Key label"), { target: { value: "AI" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create key" }));
+    await waitFor(() => expect(postMock).toHaveBeenCalled());
+    expect(postMock.mock.calls[0][1]).toMatchObject({ scopes: ["read", "library", "profiles"] });
+    areas.length = 0;
   });
 
   it("rotates a key after confirming and shows the new secret", async () => {

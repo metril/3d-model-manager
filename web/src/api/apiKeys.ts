@@ -7,7 +7,16 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/r
 
 import { api } from "@/api/client";
 
-export type ApiKeyScope = "read" | "control" | "queue" | "upload" | "library";
+export type ApiKeyScope =
+  | "read"
+  | "control"
+  | "queue"
+  | "upload"
+  | "library"
+  | "profiles"
+  | "inventory"
+  | "slice"
+  | "files";
 
 export interface ApiKeyCreateIn {
   label: string;
