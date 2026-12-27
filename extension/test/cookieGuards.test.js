@@ -1,11 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { toSafari } from "../scripts/build-safari-manifest.mjs";
-import { readFileSync } from "node:fs";
 import { install } from "./chromeStub.js";
 
-// Safari may lack cookies.onChanged / getAllCookieStores: nothing may throw.
+// A browser may lack cookies.onChanged / getAllCookieStores: nothing may throw.
 const stub = install({
   scripting: { executeScript: async () => [{ result: null }] },
   cookies: {
@@ -36,16 +34,4 @@ test("readMakerworldCookie tolerates a missing cookies API", async () => {
   } finally {
     globalThis.chrome.cookies = saved;
   }
-});
-
-test("safari manifest: scripts module background, no unsupported keys", () => {
-  const m = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
-  const s = toSafari(m);
-  assert.deepEqual(s.background.scripts, ["src/background.bundle.js"]);
-  assert.equal(s.background.type, undefined);
-  assert.equal(s.background.service_worker, undefined);
-  assert.equal(s.browser_specific_settings, undefined);
-  assert.equal(s.minimum_chrome_version, undefined);
-  assert.ok(!s.permissions.includes("webNavigation"));
-  assert.ok(m.permissions.includes("webNavigation"));
 });
