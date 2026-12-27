@@ -10,14 +10,19 @@ just the job id, e.g. for ``POST /api/jobs/{id}/retry``.
 
 from __future__ import annotations
 
+import contextlib
+import shutil
 import uuid
+from collections.abc import Iterable
 from pathlib import Path
 
 import anyio
 from blake3 import blake3
 from fastapi import HTTPException, Request, status
+from sqlalchemy import or_
 
 from app.config import Settings
+from app.models.system import Job
 
 SPOOL_DIRNAME = "spool"
 
@@ -40,6 +45,36 @@ def ensure_spool_dir(settings: Settings) -> Path:
     return directory
 
 
+# Kept free on the data volume while files are held there (the database and
+# Redis live there too): this much, or 5% of a small volume.
+RESERVE_BYTES = 1024**3
+
+
+def ensure_space(settings: Settings) -> None:
+    """507 before taking a file in when files not yet stored have nearly filled
+    the data volume. Blocking."""
+    from app.services import jobs  # local: these import this module
+    from app.tasks import base
+
+    spool_root = ensure_spool_dir(settings)
+    with base.sync_session() as session:
+        held = jobs.unstored_jobs().where(
+            or_(
+                Job.state.in_((jobs.STATE_FAILED, jobs.STATE_DEAD)),
+                Job.error.startswith(jobs.WAITING_FOR_STORAGE),
+            )
+        )
+        if session.scalar(held.limit(1)) is None:
+            return
+    usage = shutil.disk_usage(spool_root)
+    if usage.free < min(RESERVE_BYTES, usage.total // 20):
+        raise HTTPException(
+            status.HTTP_507_INSUFFICIENT_STORAGE,
+            "The data volume is nearly full. Reconnect or free up the storage that files "
+            "are waiting for, or delete failed uploads, then try again.",
+        )
+
+
 def spool_path(settings: Settings, token: uuid.UUID | str) -> Path:
     """The path a given upload token's spool file lives (or would live) at."""
     return spool_dir(settings) / str(token)
@@ -47,6 +82,7 @@ def spool_path(settings: Settings, token: uuid.UUID | str) -> Path:
 
 # A body that sends nothing for this long is abandoned.
 STALL_TIMEOUT_S = 60
+_SPACE_CHECK_BYTES = 64 * 1024**2
 
 
 async def stream_to_spool(
@@ -67,7 +103,7 @@ async def stream_to_spool(
     it wrote -- callers only need their own cleanup path for failures that
     happen AFTER this returns (see ``app.api.uploads.upload_file``).
     """
-    await anyio.to_thread.run_sync(ensure_spool_dir, settings)
+    await anyio.to_thread.run_sync(ensure_space, settings)
     token = uuid.uuid4()
     path = spool_path(settings, token)
     hasher = blake3()
@@ -86,6 +122,8 @@ async def stream_to_spool(
                     raise HTTPException(status.HTTP_408_REQUEST_TIMEOUT, "upload stalled") from None
                 if not chunk:
                     continue
+                if size // _SPACE_CHECK_BYTES != (size + len(chunk)) // _SPACE_CHECK_BYTES:
+                    await anyio.to_thread.run_sync(ensure_space, settings)
                 size += len(chunk)
                 if max_size is not None and size > max_size:
                     raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "upload too large")
@@ -98,3 +136,10 @@ async def stream_to_spool(
         await anyio.to_thread.run_sync(lambda: path.unlink(missing_ok=True))
         raise
     return token, path, hasher.hexdigest(), size
+
+
+def discard(settings: Settings, tokens: Iterable[uuid.UUID | str]) -> None:
+    """Remove the spool files of ``tokens``; best effort."""
+    for token in tokens:
+        with contextlib.suppress(OSError):
+            spool_path(settings, token).unlink(missing_ok=True)

@@ -152,7 +152,8 @@ async def combine_files(
             )
         )
 
-    spool_root = await anyio.to_thread.run_sync(spool.ensure_spool_dir, settings)
+    await anyio.to_thread.run_sync(spool.ensure_space, settings)
+    spool_root = spool.spool_dir(settings)
     token = uuid.uuid4()
     out_path = spool.spool_path(settings, token)
     temps: list[Path] = []

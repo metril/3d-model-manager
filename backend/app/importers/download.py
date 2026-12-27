@@ -100,7 +100,7 @@ def stream_remote_to_spool(
     (an unrecognized Content-Type) aborts the download exactly like any
     other mid-stream failure -- the ``except BaseException`` cleanup below
     still fires, so no spool file is left behind."""
-    spool.ensure_spool_dir(settings)
+    spool.ensure_space(settings)
     token = uuid.uuid4()
     path = spool.spool_path(settings, token)
     hasher = blake3()
@@ -152,7 +152,7 @@ def stage_local_file(settings: Settings, source: Path, *, rel_path: str) -> Stag
     export) -- unlike ``stage_zip_member``, which allows empty archive
     members.
     """
-    spool.ensure_spool_dir(settings)
+    spool.ensure_space(settings)
     token = uuid.uuid4()
     path = spool.spool_path(settings, token)
     hasher = blake3()
@@ -197,7 +197,7 @@ def stage_zip_member(
     a legitimate archive can contain empty placeholder files, whereas a
     zero-byte HTTP download is a strong signal of a broken remote URL.
     """
-    spool.ensure_spool_dir(settings)
+    spool.ensure_space(settings)
     token = uuid.uuid4()
     path = spool.spool_path(settings, token)
     hasher = blake3()

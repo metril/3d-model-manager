@@ -45,6 +45,7 @@ from app.services import tags as tags_svc
 from app.services.library import OpError
 from app.services.permissions import load_grants
 from app.services.storage_backends import resolve_default_backend
+from app.storage.errors import StorageNotConnected
 
 if TYPE_CHECKING:
     from fastapi.responses import StreamingResponse
@@ -342,6 +343,7 @@ async def create_model(
     if body.tags:
         model.tags = await _tags(db, body.tags)
     await db.commit()
+    library.queue_sidecar(model.id)
     return _detail(await _load_model(db, actor, model.id), actor)
 
 
@@ -543,7 +545,11 @@ async def upload_file(
         # Bytes without a row (dropped in by hand, or a move still tidying up).
         backend, _ = await resolve_default_backend(db, settings)
         key = layout.file_key(locked.slug, current.dir_name, path)
-        if await anyio.to_thread.run_sync(backend.exists, key):
+        try:
+            taken = await anyio.to_thread.run_sync(backend.exists, key)
+        except StorageNotConnected:  # taken in now, stored once the drive is back
+            taken = False
+        if taken:
             raise OpError(status.HTTP_409_CONFLICT, "path_exists", f"{path!r} already exists")
 
     result = await receive_upload(

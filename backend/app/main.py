@@ -7,7 +7,8 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from starlette.routing import Route
 
 from app.api import api_router
@@ -19,7 +20,7 @@ from app.logging_config import LevelPoller, apply_level, configure_logging
 from app.mcp_server import PATH as MCP_PATH
 from app.mcp_server import McpEndpoint
 from app.security_headers import SecurityHeadersMiddleware
-from app.services import offline_watcher, spool
+from app.services import offline_watcher, spool, storage_backends
 from app.services.app_config import get_app_config, seed_app_config, warn_ignored_env
 from app.services.bootstrap import ensure_admin_user
 from app.services.obico import seed_obico_config
@@ -31,6 +32,7 @@ from app.services.server_config import (
 )
 from app.services.slicer_profiles import backfill_profile_meta_async
 from app.static import mount_spa
+from app.storage.errors import StorageNotConnected
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +69,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         apply_level(server_cfg.log_level)
         await reencrypt_secrets_at_rest(session, settings)
         await backfill_profile_meta_async(session)
+        await storage_backends.prepare_first_run(session, settings)
     await _sync_orcaslicer_proxy(get_settings())
     poll_task = asyncio.create_task(_poll_log_level())
     offline_task = asyncio.create_task(offline_watcher.watch(get_settings().redis_url))
@@ -123,6 +126,11 @@ def create_app() -> FastAPI:
     # and in the /docs page header.
     app = FastAPI(title="3D Model Manager", version=settings.app_version, lifespan=lifespan)
     app.add_middleware(SecurityHeadersMiddleware)
+
+    @app.exception_handler(StorageNotConnected)
+    async def not_connected(_request: Request, exc: StorageNotConnected) -> JSONResponse:
+        return JSONResponse({"detail": str(exc), "code": "storage_not_connected"}, status_code=503)
+
     app.include_router(api_router, prefix="/api")
     # OrcaSlicer sidecar proxy: outside /api, before the SPA catch-all.
     app.include_router(orcaslicer_router)

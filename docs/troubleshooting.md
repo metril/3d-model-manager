@@ -27,6 +27,8 @@ Two places to look first:
 
 **Files in `./library` belong to the wrong user.** Set `PUID` and `PGID` in `.env` to the output of `id -u` and `id -g`, then recreate the containers.
 
+**"Storage not connected".** The folder is missing or empty. See [storage not connected](configuration.md#storage-not-connected).
+
 **Files you copied onto the storage don't show up.** Run a scan. See [files changed outside the app](library.md#files-changed-outside-the-app).
 
 **An SMB share can't be reached by name.** The containers can't resolve `.local` or NetBIOS names. Use the IP address or a real DNS name. See [storage](configuration.md#storage).

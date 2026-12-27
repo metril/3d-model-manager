@@ -232,7 +232,7 @@ def _has_placement(backend, storage_path: str, bed: tuple[float, float]) -> bool
 
 async def _is_placed(db: AsyncSession, file, bed: tuple[float, float], settings) -> bool:
     """``plates3mf.has_placement`` for a stored 3MF; unreadable counts as placed."""
-    if file is None or settings is None:
+    if file is None or settings is None or file.verified_at is None:
         return True
     try:
         from app.services.storage_backends import resolve_backend_for_file
@@ -248,7 +248,7 @@ async def _ensure_plate_count(db: AsyncSession, meta, file, settings) -> int | N
     (flushed; best-effort) when it was never recorded."""
     if meta.plate_count is not None:
         return meta.plate_count
-    if file is None or settings is None:
+    if file is None or settings is None or file.verified_at is None:
         return None
     try:
         from app.services.storage_backends import resolve_backend_for_file

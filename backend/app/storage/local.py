@@ -21,18 +21,26 @@ staging temp file before the atomic replace.
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import os
 import shutil
 import tempfile
-from collections.abc import Iterable, Iterator
+import threading
+import time
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 from blake3 import blake3
 
 from app.storage.base import EntryInfo, StatResult, WriteResult, is_system_dir
-from app.storage.errors import StorageError, StorageKeyNotFound
+from app.storage.errors import (
+    StorageError,
+    StorageKeyExists,
+    StorageKeyNotFound,
+    StorageNotConnected,
+)
 
 _READ_CHUNK_SIZE = 1024 * 1024  # 1 MiB
 
@@ -51,6 +59,65 @@ except AttributeError:  # pragma: no cover - depends on platform/python build
     _FICLONE = 0x40049409
 
 
+def is_empty(root: Path) -> bool:
+    """Whether ``root`` holds nothing of the user's. Stops at the first entry."""
+    with os.scandir(root) as entries:
+        return all(is_system_dir(e.name) or e.name == "lost+found" for e in entries)
+
+
+# How long a status page waits for an answer, and after how long without one the
+# folder counts as down.
+STATUS_TIMEOUT_S = 1.0
+HUNG_AFTER_S = 30.0
+
+
+def _state(path: Path) -> tuple[str, Path]:
+    """``missing``, ``empty`` or ``ok``, and the resolved root."""
+    try:
+        root = path.resolve()
+        return ("empty" if is_empty(root) else "ok"), root
+    except (FileNotFoundError, NotADirectoryError):
+        return "missing", path
+
+
+class _Look:
+    """One background look at a root, for status pages: a call stuck in the
+    kernel cannot be stopped, so a hung mount costs one thread."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.started = time.monotonic()
+        self.done = threading.Event()
+        self.state = "missing"
+        self.error: BaseException | None = None
+
+    def run(self) -> None:
+        try:
+            self.state, _ = _state(self.path)
+        except BaseException as exc:  # noqa: BLE001 -- handed to the caller
+            self.error = exc
+        finally:
+            self.done.set()
+
+    def remaining(self, limit: float) -> float:
+        """What is left of ``limit`` seconds, counted from the start of the look."""
+        return max(0.0, self.started + limit - time.monotonic())
+
+
+_looks_lock = threading.Lock()
+_looks: dict[Path, _Look] = {}
+_connected: dict[Path, bool] = {}  # the last answer, for status pages
+
+
+def _look_at(path: Path) -> _Look:
+    with _looks_lock:
+        look = _looks.get(path)
+        if look is None or look.done.is_set():
+            look = _looks[path] = _Look(path)
+            threading.Thread(target=look.run, daemon=True).start()
+        return look
+
+
 def _utc(timestamp: float) -> datetime:
     return datetime.fromtimestamp(timestamp, tz=UTC)
 
@@ -59,8 +126,58 @@ class LocalStorageBackend:
     """Stores files under a single ``root`` directory on local disk."""
 
     def __init__(self, root: Path | str) -> None:
-        self.root = Path(root).resolve()
-        self.root.mkdir(parents=True, exist_ok=True)
+        # No disk access here (a hung mount would hang the caller), and never
+        # created: a missing folder is a drive that isn't there.
+        self._path = Path(root)
+        self._root: Path | None = None
+        self.label = "local storage"
+        # Whether the database records files here; asked only about an empty root.
+        self.records_files: Callable[[], bool] = lambda: False
+
+    @property
+    def root(self) -> Path:
+        if self._root is None:
+            self._root = self._path.resolve()
+        return self._root
+
+    def check_connected(self) -> None:
+        """Raise ``StorageNotConnected`` if the root is missing, or empty although
+        files are recorded on it. For work that may wait as long as the disk
+        takes: requests only read, and ask this when a read fails."""
+        state, root = _state(self._path)
+        if self._down(state):
+            what = "missing" if state == "missing" else "empty although files are recorded in it"
+            raise StorageNotConnected(
+                f"Storage not connected: the folder of {self.label} is "
+                f"{what}. "
+                "Mount the drive and restart the containers, or fix the Docker mount. If you "
+                "moved the files, point this location at the new folder in Settings > Storage. "
+                "To start over with an empty folder, create any folder inside it."
+            )
+        self._root = root
+
+    def _down(self, state: str) -> bool:
+        down = state == "missing" or (state == "empty" and self.records_files())
+        _connected[self._path] = not down
+        return down
+
+    def status(self) -> bool | None:
+        """Connected or not, for a status page; ``None`` while a slow drive has
+        not answered and nothing is known from before."""
+        look = _look_at(self._path)
+        look.done.wait(look.remaining(STATUS_TIMEOUT_S))
+        if not look.done.is_set():
+            return _connected.get(self._path) if look.remaining(HUNG_AFTER_S) else False
+        return look.error is None and not self._down(look.state)
+
+    @contextlib.contextmanager
+    def _explained(self) -> Iterator[None]:
+        """Say "storage not connected", not "file missing", when that is why."""
+        try:
+            yield
+        except (StorageKeyNotFound, OSError):
+            self.check_connected()
+            raise
 
     # -- key safety -----------------------------------------------------
 
@@ -113,7 +230,11 @@ class LocalStorageBackend:
 
     # -- write / read -----------------------------------------------------
 
-    def write(self, key: str, chunks: Iterable[bytes]) -> WriteResult:
+    def write_new(self, key: str, chunks: Iterable[bytes]) -> WriteResult:
+        return self.write(key, chunks, replace=False)
+
+    def write(self, key: str, chunks: Iterable[bytes], *, replace: bool = True) -> WriteResult:
+        self.check_connected()
         dest = self._resolve(key)
         dest.parent.mkdir(parents=True, exist_ok=True)
 
@@ -144,16 +265,37 @@ class LocalStorageBackend:
                 # single-disk local deployment; revisit if that changes.)
                 tmp_file.flush()
                 os.fsync(tmp_file.fileno())
-            os.replace(tmp_path, dest)
+            if replace:
+                os.replace(tmp_path, dest)
+            else:
+                self._publish_new(tmp_path, dest, key)
         except BaseException:
             tmp_path.unlink(missing_ok=True)
             raise
         return WriteResult(hash=hasher.hexdigest(), size=size)
 
+    @staticmethod
+    def _publish_new(tmp_path: Path, dest: Path, key: str) -> None:
+        """Move ``tmp_path`` to ``dest`` unless something is there, with no gap."""
+        try:
+            try:
+                os.link(tmp_path, dest)
+            except FileExistsError:
+                raise
+            except OSError:  # no hard links here: reserve the name, then fill it
+                os.close(os.open(dest, os.O_CREAT | os.O_EXCL, 0o644))
+                os.replace(tmp_path, dest)
+                return
+        except FileExistsError:
+            raise StorageKeyExists(key) from None
+        with contextlib.suppress(OSError):  # stored; walk() skips a leftover
+            tmp_path.unlink()
+
     def read(self, key: str, start: int = 0, end: int | None = None) -> Iterator[bytes]:
-        path = self._resolve(key)
-        if not path.is_file():
-            raise StorageKeyNotFound(key)
+        with self._explained():
+            path = self._resolve(key)
+            if not path.is_file():
+                raise StorageKeyNotFound(key)
         return self._read_range(path, start, end)
 
     @staticmethod
@@ -175,27 +317,34 @@ class LocalStorageBackend:
     # -- stat / exists / delete -------------------------------------------
 
     def stat(self, key: str) -> StatResult:
-        path = self._resolve(key)
-        if not path.is_file():
-            raise StorageKeyNotFound(key)
-        st = path.stat()
+        with self._explained():
+            path = self._resolve(key)
+            if not path.is_file():
+                raise StorageKeyNotFound(key)
+            st = path.stat()
         return StatResult(size=st.st_size, mtime=_utc(st.st_mtime))
 
     def exists(self, key: str) -> bool:
-        return self._resolve(key).is_file()
+        with self._explained():
+            found = self._resolve(key).is_file()
+        if not found:
+            self.check_connected()  # not found on a drive that is away means nothing
+        return found
 
     def delete(self, key: str) -> None:
-        path = self._resolve(key)
-        try:
-            path.unlink()
-        except FileNotFoundError as e:
-            raise StorageKeyNotFound(key) from e
-        except IsADirectoryError as e:
-            raise StorageError(f"storage key is a directory, not a file: {key!r}") from e
+        with self._explained():
+            path = self._resolve(key)
+            try:
+                path.unlink()
+            except FileNotFoundError as e:
+                raise StorageKeyNotFound(key) from e
+            except IsADirectoryError as e:
+                raise StorageError(f"storage key is a directory, not a file: {key!r}") from e
 
     # -- move / copy -------------------------------------------------------
 
     def move(self, src: str, dst: str) -> None:
+        self.check_connected()
         src_path = self._resolve(src)
         dst_path = self._resolve(dst)
         if not src_path.is_file():
@@ -204,6 +353,7 @@ class LocalStorageBackend:
         os.replace(src_path, dst_path)
 
     def copy(self, src: str, dst: str) -> None:
+        self.check_connected()
         src_path = self._resolve(src)
         dst_path = self._resolve(dst)
         if not src_path.is_file():
@@ -251,6 +401,7 @@ class LocalStorageBackend:
     # -- walk / mkdirs -------------------------------------------------------
 
     def walk(self, prefix: str = "") -> Iterator[EntryInfo]:
+        self.check_connected()
         start_dir = self._resolve_prefix(prefix)
         return self._walk_dir(start_dir)
 
@@ -281,6 +432,3 @@ class LocalStorageBackend:
     def _scandir_sorted(dir_path: Path) -> list[os.DirEntry]:
         with os.scandir(dir_path) as it:
             return sorted(it, key=lambda e: e.name)
-
-    def mkdirs(self, key_prefix: str) -> None:
-        self._resolve_prefix(key_prefix).mkdir(parents=True, exist_ok=True)

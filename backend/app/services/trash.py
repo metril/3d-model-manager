@@ -24,7 +24,7 @@ from app.models import AuditLog, User
 from app.models.enums import TRASH_HOLD, QueueState
 from app.models.library import Blob, File, Model, PrintQueueEntry, Revision
 from app.schemas.trash import TrashItemOut, TrashListOut
-from app.services import assembly_views, layout, library, pending_deletes
+from app.services import assembly_views, jobs, layout, library, pending_deletes, spool
 from app.services.app_config import get_app_config
 from app.services.mcp_guard import deny_over_mcp
 from app.storage.base import StorageBackend
@@ -239,7 +239,9 @@ def purge_model_sync(
             .where(Revision.model_id == model.id)
         ).scalars()
     )
+    dropped = jobs.drop_waiting_sync(session, [f.id for f in files])
     if any(library.file_store_pending_sync(session, f) for f in files):
+        session.rollback()
         return False
     targets = [t for f in files for t in pending_deletes.targets_sync(session, f)]
     targets.append((None, layout.sidecar_key(model.slug)))
@@ -248,6 +250,7 @@ def purge_model_sync(
     queued = pending_deletes.queue_sync(session, targets)
     session.execute(sa_delete(Model).where(Model.id == model.id))
     session.commit()
+    spool.discard(settings, dropped)
     assembly_views.remove_images(settings, revisions)
     pending_deletes.purge(settings, queued, down)
     return True

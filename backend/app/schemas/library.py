@@ -388,6 +388,8 @@ class FileOut(BaseModel):
     kind: BlobKind
     mtime: datetime | None
     verified_at: datetime | None
+    # Unverified because its storage is away; a worker stores it once it is back.
+    waiting_for_storage: bool = False
     meta: BlobMetaOut | None = None
     thumb_ready: bool = False
     glb_status: GlbStatus | None = None

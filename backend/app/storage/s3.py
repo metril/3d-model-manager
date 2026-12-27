@@ -19,7 +19,7 @@ computed here (and re-verified) after a real read.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC
 
 import boto3
@@ -29,7 +29,7 @@ from botocore.exceptions import ClientError
 
 from app.storage.base import EntryInfo, StatResult, WriteResult
 from app.storage.config import S3Config
-from app.storage.errors import StorageError, StorageKeyNotFound
+from app.storage.errors import StorageError, StorageKeyExists, StorageKeyNotFound
 
 _READ_CHUNK = 1024 * 1024  # 1 MiB
 
@@ -146,8 +146,14 @@ class S3StorageBackend:
 
     # -- write: PUT (small) or MPU (large), both all-or-nothing ----------
 
-    def write(self, key: str, chunks: Iterable[bytes]) -> WriteResult:
+    def write_new(self, key: str, chunks: Iterable[bytes]) -> WriteResult:
+        return self.write(key, chunks, replace=False)
+
+    def write(self, key: str, chunks: Iterable[bytes], *, replace: bool = True) -> WriteResult:
         _safe_key(key)
+        if not replace and self.exists(key):  # for servers without If-None-Match
+            raise StorageKeyExists(key)
+        only_new = {} if replace else {"IfNoneMatch": "*"}
         hasher = blake3()
         buf = bytearray()
         size = 0
@@ -160,9 +166,27 @@ class S3StorageBackend:
             size += len(chunk)
             buf.extend(chunk)
             if len(buf) > _MPU_THRESHOLD:
-                return self._write_mpu(key, bytes(buf), it, hasher, size)
-        self._s3.put_object(Bucket=self._c.bucket, Key=self._obj(key), Body=bytes(buf))
+                return self._write_mpu(key, bytes(buf), it, hasher, size, only_new)
+        self._publish(
+            key,
+            lambda extra: self._s3.put_object(
+                Bucket=self._c.bucket, Key=self._obj(key), Body=bytes(buf), **extra
+            ),
+            only_new,
+        )
         return WriteResult(hash=hasher.hexdigest(), size=size)
+
+    @staticmethod
+    def _publish(key: str, call: Callable[[dict[str, str]], object], only_new: dict) -> None:
+        try:
+            call(only_new)
+        except ClientError as e:
+            code = e.response.get("Error", {}).get("Code", "")
+            if code in ("PreconditionFailed", "412", "ConditionalRequestConflict"):
+                raise StorageKeyExists(key) from e
+            if not only_new or code not in ("NotImplemented", "501"):
+                raise
+            call({})  # the existence check above is all this server offers
 
     def _write_mpu(
         self,
@@ -171,6 +195,7 @@ class S3StorageBackend:
         rest: Iterator[bytes],
         hasher: blake3,
         size: int,
+        only_new: dict[str, str],
     ) -> WriteResult:
         obj = self._obj(key)
         upload = self._s3.create_multipart_upload(Bucket=self._c.bucket, Key=obj)
@@ -203,11 +228,16 @@ class S3StorageBackend:
                 _flush_full_parts()
             if pending:  # final part may be under the 5 MiB minimum -- allowed
                 _upload_part(bytes(pending))
-            self._s3.complete_multipart_upload(
-                Bucket=self._c.bucket,
-                Key=obj,
-                UploadId=upload_id,
-                MultipartUpload={"Parts": parts},
+            self._publish(
+                key,
+                lambda extra: self._s3.complete_multipart_upload(
+                    Bucket=self._c.bucket,
+                    Key=obj,
+                    UploadId=upload_id,
+                    MultipartUpload={"Parts": parts},
+                    **extra,
+                ),
+                only_new,
             )
         except BaseException:
             # Abort so no parts linger toward the incomplete-MPU lifecycle
@@ -292,7 +322,7 @@ class S3StorageBackend:
         self.copy(src, dst)
         self.delete(src)
 
-    # -- walk / mkdirs -------------------------------------------------------
+    # -- walk -------------------------------------------------------
 
     def walk(self, prefix: str = "") -> Iterator[EntryInfo]:
         base = _safe_prefix(prefix)
@@ -311,6 +341,3 @@ class S3StorageBackend:
                     )
                 )
         yield from _reorder_per_directory(collected)
-
-    def mkdirs(self, key_prefix: str) -> None:
-        return  # S3 has no directories -- objects materialize their own prefix

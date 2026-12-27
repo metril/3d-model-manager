@@ -1,7 +1,7 @@
 """Reaper for ingest-orphaned ``File`` rows:
 
 * ``verified_at IS NULL`` whose latest ``store_to_backend`` job failed/died
-  more than an hour ago will never be settled by anything;
+  more than an hour ago, when its bytes are wrong or its spool file is gone;
 * ``verified_at IS NULL`` with no ``store_to_backend`` job at all, older than
   an hour: verified if its object exists and matches, else the row (never an
   object) is dropped;
@@ -21,6 +21,7 @@ from __future__ import annotations
 import errno
 import logging
 import re
+import uuid
 from datetime import UTC, datetime, timedelta
 
 from billiard.exceptions import SoftTimeLimitExceeded
@@ -36,11 +37,16 @@ from app.services import layout, pending_deletes, spool
 from app.services.storage_backends import (
     get_default_backend_row_sync,
     resolve_backend_for_file_sync,
+    resolve_default_backend_sync,
 )
+from app.tasks.celery_app import LONG_TIME_LIMIT_S
 
 log = logging.getLogger(__name__)
 
 REAP_AFTER = timedelta(minutes=60)
+# Longer than any task runs.
+_STAGING_MAX_AGE = REAP_AFTER + timedelta(seconds=LONG_TIME_LIMIT_S)
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 # Exactly what an upload-replace appends; a user's own name may contain less.
 _TOMBSTONE = r"\.replaced-[0-9a-f]{32}$"
 
@@ -48,7 +54,7 @@ _TOMBSTONE = r"\.replaced-[0-9a-f]{32}$"
 def _latest_jobs_subq(cutoff: datetime):
     """Latest ``store_to_backend`` job per file (DISTINCT ON), older than cutoff."""
     return (
-        select(Job.subject_id, Job.state, Job.id, Job.created_at)
+        select(Job.subject_id, Job.state, Job.id, Job.created_at, Job.error)
         .where(Job.subject_type == "file", Job.type == "store_to_backend")
         .distinct(Job.subject_id)
         .order_by(Job.subject_id, Job.created_at.desc(), Job.id.desc())
@@ -111,10 +117,89 @@ def _delete(
     maybe_enqueue_assembly_sync(session, blob_hash=blob_hash)
 
 
+def _requeue_waiting(session: SyncSession, settings: Settings) -> None:
+    """Run again the store jobs that waited for storage, if it answers now; end
+    those whose file is gone."""
+    rows = session.execute(
+        jobs_service.waiting_store_jobs(Job.id, File.id, File.storage_path).outerjoin(
+            File, File.id == Job.subject_id
+        )
+    ).all()
+    waiting = []
+    for job_id, file_id, storage_path in rows:
+        if file_id is not None:
+            waiting.append((job_id, file_id, storage_path))
+            continue
+        jobs_service.mark_failed(session, str(job_id), "file no longer exists")
+        spool.discard(settings, [job_id])
+    if not waiting:
+        return
+    from app.tasks.ingest import store_to_backend
+
+    try:
+        backend, _ = resolve_default_backend_sync(session, settings)
+        backend.exists(waiting[0][2])
+    except SoftTimeLimitExceeded:
+        raise
+    except Exception:
+        log.warning("%d store jobs still wait for storage", len(waiting), exc_info=True)
+        return
+    for job_id, file_id, _path in waiting:
+        path = spool.spool_path(settings, job_id)
+        # Claim it: a delete may have ended the job since it was read. A new age,
+        # so a failure for another reason gets the usual hour.
+        claimed = session.execute(
+            jobs_service.waiting_store_jobs(Job).where(Job.id == job_id).with_for_update()
+        ).scalar_one_or_none()
+        if claimed is None:
+            session.commit()
+            continue
+        if not path.is_file():
+            jobs_service.mark_failed(session, str(job_id), "spool file no longer exists")
+            continue
+        claimed.created_at = func.now()
+        claimed.error = None
+        session.commit()
+        args = [str(job_id), file_id, str(path)]
+        try:
+            store_to_backend.apply_async(args=args, task_id=str(job_id))
+        except SoftTimeLimitExceeded:
+            raise
+        except Exception:
+            session.rollback()
+            log.exception("could not queue store job %s again", job_id)
+            jobs_service.mark_waiting(session, str(job_id), "could not queue the store")
+
+
+def _sweep_spool(session: SyncSession, settings: Settings, now: datetime) -> None:
+    """Remove the spool files nothing needs any more: one rule, whichever way
+    their row went."""
+    root = spool.spool_dir(settings)
+    if not root.is_dir():
+        return
+    entries = [p for p in root.iterdir() if p.is_file()]
+    ids = [uuid.UUID(p.name) for p in entries if _UUID.fullmatch(p.name)]
+    known = {str(i) for i in session.scalars(select(Job.id).where(Job.id.in_(ids)))}
+    needed = {str(i) for i in session.scalars(jobs_service.unstored_jobs().where(Job.id.in_(ids)))}
+    for path in entries:
+        # Without a job it may belong to a task still staging its files.
+        age = REAP_AFTER if path.name in known else _STAGING_MAX_AGE
+        try:
+            idle = now.timestamp() - path.stat().st_mtime
+            if path.name not in needed and idle > age.total_seconds():
+                path.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            log.warning("could not remove spool file %s", path, exc_info=True)
+
+
 def reap_unverified_files_sync(
     session: SyncSession, settings: Settings, now: datetime | None = None
 ) -> int:
     down: set[int] = set()  # backends that did not answer in this run
+    _requeue_waiting(session, settings)
+    _sweep_spool(session, settings, now or datetime.now(UTC))
     pending_deletes.retry_sync(session, settings, down)
     default = get_default_backend_row_sync(session)
     default_id = default.id if default else None
@@ -125,8 +210,8 @@ def reap_unverified_files_sync(
     # 1. Unverified files whose store job is dead.
     targets: list[tuple[File, object | None]] = [
         (f, jid)
-        for f, jid in session.execute(
-            select(File, latest.c.id)
+        for f, jid, error in session.execute(
+            select(File, latest.c.id, latest.c.error)
             .join(latest, latest.c.subject_id == File.id)
             .where(
                 File.verified_at.is_(None),
@@ -134,6 +219,9 @@ def reap_unverified_files_sync(
                 latest.c.state.in_((jobs_service.STATE_FAILED, jobs_service.STATE_DEAD)),
             )
         ).all()
+        # An accepted upload that can still be stored is the person's to delete.
+        if (error or "").startswith("hash mismatch")
+        or not spool.spool_path(settings, jid).is_file()
     ]
 
     # 1b. Unverified files that never got a store job at all.

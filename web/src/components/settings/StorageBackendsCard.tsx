@@ -13,6 +13,7 @@
 import { useAuth } from "@/api/auth";
 import { useTranslation } from "react-i18next";
 import { useState, type FormEvent, type ReactNode } from "react";
+import { toast } from "sonner";
 
 import { ApiError } from "@/api/client";
 import {
@@ -70,6 +71,9 @@ function backendPayloadConfig(draft: StorageConfigIn): Record<string, unknown> {
   return { ...stripped.config, backend: stripped.backend };
 }
 
+/** The fields that say where a backend's files are. */
+const ADDRESS_KEYS = ["root", "host", "port", "share", "endpoint_url", "bucket", "prefix"];
+
 /** Add (`backend` omitted) or edit (`backend` given) a `storage_backends`
  * row. Fully self-contained -- owns its own open state, draft, and mutation
  * so both the card's "Add backend" trigger and each row's "Edit" trigger can
@@ -86,6 +90,10 @@ function BackendFormDialog({ trigger, backend }: { trigger: ReactNode; backend?:
   const createBackend = useCreateBackend();
   const updateBackend = useUpdateBackend();
   const mutation = isEdit ? updateBackend : createBackend;
+  // The new address holds none of this backend's files, or does not answer.
+  const code = updateBackend.error instanceof ApiError ? updateBackend.error.code : undefined;
+  const unreachable = code === "unreachable";
+  const askFirst = unreachable || code === "files_not_found";
 
   const missing = missingRequiredFields(draft, backend ? asConfigOut(backend) : undefined, t);
   const nameMissing = name.trim().length === 0;
@@ -102,16 +110,26 @@ function BackendFormDialog({ trigger, backend }: { trigger: ReactNode; backend?:
     updateBackend.reset();
   }
 
+  function update(id: number, confirm: boolean) {
+    const config = backendPayloadConfig(draft);
+    const moved = ADDRESS_KEYS.some((key) => String(config[key] ?? "") !== String(backend?.config[key] ?? ""));
+    updateBackend.mutate(
+      { id, payload: { name, config }, confirm },
+      {
+        onSuccess: () => {
+          setOpen(false);
+          if (moved) toast.info(t("settingsStorage.scanHint"));
+        },
+      },
+    );
+  }
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const config = backendPayloadConfig(draft);
     if (isEdit) {
-      updateBackend.mutate(
-        { id: backend.id, payload: { name, config } },
-        { onSuccess: () => setOpen(false) },
-      );
+      update(backend.id, false);
     } else {
-      createBackend.mutate({ name, config }, { onSuccess: () => setOpen(false) });
+      createBackend.mutate({ name, config: backendPayloadConfig(draft) }, { onSuccess: () => setOpen(false) });
     }
   }
 
@@ -177,6 +195,19 @@ function BackendFormDialog({ trigger, backend }: { trigger: ReactNode; backend?:
       </DialogContent>
     </Dialog>
     {confirm}
+    {isEdit ? (
+      <ConfirmDialog
+        open={askFirst}
+        onOpenChange={(next) => {
+          if (!next) updateBackend.reset();
+        }}
+        title={t(unreachable ? "settingsStorage.unreachableTitle" : "settingsStorage.notFoundTitle")}
+        description={t(unreachable ? "settingsStorage.unreachableDesc" : "settingsStorage.notFoundDesc")}
+        confirmLabel={t("settingsStorage.saveAnyway")}
+        destructive
+        onConfirm={() => update(backend.id, true)}
+      />
+    ) : null}
     </>
   );
 }
@@ -203,6 +234,16 @@ function BackendRow({ backend }: { backend: StorageBackendOut }) {
     <TableRow>
       <TableCell className="font-medium text-foreground">
         {backend.name}
+        {backend.connected === false ? (
+          <p role="alert" className="max-w-72 text-sm font-normal whitespace-normal text-destructive">
+            {t("settingsStorage.notConnected")}
+          </p>
+        ) : null}
+        {backend.connected === null ? (
+          <p className="max-w-72 text-sm font-normal whitespace-normal text-muted-foreground">
+            {t("settingsStorage.checking")}
+          </p>
+        ) : null}
         {backend.overlaps?.length ? (
           <p role="alert" className="max-w-72 text-sm font-normal whitespace-normal text-destructive">
             {t("settingsStorage.overlaps", { names: backend.overlaps.join(", ") })}

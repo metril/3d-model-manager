@@ -50,7 +50,6 @@ from app.storage.config import (  # noqa: F401 -- S3Config/LocalConfig re-export
     StorageConfig,
     parse_storage_config,
 )
-from app.storage.registry import get_backend
 
 SETTINGS_KEY = "storage"
 
@@ -151,8 +150,12 @@ def set_active_config_sync(session: Session, settings: Settings, config: Storage
 
 
 async def resolve_backend(db: AsyncSession, settings: Settings) -> StorageBackend:
-    return get_backend(settings, await get_active_config(db, settings))
+    from app.services.storage_backends import resolve_default_backend
+
+    return (await resolve_default_backend(db, settings))[0]
 
 
 def resolve_backend_sync(session: Session, settings: Settings) -> StorageBackend:
-    return get_backend(settings, get_active_config_sync(session, settings))
+    from app.services.storage_backends import resolve_default_backend_sync
+
+    return resolve_default_backend_sync(session, settings)[0]

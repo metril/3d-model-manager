@@ -87,6 +87,10 @@ class StorageBackend(Protocol):
         """
         ...
 
+    def write_new(self, key: str, chunks: Iterable[bytes]) -> WriteResult:
+        """``write``, but raise ``StorageKeyExists`` instead of replacing."""
+        ...
+
     def read(self, key: str, start: int = 0, end: int | None = None) -> Iterator[bytes]:
         """Yield the bytes of ``key`` from ``start`` up to ``end`` (exclusive).
 
@@ -137,8 +141,4 @@ class StorageBackend(Protocol):
         ``/``). Implementers must match "sort each directory's entries by
         bare name, recurse depth-first", not "sort all yielded full keys".
         """
-        ...
-
-    def mkdirs(self, key_prefix: str) -> None:
-        """Ensure the directory addressed by ``key_prefix`` exists."""
         ...

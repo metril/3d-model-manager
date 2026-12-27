@@ -31,9 +31,11 @@ import logging
 import threading
 from collections.abc import Callable, Hashable, Sequence
 from contextvars import copy_context
+from pathlib import Path
 
 import anyio
 from billiard.exceptions import SoftTimeLimitExceeded
+from blake3 import blake3
 from fastapi import HTTPException, status
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -41,11 +43,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.models import File, FileLocation, StorageBackendRow
+from app.models import Blob, File, FileLocation, StorageBackendRow
 from app.services.mcp_guard import deny_over_mcp
 from app.services.storage_config import decrypt_config_row, encrypt_config_secret
 from app.storage.base import StorageBackend
-from app.storage.config import LocalConfig, StorageConfig, parse_storage_config
+from app.storage.config import (
+    LocalConfig,
+    SmbConfig,
+    StorageConfig,
+    parse_storage_config,
+)
+from app.storage.errors import StorageError
+from app.storage.local import LocalStorageBackend
 from app.storage.location import Location, location_of
 from app.storage.registry import get_backend
 from app.text import noun, plural
@@ -67,6 +76,11 @@ class Unanswered(TimeoutError):
 
 class LocationUnknown(Exception):
     """A backend row whose folder cannot be worked out."""
+
+
+_SAMPLE = 20
+_HASHED = 3
+_SAMPLE_TIMEOUT_S = 10.0
 
 
 def bounded[T](key: Hashable, fn: Callable[[], T], timeout: float) -> T:
@@ -171,6 +185,162 @@ def _locate(key: Hashable, settings: Settings, config: StorageConfig) -> Locatio
     return bounded(key, lambda: location_of(settings, config), LOCATE_TIMEOUT_S)
 
 
+def _root_of(settings: Settings, config: LocalConfig) -> Path:
+    return Path(config.root or settings.library_root)
+
+
+def _present(settings: Settings, config: LocalConfig) -> bool:
+    root = _root_of(settings, config)
+    try:
+        return bounded(("present", str(root)), root.is_dir, LOCATE_TIMEOUT_S)
+    except (Unanswered, OSError):
+        return False
+
+
+def _records_on(session: Session, backend_id: int) -> bool:
+    used = select(FileLocation.file_id).where(FileLocation.backend_id == backend_id).limit(1)
+    return session.scalar(used) is not None
+
+
+def _records_files(backend_id: int) -> bool:
+    from app.tasks import base
+
+    with base.sync_session() as s:
+        return _records_on(s, backend_id)
+
+
+def open_row(settings: Settings, row_id: int, name: str, config: StorageConfig) -> StorageBackend:
+    """``get_backend`` for a stored row: it knows what it should hold."""
+    backend = get_backend(settings, config)
+    if isinstance(backend, LocalStorageBackend):
+        backend.label = f"storage backend {name!r}"
+        backend.records_files = lambda: _records_files(row_id)
+    return backend
+
+
+def connections(settings: Settings, rows: Sequence[StorageBackendRow]) -> dict[int, bool | None]:
+    """The local rows whose folder is not connected (``False``) or has not
+    answered yet (``None``). Blocking: hold no database connection meanwhile."""
+    found: dict[int, bool | None] = {}
+    for row in rows:
+        try:
+            data, _ = decrypt_config_row(settings, dict(row.config))
+            backend = open_row(settings, row.id, row.name, parse_storage_config(data))
+            state = backend.status() if isinstance(backend, LocalStorageBackend) else True
+            if state is not True:
+                found[row.id] = state
+        except Exception:  # noqa: BLE001 -- a status page must still render
+            log.warning("could not check storage backend %r", row.name, exc_info=True)
+    return found
+
+
+def _address(settings: Settings, config: StorageConfig) -> tuple[object, ...]:
+    """What says where the files are, leaving out credentials and options."""
+    if isinstance(config, LocalConfig):
+        return ("local", str(_root_of(settings, config)))
+    if isinstance(config, SmbConfig):
+        return ("smb", config.host, config.port, config.share, config.root)
+    return ("s3", config.endpoint_url, config.bucket, config.prefix)
+
+
+def _moved(settings: Settings, row: StorageBackendRow, config: StorageConfig) -> bool:
+    data, _ = decrypt_config_row(settings, dict(row.config))
+    return _address(settings, parse_storage_config(data)) != _address(settings, config)
+
+
+def _holds(
+    settings: Settings, config: StorageConfig, sample: list[tuple[str, int, str]]
+) -> bool | None:
+    """Whether ``config`` has any of ``sample``'s ``(key, size, hash)``: sizes
+    first, then the content of the smallest few, all within one time limit.
+    ``None``: it could not be reached."""
+    sized: list[tuple[int, str, str]] = []
+    rejected: list[str] = []
+
+    def look() -> bool:
+        backend = get_backend(settings, config)
+        for key, size, digest in sample:
+            with contextlib.suppress(StorageError):
+                if backend.stat(key).size == size:
+                    sized.append((size, key, digest))
+        smallest = sorted(sized)[:_HASHED]
+        for _size, key, digest in smallest:
+            hasher = blake3()
+            for chunk in backend.read(key):
+                hasher.update(chunk)
+            if hasher.hexdigest() == digest:
+                return True
+            rejected.append(key)
+        return False
+
+    try:
+        return bounded(("sample", config.model_dump_json()), look, _SAMPLE_TIMEOUT_S)
+    except Unanswered:
+        return (bool(sized) and not rejected) if sized else None
+    except Exception:  # noqa: BLE001 -- refused, no such host, bad credentials
+        log.warning("could not look for files at the new address", exc_info=True)
+        return None
+
+
+async def address_problem(
+    db: AsyncSession, settings: Settings, row: StorageBackendRow, config: StorageConfig
+) -> str | None:
+    """Why ``config`` should not replace ``row``'s address without asking:
+    ``"files_not_found"``, ``"unreachable"`` or ``None``."""
+    if not _moved(settings, row, config):
+        return None
+    found = await db.execute(
+        select(File.storage_path, Blob.size, Blob.hash)
+        .join(FileLocation, FileLocation.file_id == File.id)
+        .join(Blob, Blob.hash == File.blob_hash)
+        .where(FileLocation.backend_id == row.id)
+        .order_by(func.random())
+        .limit(_SAMPLE)
+    )
+    sample = [tuple(r) for r in found]
+    if not sample:
+        return None
+    await db.commit()  # no connection held while the new address is read
+    found = await anyio.to_thread.run_sync(_holds, settings, config, sample)
+    if found:
+        return None
+    return "unreachable" if found is None else "files_not_found"
+
+
+def make_root(settings: Settings, config: StorageConfig) -> None:
+    """Create a local folder. Only for explicit setup, never in ordinary use."""
+    if not isinstance(config, LocalConfig):
+        return
+    root = _root_of(settings, config)
+    try:
+        bounded(
+            ("make", str(root)),
+            lambda: root.mkdir(parents=True, exist_ok=True),
+            LOCATE_TIMEOUT_S,
+        )
+    except (Unanswered, OSError):
+        log.warning("could not create the storage folder %s", root, exc_info=True)
+
+
+async def prepare_first_run(db: AsyncSession, settings: Settings) -> None:
+    """Create the default folder of an install that has never held a file.
+    Never stops the start: a row that cannot be read is logged."""
+    try:
+        await _first_run(db, settings)
+    except Exception:  # noqa: BLE001
+        await db.rollback()
+        log.warning("could not prepare the default storage folder", exc_info=True)
+
+
+async def _first_run(db: AsyncSession, settings: Settings) -> None:
+    row = await _ensure_default_backend_row(db, settings)
+    used = await db.scalar(select(File.id).limit(1))
+    if used is None and len(await list_backends(db)) == 1:
+        data, _ = decrypt_config_row(settings, dict(row.config))
+        config = parse_storage_config(data)
+        await anyio.to_thread.run_sync(make_root, settings, config)
+
+
 def _row_location(settings: Settings, row: StorageBackendRow) -> Location:
     """``row``'s folder, remembered until the row changes. Never touches any
     other backend's disk."""
@@ -179,7 +349,8 @@ def _row_location(settings: Settings, row: StorageBackendRow) -> Location:
         return found
     try:
         data, _ = decrypt_config_row(settings, dict(row.config))
-        place = _locate(key, settings, parse_storage_config(data))
+        config = parse_storage_config(data)
+        place = _locate(key, settings, config)
     except SoftTimeLimitExceeded:
         raise
     except Exception as exc:
@@ -190,7 +361,9 @@ def _row_location(settings: Settings, row: StorageBackendRow) -> Location:
             )
         raise LocationUnknown(f"cannot locate storage backend {row.name!r}") from exc
     _unreadable.discard(key)
-    _places[key] = place
+    # A missing folder may be a symlink not yet mounted: ask again next time.
+    if not isinstance(config, LocalConfig) or _present(settings, config):
+        _places[key] = place
     return place
 
 
@@ -219,6 +392,14 @@ def overlapping_backends(
     return {i: names for i, names in found.items() if names}
 
 
+def configured_location(settings: Settings, row: StorageBackendRow) -> Location:
+    """A local ``row``'s folder as written, without touching the disk."""
+    data, _ = decrypt_config_row(settings, dict(row.config))
+    config = parse_storage_config(data)
+    assert isinstance(config, LocalConfig)
+    return Location(("local",), _root_of(settings, config).absolute().parts)
+
+
 def location_for_id_sync(session: Session, settings: Settings, backend_id: int) -> Location:
     return _row_location(settings, get_backend_row_sync(session, backend_id))
 
@@ -235,6 +416,7 @@ async def create_backend(
     row = StorageBackendRow(
         name=name, scheme=config.backend, config=encrypt_config_secret(settings, config)
     )
+    await anyio.to_thread.run_sync(make_root, settings, config)
     db.add(row)
     await db.commit()
     await db.refresh(row)
@@ -256,6 +438,9 @@ async def update_backend(
     if name is not None:
         row.name = name
     if config is not None:
+        used = select(FileLocation.file_id).where(FileLocation.backend_id == backend_id).limit(1)
+        if _moved(settings, row, config) and await db.scalar(used) is None:
+            await anyio.to_thread.run_sync(make_root, settings, config)
         row.scheme = config.backend
         row.config = encrypt_config_secret(settings, config)
     await db.commit()
@@ -325,7 +510,7 @@ async def set_default_backend(db: AsyncSession, backend_id: int) -> StorageBacke
 async def backend_for_id(db: AsyncSession, settings: Settings, backend_id: int) -> StorageBackend:
     row = await get_backend_row(db, backend_id)
     data, _ = decrypt_config_row(settings, dict(row.config))
-    return get_backend(settings, parse_storage_config(data))
+    return open_row(settings, row.id, row.name, parse_storage_config(data))
 
 
 async def _ensure_default_backend_row(db: AsyncSession, settings: Settings) -> StorageBackendRow:
@@ -358,6 +543,8 @@ async def _ensure_default_backend_row(db: AsyncSession, settings: Settings) -> S
         config=encrypt_config_secret(settings, config),
         is_default=True,
     )
+    if await db.scalar(select(File.id).limit(1)) is None:
+        await anyio.to_thread.run_sync(make_root, settings, config)
     db.add(row)
     try:
         await db.commit()
@@ -380,7 +567,7 @@ async def resolve_default_backend(
     """
     row = await _ensure_default_backend_row(db, settings)
     data, _ = decrypt_config_row(settings, dict(row.config))
-    return get_backend(settings, parse_storage_config(data)), row.id
+    return open_row(settings, row.id, row.name, parse_storage_config(data)), row.id
 
 
 async def resolve_backend_for_file(
@@ -437,6 +624,7 @@ def create_backend_sync(
     row = StorageBackendRow(
         name=name, scheme=config.backend, config=encrypt_config_secret(settings, config)
     )
+    make_root(settings, config)
     session.add(row)
     session.commit()
     session.refresh(row)
@@ -458,6 +646,8 @@ def update_backend_sync(
     if name is not None:
         row.name = name
     if config is not None:
+        if _moved(settings, row, config) and not _records_on(session, backend_id):
+            make_root(settings, config)
         row.scheme = config.backend
         row.config = encrypt_config_secret(settings, config)
     session.commit()
@@ -513,8 +703,8 @@ def backend_opener_sync(
     """Reads the row now; opening it (which may touch its disk) is the call."""
     row = get_backend_row_sync(session, backend_id)
     data, _ = decrypt_config_row(settings, dict(row.config))
-    config = parse_storage_config(data)
-    return lambda: get_backend(settings, config)
+    config, name = parse_storage_config(data), row.name
+    return lambda: open_row(settings, backend_id, name, config)
 
 
 def backend_for_id_sync(session: Session, settings: Settings, backend_id: int) -> StorageBackend:
@@ -540,7 +730,7 @@ def resolve_default_backend_sync(
     """
     row = _ensure_default_backend_row_sync(session, settings)
     data, _ = decrypt_config_row(settings, dict(row.config))
-    return get_backend(settings, parse_storage_config(data)), row.id
+    return open_row(settings, row.id, row.name, parse_storage_config(data)), row.id
 
 
 def resolve_backend_for_file_sync(

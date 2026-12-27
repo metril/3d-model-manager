@@ -67,8 +67,6 @@ async def test_create_model_sets_up_slug_revision_and_storage(
     assert revision["files"] == []
 
     assert backend.exists("cube-holder/.3dmm.json")
-    # mkdirs actually created the revision directory on disk.
-    assert (backend.root / "cube-holder" / "rev-001_initial").is_dir()
 
 
 async def test_create_model_writes_sidecar_with_expected_content(

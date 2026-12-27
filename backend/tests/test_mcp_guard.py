@@ -199,6 +199,8 @@ _EXEMPT: dict[str, str] = {
         services.archive_sources:_stage_library_file
         services.archive_sources:store_path
         services.bed_fit:_local_3mf
+        services.file_reaper:_requeue_waiting
+        services.file_reaper:_sweep_spool
         services.firmware:download_image
         services.layer_timelapse:keep_for_history
         services.orcaslicer_plugin:_install_blocking
@@ -207,6 +209,7 @@ _EXEMPT: dict[str, str] = {
         services.orcaslicer_sessions:_copy_in
         services.orcaslicer_sessions:_create
         services.projects:add_attachment
+        services.spool:discard
         services.spool:stream_to_spool
     """,
     "only reads, computes or names a channel": """
@@ -408,6 +411,8 @@ _EXEMPT: dict[str, str] = {
         api.combine:combine_files
         services.blob_parts:release
         services.jobs:create_job
+        services.library:queue_sidecar
+        services.pending_deletes:remove_own_write
         tasks.ingest:store_to_backend
         tasks.pipeline:backfill_glb_orientation
         tasks.pipeline:backfill_parts

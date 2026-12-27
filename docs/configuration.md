@@ -181,6 +181,28 @@ COMPOSE_FILE=compose.yaml:compose.prod.yaml:compose.override.yaml
 
 Give each storage backend its own folder. If two of them share one, the app shows a warning and won't replace a file that another entry uses.
 
+### Moving your files
+
+The easy way is to add a backend and use **Move all here**. If you move the files yourself instead:
+
+1. Stop the app, then move everything inside the old folder to the new one.
+2. Tell the app where they are, in one of two ways. `docker compose up -d` starts the app again.
+   - For the default `./library`, change the left side of `./library:/library` on every line of `compose.yaml` that has it.
+   - For any other backend, start the app first, click **Edit** and change its address. Don't add a second backend for the same files.
+
+   A new local folder must be mounted into every container that has `/library`.
+3. Run **Scan library**.
+
+When you save a new address, the app looks for some of your files there and asks before saving if it finds none.
+
+### Storage not connected
+
+A local folder that is missing, or empty although the app has files recorded in it, is treated as a drive that isn't mounted. Nothing is written to it and the app keeps its records, so nothing lands on the server's own disk by mistake. Mount the drive on the host, then restart the containers (`docker compose restart`): a running container doesn't see a drive mounted afterwards. Or fix the folder in the Docker mount.
+
+Uploads, imports, the watch folder and slice results are still accepted. They wait on the data volume, show as **waiting for storage** (also on the Jobs page), and are stored once the drive is back. A full drive or quota counts too: files wait until there is room. While files are waiting, or kept after a failure, new ones are refused once that volume has less than 1 GiB free (or 5% of it, if that is smaller). An unreachable SMB or S3 backend works the same way. Making a new version copies files, so it needs the drive. Storing never replaces a file the app didn't put there, unless you chose to replace it: if the place is taken, a new model gets another folder (`boat-2`) and otherwise the file gets another name (`part (2).stl`).
+
+If the folder is meant to be empty (for example you restored the database and the files are gone), create any folder inside it.
+
 ## Schedules and background jobs
 
 Under **Settings > General**, **Automation & scheduling**, you set how often the app scans the library, syncs followed collections and checks the watched folder. These are in seconds, and `0` turns a job off. A newly enabled job first runs after one full interval. To run a scan or sync now, use its button.

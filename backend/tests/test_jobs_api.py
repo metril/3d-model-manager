@@ -162,7 +162,7 @@ async def test_store_to_backend_file_deleted_mid_write_marks_job_failed_as_super
         db_session, slug="supersede-delete-test", content=content
     )
 
-    original_write = LocalStorageBackend.write
+    original_write = LocalStorageBackend.write_new
 
     def write_then_delete_row(self, key, chunks):
         result = original_write(self, key, chunks)
@@ -174,7 +174,7 @@ async def test_store_to_backend_file_deleted_mid_write_marks_job_failed_as_super
             sync_session.commit()
         return result
 
-    monkeypatch.setattr(LocalStorageBackend, "write", write_then_delete_row)
+    monkeypatch.setattr(LocalStorageBackend, "write_new", write_then_delete_row)
 
     store_to_backend(job_id, file_id, path_str)
 
@@ -200,7 +200,7 @@ async def test_store_to_backend_file_repointed_mid_write_marks_job_failed_as_sup
     )
     other_hash = blake3.blake3(b"a-completely-different-blob").hexdigest()
 
-    original_write = LocalStorageBackend.write
+    original_write = LocalStorageBackend.write_new
 
     def write_then_repoint_row(self, key, chunks):
         result = original_write(self, key, chunks)
@@ -214,7 +214,7 @@ async def test_store_to_backend_file_repointed_mid_write_marks_job_failed_as_sup
             sync_session.commit()
         return result
 
-    monkeypatch.setattr(LocalStorageBackend, "write", write_then_repoint_row)
+    monkeypatch.setattr(LocalStorageBackend, "write_new", write_then_repoint_row)
 
     store_to_backend(job_id, file_id, path_str)
 
@@ -451,7 +451,7 @@ async def test_retry_failed_job_with_spool_present_requeues_and_can_succeed(
     resetting) `attempts`.
     """
     calls = {"n": 0}
-    original_write = LocalStorageBackend.write
+    original_write = LocalStorageBackend.write_new
 
     def flaky_write(self, key, chunks):
         calls["n"] += 1
@@ -459,7 +459,7 @@ async def test_retry_failed_job_with_spool_present_requeues_and_can_succeed(
             raise OSError("simulated transient failure")
         return original_write(self, key, chunks)
 
-    monkeypatch.setattr(LocalStorageBackend, "write", flaky_write)
+    monkeypatch.setattr(LocalStorageBackend, "write_new", flaky_write)
 
     model = Model(slug="retry-flaky", name="Retry Flaky")
     db_session.add(model)

@@ -41,7 +41,7 @@ from smbprotocol.exceptions import SMBOSError
 
 from app.storage.base import EntryInfo, StatResult, WriteResult, is_system_dir
 from app.storage.config import SmbConfig
-from app.storage.errors import StorageError, StorageKeyNotFound
+from app.storage.errors import StorageError, StorageKeyExists, StorageKeyNotFound
 
 _READ_CHUNK_SIZE = 1024 * 1024  # 1 MiB
 
@@ -157,10 +157,13 @@ class SmbStorageBackend:
 
     # -- write / read -----------------------------------------------------
 
-    def write(self, key: str, chunks: Iterable[bytes]) -> WriteResult:
+    def write_new(self, key: str, chunks: Iterable[bytes]) -> WriteResult:
+        return self.write(key, chunks, replace=False)
+
+    def write(self, key: str, chunks: Iterable[bytes], *, replace: bool = True) -> WriteResult:
         _safe_key(key)
         self._ensure_session()
-        self.mkdirs(self._parent_prefix(key))
+        self._mkdirs(self._parent_prefix(key))
         tmp = self._tmp_path(key)
         hasher = blake3()
         size = 0
@@ -170,7 +173,17 @@ class SmbStorageBackend:
                     fh.write(chunk)
                     hasher.update(chunk)
                     size += len(chunk)
-            smbclient.replace(tmp, self._path(key), **self._kwargs)
+            if replace:
+                smbclient.replace(tmp, self._path(key), **self._kwargs)
+            else:
+                try:
+                    smbclient.rename(tmp, self._path(key), **self._kwargs)  # never replaces
+                except SMBOSError as e:
+                    # smbclient opens an existing target first, which may be
+                    # refused before the server can say the name is taken.
+                    if e.errno != errno.EEXIST and not self.exists(key):
+                        raise
+                    raise StorageKeyExists(key) from e
         except BaseException:
             with contextlib.suppress(Exception):
                 smbclient.remove(tmp, **self._kwargs)
@@ -249,7 +262,7 @@ class SmbStorageBackend:
         self._ensure_session()
         if not self.exists(src):
             raise StorageKeyNotFound(src)
-        self.mkdirs(self._parent_prefix(dst))
+        self._mkdirs(self._parent_prefix(dst))
         try:
             smbclient.replace(self._path(src), self._path(dst), **self._kwargs)
         except SMBOSError as e:
@@ -263,7 +276,7 @@ class SmbStorageBackend:
         self._ensure_session()
         if not self.exists(src):
             raise StorageKeyNotFound(src)
-        self.mkdirs(self._parent_prefix(dst))
+        self._mkdirs(self._parent_prefix(dst))
         tmp = self._tmp_path(dst)
         try:
             smbclient.copyfile(self._path(src), tmp, **self._kwargs)  # SMB2 COPYCHUNK, same share
@@ -273,7 +286,7 @@ class SmbStorageBackend:
                 smbclient.remove(tmp, **self._kwargs)
             raise
 
-    # -- walk / mkdirs -------------------------------------------------------
+    # -- walk -------------------------------------------------------
 
     def walk(self, prefix: str = "") -> Iterator[EntryInfo]:
         self._ensure_session()
@@ -307,7 +320,7 @@ class SmbStorageBackend:
                     mtime=_filetime_to_utc(info.last_write_time),
                 )
 
-    def mkdirs(self, key_prefix: str) -> None:
+    def _mkdirs(self, key_prefix: str) -> None:
         self._ensure_session()
         rel = _safe_prefix(key_prefix)
         full = self._full(rel)

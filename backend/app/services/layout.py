@@ -10,6 +10,7 @@ callers, per ``app.storage.base``'s threading rule).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 from collections.abc import Iterable
@@ -20,6 +21,7 @@ from slugify import slugify
 
 from app.models.enums import BlobFormat, BlobKind
 from app.storage.base import StorageBackend
+from app.storage.errors import StorageKeyExists, StorageKeyNotFound
 
 # Sidecar filename, per SPEC "Path layout": `<slug>/.3dmm.json`.
 log = logging.getLogger(__name__)
@@ -92,7 +94,8 @@ def object_matches(backend: StorageBackend, key: str, blob_hash: str) -> bool:
 
 
 def is_occupied(backend: StorageBackend, key: str) -> bool:
-    """Whether storage already holds a file at or under ``key``."""
+    """Whether storage already holds a file at or under ``key``. Raises when it
+    cannot look (``StorageNotConnected``): unknown is not free."""
     return backend.exists(key) or next(iter(backend.walk(key)), None) is not None
 
 
@@ -113,11 +116,26 @@ def write_sidecar(backend: StorageBackend, model_id: int, slug: str, name: str) 
     """
     from app.services import pending_deletes  # local: it imports this module
 
-    if pending_deletes.sidecar_shared(sidecar_key(slug)):
+    key = sidecar_key(slug)
+    if pending_deletes.sidecar_shared(key):
         log.warning("sidecar of %s not written: another stored file may be there", slug)
         return
     payload = json.dumps(sidecar_content(model_id, slug, name)).encode()
-    backend.write(sidecar_key(slug), [payload])
+    if not backend.exists(key):
+        with contextlib.suppress(StorageKeyExists):
+            backend.write_new(key, [payload])
+    elif sidecar_owner(backend, slug) == model_id:
+        backend.write(key, [payload])
+    else:
+        log.warning("sidecar of %s not written: the one there is not this model's", slug)
+
+
+def sidecar_owner(backend: StorageBackend, slug: str) -> int | None:
+    """The model id in the sidecar at ``slug``; None when it cannot be told."""
+    try:
+        return json.loads(b"".join(backend.read(sidecar_key(slug))))["model_id"]
+    except (ValueError, KeyError, TypeError, StorageKeyNotFound):
+        return None
 
 
 def classify_blob(rel_path: str, path: Path | str) -> tuple[BlobKind, BlobFormat]:

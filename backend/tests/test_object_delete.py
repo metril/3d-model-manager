@@ -138,7 +138,7 @@ async def test_redownload_ignores_a_concurrent_user_upload(
         backend.write(USER_KEY, [b"old-bytes"])
     real = ingest.store_to_backend
 
-    def racing(*args):
+    def racing(*args, **kwargs):
         with base.sync_session() as s:
             s.add(
                 File(
@@ -151,7 +151,7 @@ async def test_redownload_ignores_a_concurrent_user_upload(
                 )
             )
             s.commit()
-        return real(*args)
+        return real(*args, **kwargs)
 
     monkeypatch.setattr(ingest, "store_to_backend", racing)
     redownload_model(await _seed_redownload_job(db_session, model.id), model.id, "replace")

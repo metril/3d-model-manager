@@ -48,7 +48,7 @@ async def intake(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "filename is required")
 
     max_upload = (await get_server_config(db)).max_upload_bytes
-    await anyio.to_thread.run_sync(spool.ensure_spool_dir, settings)
+    await anyio.to_thread.run_sync(spool.ensure_space, settings)
     token = uuid.uuid4()
     path = spool.spool_path(settings, token)
 

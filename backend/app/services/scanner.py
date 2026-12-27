@@ -104,7 +104,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import Settings
-from app.models import Blob, File, FileLocation, Model, Revision, ScanRun, StorageBackendRow
+from app.models import Blob, File, FileLocation, Job, Model, Revision, ScanRun, StorageBackendRow
 from app.services import layout, pending_deletes
 from app.services import prints as prints_service
 from app.services import storage_backends as storage_backends_service
@@ -238,6 +238,12 @@ def run_scan_all_backends(session: Session, settings: Settings, scan_run_id: int
             places[row.id] = storage_backends_service.location_for_id_sync(
                 session, settings, row.id
             )
+        except storage_backends_service.LocationUnknown as exc:
+            if not isinstance(exc.__cause__, TimeoutError):
+                exc.add_note(f"storage backend {row.name!r}")
+                raise
+            # A hung mount: its folder as configured still keeps others out of it.
+            places[row.id] = storage_backends_service.configured_location(settings, row)
         except Exception as exc:
             exc.add_note(f"storage backend {row.name!r}")
             raise
@@ -250,14 +256,19 @@ def run_scan_all_backends(session: Session, settings: Settings, scan_run_id: int
         inside = [
             (other_id, p) for other_id, o in places.items() if (p := o.prefix_to(mine)) is not None
         ]
+        name = row.name
         try:
             backend = storage_backends_service.backend_for_id_sync(session, settings, row.id)
             _reconcile_against_backend(
                 session, backend, row, now, counters, report, owned_elsewhere, inside
             )
         except Exception as exc:
-            exc.add_note(f"storage backend {row.name!r}")
-            raise
+            if not pending_deletes.unreachable(exc):
+                exc.add_note(f"storage backend {name!r}")
+                raise
+            # Skipped whole: an unfinished walk marks nothing missing.
+            session.rollback()
+            _record_error(report, f"storage backend {name!r}", exc)
 
     scan_run.files_seen = counters["files_seen"]
     scan_run.files_hashed = counters["files_hashed"]
@@ -333,6 +344,15 @@ def _reconcile_against_backend(
     chunk's data). None of this moves any work earlier than the full pass-1
     walk above; it only changes how pass 2's own DB round trips are batched.
     """
+    storing = set(
+        session.scalars(
+            select(Job.subject_id).where(
+                Job.type == "store_to_backend",
+                Job.subject_type == "file",
+                Job.state.in_(("queued", "running")),
+            )
+        )
+    )
     backend_id = backend_row.id if backend_row is not None else None
     size_only = isinstance(backend, S3StorageBackend)
 
@@ -384,7 +404,8 @@ def _reconcile_against_backend(
 
         known = files_by_path.get(entry.key)
         if known:
-            for file in known:
+            # A row still being stored: what is at its key may not be its bytes.
+            for file in (f for f in known if f.id not in storing):
                 _reconcile_known(session, backend, file, entry, size_only, now, counters, report)
                 if backend_id is not None:
                     # A replica seen on this backend: confirm its location, but
@@ -423,6 +444,7 @@ def _reconcile_against_backend(
         for path, fs in files_by_path.items()
         if path not in seen and path not in replica_paths
         for f in fs
+        if f.id not in storing
     }
 
     adopted_index: dict[tuple[int, int], dict] = {}

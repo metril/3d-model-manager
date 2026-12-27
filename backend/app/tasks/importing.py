@@ -86,6 +86,7 @@ from app.services.redis_pool import get_sync_redis
 from app.services.storage_backends import (
     resolve_default_backend_sync,
 )
+from app.storage.errors import StorageNotConnected
 from app.tasks import base
 from app.tasks.celery_app import LONG_SOFT_TIME_LIMIT_S, LONG_TIME_LIMIT_S, celery_app
 
@@ -636,15 +637,15 @@ def _store_redownload_as_new_revision(
     backend, _default_backend_id = resolve_default_backend_sync(s, settings)
     max_number = s.scalar(select(func.max(Revision.number)).where(Revision.model_id == model.id))
     next_number = (max_number or 0) + 1
-    dir_name = layout.free_name(
-        [backend], f"{model.slug}/", layout.revision_dir_name(next_number, "re-downloaded")
-    )
+    dir_name = layout.revision_dir_name(next_number, "re-downloaded")
+    # Drive away: the store step keeps what is there.
+    with contextlib.suppress(StorageNotConnected):
+        dir_name = layout.free_name([backend], f"{model.slug}/", dir_name)
     revision = Revision(
         model_id=model.id, number=next_number, name="re-downloaded", dir_name=dir_name
     )
     s.add(revision)
     s.flush()
-    backend.mkdirs(layout.revision_dir_key(model.slug, dir_name))
 
     for sf in staged:
         library.store_imported_file_sync(
@@ -712,6 +713,7 @@ def _replace_file(s, settings: Settings, model, revision, sf, prior, source_meta
             inline=True,
             created=created,
             replacing=[] if prior is None else [prior.id],
+            replaces_hash=None if prior is None else prior.blob_hash,
         )
     except Exception as exc:  # noqa: BLE001 -- the new row decides what happened
         error = exc
@@ -729,6 +731,8 @@ def _replace_file(s, settings: Settings, model, revision, sf, prior, source_meta
     if prior is None:
         return new
     targets = pending_deletes.targets_sync(s, prior)
+    if new.storage_path != prior.storage_path:
+        targets = []  # the old key held something else, so it was left alone
     links = file_parts.link_ids_sync(s, prior.id)
     if links:
         s.execute(file_parts.repoint_stmt(links, new.id))

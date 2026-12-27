@@ -27,6 +27,7 @@ from app.services import (
     orcaslicer_provision,
     orcaslicer_sessions,
 )
+from app.services import jobs as jobs_service
 from app.services.launcher_token import launcher_headers
 from app.services.printer_state import read_state_async
 from app.services.redis_pool import get_async_redis
@@ -142,6 +143,7 @@ async def _arrangeable_file(db: AsyncSession, model, file_id: int):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "file is not in the current revision")
     if not file.rel_path.lower().endswith(orcaslicer_sessions.ARRANGEABLE_EXTS):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "file type cannot be opened in OrcaSlicer")
+    await jobs_service.refuse_unstored(db, [file])
     return file
 
 

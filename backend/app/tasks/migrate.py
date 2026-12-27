@@ -28,6 +28,7 @@ from app.services.storage_backends import (
     bounded,
     known_locations,
     list_backends_sync,
+    make_root,
 )
 from app.services.storage_config import resolve_backend_sync, set_active_config_sync
 from app.storage.base import StorageBackend
@@ -105,6 +106,7 @@ def migrate_storage(job_id: str, target: dict) -> None:
                 "the new location overlaps the current one (one is inside the other)"
             )
         if not there.same(here):
+            make_root(settings, target_cfg)
             _refuse_shared_target(settings, source, dest, here, there)
         # Same folder: nothing to copy, only the saved settings change.
         for entry in [] if there.same(here) else source.walk(""):

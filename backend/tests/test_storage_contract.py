@@ -28,7 +28,7 @@ import blake3
 import pytest
 
 from app.storage.base import EntryInfo
-from app.storage.errors import StorageError, StorageKeyNotFound
+from app.storage.errors import StorageError, StorageKeyExists, StorageKeyNotFound
 from app.storage.local import LocalStorageBackend
 
 
@@ -36,6 +36,7 @@ from app.storage.local import LocalStorageBackend
 def storage_backend(request: pytest.FixtureRequest, tmp_path):
     """Yield an empty ``StorageBackend`` for each backend under test."""
     if request.param == "local":
+        (tmp_path / "library").mkdir()
         return LocalStorageBackend(tmp_path / "library")
     if request.param == "smb":
         return request.getfixturevalue("smb_backend")
@@ -66,6 +67,17 @@ def test_ranged_read(storage_backend):
 def test_read_missing_raises_immediately(storage_backend):
     with pytest.raises(StorageKeyNotFound):
         list(storage_backend.read("nope.bin"))
+
+
+def test_write_new_never_replaces(storage_backend):
+    assert storage_backend.write_new("n/a.bin", [b"first"]).size == 5
+    with pytest.raises(StorageKeyExists):
+        storage_backend.write_new("n/a.bin", [b"second"])
+    big = [b"x" * (1024 * 1024)] * 12  # past S3's multipart threshold
+    with pytest.raises(StorageKeyExists):
+        storage_backend.write_new("n/a.bin", big)
+    assert b"".join(storage_backend.read("n/a.bin")) == b"first"
+    assert [e.key for e in storage_backend.walk("n")] == ["n/a.bin"]
 
 
 # -- exists / stat ------------------------------------------------------------

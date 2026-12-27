@@ -16,6 +16,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
+    CHAR,
     BigInteger,
     Boolean,
     ForeignKey,
@@ -74,6 +75,8 @@ class PendingStorageDelete(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     backend_id: Mapped[int | None] = mapped_column(BigInteger)
     key: Mapped[str] = mapped_column(Text, nullable=False, index=True)
+    # What the app had stored there, for a re-upload that takes the key back.
+    blob_hash: Mapped[str | None] = mapped_column(CHAR(64))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
 

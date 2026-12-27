@@ -37,8 +37,8 @@ from pathlib import PurePosixPath
 
 import anyio
 from billiard.exceptions import SoftTimeLimitExceeded
+from botocore.exceptions import ClientError, HTTPClientError
 from botocore.exceptions import ConnectionError as BotoConnectionError
-from botocore.exceptions import HTTPClientError
 from fastapi import HTTPException, status
 from smbprotocol.exceptions import SMBException, SMBOSError
 from sqlalchemy import delete, func, select, text
@@ -61,7 +61,7 @@ from app.services.storage_backends import (
     resolve_default_backend_sync,
 )
 from app.storage.base import StorageBackend
-from app.storage.errors import StorageKeyNotFound
+from app.storage.errors import StorageKeyNotFound, StorageNotConnected
 from app.storage.s3 import S3StorageBackend
 from app.storage.smb import SmbStorageBackend
 
@@ -189,7 +189,10 @@ def holding(keys: Iterable[str]) -> Iterator[None]:
 
 
 def targets_sync(session: Session, file: File) -> list[Target]:
-    """Every stored copy of ``file``: its primary and each replica."""
+    """Every stored copy of ``file``: its primary and each replica. None for a
+    row never stored: whatever is at its key may not be ours."""
+    if file.verified_at is None:
+        return []
     ids = {file.backend_id} | set(
         session.scalars(select(FileLocation.backend_id).where(FileLocation.file_id == file.id))
     )
@@ -199,20 +202,32 @@ def targets_sync(session: Session, file: File) -> list[Target]:
     return [(i, file.storage_path) for i in ids]
 
 
-def _rows(targets: Iterable[Target]) -> list[PendingStorageDelete]:
-    return [PendingStorageDelete(backend_id=b, key=k) for b, k in dict.fromkeys(targets)]
+def _stored_hashes(targets: list[Target]):
+    """What is stored at the keys of ``targets``, asked while the rows are there."""
+    return select(File.storage_path, File.blob_hash).where(
+        File.storage_path.in_([k for _, k in targets]), File.verified_at.is_not(None)
+    )
+
+
+def _rows(targets: list[Target], hashes: dict[str, str]) -> list[PendingStorageDelete]:
+    return [
+        PendingStorageDelete(backend_id=b, key=k, blob_hash=hashes.get(k))
+        for b, k in dict.fromkeys(targets)
+    ]
 
 
 def queue_sync(session: Session, targets: Iterable[Target]) -> list[int]:
     """Record ``targets`` in the caller's transaction; ``purge`` after commit."""
-    rows = _rows(targets)
+    targets = list(targets)
+    rows = _rows(targets, dict(session.execute(_stored_hashes(targets)).all()))
     session.add_all(rows)
     session.flush()
     return [r.id for r in rows]
 
 
 async def queue_async(db: AsyncSession, targets: Iterable[Target]) -> list[int]:
-    rows = _rows(targets)
+    targets = list(targets)
+    rows = _rows(targets, dict((await db.execute(_stored_hashes(targets))).all()))
     db.add_all(rows)
     await db.flush()
     return [r.id for r in rows]
@@ -234,7 +249,7 @@ def pending_keys(session: Session, keys: Iterable[str]) -> set[str]:
 
 def unreachable(exc: BaseException) -> bool:
     """Whether ``exc`` means the backend itself cannot be reached."""
-    if isinstance(exc, (ConnectionError, TimeoutError, socket.gaierror)):
+    if isinstance(exc, (ConnectionError, TimeoutError, socket.gaierror, StorageNotConnected)):
         return True
     if isinstance(exc, (BotoConnectionError, HTTPClientError)):
         return True
@@ -244,6 +259,20 @@ def unreachable(exc: BaseException) -> bool:
         return not isinstance(exc, SMBOSError)
     # smbprotocol reports a failed connect as a bare ValueError.
     return isinstance(exc, ValueError) and str(exc).startswith("Failed to connect to ")
+
+
+# STATUS_DISK_FULL, STATUS_QUOTA_EXCEEDED
+_SMB_FULL = (0xC000007F, 0xC0000044)
+_S3_FULL = ("XMinioStorageFull", "XMinioAdminBucketQuotaExceeded", "QuotaExceeded")
+
+
+def storage_full(exc: BaseException) -> bool:
+    """Whether a write failed because the storage, or a quota on it, is full."""
+    if isinstance(exc, ClientError):
+        return exc.response.get("Error", {}).get("Code") in _S3_FULL
+    if getattr(exc, "ntstatus", None) in _SMB_FULL:
+        return True
+    return isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT)
 
 
 def mark_down(down: set[int], backend_id: int, exc: BaseException) -> None:
@@ -312,6 +341,11 @@ def delete_temp(backend: StorageBackend, key: str) -> None:
     """Remove one of the app's own uniquely named probe or staging objects."""
     if not PurePosixPath(key).name.startswith(".tdmm-"):
         raise ValueError(f"not a temporary object: {key!r}")
+    backend.delete(key)
+
+
+def remove_own_write(backend: StorageBackend, key: str) -> None:
+    """Undo a ``write_new`` that just made ``key``; nothing else may use this."""
     backend.delete(key)
 
 
@@ -438,9 +472,11 @@ def _in_use(
     ``blob_hash`` leave out rows a write would not harm."""
     pure = PurePosixPath(key)
     if pure.name == layout.SIDECAR_NAME and len(pure.parts) == 2:
-        return (
-            session.scalar(select(Model.id).where(Model.slug == pure.parts[0]).limit(1)) is not None
-        )
+        if session.scalar(select(Model.id).where(Model.slug == pure.parts[0]).limit(1)):
+            return True
+        # One that names another model, or nothing readable, is not ours to lose.
+        owner = layout.sidecar_owner(backend, pure.parts[0])
+        return owner is None or session.get(Model, owner) is not None
     match = text(
         f"{storage_name_fold_sql('files.storage_path')} = {storage_name_fold_sql(':key')}"
     ).bindparams(key=key)
@@ -493,6 +529,7 @@ def shared(
     key: str,
     blob_hash: str,
     exclude: Iterable[int] = (),
+    raise_unreachable: bool = False,
 ) -> bool:
     """Whether writing ``blob_hash`` to ``key`` could change bytes another row
     uses; True when in doubt. ``backend_id`` None is the default backend. Take
@@ -510,7 +547,9 @@ def shared(
         )
     except SoftTimeLimitExceeded:
         raise
-    except Exception:
+    except Exception as exc:
+        if raise_unreachable and unreachable(exc):
+            raise
         log.warning("could not tell whether %s is shared; not writing it", key, exc_info=True)
         return True
 
@@ -525,7 +564,12 @@ class SharedObject(HTTPException):
         return SHARED_OBJECT_MESSAGE
 
 
-def ensure_free(writes: Iterable[tuple[int | None, str, str]], exclude: Iterable[int] = ()) -> None:
+def ensure_free(
+    writes: Iterable[tuple[int | None, str, str]],
+    exclude: Iterable[int] = (),
+    *,
+    raise_unreachable: bool = False,
+) -> None:
     """Raise ``SharedObject`` if any ``(backend_id, key, blob_hash)`` is
     ``shared``. ``exclude``: the rows being written or replaced."""
     from app.tasks import base
@@ -533,7 +577,7 @@ def ensure_free(writes: Iterable[tuple[int | None, str, str]], exclude: Iterable
     settings, exclude = get_settings(), frozenset(exclude)
     with base.sync_session() as s:
         for backend_id, key, blob_hash in writes:
-            if shared(s, settings, backend_id, key, blob_hash, exclude):
+            if shared(s, settings, backend_id, key, blob_hash, exclude, raise_unreachable):
                 raise SharedObject
 
 

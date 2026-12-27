@@ -54,7 +54,7 @@ from pathlib import Path
 from app.config import Settings, get_settings
 from app.importers.download import stage_local_file
 from app.models.enums import BlobFormat, BlobKind
-from app.services import slicer_intake
+from app.services import slicer_intake, spool
 from app.services.layout import infer_blob_kind_format
 from app.services.redis_pool import get_sync_redis
 from app.services.slicer_naming import _safe_basename
@@ -188,6 +188,7 @@ def scan_slicer_watch() -> None:
     if not lock.acquire(blocking=False):
         return  # another poll is still in flight; picked back up next tick
     try:
+        spool.ensure_space(settings)  # files stay where they are until there is room
         _scan_once(settings, watch_dir)
     finally:
         with contextlib.suppress(Exception):

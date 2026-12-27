@@ -19,3 +19,16 @@ class StorageKeyNotFound(StorageError):
     def __init__(self, key: str) -> None:
         super().__init__(f"storage key not found: {key!r}")
         self.key = key
+
+
+class StorageKeyExists(StorageError):
+    """``write_new`` found something at the key and left it alone."""
+
+    def __init__(self, key: str) -> None:
+        super().__init__(f"storage key already exists: {key!r}")
+        self.key = key
+
+
+class StorageNotConnected(StorageError):
+    """A local folder that is missing, or an empty mount point. Nothing may be
+    written to it, and a file not found there is not known to be gone."""

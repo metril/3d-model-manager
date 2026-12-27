@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import anyio
 from celery import Task
@@ -356,6 +356,78 @@ def mark_done(session: SyncSession, job_id: str) -> None:
     job.error = None
     session.commit()
     _publish(job)
+
+
+# A queued store job that starts with this is run again once storage answers.
+WAITING_FOR_STORAGE = "Waiting for storage: "
+
+
+def mark_waiting(session: SyncSession, job_id: str, error: str) -> None:
+    """Back to queued: nothing is wrong with the job, its storage is away."""
+    job = _load_job(session, job_id)
+    job.state = STATE_QUEUED
+    job.error = f"{WAITING_FOR_STORAGE}{error}"
+    session.commit()
+    _publish(job)
+
+
+def unstored_jobs():
+    """Select the ids of the store jobs whose file is still there and not yet
+    stored: their spool files are the only copy."""
+    return (
+        select(Job.id)
+        .join(File, File.id == Job.subject_id)
+        .where(Job.subject_type == "file", Job.type == "store_to_backend", Job.state != STATE_DONE)
+    )
+
+
+def waiting_store_jobs(*columns):
+    """Select (``columns`` of) the store jobs that wait for storage."""
+    return select(*columns or (Job,)).where(
+        Job.subject_type == "file",
+        Job.type == "store_to_backend",
+        Job.state == STATE_QUEUED,
+        Job.error.startswith(WAITING_FOR_STORAGE),
+    )
+
+
+async def refuse_unstored(db: AsyncSession, files: Sequence[File]) -> None:
+    """Before reading files with no stored copy yet: their key may hold someone
+    else's bytes. 503 while they wait for storage, 409 while a store runs."""
+    ids = [f.id for f in files if f.verified_at is None]
+    if not ids:
+        return
+    stmt = select(Job.state, Job.error).where(
+        Job.type == "store_to_backend",
+        Job.subject_type == "file",
+        Job.subject_id.in_(ids),
+        Job.state.in_([STATE_QUEUED, STATE_RUNNING]),
+    )
+    rows = (await db.execute(stmt)).all()
+    if any(e and e.startswith(WAITING_FOR_STORAGE) for _, e in rows):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "waiting for storage")
+    if rows:
+        raise HTTPException(status.HTTP_409_CONFLICT, "file is still processing")
+
+
+def _drop(jobs: list[Job]) -> list[uuid.UUID]:
+    for job in jobs:
+        job.state = STATE_FAILED
+        job.error = "file deleted while it waited for storage"
+    return [job.id for job in jobs]
+
+
+async def drop_waiting(db: AsyncSession, file_ids: list[int]) -> list[uuid.UUID]:
+    """End the waiting store jobs of files about to be deleted, in the caller's
+    transaction. The row lock keeps the reaper and a starting store out; remove
+    the returned jobs' spool files after the commit."""
+    stmt = waiting_store_jobs().where(Job.subject_id.in_(file_ids)).with_for_update()
+    return _drop(list(await db.scalars(stmt)))
+
+
+def drop_waiting_sync(session: SyncSession, file_ids: list[int]) -> list[uuid.UUID]:
+    stmt = waiting_store_jobs().where(Job.subject_id.in_(file_ids)).with_for_update()
+    return _drop(list(session.scalars(stmt)))
 
 
 def mark_failed(session: SyncSession, job_id: str, error: str) -> None:
