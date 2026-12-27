@@ -20,7 +20,7 @@ from app.db import get_db
 from app.models import ApiToken, AuthEphemeralToken, User
 from app.models import Session as SessionModel
 from app.security import DUMMY_HASH, hash_password, verify_password
-from app.services import login_throttle, two_factor
+from app.services import login_throttle, oauth, two_factor
 from app.services.server_config import cookie_secure, get_server_config
 from app.services.session_tokens import hash_session_token, new_session_token
 
@@ -252,6 +252,7 @@ async def change_password(
     # A credential change also kills bearer keys and pending pre-auth tokens.
     keys = await db.execute(delete(ApiToken).where(ApiToken.user_id == ctx.user.id))
     await db.execute(delete(AuthEphemeralToken).where(AuthEphemeralToken.user_id == ctx.user.id))
+    await oauth.remove_user_grants(db, ctx.user.id)
     await db.commit()
     return ChangePasswordOut(api_keys_removed=keys.rowcount)
 

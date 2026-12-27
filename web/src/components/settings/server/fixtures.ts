@@ -24,10 +24,12 @@ export function fakeServer(over: Partial<ServerSettingsOut["config"]> = {}, rest
       vp_pasv_min: 50000,
       vp_pasv_max: 50009,
       vp_pasv_address: null,
+      mcp_oauth_enabled: true,
       ...over,
     },
     seeded_from_env: {},
     ignored_env: [],
+    mcp_oauth_status: "ready",
     derived: { cookie_secure: null, request_origin: "http://localhost:3000" },
     ...rest,
   };

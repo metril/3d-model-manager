@@ -43,13 +43,18 @@ export interface ServerConfig {
   vp_pasv_min: number;
   vp_pasv_max: number;
   vp_pasv_address: string | null;
+  /** Let AI tools connect to `/mcp` by signing in. */
+  mcp_oauth_enabled: boolean;
 }
+
+export type McpOAuthStatus = "ready" | "off" | "needs_https_public_url" | "public_url_has_path" | "local_only";
 
 export interface ServerSettingsOut {
   config: ServerConfig;
   seeded_from_env: Record<string, string>;
   ignored_env: string[];
   derived: { cookie_secure: boolean | null; request_origin: string };
+  mcp_oauth_status: McpOAuthStatus;
 }
 
 export interface SlicerTestOut {

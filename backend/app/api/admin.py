@@ -36,7 +36,7 @@ from app.schemas.admin import (
     UserPatchIn,
 )
 from app.security import hash_password
-from app.services import ownership_admin, two_factor
+from app.services import oauth, ownership_admin, two_factor
 from app.services.mcp_guard import deny_over_mcp
 from app.services.permissions import effective_perms
 
@@ -165,6 +165,7 @@ async def patch_user(
         await _guard_last_admin(db)
     if fields.get("is_active") is False:
         await db.execute(delete(SessionModel).where(SessionModel.user_id == user.id))
+        await oauth.remove_user_grants(db, user.id)
     await db.commit()
     await db.refresh(user)
     return await _out(db, user)
@@ -185,6 +186,7 @@ async def reset_password(
     await db.execute(stmt)
     await db.execute(delete(ApiToken).where(ApiToken.user_id == user.id))
     await db.execute(delete(AuthEphemeralToken).where(AuthEphemeralToken.user_id == user.id))
+    await oauth.remove_user_grants(db, user.id)
     await db.commit()
 
 

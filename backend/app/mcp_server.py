@@ -1,7 +1,7 @@
 """MCP server for the library API, served statelessly at ``/mcp``.
 
 The tools are in ``app.mcp_tools``. Each HTTP request is authenticated afresh,
-so a revoked or downgraded key stops working at once. Nothing here prints,
+so a revoked or downgraded key or connection stops working at once. Nothing here prints,
 queues, controls printers or deletes: ``app.services.mcp_guard`` refuses it.
 """
 
@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException
 from mcp.server.transport_security import TransportSecuritySettings
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -22,10 +23,11 @@ from starlette.types import Receive, Scope, Send
 
 from app.api.deps import extract_credential
 from app.api.ext_library import _CODES
+from app.config import Settings
 from app.mcp_tools import ScopedServer
 from app.mcp_tools.common import PATH as PATH
 from app.mcp_tools.common import audit_call, session
-from app.services import key_auth, library_ops
+from app.services import key_auth, library_ops, oauth
 from app.services.library_ops import OpError
 from app.services.server_config import ServerConfig, get_server_config, public_origin
 
@@ -140,10 +142,7 @@ class McpEndpoint:
             cfg = await get_server_config(db, settings)
             if refused := _refusal(request.headers, cfg):
                 raise HTTPException(*refused)
-            token = extract_credential(
-                request.headers.get("authorization"), request.headers.get("x-api-key")
-            )
-            auth = await key_auth.authenticate(db, settings, token)
+            auth = await self._authenticate(db, settings, cfg, request)
             try:
                 library_ops.key_actor(auth)
             except OpError as exc:
@@ -157,3 +156,23 @@ class McpEndpoint:
                 "mcp_origin": public_origin(cfg, request),
                 "mcp_max_upload": cfg.max_upload_bytes,
             }
+
+    async def _authenticate(
+        self, db: AsyncSession, settings: Settings, cfg: ServerConfig, request: Request
+    ) -> key_auth.KeyAuth:
+        """An API key, or a signed-in connection's access token (only as a
+        ``Bearer``). A 401 says where to sign in, if sign-in is offered."""
+        offer = oauth.oauth_offer(cfg, request)
+        authorization = request.headers.get("authorization")
+        api_key = request.headers.get("x-api-key")
+        try:
+            token = extract_credential(authorization, api_key)
+            auth = None
+            if not api_key and token.startswith(oauth.ACCESS_PREFIX):
+                auth = await oauth.authenticate(db, settings, offer, token)
+            return auth or await key_auth.authenticate(db, settings, token)
+        except HTTPException as exc:
+            if exc.status_code == 401 and offer is not None:
+                sent = bool(authorization or api_key)
+                exc.headers = {"WWW-Authenticate": oauth.challenge(offer, token_sent=sent)}
+            raise

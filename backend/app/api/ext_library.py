@@ -8,10 +8,11 @@ replaces a file or merges tags.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import AsyncIterator, Callable, Coroutine
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
@@ -32,7 +33,7 @@ from app.schemas.ext_library import (
     VersionOut,
 )
 from app.schemas.uploads import DuplicateUploadOut
-from app.services import library_ops
+from app.services import library_ops, transfer_tickets
 from app.services.key_auth import KeyAuth, audit, record_audit, require_key
 from app.services.library_ops import Actor, OpError
 
@@ -81,12 +82,9 @@ class LibraryRoute(APIRoute):
         return shaped
 
 
-async def library_actor(
-    request: Request,
-    auth: KeyAuth = Depends(require_key),
-    db: AsyncSession = Depends(get_db),
-) -> AsyncIterator[Actor]:
-    """The key as an ``Actor``; audits the outcome of every non-read call."""
+@contextlib.asynccontextmanager
+async def _acting(request: Request, auth: KeyAuth, db: AsyncSession) -> AsyncIterator[Actor]:
+    """``auth`` as an ``Actor``; audits the outcome of every non-read call."""
     try:
         actor = library_ops.key_actor(auth)
         if request.method not in ("GET", "HEAD"):
@@ -95,7 +93,7 @@ async def library_actor(
         await audit(db, request, auth, "api_key:denied", reason=exc.detail)
         raise
     # A rollback expires the ORM rows the audit reads from.
-    key_id, label, user_id = auth.key.id, auth.key.label, actor.user_id
+    key_id, label, user_id, kind = auth.key.id, auth.key.label, actor.user_id, auth.kind
     yield actor
     error = getattr(request.state, "error", None)
     if error is None:
@@ -111,9 +109,38 @@ async def library_actor(
             key_label=label,
             action="api_key:denied",
             path=request.url.path,
+            kind=kind,
             reason=str(error.detail),
             model_id=actor.model_id,
         )
+
+
+async def library_actor(
+    request: Request,
+    auth: KeyAuth = Depends(require_key),
+    db: AsyncSession = Depends(get_db),
+) -> AsyncIterator[Actor]:
+    async with _acting(request, auth, db) as actor:
+        yield actor
+
+
+async def transfer_actor(
+    request: Request,
+    response: Response,
+    authorization: str | None = Header(default=None),
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> AsyncIterator[Actor]:
+    """``library_actor`` that also takes a connection's transfer ticket: for
+    the upload and download routes only."""
+    scheme, _, token = (authorization or "").partition(" ")
+    if not x_api_key and scheme.lower() == "bearer" and token.startswith(transfer_tickets.PREFIX):
+        auth = await transfer_tickets.authenticate(db, settings, request, token)
+    else:
+        auth = await require_key(request, response, authorization, x_api_key, db, settings)
+    async with _acting(request, auth, db) as actor:
+        yield actor
 
 
 router = APIRouter(prefix="/ext/v2/library", tags=["library"], route_class=LibraryRoute)
@@ -121,6 +148,7 @@ router = APIRouter(prefix="/ext/v2/library", tags=["library"], route_class=Libra
 DB = Annotated[AsyncSession, Depends(get_db)]
 Config = Annotated[Settings, Depends(get_settings)]
 Key = Annotated[Actor, Depends(library_actor)]
+TransferKey = Annotated[Actor, Depends(transfer_actor)]
 
 
 @router.get("/models", response_model=LibraryModelPage)
@@ -203,7 +231,7 @@ async def upload_file(
     request: Request,
     db: DB,
     settings: Config,
-    actor: Key,
+    actor: TransferKey,
     allow_duplicate: bool = False,
 ):
     if "replace" in request.query_params:
@@ -223,7 +251,7 @@ async def upload_file(
 
 
 @router.get("/files/{file_id}/content", response_class=StreamingResponse)
-async def download_file(file_id: int, db: DB, settings: Config, actor: Key):
+async def download_file(file_id: int, db: DB, settings: Config, actor: TransferKey):
     return await library_ops.download_file(db, settings, actor, file_id)
 
 

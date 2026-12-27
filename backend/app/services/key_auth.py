@@ -8,7 +8,7 @@ imports the routers, which import this module.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from fastapi import Depends, Header, HTTPException, Request, Response, status
 from sqlalchemy import select
@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.models import ApiToken, AuditLog, Printer, User
+from app.models import ApiToken, AuditLog, OAuthGrant, Printer, User
 from app.services import api_key_limit, api_tokens
 from app.services.permissions import FULL_ACL, load_grants
 
@@ -26,10 +26,13 @@ if TYPE_CHECKING:
 
 @dataclass(slots=True)
 class KeyAuth:
-    key: ApiToken
+    """An API key, or a signed-in MCP connection, as its owner."""
+
+    key: ApiToken | OAuthGrant
     ctx: AuthContext
     owner_admin: bool
     owner_perms: frozenset[str]
+    kind: Literal["key", "connection"] = "key"
 
     def may_write(self, scope: str) -> bool:
         """The owner still holds what writing under ``scope`` takes."""
@@ -50,7 +53,7 @@ async def authenticate(
 ) -> KeyAuth:
     """Verify ``token`` and count one rate-limit hit. 401 unknown key or
     inactive owner, 403 legacy token, 429 over the limit."""
-    from app.api.deps import AuthContext, _unauthenticated_bearer
+    from app.api.deps import _unauthenticated_bearer
 
     key = await api_tokens.verify(db, token)
     if key is None:
@@ -74,16 +77,23 @@ async def authenticate(
         )
 
     groups, owner_perms, acl = await load_grants(db, owner)
-    owner_admin = "admin" in owner_perms
-    if owner_admin:  # admins have no PrinterAccess rows; materialise full access
+    if "admin" in owner_perms:  # admins have no PrinterAccess rows; materialise full access
         ids = (await db.execute(select(Printer.id))).scalars().all()
         acl = dict.fromkeys(ids, FULL_ACL)
+    return build_auth("key", key, owner, groups, owner_perms, acl)
+
+
+def build_auth(kind, key, owner, groups, owner_perms, acl) -> KeyAuth:
+    """What ``key`` may do: its scopes within the owner's rights."""
+    from app.api.deps import AuthContext
+
+    owner_admin = "admin" in owner_perms
     if key.printer_ids:
         acl = {pid: a for pid, a in acl.items() if pid in key.printer_ids}
     perms = (owner_perms & api_tokens.scope_perms(key.scopes)) - {"admin"}
     ctx = AuthContext(user=owner, session=None, perms=perms, printer_acl=acl, groups=groups)
 
-    return KeyAuth(key=key, ctx=ctx, owner_admin=owner_admin, owner_perms=owner_perms)
+    return KeyAuth(key, ctx, owner_admin, owner_perms, kind)
 
 
 async def require_key(
@@ -109,15 +119,21 @@ async def record_audit(
     action: str,
     path: str,
     printer_id: int | None = None,
+    kind: str = "key",
     **extra,
 ) -> None:
+    """A connection is logged as ``oauth:*`` with its client host."""
+    ids = {"key_id": key_id, "key_label": key_label}
+    if kind == "connection":
+        action = "oauth:" + action.removeprefix("api_key:")
+        ids = {"connection_id": key_id, "client_host": key_label}
     db.add(
         AuditLog(
             user_id=user_id,
             created_by_user_id=user_id,
             printer_id=printer_id,
             action=action,
-            payload={"key_id": key_id, "key_label": key_label, "path": path, **extra},
+            payload={**ids, "path": path, **extra},
         )
     )
     await db.commit()
@@ -137,6 +153,7 @@ async def audit(db: AsyncSession, request: Request, auth: KeyAuth, action: str, 
         key_label=auth.key.label,
         action=action,
         path=request.url.path,
+        kind=auth.kind,
         printer_id=pid if pid in auth.ctx.printer_acl else None,
         **extra,
     )

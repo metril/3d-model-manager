@@ -71,6 +71,19 @@ If your proxy handles HTTPS, set **Public URL** to the `https://` address. An `h
 
 You can also set `FORWARDED_ALLOW_IPS` in `.env` to tell the app which proxy address to trust. The app may see Docker's gateway address instead of your proxy's. Use `*` only if nothing but the proxy can reach port 8080.
 
+### What the proxy must let through
+
+Pass every path to the app, and keep the `Host` header. If a login wall (such as forward auth) sits in front of the app, AI tools can't get past it. Exempt these paths, which the app protects itself:
+
+| Path | Used for |
+|---|---|
+| `/mcp` | AI tools |
+| `/.well-known/oauth-*` | Finding the sign-in |
+| `/oauth/token`, `/oauth/revoke` | Sign-in tokens |
+| `/api/ext/v2/library` | File uploads and downloads |
+
+`/oauth/authorize` and `/oauth/consent` open in your browser, so they can stay behind the wall.
+
 ## Users and groups
 
 Add people under **Settings > Access**. Each one has a role.
@@ -143,6 +156,14 @@ The other options:
 - **Trust identity provider MFA** skips the app's own two-factor step for this provider.
 
 For Keycloak, the groups claim is often `realm_access.roles`.
+
+## Sign-in for AI tools
+
+AI tools can connect to the built-in [MCP server](mcp.md) by signing in with your account. It is on by default. The switch is under **Settings > API**, **Sign-in for AI tools**, for admins. Switching it off pauses connected tools without removing them.
+
+It needs a **Public URL** that starts with `https://` and has no path. Without a Public URL it works only from the app's own computer.
+
+The app downloads a short description of each tool from the tool's website, so it needs outgoing HTTPS and DNS. An outgoing HTTP proxy is not used for this.
 
 ## Email
 

@@ -19,6 +19,8 @@ import { ConfirmOutcomeCard } from "@/components/settings/ConfirmOutcomeCard";
 import { BackupsCard } from "@/components/settings/BackupsCard";
 import { UpdatesCard } from "@/components/settings/UpdatesCard";
 import { ApiKeysCard } from "@/components/settings/ApiKeysCard";
+import { ConnectionsCard } from "@/components/settings/ConnectionsCard";
+import { McpSignInCard } from "@/components/settings/McpSignInCard";
 import { ApiReferenceCard } from "@/components/settings/ApiReferenceCard";
 import { BrowserExtensionCard } from "@/components/settings/BrowserExtensionCard";
 import { CategoriesSection } from "@/components/settings/CategoriesSection";
@@ -343,6 +345,8 @@ export function SettingsPage() {
       body: (
         <div className="space-y-6">
           <ApiKeysCard />
+          <ConnectionsCard />
+          {isAdmin && <McpSignInCard />}
           <ApiReferenceCard />
         </div>
       ),

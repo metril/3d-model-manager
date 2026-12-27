@@ -144,6 +144,8 @@ SLICE_TIMEOUT_MAX_S = 7200  # upper bound of ServerConfig.slice_timeout_s
 class ServerConfig(BaseModel):
     smtp: SmtpConfig = Field(default_factory=SmtpConfig)
     public_url: str | None = None
+    # Sign-in (OAuth) for /mcp; off pauses connections without removing them.
+    mcp_oauth_enabled: bool = True
     max_upload_bytes: int = Field(default=DEFAULT_MAX_UPLOAD_BYTES, ge=MIB)
     max_download_bytes: int = Field(default=DEFAULT_MAX_DOWNLOAD_BYTES, ge=MIB)
     sse_heartbeat_s: int = Field(default=15, ge=5, le=120)

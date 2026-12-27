@@ -33,6 +33,7 @@ from app.schemas.settings import (
 )
 from app.services import events, mailer, obico, orcaslicer_provision, two_factor
 from app.services.mcp_guard import deny_over_mcp
+from app.services.oauth import offer_status
 from app.services.redis_pool import get_async_redis
 from app.services.server_config import (
     ENV_SEED,
@@ -79,6 +80,7 @@ async def _out(db: AsyncSession, request: Request) -> ServerSettingsOut:
         config=cfg,
         seeded_from_env={f: ENV_SEED[f] for f in seeded},
         ignored_env=ignored_env(),
+        mcp_oauth_status=offer_status(cfg),
         derived=ServerDerivedOut(
             cookie_secure=cookie_secure(cfg, None) if cfg.public_url else None,
             request_origin=str(request.base_url).rstrip("/"),
