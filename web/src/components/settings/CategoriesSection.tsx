@@ -154,12 +154,12 @@ function CategoryPane({
 
 function CategoryRow({
   category,
-  canWrite,
+  isAdmin,
   onEdit,
   onDelete,
 }: {
   category: CategoryOut;
-  canWrite: boolean;
+  isAdmin: boolean;
   onEdit: () => void;
   onDelete: () => void;
 }) {
@@ -171,16 +171,18 @@ function CategoryRow({
       </TableCell>
       <TableCell className="font-medium text-foreground">{category.name}</TableCell>
       <TableCell className="text-muted-foreground">{category.model_count}</TableCell>
-      <TableCell className="whitespace-normal">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button type="button" size="sm" variant="outline" disabled={!canWrite} onClick={onEdit}>
-            {t("common.edit")}
-          </Button>
-          <Button type="button" size="sm" variant="destructive" disabled={!canWrite} onClick={onDelete}>
-            {t("common.delete")}
-          </Button>
-        </div>
-      </TableCell>
+      {isAdmin && (
+        <TableCell className="whitespace-normal">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button type="button" size="sm" variant="outline" onClick={onEdit}>
+              {t("common.edit")}
+            </Button>
+            <Button type="button" size="sm" variant="destructive" onClick={onDelete}>
+              {t("common.delete")}
+            </Button>
+          </div>
+        </TableCell>
+      )}
     </TableRow>
   );
 }
@@ -188,7 +190,10 @@ function CategoryRow({
 export function CategoriesSection() {
   const { t } = useTranslation();
   const categoriesQuery = useCategories();
-  const canWrite = useAuth().can("library:write");
+  const auth = useAuth();
+  const canWrite = auth.can("library:write");
+  // Editing or deleting a shared category affects everyone, so it is admin-only.
+  const isAdmin = auth.can("admin");
   const deleteCategory = useDeleteCategory();
   const [target, setTarget] = useState<CategoryOut | "new" | null>(null);
   const undo = useUndoDelete<number>({
@@ -243,12 +248,12 @@ export function CategoriesSection() {
                 <TableHead />
                 <TableHead>{t("settingsCategories.name")}</TableHead>
                 <TableHead>{t("settingsCategories.colModels")}</TableHead>
-                <TableHead>{t("settingsCategories.colActions")}</TableHead>
+                {isAdmin && <TableHead>{t("settingsCategories.colActions")}</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
               {categories.map((category) => (
-                <CategoryRow key={category.id} category={category} canWrite={canWrite} onEdit={() => setTarget(category)} onDelete={() => remove(category)} />
+                <CategoryRow key={category.id} category={category} isAdmin={isAdmin} onEdit={() => setTarget(category)} onDelete={() => remove(category)} />
               ))}
             </TableBody>
           </Table>

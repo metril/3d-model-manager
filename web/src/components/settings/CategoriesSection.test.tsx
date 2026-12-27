@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CategoriesSection } from "@/components/settings/CategoriesSection";
 import type { CategoryOut } from "@/api/types";
@@ -11,10 +11,10 @@ import type { CategoryOut } from "@/api/types";
 // unconditionally so the color swatch grid is reachable without a real
 // open click.
 // Permissions are mutable per test; default is allowed everything.
-const { auth } = vi.hoisted(() => ({ auth: { allowed: true } }));
+const { auth } = vi.hoisted(() => ({ auth: { allowed: true, admin: true } }));
 vi.mock("@/api/auth", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/auth")>()),
-  useAuth: () => ({ data: { id: 1 }, can: () => auth.allowed, canPrinter: () => auth.allowed }),
+  useAuth: () => ({ data: { id: 1 }, can: (perm: string) => (perm === "admin" ? auth.admin : auth.allowed), canPrinter: () => auth.allowed }),
 }));
 
 vi.mock("@/components/ui/popover", () => ({
@@ -125,13 +125,25 @@ describe("CategoriesSection -- color palette (fix-review finding 1/2)", () => {
 });
 
 describe("CategoriesSection -- permissions", () => {
-  it("is read-only without library:write", async () => {
-    auth.allowed = false;
+  afterEach(() => {
+    auth.allowed = true;
+    auth.admin = true;
+  });
+
+  it("lets a member list and add, without edit or delete controls", async () => {
+    auth.admin = false;
     renderSection();
     expect(await screen.findByText("Miniatures")).toBeInTheDocument();
-    for (const name of ["Add category", "Edit", "Delete"]) {
-      expect(screen.getByRole("button", { name })).toBeDisabled();
-    }
-    auth.allowed = true;
+    expect(screen.getByRole("button", { name: "Add category" })).toBeEnabled();
+    for (const name of ["Edit", "Delete"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.queryByText("Actions")).toBeNull();
+  });
+
+  it("disables Add without library:write", async () => {
+    auth.allowed = false;
+    auth.admin = false;
+    renderSection();
+    expect(await screen.findByText("Miniatures")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add category" })).toBeDisabled();
   });
 });
