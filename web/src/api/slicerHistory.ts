@@ -13,6 +13,8 @@ export interface HistoryEntry {
   via_label: string | null;
   /** The row was made by this entry, so there is nothing to restore. */
   created: boolean;
+  /** Versions after this one were removed: its changes are not all one author's. */
+  gap?: boolean;
   /** Set on a copy the AI made: its source and what came along unchecked. */
   copied_from?: {
     name: string;
@@ -20,6 +22,9 @@ export interface HistoryEntry {
     system?: boolean;
     outside_limits?: string[];
     gcode?: string[];
+    no_limit?: string[];
+    no_limit_more?: number;
+    no_preset?: boolean;
   } | null;
   changes: { key: string; before: unknown; after: unknown }[];
 }

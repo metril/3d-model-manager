@@ -193,18 +193,23 @@ async def entries(
     names = await usernames(db, [v.user_id for v in rows])
     after = snapshot(row)
     out = []
+    newer = None
     for v in rows:
+        created = _is_creation(v.snapshot)
+        # Pruned versions in between: the changes are not all this author's.
+        gap = not created and newer is not None and newer != v.version + 1
         out.append(
             {
                 "version": v.version,
                 "at": v.created_at.isoformat(),
-                "by": names.get(v.user_id),
-                "by_ai": v.via != "app",
-                "via_label": v.via_label,
-                "created": _is_creation(v.snapshot),
+                "by": None if gap else names.get(v.user_id),
+                "by_ai": not gap and v.via != "app",
+                "via_label": None if gap else v.via_label,
+                "created": created,
+                "gap": gap,
                 "copied_from": v.snapshot.get("copied_from"),
-                "changes": [] if _is_creation(v.snapshot) else _changes(v.snapshot, after),
+                "changes": [] if created else _changes(v.snapshot, after),
             }
         )
-        after = v.snapshot
+        after, newer = v.snapshot, v.version
     return out

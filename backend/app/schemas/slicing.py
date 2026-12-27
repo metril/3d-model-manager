@@ -284,6 +284,9 @@ class CopiedFromOut(BaseModel):
     system: bool = False
     outside_limits: list[str] = []
     gcode: list[str] = []
+    no_limit: list[str] = []
+    no_limit_more: int = 0
+    no_preset: bool = False
 
 
 class HistoryEntryOut(BaseModel):
@@ -296,5 +299,6 @@ class HistoryEntryOut(BaseModel):
     by_ai: bool = False
     via_label: str | None = None
     created: bool = False  # the row was made by this; nothing to restore
+    gap: bool = False  # versions after it were removed, so nobody is named
     copied_from: CopiedFromOut | None = None
     changes: list[HistoryChange] = []

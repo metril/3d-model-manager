@@ -407,24 +407,47 @@ def check(kind: ProfileKind, key: str, value: Any, current: Any, limits: Limits)
     return [_scalar(rule, key, v, limits) for v in values]
 
 
-def outside(kind: ProfileKind, key: str, value: Any, limits: Limits) -> bool:
-    """Is a value that has a measurable limit beyond it?"""
+def is_nil(value: Any) -> bool:
+    """ "nil" in every slot: the printer profile's value is used."""
+    values = value if isinstance(value, list) else [value]
+    return bool(values) and all(v == "nil" for v in values)
+
+
+def may_inherit(value: Any, shipped_value: Any) -> bool:
+    """May reset or undo arrive at ``value`` without it passing ``check``?"""
+    return is_nil(value) or (shipped_value is not None and value == shipped_value)
+
+
+def judge(kind: ProfileKind, key: str, value: Any, limits: Limits) -> str | None:
+    """``"outside"`` the limit, ``"no_limit"`` when there is none to hold the
+    value against, or ``None`` when the AI could have set it."""
+    if is_nil(value):
+        return None
     rule = rule_for(kind, key)
-    if rule is None or rule.type not in ("float", "int", "percent", "width"):
-        return False
+    if rule is None or rule.type == "gcode":
+        return "no_limit"
+    items = value if isinstance(value, list) else [value]
+    if rule.type in ("bool", "enum"):
+        try:
+            for item in items:
+                _scalar(rule, key, item, limits)
+        except RuleError:
+            return "outside"
+        return None
     try:
         lo, hi = bounds(rule, key, limits)
     except RuleError:
-        return False
-    for item in value if isinstance(value, list) else [value]:
+        return "no_limit"
+    verdict = None
+    for item in items:
         text = str(item).strip()
         low, high = (50, _WIDTH_PERCENT) if rule.type == "width" and "%" in text else (lo, hi)
         try:
-            if not low <= _number(text.removesuffix("%")) <= high:
-                return True
+            if item != "nil" and not low <= _number(text.removesuffix("%")) <= high:
+                return "outside"
         except RuleError:
-            continue
-    return False
+            verdict = "no_limit"
+    return verdict
 
 
 def refusal(key: str) -> str:

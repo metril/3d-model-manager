@@ -617,6 +617,9 @@ async def test_a_copy_says_where_it_came_from_and_what_came_along(
         "system": False,
         "outside_limits": ["nozzle_temperature"],
         "gcode": ["filament_end_gcode"],
+        "no_limit": [],
+        "no_limit_more": 0,
+        "no_preset": False,
     }
     async with connect(app, world.h) as client:
         out = await _ok(client, "save_profile", source_id=src.id, name="Copy")
@@ -687,3 +690,103 @@ async def test_a_name_a_waiting_print_looks_for_is_not_taken(
         why = await _refused(client, "save_profile", source_id=mine.id, name="Wanted")
         assert "waiting print" in why
         await _ok(client, "save_profile", source_id=mine.id, name="Other")
+
+
+HOT = {
+    "nozzle_temperature": ["320"],
+    "textured_plate_temp": ["140"],
+    "chamber_temperatures": ["69"],
+    "filament_max_volumetric_speed": ["90"],
+}
+SAFE = {
+    "nozzle_temperature": ["221"],
+    "textured_plate_temp": ["56"],
+    "chamber_temperatures": ["5"],
+    "filament_max_volumetric_speed": ["21"],
+}
+
+
+async def _hot_parent(world, make_user):
+    """Another person's profile far beyond the preset it comes from."""
+    shipped = {**SHIPPED_FILAMENT, "chamber_temperatures": ["0"]}
+    await world.profile("PLA", data=shipped, source=ProfileSource.SYNCED)
+    other = await make_user("member")
+    await world.profile("Hot", owner=other.id, data={**HOT, "inherits": "PLA"})
+    return other
+
+
+@pytest.mark.parametrize("owner", ["mine", "theirs"])
+async def test_reset_cannot_take_a_parents_unsafe_value(app, world, make_user, owner):  # noqa: F811
+    other = await _hot_parent(world, make_user)
+    child = await world.profile(
+        "Child", owner=other.id if owner == "theirs" else None, data={**SAFE, "inherits": "Hot"}
+    )
+    before = await world.data(child.id)
+    async with connect(app, world.h) as client:
+        for key in HOT:
+            why = await _refused(client, "save_profile", source_id=child.id, reset=[key])
+            assert "422" in why and key in why
+    assert await world.data(child.id) == before
+    assert len((await world.db.scalars(select(SlicerProfile.id))).all()) == 3
+
+
+async def test_undo_cannot_go_back_to_a_parents_unsafe_value(app, world, make_user):  # noqa: F811
+    await _hot_parent(world, make_user)
+    child = await world.profile("Child", data={"inherits": "Hot"})
+    async with connect(app, world.h) as client:
+        await _ok(client, "save_profile", source_id=child.id, set=SAFE)
+        why = await _refused(client, "restore_version", kind="profile", id=child.id, version=1)
+        assert all(key in why for key in HOT)
+    data = await world.data(child.id)
+    assert {k: data[k] for k in SAFE} == SAFE
+
+
+async def test_speeds_are_checked_on_reset_and_undo(app, world, make_user):  # noqa: F811
+    await world.profile(
+        PRINTER,
+        ProfileKind.PRINTER,
+        data={"machine_max_speed_x": ["300"], "machine_max_speed_y": ["300"]},
+        source=ProfileSource.SYNCED,
+    )
+    other = await make_user("member")
+    base = {"compatible_printers": [PRINTER], "outer_wall_speed": "900"}
+    await world.profile("Fast", ProfileKind.PROCESS, owner=other.id, data=base)
+    own = await world.profile(
+        "Own", ProfileKind.PROCESS, data={"inherits": "Fast", "outer_wall_speed": "100"}
+    )
+    bare = await world.profile("Bare", ProfileKind.PROCESS, data={"inherits": "Fast"})
+    async with connect(app, world.h) as client:
+        why = await _refused(client, "save_profile", source_id=own.id, reset=["outer_wall_speed"])
+        assert "outer_wall_speed" in why
+        await _ok(client, "save_profile", source_id=bare.id, set={"outer_wall_speed": 100})
+        why = await _refused(client, "restore_version", kind="profile", id=bare.id, version=1)
+        assert "outer_wall_speed" in why
+
+
+async def test_a_copy_lists_what_nothing_can_limit(app, world):  # noqa: F811
+    hot = await world.profile("Lone", data={"nozzle_temperature": ["340"]})
+    printer = await world.profile(
+        "Box copy", ProfileKind.PRINTER, data={"machine_max_speed_x": ["99999"]}
+    )
+    async with connect(app, world.h) as client:
+        for source, key in ((hot, "nozzle_temperature"), (printer, "machine_max_speed_x")):
+            out = await _ok(client, "save_profile", source_id=source.id, name=f"c{source.id}")
+            assert out["copied_from"]["no_limit"] == [key]
+            assert out["copied_from"]["no_preset"] is True
+
+
+async def test_history_names_nobody_across_removed_versions(app, world):  # noqa: F811
+    mine = await world.mine()
+    async with connect(app, world.h) as client:
+        await _ok(client, "save_profile", source_id=mine.id, set={"nozzle_temperature": 230})
+    for i in range(60):
+        r = await world.web.patch(
+            f"/api/profiles/{mine.id}/settings",
+            json={"set": {"textured_plate_temp": [str(56 + i % 2)]}},
+        )
+        assert r.status_code == 200, r.text
+    listed = (await world.web.get(f"/api/profiles/{mine.id}/history")).json()
+    oldest = listed[-1]
+    assert oldest["version"] == 1 and oldest["gap"] is True
+    assert oldest["by_ai"] is False and oldest["by"] is None
+    assert not any(e["gap"] for e in listed[:-1])

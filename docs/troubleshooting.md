@@ -75,4 +75,4 @@ For 401, 403, 404, 405, 421 and 429 errors, see the [MCP error table](mcp.md#err
 
 **"An unfinished print, batch or slice uses it", "prints are waiting on this recipe" or "a queued print uses this file".** The app won't let a tool change what is waiting to print. Let the print finish or take it off the queue, or have the tool work on a copy.
 
-**"The only sliced files were made by AI".** The app does not print those by itself. Choose the file in the model's file list, or slice it yourself.
+**"The only sliced files were made by a tool".** The app does not print those by itself. Choose the file in the model's file list, or slice it yourself.

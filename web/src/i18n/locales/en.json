@@ -3380,6 +3380,10 @@
     "viewLibrary": "View library"
   },
   "slicerHistory": {
+    "cameNoLimit": "No AI limit: {{keys}}",
+    "noPreset": "No system preset to compare with",
+    "severalEdits": "Several edits",
+    "gap": "Some versions in between were removed.",
     "showAll": "Show all",
     "showLess": "Show less",
     "copiedFrom": "Copied from {{name}} ({{owner}})",

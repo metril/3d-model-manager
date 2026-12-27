@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 
 from app.mcp_tools import files as mcp_files
 from app.mcp_tools import inventory as mcp_inventory
-from app.models import File, Job, Model, PrintQueueEntry, SliceJob
+from app.models import File, Job, Model, PrintBatch, PrintQueueEntry, SliceJob
 from app.models.inventory import Spool, SpoolSlot
 from app.services import file_ops, jobs, library, slice_jobs, spool
 from app.tasks import slicing
@@ -488,3 +488,61 @@ async def test_recipes_are_listed_with_either_area(app, person, db_session, area
         assert err is None and out["total"] == 1, err
     else:
         assert err["code"] == "missing_scope", err
+
+
+@pytest.mark.parametrize("waiting", ["whole_model", "batch"])
+async def test_a_new_version_cannot_drop_what_waits_to_print(
+    app,  # noqa: F811
+    rest,  # noqa: F811
+    person,
+    db_session,
+    waiting,
+):
+    _, h = await person()
+    mid, vid, _ = await _model(rest, db_session, h)
+    for name in ("old.gcode.3mf", "good.gcode.3mf"):
+        await upload(rest, h, vid, name, name.encode())
+    # A person's own slices, not a tool's.
+    for row in await db_session.scalars(select(File).where(File.revision_id == vid)):
+        row.source_meta, row.verified_at = None, row.verified_at or datetime.now(UTC)
+    if waiting == "batch":
+        db_session.add(PrintBatch(model_id=mid, name="b", quantity=1))
+    else:
+        db_session.add(PrintQueueEntry(model_id=mid, position=1))
+    await db_session.commit()
+    body = {"base_version_id": vid, "replace_paths": ["good.gcode.3mf"]}
+    async with connect(app, h) as client:
+        _, err = await call(client, "create_version", model_id=mid, new_version=body)
+        assert err["status"] == 409 and err["code"] == "queued", err
+    r = await rest.post(f"{BASE}/models/{mid}/versions", json=body, headers=h)
+    assert r.status_code == 409, r.text
+    body["replace_paths"] = ["old.gcode.3mf"]  # not what would print
+    r = await rest.post(f"{BASE}/models/{mid}/versions", json=body, headers=h)
+    assert r.status_code == 201, r.text
+
+
+async def test_control_characters_in_a_json_string_are_refused(app, person):  # noqa: F811
+    _, h = await person()
+    async with connect(app, h) as client:
+        for tool, key, raw in (
+            ("create_category", "category", '{"name": "a\\u0000b"}'),
+            ("save_spool", "spool", '{"material_type": "PL\\u0000A"}'),
+        ):
+            _, err = await call(client, tool, **{key: raw})
+            assert err["status"] == 422 and "control character" in err["detail"], (tool, err)
+
+
+async def test_a_sliced_file_is_not_copied_whatever_its_name(
+    app,  # noqa: F811
+    rest,  # noqa: F811
+    person,
+    db_session,
+    sliced_3mf_bytes,  # noqa: F811
+):
+    _, h = await person()
+    _, vid, _ = await _model(rest, db_session, h)
+    await upload(rest, h, vid, "x.3mf", sliced_3mf_bytes)
+    fid = await file_id(db_session, vid, "x.3mf")
+    async with connect(app, h) as client:
+        _, err = await call(client, "copy_file", file_id=fid, path="y.3mf")
+        assert err["code"] == "not_allowed", err

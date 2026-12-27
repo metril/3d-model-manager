@@ -115,7 +115,10 @@ class ScopedServer(MCPServer):
                     db, auth, auth.ctx.user.id, "api_key:denied", tool=name, reason=reason
                 )
             raise ToolError(json.dumps({"status": 403, "code": "missing_scope", "detail": reason}))
-        if reason := _bad_text(arguments):
+        # As the tool will get them: an object may arrive as a JSON string.
+        tool = self._tool_manager.get_tool(name)
+        parsed = tool.fn_metadata.pre_parse_json(arguments) if tool else arguments
+        if reason := _bad_text(parsed):
             raise ToolError(json.dumps({"status": 422, "code": "invalid", "detail": reason}))
         token = tool_scope.set(self._scope(auth, name) or "")
         try:

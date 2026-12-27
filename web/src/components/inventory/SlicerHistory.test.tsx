@@ -64,6 +64,19 @@ describe("HistoryDialog", () => {
     expect(screen.getByText("k11")).toBeInTheDocument();
   });
 
+  it("names nobody where versions were removed, and says what has no limit", async () => {
+    const source = { name: "Lone", owner: "kim", no_limit: ["nozzle_temperature"], no_preset: true };
+    getMock.mockResolvedValue([
+      entry(9, { gap: true, by: null, by_ai: false }),
+      entry(1, { created: true, changes: [], copied_from: source }),
+    ]);
+    show();
+    expect(await screen.findByText("Several edits")).toBeInTheDocument();
+    expect(screen.getByText("Some versions in between were removed.")).toBeInTheDocument();
+    expect(screen.getByText("No AI limit: nozzle_temperature")).toBeInTheDocument();
+    expect(screen.getByText("No system preset to compare with")).toBeInTheDocument();
+  });
+
   it("badges only AI changes", () => {
     render(<AiBadge row={{ changed_by_ai: false, changed_by: "sam" }} />);
     expect(screen.queryByText("Changed by AI")).not.toBeInTheDocument();

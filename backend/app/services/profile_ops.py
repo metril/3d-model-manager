@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
+import re
 import time
 from typing import Any
 
@@ -65,6 +66,8 @@ PAGE = 40
 _MAX_VALUE = 1500
 _MAX_ANSWER = 30_000
 _LOCK_WAIT_S = 3.0
+# Listed first when a copy brings more than fits.
+_RISKY = re.compile("temp|speed|accel|jerk|flow|volumetric|machine_")
 # Tables whose writers wait while the AI decides whether something is in use.
 _USERS = "print_recipes, slicer_pipelines, print_batches, print_queue, slice_jobs"
 _FINISHED = (QueueState.DONE, QueueState.SKIPPED)
@@ -587,9 +590,14 @@ async def _ai_values(
             if rule.type == "gcode":
                 raise RuleError("G-code can only gain lines; a person can reset it in the app")
             target = (parent_eff or {}).get(key)
-            # The inherited value is fine as it is ("nil" included).
-            if target is None and rule.cls != "normal":
-                raise RuleError("there is no inherited value to go back to")
+            if target is None:
+                if rule.cls != "normal":
+                    raise RuleError("there is no inherited value to go back to")
+            # A parent can be anyone's profile: only the preset's own value is trusted.
+            elif target != current and not setting_rules.may_inherit(
+                target, (limits.shipped or {}).get(key)
+            ):
+                setting_rules.check(kind, key, target, current, limits)
         except RuleError as exc:
             errors[key] = str(exc)
             continue
@@ -663,24 +671,29 @@ async def _owner_name(db: AsyncSession, user_id: int | None) -> str | None:
     return (await ownership.usernames(db, [user_id])).get(user_id)
 
 
-async def _came_along(
-    db: AsyncSession, row: SlicerProfile, chosen: set[str]
-) -> dict[str, list[str]]:
-    """What a copy holds that the AI could not have set itself: G-code and
-    values beyond the limits, as far as they differ from the shipped preset."""
+async def _came_along(db: AsyncSession, row: SlicerProfile, chosen: set[str]) -> dict:
+    """What a copy holds that the AI did not set and may not be safe: G-code,
+    values beyond the limits and values with no limit, as far as they differ
+    from the shipped preset (all of them when there is none)."""
     limits = await limits_of(db, row)
     effective = ps.resolved_pair(row, await ps.parent_chain(db, row))[0]
     shipped = limits.shipped or {}
-    gcode, outside = [], []
-    for key, value in sorted(effective.items()):
+    found: dict[str, list[str]] = {"gcode": [], "outside": [], "no_limit": []}
+    for key, value in sorted(effective.items(), key=lambda kv: (not _RISKY.search(kv[0]), kv[0])):
         if key in chosen or not _visible_key(key) or value == shipped.get(key):
             continue
         if key.endswith("_gcode"):
             if value not in ("", [], [""], None):
-                gcode.append(key)
-        elif setting_rules.outside(row.kind, key, value, limits):
-            outside.append(key)
-    return {"outside_limits": outside[:MAX_CHANGES], "gcode": gcode[:MAX_CHANGES]}
+                found["gcode"].append(key)
+        elif verdict := setting_rules.judge(row.kind, key, value, limits):
+            found[verdict].append(key)
+    return {
+        "outside_limits": found["outside"][:MAX_CHANGES],
+        "gcode": found["gcode"][:MAX_CHANGES],
+        "no_limit": found["no_limit"][:MAX_CHANGES],
+        "no_limit_more": max(len(found["no_limit"]) - MAX_CHANGES, 0),
+        "no_preset": limits.shipped is None,
+    }
 
 
 def check_new_name(name: str) -> str:
@@ -803,16 +816,17 @@ async def _check_restore(db: AsyncSession, profile: SlicerProfile, snap: dict) -
     limits = await limits_of(db, target)
     now = slicer_history.snapshot(profile)["data"]
     errors: dict[str, str] = {}
-    for key in sorted(now.keys() | snap["data"].keys()):
-        if now.get(key) == snap["data"].get(key):
+    # Also what changes without being stored differently on either side.
+    moved = {k for k in effective.keys() | wanted.keys() if effective.get(k) != wanted.get(k)}
+    for key in sorted(now.keys() | snap["data"].keys() | moved):
+        if key not in moved and now.get(key) == snap["data"].get(key):
             continue
         rule = setting_rules.rule_for(profile.kind, key)
         old, new = effective.get(key), wanted.get(key)
         try:
             if rule is None:
                 raise RuleError(setting_rules.refusal(key))
-            inherited = (parent_eff or {}).get(key)
-            if old == new or (rule.type != "gcode" and new is not None and new == inherited):
+            if old == new:
                 continue
             if rule.type == "gcode":
                 if not (
@@ -820,10 +834,11 @@ async def _check_restore(db: AsyncSession, profile: SlicerProfile, snap: dict) -
                     or setting_rules.only_appended(profile.kind, key, new, old, limits)
                 ):
                     raise RuleError("would change existing G-code lines")
-            elif new is not None:
+            elif new is None:
+                if rule.cls != "normal":
+                    raise RuleError("would remove the value")
+            elif not setting_rules.may_inherit(new, (limits.shipped or {}).get(key)):
                 setting_rules.check(profile.kind, key, new, old, limits)
-            elif rule.cls != "normal":
-                raise RuleError("would remove the value")
         except RuleError as exc:
             errors[key] = str(exc)
     if errors:

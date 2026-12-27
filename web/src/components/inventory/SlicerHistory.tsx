@@ -73,6 +73,13 @@ function CopiedFrom({ source }: { source: NonNullable<HistoryEntry["copied_from"
       {source.outside_limits?.length ? (
         <span>{t("slicerHistory.cameOutside", { keys: source.outside_limits.join(", ") })}</span>
       ) : null}
+      {source.no_limit?.length ? (
+        <span>
+          {t("slicerHistory.cameNoLimit", { keys: source.no_limit.join(", ") })}
+          {source.no_limit_more ? ` (+${source.no_limit_more})` : null}
+        </span>
+      ) : null}
+      {source.no_preset ? <span>{t("slicerHistory.noPreset")}</span> : null}
     </div>
   );
 }
@@ -127,7 +134,9 @@ export function HistoryDialog({
             {(history.data ?? []).map((entry, i) => (
               <li key={entry.version} className="flex min-w-0 flex-col gap-1 py-2 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{entry.by ?? t("slicerHistory.someone")}</span>
+                  <span className="font-medium">
+                    {entry.gap ? t("slicerHistory.severalEdits") : (entry.by ?? t("slicerHistory.someone"))}
+                  </span>
                   <span className="text-xs text-muted-foreground">{formatDateTime(entry.at)}</span>
                   {entry.by_ai ? (
                     <Badge variant="secondary" title={entry.via_label ?? undefined}>
@@ -147,6 +156,9 @@ export function HistoryDialog({
                     </Button>
                   ) : null}
                 </div>
+                {entry.gap ? (
+                  <span className="text-xs text-muted-foreground">{t("slicerHistory.gap")}</span>
+                ) : null}
                 {!entry.created ? (
                   <Changes changes={entry.changes} />
                 ) : entry.copied_from ? (

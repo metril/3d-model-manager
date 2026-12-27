@@ -256,7 +256,7 @@ Rename, move and copy files in your own models, pick a cover from a model's imag
 - "Move all the STL files in my Lamp model into a `parts` folder."
 - "Use `front.jpg` as the cover of the Storage box model."
 
-A move or copy is refused if the path is taken, the extension changes, or the file isn't stored yet. A file that a queued print uses is not moved. Sliced files and G-code are not copied.
+A move or copy is refused if the path is taken, the extension changes, or the file isn't stored yet. A file that a queued print uses is not moved, and `create_version` cannot leave it out of the new version. That includes a queued whole model or an open batch that would print it. Sliced files and G-code are not copied.
 
 ## Limits
 
@@ -268,7 +268,7 @@ A move or copy is refused if the path is taken, the extension changes, or the fi
 - anything a waiting print, unfinished slice, saved pipeline or open batch uses;
 - a profile that another person's profile or recipe builds on.
 
-The original stays as it was. A copy never carries post-processing scripts or printer connection settings. It can carry other G-code and values from the source, and the tool is told which.
+The original stays as it was. A copy never carries post-processing scripts or printer connection settings. It can carry other G-code and values from the source. The tool is told which of those differ from the vendor preset and are G-code, beyond the limits below or without a limit, or that there is no preset to compare with.
 
 **Temperatures, speeds and G-code.**
 
@@ -276,6 +276,7 @@ The original stays as it was. A copy never carries post-processing scripts or pr
 - Speeds and accelerations stay within the printer profile's machine limits.
 - G-code can only gain lines: messages, short waits, fan and, for filaments, temperature commands. This works for filament start and end and layer change G-code. Existing lines are never changed.
 - Machine start and end G-code, machine limits, bed size, clearances and scripts can't be changed at all.
+- Reset and undo follow the same limits. They can also return to the vendor preset's own value, or to "use the printer's value".
 - At most 40 settings at a time. If one is refused, nothing is saved.
 
 **Rates.** These count per person, across all your keys and connections:
@@ -289,13 +290,13 @@ The original stays as it was. A copy never carries post-processing scripts or pr
 
 ## History and Undo
 
-Profiles and recipes keep a history, and one a tool changed is marked **Changed by AI**. Open **History** under **Inventory > Profiles & recipes**, or in the profile editor, to see each change and undo it. The app keeps the last 50 versions, and always what you had before the first AI change.
+Profiles and recipes keep a history, and one a tool changed is marked **Changed by AI**. Open **History** under **Inventory > Profiles & recipes**, or in the profile editor, to see each change and undo it. The app keeps the last 50 versions, and always what you had before the first AI change. An entry whose following versions were removed says so and names nobody.
 
 A tool can also undo, but only on your own profile or recipe that nothing is using, and only to values it could set itself.
 
 ## Sliced by AI
 
-A file a tool sliced is marked **Sliced by AI**. The app never picks it to print by itself, for example when you print a whole model, a project or a batch. To print one, choose it in the model's file list. Slicing in the app is not affected.
+A file a tool sliced is marked **Sliced by AI**. A sliced file uploaded with a library key, by a script too, or by a connected tool is marked **Uploaded by a tool**. The app never picks either to print by itself, for example when you print a whole model, a project or a batch. To print one, choose it in the model's file list. Slicing in the app is not affected.
 
 ## Things to ask
 

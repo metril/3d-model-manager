@@ -13,13 +13,13 @@ from pathlib import PurePosixPath
 
 import anyio
 from fastapi import status
-from sqlalchemy import or_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import Settings
-from app.models import Blob, File, Job, Model, PrintQueueEntry, Revision
-from app.models.enums import BlobKind, QueueState
+from app.models import Blob, File, Job, Model, Revision
+from app.models.enums import BlobFormat, BlobKind
 from app.services import jobs as jobs_service
 from app.services import layout, library, library_ops, spool
 from app.services.library_ops import Actor, OpError
@@ -47,27 +47,6 @@ def _refuse_new_extension(old: str, new: str) -> None:
             "extension_changed",
             f"keep the extension {_extension(old) or '(none)'!r}: queued prints and slicers "
             "rely on it",
-        )
-
-
-async def _refuse_queued(db: AsyncSession, file_ids: Sequence[int]) -> None:
-    used = await db.scalar(
-        select(PrintQueueEntry.id)
-        .where(
-            or_(
-                PrintQueueEntry.file_id.in_(file_ids),
-                PrintQueueEntry.sliced_file_id.in_(file_ids),
-            ),
-            PrintQueueEntry.state.not_in((QueueState.DONE, QueueState.SKIPPED, QueueState.FAILED)),
-        )
-        .limit(1)
-    )
-    if used is not None:
-        raise OpError(
-            status.HTTP_409_CONFLICT,
-            "queued",
-            "a queued print uses this file: move it after the print, or ask the person "
-            "to take it off the queue",
         )
 
 
@@ -145,7 +124,7 @@ async def move_files(db: AsyncSession, actor: Actor, moves: Sequence[tuple[int, 
                 f"{path!r} collides with {clash!r}: choose a name no file has, in any case",
             )
         others.append(_nfc(path))
-    await _refuse_queued(db, [file_id for file_id, _ in planned])
+    await library_ops.refuse_in_use(db, model, [file_id for file_id, _ in planned])
     return await library.dispatch_file_moves(db, model.id, planned)
 
 
@@ -183,7 +162,11 @@ async def copy_file(
     _processing(file)
     if model.current_revision_id is None:
         raise OpError(status.HTTP_409_CONFLICT, "not_current", "the model has no current version")
-    if _extension(file.rel_path) in (".gcode.3mf", ".gcode"):
+    blob = await db.get(Blob, file.blob_hash)
+    # By content as well as name: a sliced file may be called plain ``x.3mf``.
+    if _extension(file.rel_path) in (".gcode.3mf", ".gcode") or (
+        blob is not None and blob.format in (BlobFormat.GCODE_3MF, BlobFormat.GCODE)
+    ):
         raise OpError(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "not_allowed",
@@ -191,7 +174,6 @@ async def copy_file(
         )
     _refuse_new_extension(file.rel_path, path)
     await library.check_new_path(db, model.current_revision_id, path)
-    blob = await db.get(Blob, file.blob_hash)
     await _check_room(db, settings, blob.size if blob is not None else 0)
     await count_hourly(
         settings,
