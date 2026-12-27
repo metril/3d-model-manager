@@ -24,6 +24,7 @@ from app.config import Settings
 from app.models import BackupRun, Setting
 from app.services import git_backup, schedules, two_factor
 from app.services import settings_store as store
+from app.services.mcp_guard import deny_over_mcp
 from app.services.notify import events
 from app.services.ops_settings import OpsConfig, get_ops_config_sync
 from app.services.server_config import config_from_row, get_server_config_sync
@@ -286,6 +287,7 @@ def _guard_email_2fa(session: Session, restored: object) -> None:
 def restore_settings(session: Session, settings: Settings, run: BackupRun) -> int:
     """Re-apply the settings JSON of ``run`` (upsert per key; keys absent from
     the file are left alone). Returns the number of keys restored."""
+    deny_over_mcp()
     if run.status != "ok" or not run.location:
         raise BackupError("backup is not available")
     data = _read_settings(session, settings, run)

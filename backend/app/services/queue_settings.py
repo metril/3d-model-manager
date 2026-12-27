@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.models import Setting
 from app.printers.pause_eta import heads_up_minutes
 from app.services import settings_store as store
+from app.services.mcp_guard import deny_over_mcp
 
 QUEUE_KEY = "queue"
 
@@ -36,6 +37,7 @@ def get_queue_config_sync(session: Session) -> QueueConfig:
 
 
 async def set_queue_config(db: AsyncSession, patch: dict) -> QueueConfig:
+    deny_over_mcp()
     row = await db.get(Setting, QUEUE_KEY)
     value = {**(row.value if row else {}), **patch}
     if row is None:

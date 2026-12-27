@@ -23,6 +23,7 @@ from app.models.printing import Printer, PrintJob
 from app.printers.base import command_channel
 from app.printers.capabilities import capabilities_for
 from app.services.archive_lookup import archive_for_job
+from app.services.mcp_guard import deny_over_mcp
 from app.services.notify import events
 from app.services.printer_state import read_state_sync
 from app.services.queue_preheat import QueuePreheatConfig
@@ -68,6 +69,7 @@ def autooff_key(printer_id: int) -> str:
 def send_command(client: Redis, printer_id: int, command: str, args: dict) -> None:
     """Fire-and-forget onto printerd's command channel (same wire format as
     the API's ``run_command``, minus the result wait)."""
+    deny_over_mcp()
     client.publish(command_channel(printer_id), json.dumps({"command": command, "args": args}))
 
 

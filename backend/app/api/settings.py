@@ -63,6 +63,7 @@ from app.services import (
 from app.services import jobs as jobs_service
 from app.services import settings_store as store
 from app.services import storage_backends as storage_backends_service
+from app.services.mcp_guard import deny_over_mcp
 from app.services.storage_probe import probe_backend
 from app.storage.base import StorageBackend
 from app.storage.config import (
@@ -259,6 +260,7 @@ async def put_storage_settings(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> StorageConfigOut | JSONResponse:
+    deny_over_mcp()
     merged = await _merge_stored_secrets(db, settings, payload.backend, payload.config)
     config = _parse(payload.backend, merged)
     _check_saveable(settings, config)
@@ -310,6 +312,7 @@ async def migrate_storage_settings(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> JobOut:
+    deny_over_mcp()
     merged = await _merge_stored_secrets(db, settings, payload.backend, payload.config)
     config = _parse(payload.backend, merged)
     _check_saveable(settings, config)
@@ -444,6 +447,7 @@ async def create_storage_backend(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> StorageBackendOut:
+    deny_over_mcp()
     _reject_sentinel_secret(payload.config)
     config = _parse_backend_config(payload.config)
     _check_saveable(settings, config)
@@ -460,6 +464,7 @@ async def update_storage_backend(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> StorageBackendOut | JSONResponse:
+    deny_over_mcp()
     row = await storage_backends_service.get_backend_row(db, backend_id)
     config: StorageConfig | None = None
     if payload.config is not None:
@@ -486,6 +491,7 @@ async def delete_storage_backend(backend_id: int, db: AsyncSession = Depends(get
     # 409s via app.services.storage_backends.delete_backend's own guardrails
     # (last backend, default backend, or one file_locations still
     # references) -- nothing extra to enforce here.
+    deny_over_mcp()
     await storage_backends_service.delete_backend(db, backend_id)
 
 
@@ -513,6 +519,7 @@ async def set_default_storage_backend(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> StorageBackendOut:
+    deny_over_mcp()
     row = await storage_backends_service.set_default_backend(db, backend_id)
     return StorageBackendOut.from_row(row, settings)
 
@@ -526,6 +533,7 @@ async def migrate_library_to_backend(
     relocate the whole library onto it. The multi-backend replacement for the
     legacy whole-library migrate -- reuses the per-file relocate path so
     ``files.backend_id`` and ``file_locations`` stay accurate."""
+    deny_over_mcp()
     await storage_backends_service.get_backend_row(db, backend_id)  # 404 if unknown
     await storage_backends_service.set_default_backend(db, backend_id)
     job = await jobs_service.create_job(
@@ -617,6 +625,7 @@ async def put_app_settings(
     (a stale form or another tab can no longer overwrite settings it did not
     edit, e.g. a retention changed under Schedules). Each field is validated at
     the schema boundary. The row is locked while merging."""
+    deny_over_mcp()
     changes = payload.model_dump(exclude_unset=True, exclude_none=True)
     # Locked patch of the raw row: only the keys sent change; every other stored
     # value (even an invalid one) stays exactly as it was.

@@ -45,6 +45,7 @@ from app.config import Settings, get_settings
 from app.crypto import decrypt_secret, encrypt_secret
 from app.models import Setting
 from app.services import settings_store as store
+from app.services.mcp_guard import deny_over_mcp
 
 if TYPE_CHECKING:
     from fastapi import Request
@@ -382,6 +383,7 @@ async def set_server_config(
 ) -> ServerConfig:
     """Persist ``cfg`` (full replace). Fields whose value changed leave
     ``_seeded_from_env``. Returns the resolved config."""
+    deny_over_mcp()
     row = await db.get(Setting, SETTINGS_KEY)
     old = _resolve(row.value if row else None)
     seeded = _meta(row.value if row else None)

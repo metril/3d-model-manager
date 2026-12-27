@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.services import settings_store as store
 from app.services.drying import DEFAULT_PRESETS, DRY_HOURS_RANGE, DRY_TEMP_RANGE
+from app.services.mcp_guard import deny_over_mcp
 
 DRYING_KEY = "drying"
 
@@ -75,6 +76,7 @@ def get_drying_config_sync(session: Session) -> DryingConfig:
 
 
 async def set_drying_config(db: AsyncSession, patch: dict) -> DryingConfig:
+    deny_over_mcp()
     value = await store.merge_value(db, DRYING_KEY, patch)
     await db.commit()
     return _cfg(value)

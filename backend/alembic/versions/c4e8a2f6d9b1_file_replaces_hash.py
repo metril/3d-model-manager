@@ -1,7 +1,7 @@
 """what an upload-replace may overwrite
 
 Revision ID: c4e8a2f6d9b1
-Revises: b8d1f4a6c2e9
+Revises: e3a7c9f1b4d6
 Create Date: 2026-12-27
 """
 
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "c4e8a2f6d9b1"
-down_revision = "b8d1f4a6c2e9"
+down_revision = "e3a7c9f1b4d6"
 branch_labels = None
 depends_on = None
 

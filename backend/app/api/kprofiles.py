@@ -37,6 +37,7 @@ from app.schemas.kprofiles import (
     SpoolKProfileIO,
 )
 from app.services import kprofiles, ownership
+from app.services.mcp_guard import deny_over_mcp
 from app.services.redis_pool import get_async_redis
 
 router = APIRouter(
@@ -373,6 +374,7 @@ async def put_spool_kprofiles(
     ctx: AuthContext = Depends(require_session),
 ) -> list[SpoolKProfileIO]:
     """Replace the spool's stored profile list."""
+    deny_over_mcp()
     spool = await _spool_or_404(db, spool_id)
     ownership.require_edit(ctx, spool.created_by_user_id, "spool", "edit")
     seen: set[tuple] = set()
@@ -428,6 +430,7 @@ async def delete_spool_kprofile(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> Response:
+    deny_over_mcp()
     _require_visible(ctx, printer_id)
     spool = await _spool_or_404(db, spool_id)
     ownership.require_edit(ctx, spool.created_by_user_id, "spool", "edit")

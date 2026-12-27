@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.models import Setting
+from app.services.mcp_guard import deny_over_mcp
 
 Action = Literal["none", "notify", "pause"]
 GLOBAL_KEY = "obico"
@@ -203,6 +204,7 @@ async def seeded_from_env(db: AsyncSession) -> dict[str, str]:
 
 
 async def put_config(db: AsyncSession, cfg: ObicoConfig) -> None:
+    deny_over_mcp()
     row = await db.get(Setting, GLOBAL_KEY)
     old = row.value if row else {}
     keep = {f: e for f, e in _meta(old).items() if getattr(cfg, f) == old.get(f)}
@@ -213,4 +215,5 @@ async def put_config(db: AsyncSession, cfg: ObicoConfig) -> None:
 
 
 async def put_printer(db: AsyncSession, printer_id: int, pc: PrinterDetection) -> None:
+    deny_over_mcp()
     await _put(db, printer_key(printer_id), pc.model_dump())

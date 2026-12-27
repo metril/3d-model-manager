@@ -22,6 +22,7 @@ from app.services import library
 from app.services import queue as queue_service
 from app.services.bed_fit import guard_files_fit
 from app.services.dispatcher import ALL_PLATES_KEY
+from app.services.mcp_guard import deny_over_mcp
 
 _SCHEDULING = (
     "scheduled_at",
@@ -143,6 +144,7 @@ async def _check_refs(
 async def create_batch(
     db: AsyncSession, settings: Settings, payload: BatchIn, ctx: AuthContext
 ) -> BatchOut:
+    deny_over_mcp()
     if payload.file_id is None and payload.model_id is None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "model_id or file_id required")
     model_id = payload.model_id
@@ -192,6 +194,7 @@ async def create_batch(
 
 
 async def patch_batch(db: AsyncSession, batch_id: int, payload: BatchPatch) -> BatchOut:
+    deny_over_mcp()
     batch = await get_or_404(db, batch_id)
     sent = payload.model_fields_set
     structural = {"quantity", "plate_targets", "recipe_id", "printer_id"} & sent
@@ -237,6 +240,7 @@ async def _resolve_file_id(db: AsyncSession, settings: Settings, batch: PrintBat
 async def dispatch_batch(
     db: AsyncSession, settings: Settings, batch_id: int, ctx: AuthContext, force: bool = False
 ) -> BatchOut:
+    deny_over_mcp()
     batch = await get_or_404(db, batch_id)
     if batch.status != "draft":
         raise HTTPException(status.HTTP_409_CONFLICT, "batch already dispatched")
@@ -343,6 +347,7 @@ async def _remove_new_entries(db: AsyncSession, batch_id: int, before: set[int])
 
 
 async def ungroup_batch(db: AsyncSession, batch_id: int) -> BatchOut:
+    deny_over_mcp()
     batch = await get_or_404(db, batch_id)
     entries = (
         (await db.execute(select(PrintQueueEntry).where(PrintQueueEntry.batch_id == batch_id)))
@@ -359,6 +364,7 @@ async def ungroup_batch(db: AsyncSession, batch_id: int) -> BatchOut:
 async def delete_batch(db: AsyncSession, batch_id: int, ctx: AuthContext) -> None:
     """First delete cancels (removes non-dispatched entries, keeps the row as
     ``cancelled``); deleting an already-cancelled batch removes the row."""
+    deny_over_mcp()
     batch = await get_or_404(db, batch_id)
     removed: list[int] = []
     if batch.status == "cancelled":
@@ -397,6 +403,7 @@ async def enqueue_plates(
     """Queue every listed plate of one file as a batch of single-plate entries
     (``printer_id`` None = any printer). A recipe slices the project once and
     every plate entry reuses it (``all_plates``)."""
+    deny_over_mcp()
     file = await library.get_live_file(db, payload.file_id)
     if file is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"file {payload.file_id} not found")

@@ -52,6 +52,7 @@ from app.services.dispatcher import (
     link_clone_to_project,
     needs_slice,
 )
+from app.services.mcp_guard import current_origin, deny_over_mcp
 from app.services.print_plan import estimate_item_sync
 from app.services.queue_filaments import details_for_entries
 from app.services.queue_position import QUEUE_POSITION_LOCK
@@ -502,6 +503,7 @@ async def enqueue_model(
     already-queued BARE model returns its EXISTING entry (``created=False``)
     rather than erroring or duplicating it. 404s if the model doesn't exist.
     """
+    deny_over_mcp()
     await library.get_model_by_id(db, model_id)  # raises 404 if unknown
 
     existing = await db.scalar(
@@ -549,6 +551,7 @@ async def enqueue_file(
     specific ``file_id`` (the DB's partial unique index only covers bare
     entries).
     """
+    deny_over_mcp()
     if payload.printer_id is not None:
         ctx.require_printer(payload.printer_id, "print")
         if await db.get(Printer, payload.printer_id) is None:
@@ -712,6 +715,7 @@ async def retry_entry(db: AsyncSession, settings: Settings, entry_id: int) -> Qu
     its sliced file (and slice bookkeeping) so it re-slices with the
     *current* profiles; a pre-sliced upload (no recipe) keeps its file.
     """
+    deny_over_mcp()
     entry = await _get_entry_or_404(db, entry_id)
     _require_printer_chosen(entry)
     if entry.hold_reason == billing.HOLD_OVER_BUDGET:
@@ -806,6 +810,7 @@ async def cancel_slicing(db: AsyncSession, settings: Settings, entry_id: int) ->
     """Cancel an in-flight slice: the entry goes `failed` (`last_error:
     cancelled`, retryable), the sidecar kills its CLI and the Celery task is
     revoked. 409 unless the entry is `slicing`."""
+    deny_over_mcp()
     from app.services import slice_jobs
     from app.tasks.slicing import queue_job_id
 
@@ -843,6 +848,7 @@ async def remove_entry(db: AsyncSession, entry_id: int) -> None:
     for it). 409 instead; the reservation stays open and settles normally
     once the print finishes (or fails) through the usual archive path.
     """
+    deny_over_mcp()
     entry = await _get_entry_or_404(db, entry_id)
     if entry.state in (QueueState.DISPATCHED, QueueState.SLICING):
         raise HTTPException(status.HTTP_409_CONFLICT, "cancel the print first")
@@ -880,6 +886,7 @@ async def move_entry(
     else, so a reorder never hands a non-admin back entries on printers
     outside their own ACL.
     """
+    deny_over_mcp()
     entry = await _get_entry_or_404(db, entry_id)
     total = await db.scalar(select(func.count()).select_from(PrintQueueEntry)) or 0
     clamped = max(1, min(position, total))
@@ -1020,6 +1027,20 @@ async def requeue_retargeted(db: AsyncSession, recipe_id: int, ctx: AuthContext)
     """``recipe_id`` is about to point elsewhere: the caller's entries that take
     their printer from it go behind those already waiting. Other people's stay
     where they are, so nobody is pushed back for the caller's edit."""
+    if current_origin().via != "app":
+        waiting = await db.scalar(
+            select(PrintQueueEntry.id)
+            .where(
+                PrintQueueEntry.recipe_id == recipe_id,
+                PrintQueueEntry.state.not_in((QueueState.DONE, QueueState.DISPATCHED)),
+            )
+            .limit(1)
+        )
+        if waiting is not None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "prints are waiting on this recipe: save a copy instead",
+            )
     if _may_jump(ctx):
         return
     await db.execute(select(func.pg_advisory_xact_lock(QUEUE_POSITION_LOCK)))
@@ -1071,6 +1092,7 @@ async def update_entry(
 ) -> list[QueueEntryOut]:
     """T4 ``PATCH``: apply the scheduling fields present in the body (an
     explicit ``null`` clears), then reorder when ``position`` is given."""
+    deny_over_mcp()
     entry = await _get_entry_or_404(db, entry_id)
     sent = payload.model_fields_set
     if "printer_id" in sent and payload.printer_id != entry.printer_id:
@@ -1146,6 +1168,7 @@ async def start_entry(
     db: AsyncSession, settings: Settings, entry_id: int, ctx: AuthContext
 ) -> QueueEntryOut:
     """Release a ``manual_start`` entry for dispatch."""
+    deny_over_mcp()
     entry = await _get_entry_or_404(db, entry_id)
     _require_printer_chosen(entry)
     if entry.state not in (QueueState.WAITING, QueueState.READY, QueueState.HELD):
@@ -1158,6 +1181,7 @@ async def start_entry(
 
 
 async def cancel_schedule(db: AsyncSession, settings: Settings, entry_id: int) -> QueueEntryOut:
+    deny_over_mcp()
     entry = await _get_entry_or_404(db, entry_id)
     entry.scheduled_at = None
     await db.commit()
@@ -1169,6 +1193,7 @@ async def resume_printer_queue(db: AsyncSession, printer_id: int, ctx: AuthConte
     """Re-queue a printer's SKIPPED entries (``previous_failed`` skips).
     Resuming acknowledges the earlier failure, so the entries stop requiring
     a successful predecessor."""
+    deny_over_mcp()
     rows = list(
         (
             await db.execute(
@@ -1257,6 +1282,7 @@ async def review_entry(
     releases the item's open reservation (``billing.release``) -- one
     commit covers the state transition and the release together.
     """
+    deny_over_mcp()
     entry = await _get_entry_or_404(db, entry_id)
 
     def _apply(s: Session) -> None:

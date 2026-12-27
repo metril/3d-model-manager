@@ -30,6 +30,7 @@ import json
 import logging
 import threading
 from collections.abc import Callable, Hashable, Sequence
+from contextvars import copy_context
 from pathlib import Path
 
 import anyio
@@ -43,6 +44,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings
 from app.models import Blob, File, FileLocation, StorageBackendRow
+from app.services.mcp_guard import deny_over_mcp
 from app.services.storage_config import decrypt_config_row, encrypt_config_secret
 from app.storage.base import StorageBackend
 from app.storage.config import (
@@ -95,7 +97,8 @@ def bounded[T](key: Hashable, fn: Callable[[], T], timeout: float) -> T:
         except BaseException as exc:  # noqa: BLE001 -- handed to the caller
             box.append((False, exc))
 
-    thread = threading.Thread(target=run, daemon=True)
+    # The thread keeps the caller's context (the MCP guard flag lives there).
+    thread = threading.Thread(target=copy_context().run, args=(run,), daemon=True)
     thread.start()
     thread.join(timeout)
     if not box:
@@ -409,6 +412,7 @@ async def create_backend(
     *,
     is_default: bool = False,
 ) -> StorageBackendRow:
+    deny_over_mcp()
     row = StorageBackendRow(
         name=name, scheme=config.backend, config=encrypt_config_secret(settings, config)
     )
@@ -429,6 +433,7 @@ async def update_backend(
     name: str | None = None,
     config: StorageConfig | None = None,
 ) -> StorageBackendRow:
+    deny_over_mcp()
     row = await get_backend_row(db, backend_id)
     if name is not None:
         row.name = name
@@ -487,6 +492,7 @@ async def set_default_backend(db: AsyncSession, backend_id: int) -> StorageBacke
     momentarily coexist and Postgres raises a duplicate-key error. Two
     statements never hold two ``true`` rows at any instant.
     """
+    deny_over_mcp()
     row = await get_backend_row(db, backend_id)
     await db.execute(
         update(StorageBackendRow)
@@ -614,6 +620,7 @@ def create_backend_sync(
     *,
     is_default: bool = False,
 ) -> StorageBackendRow:
+    deny_over_mcp()
     row = StorageBackendRow(
         name=name, scheme=config.backend, config=encrypt_config_secret(settings, config)
     )
@@ -634,6 +641,7 @@ def update_backend_sync(
     name: str | None = None,
     config: StorageConfig | None = None,
 ) -> StorageBackendRow:
+    deny_over_mcp()
     row = get_backend_row_sync(session, backend_id)
     if name is not None:
         row.name = name
@@ -674,6 +682,7 @@ def set_default_backend_sync(session: Session, backend_id: int) -> StorageBacken
     # Clear-then-set (see set_default_backend): the partial unique index is
     # non-deferrable, so a single SET is_default=(id==:id) can transiently
     # hold two true rows and 500 on a duplicate key.
+    deny_over_mcp()
     row = get_backend_row_sync(session, backend_id)
     session.execute(
         update(StorageBackendRow)

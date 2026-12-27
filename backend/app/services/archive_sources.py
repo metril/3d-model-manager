@@ -30,6 +30,7 @@ from app.models.slicing import SliceJob
 from app.services.archive import _ensure_blob, archive_path
 from app.services.archive_blobs import blob_ext, release_blobs, unlink_all
 from app.services.derivatives import publish_bytes, publish_file
+from app.services.mcp_guard import deny_over_mcp
 from app.services.storage_backends import resolve_backend_for_file_sync
 
 log = logging.getLogger(__name__)
@@ -89,6 +90,8 @@ def _attach(
 ) -> list[Path]:
     """Attach blob ``sha`` to a slot. ``publish(dest)`` writes the bytes unless
     the content-addressed file is already stored (then nothing is copied)."""
+    if get(arc, slot)[0] not in (None, sha):
+        deny_over_mcp()
     _ensure_blob(session, sha, size, BlobKind.CAD, _fmt_for(name))
     blob = session.get(Blob, sha)
     assert blob is not None
@@ -172,6 +175,7 @@ def store_path(
 
 
 def clear(session: Session, settings: Settings, arc: PrintArchive, slot: Slot) -> list[Path]:
+    deny_over_mcp()
     old = _set(arc, slot, None, None)
     if slot == "source":
         arc.source_linked = False

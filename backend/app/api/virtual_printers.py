@@ -19,6 +19,7 @@ from app.schemas.virtual_printers import (
     VirtualPrinterOut,
     VirtualPrinterPatchIn,
 )
+from app.services.mcp_guard import deny_over_mcp
 from app.virtual_printer.catalog import MODELS, new_access_code, new_serial
 
 router = APIRouter(
@@ -80,6 +81,7 @@ async def create_virtual_printer(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> VirtualPrinterOut:
+    deny_over_mcp()
     target = await _validate(db, body.model, body.mode, body.target_printer_id)
     row = VirtualPrinter(
         name=body.name,
@@ -115,6 +117,7 @@ async def update_virtual_printer(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> VirtualPrinterOut:
+    deny_over_mcp()
     row = await _get(db, vp_id)
     fields = body.model_fields_set
     model = body.model or row.model
@@ -138,6 +141,7 @@ async def update_virtual_printer(
 
 @router.delete("/{vp_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_virtual_printer(vp_id: int, db: AsyncSession = Depends(get_db)) -> Response:
+    deny_over_mcp()
     await db.delete(await _get(db, vp_id))
     await db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

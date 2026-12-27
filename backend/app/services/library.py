@@ -82,6 +82,7 @@ from app.services import tags as tags_svc
 from app.services.app_config import get_app_config
 from app.services.costing import CostRates
 from app.services.cursor import decode_cursor, encode_cursor
+from app.services.mcp_guard import deny_over_mcp
 from app.services.storage_backends import (
     backend_for_id,
     resolve_default_backend,
@@ -788,6 +789,7 @@ async def hard_delete_model(
     -- the storage explorer already tolerates a blob hash with no
     referencing file) -- no GC here, per the T3 brief.
     """
+    deny_over_mcp()
     files = list(
         (
             await db.execute(
@@ -856,6 +858,7 @@ async def bulk_hard_delete_models(
     loop below satisfies that by construction: each id is looked up and
     handed to ``hard_delete_model`` exactly once, moving strictly forward.
     """
+    deny_over_mcp()
     unique_ids = list(dict.fromkeys(ids))  # de-dupe, preserve order
     if not unique_ids:
         return 0
@@ -2258,6 +2261,7 @@ async def finalize_upload(
             )
         ).scalar_one_or_none()
         if existing is not None:
+            deny_over_mcp()
             if await _file_store_pending(db, existing):
                 # The file being replaced hasn't finished its own store job
                 # yet: deleting its row now and dispatching a new job for the
@@ -2357,6 +2361,7 @@ async def _hard_delete_file_row(
     assembly render. Callers own the raising/skip-reason guard checks -- this
     is exactly the part that must not diverge between them.
     """
+    deny_over_mcp()
     ids = {file.backend_id} | set(
         await db.scalars(select(FileLocation.backend_id).where(FileLocation.file_id == file.id))
     )
@@ -2388,6 +2393,7 @@ async def delete_file(db: AsyncSession, settings: Settings, file_id: int) -> Non
     """File ops apply only to the model's CURRENT revision (Task 5 brief);
     409 otherwise.
     """
+    deny_over_mcp()
     file = await db.get(File, file_id)
     if file is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"file {file_id} not found")
@@ -2632,6 +2638,7 @@ async def try_delete_duplicate_copy(
     Returns ``None`` on success (the row is gone); otherwise one of
     ``"not_found"`` / ``"not_current_revision"`` / ``"store_pending"``.
     """
+    deny_over_mcp()
     file = await db.get(File, file_id)
     if file is None:
         return "not_found"

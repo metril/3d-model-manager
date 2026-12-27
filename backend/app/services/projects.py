@@ -31,6 +31,7 @@ from app.schemas.queue import QueueEnqueueIn
 from app.services import library
 from app.services import queue as queue_service
 from app.services import tags as tags_svc
+from app.services.mcp_guard import deny_over_mcp
 from app.text import plural
 
 _TERMINAL = (QueueState.DONE, QueueState.FAILED, QueueState.SKIPPED)
@@ -600,6 +601,7 @@ def _attachment_dir(settings: Settings, project_id: int) -> Path:
 async def delete_project(
     db: AsyncSession, settings: Settings, ctx: AuthContext, project_id: int
 ) -> None:
+    deny_over_mcp()
     p = await get_owned(db, ctx, project_id)
     db.add(
         AuditLog(
@@ -969,6 +971,7 @@ async def get_attachment(
 async def delete_attachment(
     db: AsyncSession, settings: Settings, ctx: AuthContext, project_id: int, attachment_id: int
 ) -> None:
+    deny_over_mcp()
     p = await get_owned(db, ctx, project_id)
     a = await db.get(ProjectAttachment, attachment_id)
     if a is None or a.project_id != p.id:
@@ -1074,6 +1077,7 @@ async def queue_remaining(
     project_id: int,
     payload: s.QueueRemainingIn,
 ) -> s.QueueRemainingOut:
+    deny_over_mcp()
     p = await get_owned(db, ctx, project_id)
     r = await _rollup(db, p)
     todo = [

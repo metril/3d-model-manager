@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
+from app.services.mcp_guard import deny_over_mcp
 from app.services.redis_pool import get_async_redis
 
 if TYPE_CHECKING:
@@ -432,6 +433,7 @@ async def create_job(
     dispatcher calls it, the item already cleared ``eligible_queue_items``'
     review/hold filter.
     """
+    deny_over_mcp()
     from app.services.review import needs_review
     from app.tasks.printing import send_to_printer
 
@@ -525,6 +527,7 @@ def create_job_sync(
     same reconcile step still picks it up, rather than leaving a QUEUED job
     that will never move again.
     """
+    deny_over_mcp()
     from app.tasks.printing import send_to_printer
 
     printer = session.get(Printer, printer_id)

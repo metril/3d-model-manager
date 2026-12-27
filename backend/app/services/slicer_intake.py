@@ -30,6 +30,7 @@ from app.models.enums import BlobFormat, BlobKind
 from app.models.library import File, Model, Revision
 from app.services import file_parts, library
 from app.services.layout import infer_blob_kind_format
+from app.services.mcp_guard import deny_over_mcp
 from app.services.slicer_naming import _safe_basename, model_name_from_filename
 from app.storage.base import StorageBackend
 
@@ -329,6 +330,7 @@ def resolve_and_attach_sync(
     inherited: list[int] = []
     replaces_hash: str | None = None
     if existing is not None:
+        deny_over_mcp()
         replaces_hash = library.replaced_hash(existing)
         inherited = file_parts.link_ids_sync(session, existing.id)
         # Pre-delete-respecting-store-guard, mirroring

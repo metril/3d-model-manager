@@ -1080,12 +1080,13 @@ def test_every_owned_route_has_a_case():
 
 async def _snapshot(db) -> dict[str, list[str]]:
     """Every row of every table, bar the request's own bookkeeping."""
-    out = {}
-    for table in Base.metadata.sorted_tables:
-        if table.name in ("audit_log", "sessions", "api_tokens", "api_keys"):
-            continue
-        rows = await db.execute(text(f'SELECT t::text FROM "{table.name}" t ORDER BY 1'))
-        out[table.name] = [r[0] for r in rows]
+    skip = ("audit_log", "sessions", "api_tokens", "api_keys")
+    names = [t.name for t in Base.metadata.sorted_tables if t.name not in skip]
+    # One round trip for all tables.
+    query = " UNION ALL ".join(f"SELECT '{n}', t::text FROM \"{n}\" t" for n in names)
+    out: dict[str, list[str]] = {n: [] for n in names}
+    for name, row in await db.execute(text(f"{query} ORDER BY 1, 2")):
+        out[name].append(row)
     await db.rollback()
     return out
 

@@ -33,6 +33,7 @@ from app.schemas.prints import PrintOut
 from app.services import archive_confirm
 from app.services.archive_blobs import blob_hashes, release_blobs
 from app.services.costing import CostRates, price_run
+from app.services.mcp_guard import deny_over_mcp
 
 
 async def _check_material_id(db: AsyncSession, material_id: int | None) -> None:
@@ -261,6 +262,7 @@ async def delete_archive_full(
     """ "Delete run": drop the archive and every run folded into it (fixing
     ``print_count``) and release its blobs. The jobs are kept but tombstoned.
     The caller commits, then unlinks the returned paths."""
+    deny_over_mcp()
     hashes = blob_hashes(arc)
     runs = await _runs_of(db, arc)
     job_ids = {arc.print_job_id} | {r.print_job_id for r in runs if r.print_job_id is not None}
@@ -370,6 +372,7 @@ async def delete_print(db: AsyncSession, print_id: int, settings: Settings) -> l
     can't re-archive it. An archive it belonged to loses the run (repointing at
     the newest remaining one) or goes away with its last run. Commits; the
     caller unlinks the returned (released-blob) paths."""
+    deny_over_mcp()
     row = await _get_print_or_404(db, print_id)
     arc = None
     if row.archive_id is not None:

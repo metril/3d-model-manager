@@ -90,6 +90,7 @@ from app.services.app_config import get_app_config
 from app.services.archive import _ensure_blob, archive_path
 from app.services.archive_blobs import blob_ext, release_blobs, unlink_all
 from app.services.derivatives import publish_bytes
+from app.services.mcp_guard import deny_over_mcp
 from app.services.redis_pool import get_async_redis
 from app.services.repricing import reprice_runs
 from app.services.tz import parse_tz
@@ -118,6 +119,7 @@ async def put_purge_settings(
     body: archive_settings.PurgePatch, db: AsyncSession = Depends(get_db)
 ) -> archive_settings.PurgeConfig:
     """Partial: only the fields sent change."""
+    deny_over_mcp()
     return await archive_settings.patch_purge_async(db, body)
 
 
@@ -617,6 +619,8 @@ async def timelapse_process(
     ctx: AuthContext = Depends(require_session),
     settings: Settings = Depends(get_settings),
 ) -> TimelapseJobOut:
+    if save_mode == "replace":
+        deny_over_mcp()
     arc, blob, path = await _timelapse(db, ctx, settings, archive_id)
     require_writer(ctx, (await _get_visible(db, ctx, archive_id))[1])
     if blob.format == BlobFormat.AVI:
@@ -799,6 +803,7 @@ async def delete_photo(
     ctx: AuthContext = Depends(require_session),
     settings: Settings = Depends(get_settings),
 ) -> Response:
+    deny_over_mcp()
     arc, job, printer, _m, _r = await _get_visible(db, ctx, archive_id)
     require_writer(ctx, job)
     await db.refresh(arc, with_for_update=True)
