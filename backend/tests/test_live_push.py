@@ -80,7 +80,10 @@ def test_changed_state_notifies_publisher_once(worker):  # noqa: F811
     got = []
     while (m := ps.get_message(ignore_subscribe_messages=True, timeout=0.3)) is not None:
         if m["type"] == "message":
-            got.append(json.loads(m["data"])["type"])
+            event = json.loads(m["data"])
+            # An earlier test's threads may still publish for their own printer.
+            if event.get("printer_id") == pid:
+                got.append(event["type"])
     assert got.count("printer.state_changed") == 2  # IDLE once (repeat is a no-op), then RUNNING
 
 

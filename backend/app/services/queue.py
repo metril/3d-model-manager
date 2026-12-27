@@ -927,8 +927,9 @@ async def _move_among_own(
     if all(e.created_by_user_id == ctx.user.id for e in waiting):
         return False
     own = [e for e in waiting if e.created_by_user_id == ctx.user.id]
-    groups = await _swap_groups(db, own)
-    mine = [e for e in own if groups[e.id] == groups[entry.id]]
+    groups = await _swap_groups(db, [entry, *own])
+    group = groups[entry.id]
+    mine = [e for e in own if group is not None and groups[e.id] == group]
     if len(mine) < 2:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
@@ -938,11 +939,12 @@ async def _move_among_own(
     return True
 
 
-async def _swap_groups(db: AsyncSession, entries: list[PrintQueueEntry]) -> dict[int, str]:
-    """Which entries may trade places: those that can run on the same printers
-    (a named printer, else the same model and nozzle) and are equally ready.
-    Swapping inside a group leaves every printer's order of everyone else as it
-    was; a failed or held entry's place is no use to one that is ready."""
+async def _swap_groups(db: AsyncSession, entries: list[PrintQueueEntry]) -> dict[int, str | None]:
+    """Which entries may trade places: ready ones that can run on the same
+    printers (a named printer, else the same model and nozzle). Swapping inside
+    a group leaves every printer's order of everyone else as it was. ``None``
+    (not ready: finished, printing, failed, held, in review or not yet due) means
+    the entry neither moves past others nor gives up its place to one that would."""
     recipe_ids = {e.recipe_id for e in entries if e.recipe_id is not None}
     recipes = {}
     if recipe_ids:
@@ -990,7 +992,7 @@ async def _swap_groups(db: AsyncSession, entries: list[PrintQueueEntry]) -> dict
             and not (e.manual_start and e.released_at is None)
             and not (e.scheduled_at is not None and e.scheduled_at > now)
         )
-        out[e.id] = f"{target}|{'ready' if ready else 'blocked'}"
+        out[e.id] = target if ready else None
     return out
 
 
@@ -1009,7 +1011,32 @@ async def _front_of_own(db: AsyncSession, entry: PrintQueueEntry, ctx: AuthConte
     )
     own = list(rows)
     groups = await _swap_groups(db, own)
+    if groups[entry.id] is None:
+        return  # not ready: it stays at the end
     _take_first_slot(entry, [e for e in own if groups[e.id] == groups[entry.id]])
+
+
+async def requeue_retargeted(db: AsyncSession, recipe_id: int, ctx: AuthContext) -> None:
+    """``recipe_id`` is about to point elsewhere: the caller's entries that take
+    their printer from it go behind those already waiting. Other people's stay
+    where they are, so nobody is pushed back for the caller's edit."""
+    if _may_jump(ctx):
+        return
+    await db.execute(select(func.pg_advisory_xact_lock(QUEUE_POSITION_LOCK)))
+    ids = await db.scalars(
+        select(PrintQueueEntry.id)
+        .where(
+            PrintQueueEntry.recipe_id == recipe_id,
+            PrintQueueEntry.printer_id.is_(None),
+            PrintQueueEntry.created_by_user_id == ctx.user.id,
+            PrintQueueEntry.state.not_in((QueueState.DONE, QueueState.DISPATCHED)),
+        )
+        .order_by(PrintQueueEntry.position)
+    )
+    for entry_id in ids.all():  # in order, so they keep theirs among themselves
+        entry = await db.get(PrintQueueEntry, entry_id, populate_existing=True)
+        await _send_to_back(db, entry)
+        await db.flush()
 
 
 async def _send_to_back(db: AsyncSession, entry: PrintQueueEntry) -> None:

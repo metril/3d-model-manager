@@ -397,9 +397,9 @@ function QueueRow({
   const canAssign = can("printers:print") && isOwnerOrAdmin(me, entry.created_by?.id);
   const jumps = mayJumpQueue(me);
   const canReorder = canAssign || (can("printers:print") && jumps);
-  // Members trade places only between their own entries that compete for the same printers.
+  // Members trade places only between their own ready entries that compete for the same printers.
   const own = (e: QueueEntry) =>
-    e.created_by?.id === me?.id && e.state !== "done" && e.state !== "dispatched" && e.swap_group === entry.swap_group;
+    e.created_by?.id === me?.id && e.swap_group !== null && e.swap_group === entry.swap_group;
   const prev = jumps ? lane[index - 1] : lane.slice(0, index).findLast(own);
   const next = jumps ? lane[index + 1] : lane.slice(index + 1).find(own);
   // Down for a member is the next own entry moving up, so others keep their place.

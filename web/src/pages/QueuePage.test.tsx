@@ -509,4 +509,16 @@ describe("QueuePage reorder for members", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Move up" }));
     expect(moveMock).toHaveBeenLastCalledWith({ entryId: 5, position: 1 });
   });
+
+  it("offers a member no move for an entry that isn't ready", async () => {
+    authCanBox.current = (p: string) => p === "printers:print";
+    queueDataBox.current = [
+      entry({ id: 1, position: 1, swap_group: null }),
+      entry({ id: 2, position: 2, swap_group: null }),
+    ];
+    renderQueuePage();
+    const menus = await screen.findAllByRole("button", { name: "More actions" });
+    fireEvent.pointerDown(menus[1], { button: 0, ctrlKey: false });
+    expect(await screen.findByRole("menuitem", { name: "Move up" })).toHaveAttribute("data-disabled");
+  });
 });

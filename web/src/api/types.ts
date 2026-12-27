@@ -1798,8 +1798,9 @@ export interface QueueEntry {
   id: number;
   model_id: number;
   position: number;
-  /** A member may only trade places between their own entries with the same value. */
-  swap_group?: string;
+  /** A member may only trade places between their own entries with the same value;
+   * null: not ready to run, so it can't move past anyone. */
+  swap_group?: string | null;
   added_at: string;
   model: ModelSummary;
   // Round 8 Task 3: the newest sliced `.gcode.3mf` file on the model's

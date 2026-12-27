@@ -184,8 +184,9 @@ class QueueEntryOut(BaseModel):
     id: int
     model_id: int
     position: int
-    # A member may only trade places between their own entries with the same value.
-    swap_group: str
+    # A member may only trade places between their own entries with the same value;
+    # null: not ready to run, so it can't move past anyone.
+    swap_group: str | None
     added_at: datetime
     model: ModelSummary
     # Round 8 Task 3: the newest (highest File.id) file on the model's

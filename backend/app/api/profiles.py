@@ -51,6 +51,7 @@ from app.schemas.slicing import (
 )
 from app.services import ownership
 from app.services import profile_settings as ps
+from app.services import queue as queue_service
 from app.services.print_plan import recipe_compatibility_reason, recipe_scope_reason
 from app.services.profile_scope import scope_for_printer
 from app.services.profile_sections import sections_payload
@@ -1126,6 +1127,9 @@ async def update_recipe(
     ownership.require_edit(ctx, recipe.created_by_user_id, "recipe", "edit")
     changes = payload.model_dump(exclude_unset=True)
     await _validate_recipe(db, ctx, changes, existing=recipe)
+    target = ("target_printer_id", "target_printer_model", "printer_profile_id")
+    if any(f in changes and changes[f] != getattr(recipe, f) for f in target):
+        await queue_service.requeue_retargeted(db, recipe_id, ctx)
     for field, value in changes.items():
         setattr(recipe, field, value)
     await db.commit()
@@ -1150,6 +1154,7 @@ async def delete_recipe(
     )
     if used_by is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, f"recipe is used by pipeline {used_by!r}")
+    await queue_service.requeue_retargeted(db, recipe_id, ctx)  # they lose its target
     await db.delete(recipe)
     await db.flush()
     mine = {i for i in [recipe.process_profile_id, *(recipe.filament_profile_ids or [])] if i}
