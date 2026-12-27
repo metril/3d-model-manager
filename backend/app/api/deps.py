@@ -180,6 +180,15 @@ def require_perm_on_write(*perms: Perm) -> Callable[..., Awaitable[AuthContext]]
     return dep
 
 
+async def require_vocabulary_admin(ctx: AuthContext = Depends(require_session)) -> None:
+    """403 unless admin: renaming, merging, recolouring or deleting a shared
+    tag or category changes it for every user."""
+    if not ctx.is_admin:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "only an admin can change shared tags and categories"
+        )
+
+
 def require_printer_access(
     kind: Literal["print", "control"],
 ) -> Callable[..., Awaitable[AuthContext]]:

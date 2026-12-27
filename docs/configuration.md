@@ -20,6 +20,8 @@ You change almost everything in the app, under **Settings**. You don't need to r
 
 **Tags** has its own tab too. Some cards are hidden if you don't have permission to use them.
 
+Tags and categories are shared by everyone, so only admins can rename, recolor, merge or delete them. Anyone who can edit the library can still create them and add them to their own items.
+
 ## The .env file
 
 Run `docker compose up -d` after you edit it.
