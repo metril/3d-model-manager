@@ -194,6 +194,8 @@ def _stage_library_file(
         return None
     if archive_path(settings, blob.hash, blob_ext(blob.format)).exists():
         return None, blob.hash, blob.size
+    if file.verified_at is None:
+        return None  # not stored: whatever is at its key may not be it
     backend = resolve_backend_for_file_sync(session, settings, file)
     h = hashlib.sha256()
     size = 0

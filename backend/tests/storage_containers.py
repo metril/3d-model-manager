@@ -127,7 +127,7 @@ def smb_backend(samba_container: DockerContainer) -> Iterator[object]:
         encrypt=False,  # encrypt off for the throwaway container
     )
     backend = SmbStorageBackend(config)
-    backend.mkdirs("")  # create the per-test root
+    backend._mkdirs("")  # create the per-test root
     yield backend
     smbclient.reset_connection_cache()
 

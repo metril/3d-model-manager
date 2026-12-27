@@ -241,7 +241,7 @@ def _scan_run(session):
         lambda b: b.write("m/a.stl", [b"x"]),
         lambda b: b.move("m/a.stl", "m/b.stl"),
         lambda b: b.copy("m/a.stl", "m/b.stl"),
-        lambda b: b.mkdirs("m/v2"),
+        lambda b: b.write_new("m/new.stl", [b"x"]),
         lambda b: b.delete("m/a.stl"),
         lambda b: b.exists("m/a.stl"),
     ],

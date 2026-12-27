@@ -327,7 +327,9 @@ def resolve_and_attach_sync(
     action: Action = "created" if created else ("replaced" if existing is not None else "attached")
 
     inherited: list[int] = []
+    replaces_hash: str | None = None
     if existing is not None:
+        replaces_hash = library.replaced_hash(existing)
         inherited = file_parts.link_ids_sync(session, existing.id)
         # Pre-delete-respecting-store-guard, mirroring
         # `app.tasks.importing._store_redownload_in_place`'s pending-job
@@ -349,7 +351,12 @@ def resolve_and_attach_sync(
         session.flush()
 
     file = library.store_imported_file_sync(
-        session, model=model, revision=revision, staged=staged, inherit_part_links=inherited
+        session,
+        model=model,
+        revision=revision,
+        staged=staged,
+        inherit_part_links=inherited,
+        replaces_hash=replaces_hash,
     )
 
     return IntakeResult(

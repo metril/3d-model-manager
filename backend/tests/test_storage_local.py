@@ -150,7 +150,7 @@ def test_delete_missing_key_raises(backend: LocalStorageBackend) -> None:
 
 
 def test_delete_directory_key_raises_storage_error(backend: LocalStorageBackend) -> None:
-    backend.mkdirs("sub")
+    (backend.root / "sub").mkdir()
 
     with pytest.raises(StorageError):
         backend.delete("sub")
@@ -362,22 +362,6 @@ def test_walk_filters_out_staging_temp_files(backend: LocalStorageBackend) -> No
     assert keys == ["sub/real.bin"]
 
 
-# -- mkdirs -----------------------------------------------------------------
-
-
-def test_mkdirs_creates_nested_directories(backend: LocalStorageBackend) -> None:
-    backend.mkdirs("a/b/c")
-
-    assert (backend.root / "a" / "b" / "c").is_dir()
-
-
-def test_mkdirs_is_idempotent(backend: LocalStorageBackend) -> None:
-    backend.mkdirs("a/b")
-    backend.mkdirs("a/b")
-
-    assert (backend.root / "a" / "b").is_dir()
-
-
 # -- key safety -----------------------------------------------------------
 
 
@@ -416,11 +400,6 @@ def test_write_rejects_reserved_tmp_prefix_component(
     """
     with pytest.raises(StorageError):
         backend.write(bad_key, [b"x"])
-
-
-def test_mkdirs_rejects_reserved_tmp_prefix_component(backend: LocalStorageBackend) -> None:
-    with pytest.raises(StorageError):
-        backend.mkdirs("sub/.tdmm-tmp-evil-dir")
 
 
 def test_stat_rejects_dot_key(backend: LocalStorageBackend) -> None:
@@ -471,9 +450,9 @@ def test_move_rejects_traversal_key(backend: LocalStorageBackend) -> None:
         backend.move("../escape.bin", "dst.bin")
 
 
-def test_mkdirs_rejects_traversal_key(backend: LocalStorageBackend) -> None:
+def test_write_new_rejects_traversal_key(backend: LocalStorageBackend) -> None:
     with pytest.raises(StorageError):
-        backend.mkdirs("../escape")
+        backend.write_new("../escape.bin", [b"x"])
 
 
 def test_resolved_symlink_escaping_root_is_rejected(tmp_path: Path) -> None:

@@ -35,7 +35,12 @@ from pathlib import Path, PurePosixPath
 from blake3 import blake3
 
 from app.storage.base import EntryInfo, StatResult, WriteResult, is_system_dir
-from app.storage.errors import StorageError, StorageKeyNotFound, StorageNotConnected
+from app.storage.errors import (
+    StorageError,
+    StorageKeyExists,
+    StorageKeyNotFound,
+    StorageNotConnected,
+)
 
 _READ_CHUNK_SIZE = 1024 * 1024  # 1 MiB
 
@@ -225,7 +230,10 @@ class LocalStorageBackend:
 
     # -- write / read -----------------------------------------------------
 
-    def write(self, key: str, chunks: Iterable[bytes]) -> WriteResult:
+    def write_new(self, key: str, chunks: Iterable[bytes]) -> WriteResult:
+        return self.write(key, chunks, replace=False)
+
+    def write(self, key: str, chunks: Iterable[bytes], *, replace: bool = True) -> WriteResult:
         self.check_connected()
         dest = self._resolve(key)
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -257,11 +265,31 @@ class LocalStorageBackend:
                 # single-disk local deployment; revisit if that changes.)
                 tmp_file.flush()
                 os.fsync(tmp_file.fileno())
-            os.replace(tmp_path, dest)
+            if replace:
+                os.replace(tmp_path, dest)
+            else:
+                self._publish_new(tmp_path, dest, key)
         except BaseException:
             tmp_path.unlink(missing_ok=True)
             raise
         return WriteResult(hash=hasher.hexdigest(), size=size)
+
+    @staticmethod
+    def _publish_new(tmp_path: Path, dest: Path, key: str) -> None:
+        """Move ``tmp_path`` to ``dest`` unless something is there, with no gap."""
+        try:
+            try:
+                os.link(tmp_path, dest)
+            except FileExistsError:
+                raise
+            except OSError:  # no hard links here: reserve the name, then fill it
+                os.close(os.open(dest, os.O_CREAT | os.O_EXCL, 0o644))
+                os.replace(tmp_path, dest)
+                return
+        except FileExistsError:
+            raise StorageKeyExists(key) from None
+        with contextlib.suppress(OSError):  # stored; walk() skips a leftover
+            tmp_path.unlink()
 
     def read(self, key: str, start: int = 0, end: int | None = None) -> Iterator[bytes]:
         with self._explained():
@@ -404,7 +432,3 @@ class LocalStorageBackend:
     def _scandir_sorted(dir_path: Path) -> list[os.DirEntry]:
         with os.scandir(dir_path) as it:
             return sorted(it, key=lambda e: e.name)
-
-    def mkdirs(self, key_prefix: str) -> None:
-        self.check_connected()
-        self._resolve_prefix(key_prefix).mkdir(parents=True, exist_ok=True)

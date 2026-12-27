@@ -12,6 +12,7 @@ verify, then cut over" path is ``POST /migrate`` (``app.tasks.migrate``).
 from __future__ import annotations
 
 import contextlib
+import functools
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -289,6 +290,17 @@ async def test_storage_settings(
                 detail="This folder does not exist yet; it is created when you add it.",
                 latency_ms=0,
             )
+        # A saved backend's own folder: it is known what it should hold.
+        for row in await storage_backends_service.list_backends(db):
+            data, _ = storage_config.decrypt_config_row(settings, dict(row.config))
+            saved = parse_storage_config(data)
+            if isinstance(saved, LocalConfig) and Path(saved.root or settings.library_root) == root:
+                return await _probe(
+                    settings,
+                    functools.partial(
+                        storage_backends_service.open_row, settings, row.id, row.name, config
+                    ),
+                )
     return await _probe(settings, lambda: get_backend(settings, config))
 
 
@@ -487,7 +499,10 @@ async def test_storage_backend(
 ) -> ConnectionTestOut:
     row = await storage_backends_service.get_backend_row(db, backend_id)
     data, _ = storage_config.decrypt_config_row(settings, dict(row.config))
-    return await _probe(settings, lambda: get_backend(settings, parse_storage_config(data)))
+    config = parse_storage_config(data)
+    return await _probe(
+        settings, lambda: storage_backends_service.open_row(settings, row.id, row.name, config)
+    )
 
 
 @router.post(

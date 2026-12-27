@@ -581,6 +581,9 @@ class File(Base):
     storage_path: Mapped[str] = mapped_column(Text, nullable=False, index=True)
     mtime: Mapped[datetime | None]
     verified_at: Mapped[datetime | None]
+    # Hash of the stored file an upload-replace takes the place of: the one
+    # thing its store job may overwrite.
+    replaces_hash: Mapped[str | None] = mapped_column(CHAR(64))
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     # Importer-supplied provenance (e.g. MakerWorld profile metadata).
     source_meta: Mapped[dict | None] = mapped_column(JSONB)

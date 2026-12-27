@@ -18,6 +18,7 @@ the scanner (SPEC M3 "Rescan/reconcile") -- not handled here.
 from __future__ import annotations
 
 import errno
+import functools
 import logging
 import unicodedata
 import uuid
@@ -76,6 +77,7 @@ from app.schemas.library import (
 )
 from app.services import assembly_files, derivatives, file_parts, layout, pending_deletes, spool
 from app.services import jobs as jobs_service
+from app.services import storage_backends as storage_backends_service
 from app.services import tags as tags_svc
 from app.services.app_config import get_app_config
 from app.services.costing import CostRates
@@ -85,7 +87,8 @@ from app.services.storage_backends import (
     resolve_default_backend,
 )
 from app.storage.base import StorageBackend
-from app.storage.errors import StorageKeyNotFound
+from app.storage.errors import StorageKeyNotFound, StorageNotConnected
+from app.storage.local import LocalStorageBackend
 from app.text import noun
 
 if TYPE_CHECKING:
@@ -270,6 +273,20 @@ async def _build_file_enrichments(
 # -- models -------------------------------------------------------------
 
 
+def _folder_taken(backend: StorageBackend, slug: str) -> bool:
+    """For a new model's folder. When nobody can look (drive away or hung) the
+    name is used for now: the store step moves the model if it turns out taken."""
+    look = functools.partial(layout.is_occupied, backend, slug)
+    if not isinstance(backend, LocalStorageBackend):
+        return look()
+    try:
+        return storage_backends_service.bounded(
+            ("occupied", str(backend._path)), look, storage_backends_service.LOCATE_TIMEOUT_S
+        )
+    except (storage_backends_service.Unanswered, StorageNotConnected):
+        return False
+
+
 async def _unique_slug(db: AsyncSession, backend: StorageBackend, name: str) -> str:
     """Base slug, uniquified with ``-2``, ``-3``, ... on collision with a
     model or with a folder already on storage."""
@@ -278,7 +295,7 @@ async def _unique_slug(db: AsyncSession, backend: StorageBackend, name: str) -> 
     suffix = 2
     while await db.scalar(
         select(Model.id).where(Model.slug == slug)
-    ) is not None or await anyio.to_thread.run_sync(layout.is_occupied, backend, slug):
+    ) is not None or await anyio.to_thread.run_sync(_folder_taken, backend, slug):
         slug = f"{base}-{suffix}"
         suffix += 1
     return slug
@@ -364,12 +381,21 @@ def _unique_slug_sync(session: SyncSession, backend: StorageBackend, name: str) 
     base = _slug_base(name)
     slug = base
     suffix = 2
-    while session.scalar(
-        select(Model.id).where(Model.slug == slug)
-    ) is not None or layout.is_occupied(backend, slug):
+    while session.scalar(select(Model.id).where(Model.slug == slug)) is not None or _folder_taken(
+        backend, slug
+    ):
         slug = f"{base}-{suffix}"
         suffix += 1
     return slug
+
+
+def free_slug_sync(session: SyncSession, backend: StorageBackend, name: str) -> str:
+    """A slug no model has and no folder on storage uses."""
+    return _unique_slug_sync(session, backend, name)
+
+
+def free_rel_path(rel_path: str, taken: Sequence[str]) -> str:
+    return _importable_rel_path(rel_path, list(taken))
 
 
 def create_imported_model_sync(
@@ -459,6 +485,7 @@ def store_imported_file_sync(
     inline: bool = False,
     created: list[int] | None = None,
     replacing: Sequence[int] = (),
+    replaces_hash: str | None = None,
 ) -> File:
     """The §3a ingest seam for one staged import file (SYNC twin of the
     ``finalize_upload`` + ``create_job`` + ``store_to_backend.apply_async``
@@ -526,6 +553,7 @@ def store_imported_file_sync(
         rel_path=rel_path,
         storage_path=storage_path,
         verified_at=None,
+        replaces_hash=replaces_hash,
         source_meta=source_meta,
     )
     session.add(file)
@@ -761,9 +789,10 @@ async def hard_delete_model(
 
     sidecar_key = layout.sidecar_key(model.slug)  # the commit below expires the ORM row
     targets: list[tuple[int | None, str]] = [(None, sidecar_key)]
-    if files:
-        paths = {f.id: f.storage_path for f in files}
-        targets += [(f.backend_id, f.storage_path) for f in files]
+    # A row never stored may share its key with a file that is not ours.
+    if stored := [f for f in files if f.verified_at is not None]:
+        paths = {f.id: f.storage_path for f in stored}
+        targets += [(f.backend_id, f.storage_path) for f in stored]
         targets += [
             (loc.backend_id, paths[loc.file_id])
             for loc in await db.scalars(
@@ -1756,7 +1785,7 @@ async def create_revision(
     one (each must exist, else 422).
 
     Full-snapshot-copy the current revision's files into a new revision
-    (SPEC "Storage layer" -> "New revision"): mkdirs -> ``backend.copy()``
+    (SPEC "Storage layer" -> "New revision"): ``backend.copy()``
     each file, reusing blob hashes (no re-hash) -> insert ``files`` rows ->
     bump ``current_revision_id``.
 
@@ -1765,8 +1794,7 @@ async def create_revision(
     front, below) rather than the caller's ``backend`` (the API's
     dependency-injected DEFAULT backend -- correct only when every old file
     also happens to live there, e.g. the pre-Workstream-C single-backend
-    case). ``backend`` is still used as the mkdirs target for a fresh, empty
-    revision (no old files to inherit a backend from).
+    case).
     """
     await lock_model_row(db, model)
     max_number = await db.scalar(
@@ -1808,8 +1836,7 @@ async def create_revision(
     # Resolve every old file's own primary backend BEFORE creating the new
     # revision row or touching disk (async, off the DB -- `backend_for_id`/
     # `resolve_default_backend` need the session, which the sync thread
-    # below can't touch). Grouped by backend id so `_snapshot_copy` mkdirs
-    # each backend actually involved exactly once.
+    # below can't touch). Each backend is opened once.
     old_file_backend_id: dict[int, int] = {}
     backend_by_id: dict[int, StorageBackend] = {}
     for old_file in old_files:
@@ -2028,6 +2055,11 @@ async def _check_case_clash(db: AsyncSession, revision_id: int, rel_path: str) -
         )
 
 
+def replaced_hash(file: File) -> str | None:
+    """What a replacement of ``file`` may overwrite."""
+    return file.blob_hash if file.verified_at is not None else file.replaces_hash
+
+
 async def _file_store_pending(db: AsyncSession, file: File) -> bool:
     """Whether ``file``'s ``store_to_backend`` job hasn't settled yet -- i.e.
     its bytes on the storage backend could still change out from under a
@@ -2201,6 +2233,7 @@ async def finalize_upload(
 
     inherited: list[int] = []
     old_ids: list[int] = []
+    replaces_hash: str | None = None
     if replace:
         existing = (
             await db.execute(
@@ -2221,6 +2254,7 @@ async def finalize_upload(
                     f"rel_path {rel_path!r} is still processing; retry once stored",
                 )
             old_ids.append(existing.id)
+            replaces_hash = replaced_hash(existing)
             if replaced_ids is None:
                 inherited = await file_parts.link_ids(db, existing.id)
                 await db.delete(existing)
@@ -2239,6 +2273,7 @@ async def finalize_upload(
         rel_path=rel_path,
         storage_path=storage_path,
         verified_at=None,
+        replaces_hash=replaces_hash,
         created_by_user_id=created_by_user_id,
     )
     db.add(file)
@@ -2311,6 +2346,8 @@ async def _hard_delete_file_row(
         _, default_id = await resolve_default_backend(db, settings)
         if default_id in ids:  # the replica row for the primary names the same copy
             ids.discard(None)
+    if file.verified_at is None:
+        ids = set()  # never stored: whatever is at its key may not be ours
     queued = await pending_deletes.queue_async(db, [(i, file.storage_path) for i in ids])
     revision_id = file.revision_id
     await db.execute(assembly_files.forget_file(revision_id, file.rel_path))

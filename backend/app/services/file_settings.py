@@ -73,6 +73,8 @@ async def project_config_for_file(db: AsyncSession, settings: Settings, file: Fi
     when it is missing, empty or unreadable."""
     from app.services.storage_backends import resolve_backend_for_file
 
+    if file.verified_at is None:
+        raise ValueError("project settings unreadable")
     try:
         backend = await resolve_backend_for_file(db, settings, file)
         cfg = await anyio.to_thread.run_sync(_read_ranged_config, backend, file.storage_path)
@@ -88,7 +90,7 @@ async def embedded_for_file(
 ) -> dict | None:
     """The raw 3MF's embedded process summary; ``None`` for any other format or
     a 3MF without usable project settings. Cached by blob hash."""
-    if blob.format != BlobFormat.THREEMF:
+    if blob.format != BlobFormat.THREEMF or file.verified_at is None:
         return None
     key = _cache_key(blob.hash)
     if key in _cache:

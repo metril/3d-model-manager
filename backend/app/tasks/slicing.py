@@ -761,7 +761,7 @@ def slice_source(
         # unique, so pick a free " (2)", " (3)", ... path.
         new_rel_path = _unique_rel_path(session, revision.id, new_rel_path)
 
-        spool.ensure_spool_dir(settings)
+        spool.ensure_space(settings)
         token = uuid.uuid4()
         spool_file_path = spool.spool_path(settings, token)
         spool_file_path.write_bytes(out_bytes)

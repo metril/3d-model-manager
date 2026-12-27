@@ -37,6 +37,7 @@ from app.pipeline import slicedmeta
 from app.schemas.jobs import JobOut
 from app.schemas.library import FileMoveIn, PlateOut
 from app.schemas.slicing import RecipeFromSettingsIn, RecipeOut
+from app.services import jobs as jobs_service
 from app.services import library, signed_urls
 from app.services.bed_fit import fit_for_selection
 from app.services.file_settings import embedded_for_file
@@ -407,6 +408,7 @@ async def serve_file(
     """Stream an already-authorised file (see ``_download_file``)."""
     filename = PurePosixPath(file.rel_path).name
     backend = await resolve_backend_for_file(db, settings, file)
+    await jobs_service.refuse_unstored(db, [file])
     if file.verified_at is None:
         exists = await anyio.to_thread.run_sync(backend.exists, file.storage_path)
         if not exists:

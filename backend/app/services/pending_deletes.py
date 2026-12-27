@@ -189,7 +189,10 @@ def holding(keys: Iterable[str]) -> Iterator[None]:
 
 
 def targets_sync(session: Session, file: File) -> list[Target]:
-    """Every stored copy of ``file``: its primary and each replica."""
+    """Every stored copy of ``file``: its primary and each replica. None for a
+    row never stored: whatever is at its key may not be ours."""
+    if file.verified_at is None:
+        return []
     ids = {file.backend_id} | set(
         session.scalars(select(FileLocation.backend_id).where(FileLocation.file_id == file.id))
     )
@@ -312,6 +315,11 @@ def delete_temp(backend: StorageBackend, key: str) -> None:
     """Remove one of the app's own uniquely named probe or staging objects."""
     if not PurePosixPath(key).name.startswith(".tdmm-"):
         raise ValueError(f"not a temporary object: {key!r}")
+    backend.delete(key)
+
+
+def remove_own_write(backend: StorageBackend, key: str) -> None:
+    """Undo a ``write_new`` that just made ``key``; nothing else may use this."""
     backend.delete(key)
 
 
@@ -438,9 +446,11 @@ def _in_use(
     ``blob_hash`` leave out rows a write would not harm."""
     pure = PurePosixPath(key)
     if pure.name == layout.SIDECAR_NAME and len(pure.parts) == 2:
-        return (
-            session.scalar(select(Model.id).where(Model.slug == pure.parts[0]).limit(1)) is not None
-        )
+        if session.scalar(select(Model.id).where(Model.slug == pure.parts[0]).limit(1)):
+            return True
+        # One that names another model, or nothing readable, is not ours to lose.
+        owner = layout.sidecar_owner(backend, pure.parts[0])
+        return owner is None or session.get(Model, owner) is not None
     match = text(
         f"{storage_name_fold_sql('files.storage_path')} = {storage_name_fold_sql(':key')}"
     ).bindparams(key=key)

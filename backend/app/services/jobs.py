@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 import anyio
 from celery import Task
@@ -379,6 +379,25 @@ def waiting_store_jobs(*columns):
         Job.state == STATE_QUEUED,
         Job.error.startswith(WAITING_FOR_STORAGE),
     )
+
+
+async def refuse_unstored(db: AsyncSession, files: Sequence[File]) -> None:
+    """Before reading files with no stored copy yet: their key may hold someone
+    else's bytes. 503 while they wait for storage, 409 while a store runs."""
+    ids = [f.id for f in files if f.verified_at is None]
+    if not ids:
+        return
+    stmt = select(Job.state, Job.error).where(
+        Job.type == "store_to_backend",
+        Job.subject_type == "file",
+        Job.subject_id.in_(ids),
+        Job.state.in_([STATE_QUEUED, STATE_RUNNING]),
+    )
+    rows = (await db.execute(stmt)).all()
+    if any(e and e.startswith(WAITING_FOR_STORAGE) for _, e in rows):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "waiting for storage")
+    if rows:
+        raise HTTPException(status.HTTP_409_CONFLICT, "file is still processing")
 
 
 def _drop(jobs: list[Job]) -> list[uuid.UUID]:

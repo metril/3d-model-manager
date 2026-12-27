@@ -26,9 +26,11 @@ from zipstream import ZipStream
 from app.config import Settings
 from app.models import Blob, File, FollowedCollection, Model
 from app.models.enums import BlobFormat
+from app.services import jobs as jobs_service
 from app.services import layout
 from app.services.storage_backends import resolve_backend_for_file
 from app.storage.base import StorageBackend
+from app.storage.local import LocalStorageBackend
 
 # Already-compressed archive formats -- re-deflating them wastes CPU for
 # ~0 size benefit, so they're stored raw in the export zip.
@@ -165,6 +167,18 @@ def _stored(backend: StorageBackend, key: str) -> bool:
         return False
 
 
+async def check_readable(
+    db: AsyncSession, settings: Settings, files: list[tuple[File, Blob]]
+) -> None:
+    """Everything that would break a download off midway, asked before it starts."""
+    rows = [f for f, _ in files]
+    await jobs_service.refuse_unstored(db, rows)
+    for row in {f.backend_id: f for f in rows}.values():
+        backend = await resolve_backend_for_file(db, settings, row)
+        if isinstance(backend, LocalStorageBackend):
+            await anyio.to_thread.run_sync(backend.check_connected)
+
+
 async def iter_model_zip(
     db: AsyncSession, settings: Settings, model: Model
 ) -> AsyncIterator[bytes]:
@@ -177,6 +191,7 @@ async def iter_model_zip(
     files = await _current_revision_files(db, model)
     if not files:
         raise EmptyModelError(model)
+    await check_readable(db, settings, files)
 
     zs = ZipStream()
     used_names: set[str] = set()
@@ -250,9 +265,11 @@ async def iter_collection_zip(
     models = await _collection_models(db, collection)
     collection_prefix = _safe_path_segment(collection.title, fallback=f"collection-{collection.id}")
 
+    found = [(model, await _current_revision_files(db, model)) for model in models]
+    await check_readable(db, settings, [f for _, files in found for f in files])
+
     zs = ZipStream()
-    for model in models:
-        files = await _current_revision_files(db, model)
+    for model, files in found:
         if not files:
             continue
         used_names: set[str] = set()

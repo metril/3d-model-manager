@@ -104,7 +104,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import Settings
-from app.models import Blob, File, FileLocation, Model, Revision, ScanRun, StorageBackendRow
+from app.models import Blob, File, FileLocation, Job, Model, Revision, ScanRun, StorageBackendRow
 from app.services import layout, pending_deletes
 from app.services import prints as prints_service
 from app.services import storage_backends as storage_backends_service
@@ -344,6 +344,15 @@ def _reconcile_against_backend(
     chunk's data). None of this moves any work earlier than the full pass-1
     walk above; it only changes how pass 2's own DB round trips are batched.
     """
+    storing = set(
+        session.scalars(
+            select(Job.subject_id).where(
+                Job.type == "store_to_backend",
+                Job.subject_type == "file",
+                Job.state.in_(("queued", "running")),
+            )
+        )
+    )
     backend_id = backend_row.id if backend_row is not None else None
     size_only = isinstance(backend, S3StorageBackend)
 
@@ -395,7 +404,8 @@ def _reconcile_against_backend(
 
         known = files_by_path.get(entry.key)
         if known:
-            for file in known:
+            # A row still being stored: what is at its key may not be its bytes.
+            for file in (f for f in known if f.id not in storing):
                 _reconcile_known(session, backend, file, entry, size_only, now, counters, report)
                 if backend_id is not None:
                     # A replica seen on this backend: confirm its location, but
@@ -434,6 +444,7 @@ def _reconcile_against_backend(
         for path, fs in files_by_path.items()
         if path not in seen and path not in replica_paths
         for f in fs
+        if f.id not in storing
     }
 
     adopted_index: dict[tuple[int, int], dict] = {}

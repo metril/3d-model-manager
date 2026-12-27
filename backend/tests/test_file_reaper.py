@@ -88,7 +88,7 @@ async def test_reaps_only_old_failed_unverified_files(
     db_session.expire_all()
     left = set((await db_session.execute(select(File.id))).scalars())
     assert left == {old_running, new_failed, verified, replacer}
-    assert not backend.exists(key)
+    assert backend.exists(key)  # never stored: the object there may not be its own
     assert not spool_file.exists()
     assert backend.exists((await db_session.get(File, replacer)).storage_path)
 

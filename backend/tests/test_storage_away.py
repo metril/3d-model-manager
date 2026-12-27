@@ -233,32 +233,64 @@ async def test_a_file_taken_in_while_the_drive_is_away_is_stored_once_it_is_back
     assert (root / file.storage_path).is_file() and not Path(path).exists()
 
 
-async def test_no_room_on_the_data_volume_refuses_the_upload(
-    authenticated_client, db_session, tmp_path, monkeypatch
+@pytest.mark.parametrize(
+    "total, free, refused",
+    [(10 * 2**30, 2**29 + 1, False), (10 * 2**30, 2**28, True), (2**40, 2**29, True)],
+    ids=["small-volume", "small-volume-full", "big-volume-full"],
+)
+async def test_the_data_volume_reserve_applies_only_while_files_wait(
+    authenticated_client, db_session, tmp_path, monkeypatch, total, free, refused
 ):
-    await _add(db_session, tmp_path / "drive", "nas", True)
-    model = await _model(authenticated_client)
-    monkeypatch.setattr(spool, "RESERVE_BYTES", 2**62)
-
-    r = await authenticated_client.put(_url(model), content=corpus.box_stl())
-
-    assert r.status_code == 507 and "nearly full" in r.json()["detail"], r.text
-
-
-async def test_the_watch_folder_keeps_its_files_while_the_drive_is_away(
-    authenticated_client, db_session, tmp_path, monkeypatch
-):
-    root, watch = tmp_path / "drive", tmp_path / "watch"
+    root = tmp_path / "drive"
     await _add(db_session, root, "nas", True)
-    watch.mkdir()
-    (watch / "part.stl").write_bytes(corpus.box_stl())
-    monkeypatch.setenv("WATCH_DIR", str(watch))
-    get_settings.cache_clear()
-    shutil.rmtree(root)
+    model = await _model(authenticated_client)
+    r = await authenticated_client.put(_url(model), content=corpus.box_stl())
+    assert r.status_code == 201, r.text
+    monkeypatch.setattr(
+        shutil, "disk_usage", lambda _: shutil._ntuple_diskusage(total, total - free, free)
+    )
+    url = _url(model, "{}.stl") + "&allow_duplicate=true"
+    r = await authenticated_client.put(url.format("healthy"), content=corpus.box_stl())
+    assert r.status_code == 201, r.text
 
-    slicer_watch.scan_slicer_watch()
+    root.rename(tmp_path / "away")
+    first = await authenticated_client.put(url.format("waits"), content=corpus.box_stl())
+    assert first.status_code == 201, first.text
+    r = await authenticated_client.put(url.format("more"), content=corpus.box_stl())
 
-    assert [p.name for p in watch.iterdir()] == ["part.stl"]
+    assert r.status_code == (507 if refused else 201), r.text
+
+
+async def test_a_zip_is_refused_before_it_starts_while_the_drive_is_away(
+    authenticated_client, db_session, tmp_path
+):
+    root = tmp_path / "drive"
+    await _add(db_session, root, "nas", True)
+    model = await _model(authenticated_client)
+    await authenticated_client.put(_url(model), content=corpus.box_stl())
+    root.rename(tmp_path / "away")
+
+    r = await authenticated_client.get(f"/api/models/{model['slug']}/zip")
+
+    assert r.status_code == 503, r.text
+
+
+async def test_the_test_button_reports_an_empty_mount(authenticated_client, db_session, tmp_path):
+    root = tmp_path / "drive"
+    await _add(db_session, root, "nas", True)
+    model = await _model(authenticated_client)
+    await authenticated_client.put(_url(model), content=corpus.box_stl())
+    root.rename(tmp_path / "away")
+    root.mkdir()
+    row = (await sb.list_backends(db_session))[-1]
+
+    by_id = await authenticated_client.post(f"/api/settings/storage/backends/{row.id}/test")
+    typed = await authenticated_client.post(
+        "/api/settings/storage/test", json={"backend": "local", "config": {"root": str(root)}}
+    )
+
+    assert [r.json()["ok"] for r in (by_id, typed)] == [False, False], typed.text
+    assert list(root.iterdir()) == []
 
 
 # -- setup -------------------------------------------------------------------

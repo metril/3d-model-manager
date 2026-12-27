@@ -16,10 +16,11 @@ this can't share the API's async engine.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -27,12 +28,14 @@ from app.models import File, FileLocation, Model, Revision
 from app.services import jobs, layout, pending_deletes
 from app.services.storage_backends import resolve_default_backend_sync
 from app.storage.base import StorageBackend
+from app.storage.errors import StorageKeyExists
 from app.tasks import base, pipeline
 from app.tasks.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
 
 _CHUNK_SIZE = 1024 * 1024  # 1 MiB, matching StorageBackend.read's chunking.
+_STORE_TRIES = 5
 
 
 def _spool_chunks(path: Path) -> Iterator[bytes]:
@@ -42,6 +45,109 @@ def _spool_chunks(path: Path) -> Iterator[bytes]:
             if not chunk:
                 break
             yield chunk
+
+
+def _store(
+    backend: StorageBackend, backend_id: int, file_id: int, spool_file: Path, blob_hash: str
+) -> tuple[str, str, bool] | None:
+    """Put the spooled bytes on storage without replacing any this row did not
+    put there (or was not uploaded to replace). Returns the hash at the key, the
+    key and whether it was newly made; None when the row is gone."""
+    for _ in range(_STORE_TRIES):
+        _make_room(backend, file_id, blob_hash, taken=None)
+        with base.sync_session() as session:
+            file = session.get(File, file_id)
+            if file is None or file.blob_hash != blob_hash:
+                return None
+            key, replaces = file.storage_path, file.replaces_hash
+        backend.exists(key)  # raises when the storage is away
+        pending_deletes.ensure_free(
+            [(backend_id, key, blob_hash)], [file_id], raise_unreachable=True
+        )
+        with pending_deletes.holding([key]):
+            written = _write_if_ours(backend, key, spool_file, blob_hash, replaces)
+        if written is None:
+            _make_room(backend, file_id, blob_hash, taken=key)
+            continue
+        result, created = written
+        with base.sync_session() as session:
+            file = session.get(File, file_id)
+            moved = file is not None and file.storage_path != key
+            unused = session.scalar(select(File.id).where(File.storage_path == key)) is None
+        if not moved:
+            return result, key, created
+        if created and unused:  # a sibling moved the model while we wrote
+            pending_deletes.remove_own_write(backend, key)
+    raise RuntimeError("could not find a free place for the file; retry")
+
+
+def _write_if_ours(
+    backend: StorageBackend, key: str, spool_file: Path, blob_hash: str, replaces: str | None
+) -> tuple[str, bool] | None:
+    """None when ``key`` holds something else: it is left as it is."""
+    if backend.exists(key):
+        if layout.object_matches(backend, key, blob_hash):
+            return blob_hash, False
+        if replaces is None or not layout.object_matches(backend, key, replaces):
+            return None
+        return backend.write(key, _spool_chunks(spool_file)).hash, False
+    try:
+        return backend.write_new(key, _spool_chunks(spool_file)).hash, True
+    except StorageKeyExists:
+        return None
+
+
+def _make_room(backend: StorageBackend, file_id: int, blob_hash: str, taken: str | None) -> None:
+    """Move what is about to be stored out of the way of what is already there.
+    A model with nothing stored yet whose folder holds anything else gets a free
+    folder, as if it had been created with the storage there; otherwise, when
+    ``taken`` is this file's key, the file gets a free name."""
+    from app.services import library  # local: it imports this module
+
+    with base.sync_session() as session:
+        file = session.get(File, file_id)
+        if file is None:
+            return
+        model_id = session.get_one(Revision, file.revision_id).model_id
+        library.lock_model_row_sync(session, model_id)
+        model = session.get_one(Model, model_id)
+        session.refresh(file)
+        files = session.scalars(
+            select(File).join(Revision).where(Revision.model_id == model_id)
+        ).all()
+        stored = any(f.verified_at is not None for f in files)
+        if not stored and _folder_in_use(backend, model, files):
+            old = f"{model.slug}/"
+            model.slug = library.free_slug_sync(session, backend, model.name)
+            for f in files:
+                if f.storage_path.startswith(old):
+                    f.storage_path = f"{model.slug}/{f.storage_path.removeprefix(old)}"
+            session.commit()
+        elif taken is not None and file.storage_path == taken:
+            folder = taken.removesuffix(file.rel_path)
+            names = [f.rel_path for f in files if f.revision_id == file.revision_id]
+            rel_path = library.free_rel_path(file.rel_path, names)
+            while backend.exists(folder + rel_path):
+                names.append(rel_path)
+                rel_path = library.free_rel_path(file.rel_path, names)
+            file.rel_path, file.storage_path = rel_path, folder + rel_path
+            file.replaces_hash = None
+            session.commit()
+
+
+def _folder_in_use(backend: StorageBackend, model: Model, files: Sequence[File]) -> bool:
+    """Whether the model's folder holds something that is not this model's."""
+    if layout.sidecar_owner(backend, model.slug) == model.id:
+        return False
+    ours: dict[str, set[str]] = {}
+    for f in files:
+        ours.setdefault(f.storage_path, set()).update({f.blob_hash, f.replaces_hash or ""})
+    for entry in backend.walk(model.slug):
+        if PurePosixPath(entry.key).name.startswith(".tdmm-"):
+            continue
+        if not any(layout.object_matches(backend, entry.key, h) for h in ours.get(entry.key, ())):
+            return True
+    return backend.exists(model.slug)  # a plain file where the folder goes
 
 
 def _ensure_sidecar(session: Session, backend: StorageBackend, revision_id: int) -> None:
@@ -62,6 +168,15 @@ def write_model_sidecar(model_id: int) -> None:
             return
         try:
             backend, _ = resolve_default_backend_sync(session, get_settings())
+            files = session.scalars(
+                select(File).join(Revision).where(Revision.model_id == model_id)
+            ).all()
+            # Nothing of this model is there yet: the folder may be someone
+            # else's. With files to come, the store job writes the sidecar.
+            if not any(f.verified_at is not None for f in files) and (
+                files or _folder_in_use(backend, model, [])
+            ):
+                return
             layout.write_sidecar(backend, model.id, model.slug, model.name)
         except Exception:  # noqa: BLE001 -- a scan or the next store writes it
             logger.warning("could not write the sidecar of model %s", model_id, exc_info=True)
@@ -96,20 +211,23 @@ def store_to_backend(job_id: str, file_id: int, spool_path: str, wait: bool = Tr
             storage_path = file.storage_path
             expected_hash = file.blob_hash
 
-        backend.exists(storage_path)  # raises when the storage is away
-        pending_deletes.ensure_free(
-            [(default_backend_id, storage_path, expected_hash)],
-            [file_id],
-            raise_unreachable=True,
-        )
-        result = backend.write(storage_path, _spool_chunks(path))
+        stored = _store(backend, default_backend_id, file_id, path, expected_hash)
+        if stored is None:
+            with base.sync_session() as session:
+                jobs.mark_failed(
+                    session, job_id, "file was superseded by a replacement upload; store aborted"
+                )
+            return
+        result, storage_path, created = stored
 
-        if result.hash != expected_hash:
+        if result != expected_hash:
+            if created:
+                pending_deletes.remove_own_write(backend, storage_path)  # wrong bytes
             with base.sync_session() as session:
                 jobs.mark_failed(
                     session,
                     job_id,
-                    f"hash mismatch: expected {expected_hash}, got {result.hash}",
+                    f"hash mismatch: expected {expected_hash}, got {result}",
                 )
             return  # Spool intentionally kept on disk for retry/debug.
 
@@ -135,6 +253,7 @@ def store_to_backend(job_id: str, file_id: int, spool_path: str, wait: bool = Tr
             now = datetime.now(UTC)
             file.mtime = now
             file.verified_at = now
+            file.replaces_hash = None
             file.backend_id = default_backend_id
             # Get-or-create (upsert-safe): a retry of this same job re-runs
             # the whole write, so a location row from an earlier attempt may
@@ -148,7 +267,6 @@ def store_to_backend(job_id: str, file_id: int, spool_path: str, wait: bool = Tr
                 location.verified_at = now
             session.commit()
             jobs.mark_done(session, job_id)
-            _ensure_sidecar(session, backend, file.revision_id)
             _ensure_sidecar(session, backend, file.revision_id)
             # Kick off this blob's processing pipeline (Task 2). A blob
             # shared by more than one File (dedup) can have this called once

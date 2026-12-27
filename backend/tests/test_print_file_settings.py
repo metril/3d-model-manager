@@ -824,5 +824,10 @@ async def test_embedded_storage_failure_is_cached_briefly(monkeypatch: pytest.Mo
     blob = SimpleNamespace(format=BlobFormat.THREEMF, hash="failhash-1")
     file_settings._failed.clear()
     for _ in range(3):
-        assert await file_settings.embedded_for_file(None, None, SimpleNamespace(), blob) is None
+        assert (
+            await file_settings.embedded_for_file(
+                None, None, SimpleNamespace(verified_at=True), blob
+            )
+            is None
+        )
     assert len(calls) == 1
