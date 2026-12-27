@@ -6,15 +6,44 @@ import { ApiError } from "@/api/client";
 import { useConnections, useRemoveConnection, type Connection } from "@/api/oauth";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { areaLabelKey } from "@/components/settings/apiKeyAreas";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatDate } from "@/lib/format";
+import { formatDateTime, formatRelativeTime } from "@/lib/format";
 import { cleanName } from "@/lib/untrusted";
+
+const MONTH_MS = 30 * 86_400_000;
+
+/** Relative when recent, else date and time; the full time on hover. */
+function When({ iso }: { iso: string }) {
+  const full = formatDateTime(iso);
+  const [now] = useState(() => Date.now());
+  return (
+    <time dateTime={iso} title={full}>
+      {now - new Date(iso).getTime() < MONTH_MS ? formatRelativeTime(iso) : full}
+    </time>
+  );
+}
+
+/** The latest of each tool a person has connected more than once. */
+function newestOfSeveral(list: Connection[]): Set<number> {
+  const groups = new Map<string, Connection[]>();
+  for (const c of list) {
+    const key = JSON.stringify([c.client_host, c.mine ? null : c.username]);
+    groups.set(key, [...(groups.get(key) ?? []), c]);
+  }
+  const ids = new Set<number>();
+  for (const group of groups.values()) {
+    if (group.length > 1) ids.add(group.reduce((a, b) => (Date.parse(b.created_at) > Date.parse(a.created_at) ? b : a)).id);
+  }
+  return ids;
+}
 
 export function ConnectionsCard() {
   const { t } = useTranslation();
   const q = useConnections();
+  const newest = newestOfSeveral(q.data ?? []);
   return (
     <Card>
       <CardHeader>
@@ -33,7 +62,7 @@ export function ConnectionsCard() {
         ) : (
           <ul className="divide-y divide-border">
             {q.data.map((c) => (
-              <Row key={c.id} connection={c} />
+              <Row key={c.id} connection={c} newest={newest.has(c.id)} />
             ))}
           </ul>
         )}
@@ -42,7 +71,7 @@ export function ConnectionsCard() {
   );
 }
 
-function Row({ connection: c }: { connection: Connection }) {
+function Row({ connection: c, newest }: { connection: Connection; newest: boolean }) {
   const { t } = useTranslation();
   const [confirming, setConfirming] = useState(false);
   const remove = useRemoveConnection();
@@ -53,6 +82,11 @@ function Row({ connection: c }: { connection: Connection }) {
       <div className="min-w-0 [overflow-wrap:anywhere]">
         <p className="text-sm font-medium text-foreground">
           {c.client_host}
+          {newest ? (
+            <Badge variant="secondary" className="ms-2 align-middle">
+              {t("mcpOAuth.connections.newest")}
+            </Badge>
+          ) : null}
           {user ? <span className="font-normal text-muted-foreground"> · {t("mcpOAuth.connections.user", { user })}</span> : null}
         </p>
         {name ? (
@@ -62,10 +96,14 @@ function Row({ connection: c }: { connection: Connection }) {
         ) : null}
         <p className="text-xs text-muted-foreground">{c.scopes.map((s) => t(areaLabelKey(s))).join(" · ")}</p>
         <p className="text-xs text-muted-foreground">
-          {t("mcpOAuth.connections.connected", { date: formatDate(c.created_at) })} ·{" "}
-          {c.last_used_at
-            ? t("apiKeys.lastUsed", { date: formatDate(c.last_used_at) })
-            : t("apiKeys.neverUsed")}
+          {t("mcpOAuth.connections.connected")} <When iso={c.created_at} /> ·{" "}
+          {c.last_used_at ? (
+            <>
+              {t("mcpOAuth.connections.lastUsed")} <When iso={c.last_used_at} />
+            </>
+          ) : (
+            t("apiKeys.neverUsed")
+          )}
         </p>
         {remove.isError ? (
           <p role="alert" className="mt-1 text-xs text-destructive">
@@ -78,7 +116,7 @@ function Row({ connection: c }: { connection: Connection }) {
         size="sm"
         variant="outline"
         className="shrink-0 self-start sm:self-center"
-        aria-label={t("mcpOAuth.connections.removeLabel", { host: c.client_host })}
+        aria-label={t("mcpOAuth.connections.removeLabel", { host: c.client_host, date: formatDateTime(c.created_at) })}
         disabled={remove.isPending}
         onClick={() => setConfirming(true)}
       >
@@ -88,11 +126,9 @@ function Row({ connection: c }: { connection: Connection }) {
         open={confirming}
         onOpenChange={setConfirming}
         title={t("mcpOAuth.connections.removeTitle", { host: c.client_host })}
-        description={
-          user
-            ? t("mcpOAuth.connections.removeDescOther", { user })
-            : t("mcpOAuth.connections.removeDesc")
-        }
+        description={`${t("mcpOAuth.connections.connected")} ${formatDateTime(c.created_at)}. ${
+          user ? t("mcpOAuth.connections.removeDescOther", { user }) : t("mcpOAuth.connections.removeDesc")
+        }`}
         confirmLabel={t("common.remove")}
         cancelLabel={t("common.cancel")}
         destructive

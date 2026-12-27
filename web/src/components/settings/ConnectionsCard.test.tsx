@@ -49,10 +49,25 @@ describe("ConnectionsCard", () => {
     expect(screen.queryByText(/User admin/)).not.toBeInTheDocument();
   });
 
+  it("marks only the newest of one person's same tool, with full times on hover", async () => {
+    const at = (id: number, created_at: string, over = {}) => ({ ...MINE, id, created_at, ...over });
+    getMock.mockResolvedValue([
+      at(1, "2026-10-01T08:00:00Z"),
+      at(3, "2026-10-01T09:00:00Z"),
+      at(4, "2026-10-02T09:00:00Z", { mine: false, username: "kim" }),
+    ]);
+    renderIn(<ConnectionsCard />);
+    const badge = await screen.findByText("Newest");
+    expect(screen.getAllByText("Newest")).toHaveLength(1);
+    const times = badge.closest("li")!.querySelectorAll("time");
+    expect(times[0]).toHaveAttribute("datetime", "2026-10-01T09:00:00Z");
+    expect(times[0].title).toMatch(/2026.*\d:\d\d/);
+  });
+
   it("removes only after confirming", async () => {
     getMock.mockResolvedValue([THEIRS]);
     renderIn(<ConnectionsCard />);
-    fireEvent.click(await screen.findByRole("button", { name: "Remove theirs.example.com" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Remove theirs\.example\.com, connected / }));
     expect(deleteMock).not.toHaveBeenCalled();
     const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("for kim");

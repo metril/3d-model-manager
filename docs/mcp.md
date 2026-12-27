@@ -8,7 +8,7 @@ The app has an [MCP](https://modelcontextprotocol.io) server built in. There is 
 
 Connect by signing in. Your AI tool opens the app in your browser, and you choose what it may do. There is no key to copy.
 
-Sign-in has been built to the MCP specification, but none of the tools on this page has been tried with it yet. If yours does not work, [use an API key](#use-an-api-key).
+Sign-in has been built to the MCP specification, but of the tools on this page only Claude Code has been tried with it, on the same computer as the app. If yours does not work, [use an API key](#use-an-api-key).
 
 ### 1. Check that sign-in is available
 
@@ -83,11 +83,13 @@ If you set a **Public URL**, you have to use that hostname. See [Errors](#errors
 
 Any client works if it speaks streamable HTTP, and either signs in or lets you send a header.
 
-With a key, Claude Code is tested with this app. All other setups, and every sign-in setup, follow each vendor's documentation and are untested.
+Claude Code is tested with this app, with a key and with sign-in. All other setups follow each vendor's documentation and are untested.
 
 ### Claude Code
 
 Sign in with the two commands under [Add the server](#2-add-the-server), or run `/mcp` inside Claude Code and follow the steps.
+
+On a computer with no browser, run `claude mcp login --no-browser 3d-models`.
 
 With a key, the command under [Use an API key](#use-an-api-key) expands the variable right away, so the key itself is saved in `~/.claude.json`. To keep the key out of the file, put this in a `.mcp.json` file in your project:
 
