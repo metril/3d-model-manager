@@ -115,7 +115,7 @@ Use it:
 Connect and build:
 
 - [Integrations](docs/integrations.md): Home Assistant, Spoolman, notifications, smart plugs
-- [API](docs/api.md): keys, scopes and routes for scripts
+- [API](docs/api.md): keys, scopes and errors for scripts
 - [AI tools (MCP)](docs/mcp.md): connect an assistant
 - [Development](docs/development.md): build, test and release
 - [ARM64 status](docs/arm64-status.md): why there are no arm64 images

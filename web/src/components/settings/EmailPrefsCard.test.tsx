@@ -55,4 +55,14 @@ describe("EmailPrefsCard", () => {
     renderWithQuery(<EmailPrefsCard />);
     expect(await screen.findByText(/no email address/)).toBeInTheDocument();
   });
+
+  it("offers API key expiry only when the server returns it", async () => {
+    getMock.mockResolvedValue({ ...base, api_key_expiry: false });
+    putMock.mockResolvedValue({ ...base, api_key_expiry: true });
+    renderWithQuery(<EmailPrefsCard />);
+    fireEvent.click(await screen.findByLabelText("API key expiry"));
+    await waitFor(() =>
+      expect(putMock.mock.calls[0][1]).toMatchObject({ api_key_expiry: true, notify_print_complete: true }),
+    );
+  });
 });

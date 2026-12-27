@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Annotated, Literal
+from typing import Annotated, ClassVar, Literal
 
 from pydantic import (
     AfterValidator,
@@ -53,6 +53,13 @@ class _ModelFields(BaseModel):
 
 
 class LibraryModelCreate(_ModelFields):
+    field_docs: ClassVar[dict[str, str]] = {
+        "name": "Model name.",
+        "description": "Model description.",
+        "category_id": "A category id.",
+        "metadata": "Your own key and value pairs.",
+        "tags": "Tag names.",
+    }
     name: Name
     tags: list[TagName] | None = Field(default=None, max_length=100)
 
@@ -60,6 +67,13 @@ class LibraryModelCreate(_ModelFields):
 class LibraryModelPatch(_ModelFields):
     """Only the fields sent are applied; ``tags`` replaces the model's set."""
 
+    field_docs: ClassVar[dict[str, str]] = {
+        "name": "New name.",
+        "description": "Model description.",
+        "category_id": "A category id.",
+        "metadata": "Your own key and value pairs.",
+        "tags": "Replaces the model's tags.",
+    }
     name: Name | None = None
     tags: list[TagName] | None = Field(default=None, max_length=100)
 
@@ -97,6 +111,12 @@ class LibraryModelPage(BaseModel):
 class VersionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    field_docs: ClassVar[dict[str, str]] = {
+        "name": "Version name.",
+        "note": "What changed.",
+        "base_version_id": "The model's current version.",
+        "replace_paths": "Files left out, to upload to the new version.",
+    }
     name: Annotated[Text, Field(max_length=100)] | None = None
     note: Annotated[Text, Field(max_length=2000)] | None = None
     base_version_id: int

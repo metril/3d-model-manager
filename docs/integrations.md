@@ -77,6 +77,7 @@ Events include:
 - low filament and reorder warnings
 - review requests and queue changes
 - failed slices, failed backups, drying runs and smart plug power alerts
+- an API key expiring (7 days and 1 day before) or expired; see [API](api.md#expiry)
 
 Each channel can have quiet hours, send a digest on a schedule, or attach a camera photo where the service supports it. You can reword messages under **Message templates**, and check what was sent in the **Delivery log**.
 

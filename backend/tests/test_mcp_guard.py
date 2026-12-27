@@ -183,6 +183,11 @@ CONDITIONAL = set(
 )
 
 _EXEMPT: dict[str, str] = {
+    "queues a key expiry notification; touches no print or queue entry": """
+        services.key_expiry:_run
+        services.key_expiry:_send
+        services.key_expiry:run_due
+    """,
     "a library scan's own run state, or the colour catalogue": """
         api.housekeeping:update_catalog
         api.scan:trigger_scan

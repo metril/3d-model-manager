@@ -21,7 +21,7 @@ from app.logging_config import LevelPoller, apply_level, configure_logging
 from app.mcp_server import PATH as MCP_PATH
 from app.mcp_server import McpEndpoint
 from app.security_headers import SecurityHeadersMiddleware
-from app.services import offline_watcher, spool, storage_backends
+from app.services import key_expiry, offline_watcher, spool, storage_backends
 from app.services.app_config import get_app_config, seed_app_config, warn_ignored_env
 from app.services.bootstrap import ensure_admin_user
 from app.services.obico import seed_obico_config
@@ -74,6 +74,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await _sync_orcaslicer_proxy(get_settings())
     poll_task = asyncio.create_task(_poll_log_level())
     offline_task = asyncio.create_task(offline_watcher.watch(get_settings().redis_url))
+    expiry_task = asyncio.create_task(key_expiry.watch(get_settings().redis_url))
     from app.services import orcaslicer_proxy
 
     proxy_task = asyncio.create_task(orcaslicer_proxy.watch(get_settings()))
@@ -87,6 +88,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         offline_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await offline_task
+        expiry_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await expiry_task
         await close_orcaslicer_client()
         poll_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):

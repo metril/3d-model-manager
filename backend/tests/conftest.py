@@ -9,10 +9,12 @@ itself.
 
 import asyncio
 import os
+import time
 import warnings
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import blake3
 import httpx
@@ -178,6 +180,16 @@ def _celery_eager_mode() -> None:
 
     celery_app.conf.task_always_eager = True
     celery_app.conf.task_eager_propagates = True
+
+
+@pytest.fixture(autouse=True)
+def _one_rate_limit_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The key rate limit counts per clock minute, so a test that runs across a
+    minute boundary would never hit it. Each test stays in one window."""
+    from app.services import api_key_limit
+
+    now = time.time()
+    monkeypatch.setattr(api_key_limit, "time", SimpleNamespace(time=lambda: now))
 
 
 @pytest.fixture(autouse=True)

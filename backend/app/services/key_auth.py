@@ -8,6 +8,7 @@ imports the routers, which import this module.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC
 from typing import TYPE_CHECKING, Literal
 
 from fastapi import Depends, Header, HTTPException, Request, Response, status
@@ -17,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.models import ApiToken, AuditLog, OAuthGrant, Printer, User
-from app.services import api_key_limit, api_tokens
+from app.services import api_key_limit, api_tokens, key_expiry
 from app.services.permissions import FULL_ACL, load_grants
 
 if TYPE_CHECKING:
@@ -57,7 +58,7 @@ async def authenticate(
 
     key = await api_tokens.verify(db, token)
     if key is None:
-        raise _unauthenticated_bearer()
+        raise await _expired(db, token) or _unauthenticated_bearer()
     if key.scopes is None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "legacy extension tokens are not API keys")
     owner = await db.get(User, key.user_id)
@@ -81,6 +82,25 @@ async def authenticate(
         ids = (await db.execute(select(Printer.id))).scalars().all()
         acl = dict.fromkeys(ids, FULL_ACL)
     return build_auth("key", key, owner, groups, owner_perms, acl)
+
+
+async def _expired(db: AsyncSession, token: str) -> HTTPException | None:
+    """The 401 that says so, for the holder of a key that has expired."""
+    key = await api_tokens.expired_key(db, token)
+    if key is None:
+        return None
+    owner = await db.get(User, key.user_id)
+    if owner is None or not owner.is_active:
+        return None
+    on = key_expiry.human_date(key.expires_at, await key_expiry.app_zone(db))
+    return HTTPException(
+        status.HTTP_401_UNAUTHORIZED,
+        f"This API key expired on {on}",
+        headers={
+            "WWW-Authenticate": "Bearer",
+            "X-API-Key-Expired": key.expires_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        },
+    )
 
 
 def build_auth(kind, key, owner, groups, owner_perms, acl) -> KeyAuth:
@@ -108,6 +128,9 @@ async def require_key(
 
     token = extract_credential(authorization, x_api_key)
     return await authenticate(db, settings, token, response)
+
+
+require_key.x_scope = "any"  # read by services.ext_openapi
 
 
 async def record_audit(

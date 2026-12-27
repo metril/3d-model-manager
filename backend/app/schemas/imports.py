@@ -13,15 +13,19 @@ NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length
 
 
 class ImportCreate(BaseModel):
-    url: NonEmptyStr
+    url: NonEmptyStr = Field(description="Gallery page to import.")
     # Browser-extension save options: a followed (local) collection to file the
     # model under and tag names to apply once the import completes.
-    collection_id: int | None = None
+    collection_id: int | None = Field(None, description="Followed collection to file it under.")
     tags: list[
         Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
-    ] = Field(default_factory=list, max_length=20)
+    ] = Field(
+        default_factory=list, max_length=20, description="Tags to add when the import finishes."
+    )
     # Per-import override of the `makerworld_profiles` setting (MakerWorld only).
-    profile_filter: Literal["all", "owned"] | None = None
+    profile_filter: Literal["all", "owned"] | None = Field(
+        None, description="MakerWorld only: which print profiles to fetch."
+    )
 
 
 class ImportOut(BaseModel):

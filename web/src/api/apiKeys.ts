@@ -76,3 +76,12 @@ export function useRotateApiKey() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: apiKeysQueryOptions.queryKey }),
   });
 }
+
+export function useExtendApiKey() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, expires_in_days }: { id: number; expires_in_days: number }) =>
+      api.post<ApiKeyOut>("/settings/api-keys/" + id + "/extend", { expires_in_days }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: apiKeysQueryOptions.queryKey }),
+  });
+}

@@ -1,5 +1,6 @@
 """Per-user email notification preferences (T8a). Session-only: every user
-manages their own row; emails go to the starter of a print job."""
+manages their own row; print emails go to the job's starter, key expiry
+emails to the key's owner."""
 
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ PREF_FIELDS = (
     "notify_print_complete",
     "notify_print_failed",
     "notify_print_stopped",
+    "api_key_expiry",
 )
 
 
@@ -29,6 +31,7 @@ class EmailPrefs(BaseModel):
     notify_print_complete: bool = False
     notify_print_failed: bool = False
     notify_print_stopped: bool = False
+    api_key_expiry: bool = False
 
 
 class EmailPrefsOut(EmailPrefs):

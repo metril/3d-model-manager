@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from sqlalchemy import select
 
 from app.config import get_settings
-from app.models.auth import User
+from app.models.auth import ApiToken, User
 from app.models.notify import (
     NotificationChannel,
     NotificationLog,
@@ -113,6 +113,36 @@ def email_job_owner(item: dict) -> bool:
         return False
 
 
+KEY_EVENTS = ("api_key_expiring", "api_key_expired")
+
+
+def email_key_owner(item: dict) -> bool:
+    """Email a key's owner about its expiry when they opted in. Never raises."""
+    payload = item.get("payload") or {}
+    if item.get("event") not in KEY_EVENTS or not payload.get("key_id"):
+        return False
+    try:
+        with base.sync_session() as s:
+            if not get_server_config_sync(s).smtp.configured:
+                return False
+            key = s.get(ApiToken, int(payload["key_id"]))
+            user = s.get(User, key.user_id) if key else None
+            if user is None or not user.is_active or not user.email:
+                return False
+            pref = s.scalar(
+                select(UserEmailPreference).where(UserEmailPreference.user_id == user.id)
+            )
+            if pref is None or not pref.api_key_expiry:
+                return False
+            title, body = build_message(s, item["event"], None, payload)
+            to = str(user.email)
+        mailer.send(to, title, body)
+        return True
+    except Exception as exc:
+        log.warning("notify: key owner email failed: %s", type(exc).__name__)
+        return False
+
+
 @celery_app.task(name="app.tasks.notify.deliver_pending")
 def deliver_pending() -> int:
     """Items move queue -> processing (LMOVE) and are only removed once their
@@ -152,6 +182,7 @@ def deliver_pending() -> int:
                     )
                     dispatched += 1
             email_job_owner(it)
+            email_key_owner(it)
             r.lrem(PROCESSING_KEY, 1, raw)
         return dispatched
     finally:

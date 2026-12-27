@@ -12,7 +12,17 @@ import contextlib
 from collections.abc import AsyncIterator, Callable, Coroutine
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    Header,
+    HTTPException,
+    Path,
+    Query,
+    Request,
+    Response,
+    status,
+)
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
@@ -34,6 +44,7 @@ from app.schemas.ext_library import (
 )
 from app.schemas.uploads import DuplicateUploadOut
 from app.services import library_ops, transfer_tickets
+from app.services.ext_openapi import errors
 from app.services.key_auth import KeyAuth, audit, record_audit, require_key
 from app.services.library_ops import Actor, OpError
 
@@ -143,25 +154,44 @@ async def transfer_actor(
         yield actor
 
 
-router = APIRouter(prefix="/ext/v2/library", tags=["library"], route_class=LibraryRoute)
+library_actor.x_scope = transfer_actor.x_scope = "library"  # read by services.ext_openapi
+
+router = APIRouter(prefix="/ext/v2/library", tags=["Library"], route_class=LibraryRoute)
 
 DB = Annotated[AsyncSession, Depends(get_db)]
 Config = Annotated[Settings, Depends(get_settings)]
 Key = Annotated[Actor, Depends(library_actor)]
 TransferKey = Annotated[Actor, Depends(transfer_actor)]
 
+ModelId = Annotated[int, Path(description="Model id.")]
+VersionId = Annotated[int, Path(description="Version id.")]
+FileId = Annotated[int, Path(description="File id.")]
 
-@router.get("/models", response_model=LibraryModelPage)
+_NO_MODEL = "No such model."
+_NOT_OWNER = "Only the model's creator can change it."
+
+
+def _example(value: dict) -> dict:
+    return {"requestBody": {"content": {"application/json": {"example": value}}}}
+
+
+@router.get(
+    "/models",
+    response_model=LibraryModelPage,
+    summary="Search models",
+    description="Lists models, newest changes first, with optional filters.",
+    response_description="One page of models and the total count.",
+)
 async def list_models(
     db: DB,
     settings: Config,
     actor: Key,
-    q: str | None = None,
-    tag: str | None = None,
-    category_id: int | None = None,
-    mine: bool = False,
-    page: int = 1,
-    page_size: int = 50,
+    q: Annotated[str | None, Query(description="Search text.")] = None,
+    tag: Annotated[str | None, Query(description="Only models with this tag.")] = None,
+    category_id: Annotated[int | None, Query(description="Only this category.")] = None,
+    mine: Annotated[bool, Query(description="Only models you created.")] = False,
+    page: Annotated[int, Query(description="Page number, from 1.")] = 1,
+    page_size: Annotated[int, Query(description="Models per page, up to 100.")] = 50,
 ):
     return await library_ops.list_models(
         db,
@@ -176,25 +206,57 @@ async def list_models(
     )
 
 
-@router.post("/models", status_code=status.HTTP_201_CREATED, response_model=LibraryModelDetail)
+@router.post(
+    "/models",
+    status_code=status.HTTP_201_CREATED,
+    response_model=LibraryModelDetail,
+    summary="Create a model",
+    description="Creates a model you own, with optional category, tags and metadata.",
+    response_description="The new model.",
+    openapi_extra=_example(
+        {"name": "Desk hook", "description": "For headphones", "tags": ["desk"]}
+    ),
+)
 async def create_model(payload: LibraryModelCreate, db: DB, settings: Config, actor: Key):
     return await library_ops.create_model(db, settings, actor, payload)
 
 
-@router.get("/models/{model_id}", response_model=LibraryModelDetail)
-async def get_model(model_id: int, db: DB, settings: Config, actor: Key):
+@router.get(
+    "/models/{model_id}",
+    response_model=LibraryModelDetail,
+    summary="Get a model",
+    description="One model with its category, tags and metadata.",
+    response_description="The model.",
+    responses=errors({404: _NO_MODEL}),
+)
+async def get_model(model_id: ModelId, db: DB, settings: Config, actor: Key):
     return await library_ops.get_model(db, settings, actor, model_id)
 
 
-@router.patch("/models/{model_id}", response_model=LibraryModelDetail)
+@router.patch(
+    "/models/{model_id}",
+    response_model=LibraryModelDetail,
+    summary="Change a model",
+    description="Changes only the fields sent. `tags` replaces the model's tags.",
+    response_description="The changed model.",
+    responses=errors({403: _NOT_OWNER, 404: _NO_MODEL}),
+    openapi_extra=_example({"description": "Fits a 25 mm desk", "tags": ["desk", "audio"]}),
+)
 async def update_model(
-    model_id: int, payload: LibraryModelPatch, db: DB, settings: Config, actor: Key
+    model_id: ModelId, payload: LibraryModelPatch, db: DB, settings: Config, actor: Key
 ):
     return await library_ops.update_model(db, settings, actor, model_id, payload)
 
 
-@router.get("/models/{model_id}/versions", response_model=list[VersionOut])
-async def list_versions(model_id: int, db: DB, settings: Config, actor: Key):
+@router.get(
+    "/models/{model_id}/versions",
+    response_model=list[VersionOut],
+    summary="List versions",
+    description="The versions of a model. Only the current one can be written to.",
+    response_description="The versions.",
+    responses=errors({404: _NO_MODEL}),
+)
+async def list_versions(model_id: ModelId, db: DB, settings: Config, actor: Key):
     return await library_ops.list_versions(db, settings, actor, model_id)
 
 
@@ -202,15 +264,35 @@ async def list_versions(model_id: int, db: DB, settings: Config, actor: Key):
     "/models/{model_id}/versions",
     status_code=status.HTTP_201_CREATED,
     response_model=VersionCreated,
+    summary="Create a version",
+    description="Creates the next version from the current one. To change a file, name its path "
+    "in `replace_paths` and then upload it to the new version.",
+    response_description="The new version and the paths waiting for an upload.",
+    responses=errors(
+        {
+            403: _NOT_OWNER,
+            404: _NO_MODEL,
+            409: "The base is not the current version, a file is in use, or files are still "
+            "being stored (see Retry-After).",
+        }
+    ),
+    openapi_extra=_example({"base_version_id": 12, "replace_paths": ["lid.stl"]}),
 )
 async def create_version(
-    model_id: int, payload: VersionCreate, db: DB, settings: Config, actor: Key
+    model_id: ModelId, payload: VersionCreate, db: DB, settings: Config, actor: Key
 ):
     return await library_ops.create_version(db, settings, actor, model_id, payload)
 
 
-@router.get("/versions/{version_id}", response_model=VersionDetail)
-async def get_version(version_id: int, db: DB, settings: Config, actor: Key):
+@router.get(
+    "/versions/{version_id}",
+    response_model=VersionDetail,
+    summary="Get a version",
+    description="The files of a version and their conversion state.",
+    response_description="The version.",
+    responses=errors({404: "No such version."}),
+)
+async def get_version(version_id: VersionId, db: DB, settings: Config, actor: Key):
     return await library_ops.get_version(db, settings, actor, version_id)
 
 
@@ -218,6 +300,21 @@ async def get_version(version_id: int, db: DB, settings: Config, actor: Key):
     "/versions/{version_id}/files",
     status_code=status.HTTP_201_CREATED,
     response_model=LibraryUploadOut,
+    summary="Upload a new file",
+    description="Send the file as the raw body. It adds a new path to the current version and "
+    "never overwrites.",
+    response_description="The stored file.",
+    responses=errors(
+        {
+            400: "The body is empty.",
+            403: _NOT_OWNER,
+            404: "No such version.",
+            409: "The path exists, the version is not current, or the same content is already "
+            "in the library (send allow_duplicate=true).",
+            413: "The file is too large.",
+            503: "The upload could not be stored or queued. Retry.",
+        }
+    ),
     openapi_extra={
         "requestBody": {
             "required": True,
@@ -226,13 +323,15 @@ async def get_version(version_id: int, db: DB, settings: Config, actor: Key):
     },
 )
 async def upload_file(
-    version_id: int,
-    path: str,
+    version_id: VersionId,
+    path: Annotated[str, Query(description="Path of the file inside the version.")],
     request: Request,
     db: DB,
     settings: Config,
     actor: TransferKey,
-    allow_duplicate: bool = False,
+    allow_duplicate: Annotated[
+        bool, Query(description="Store it even if the library already has this content.")
+    ] = False,
 ):
     if "replace" in request.query_params:
         raise OpError(
@@ -250,16 +349,37 @@ async def upload_file(
     return result
 
 
-@router.get("/files/{file_id}/content", response_class=StreamingResponse)
-async def download_file(file_id: int, db: DB, settings: Config, actor: TransferKey):
+@router.get(
+    "/files/{file_id}/content",
+    response_class=StreamingResponse,
+    summary="Download a file",
+    description="The file as it was uploaded.",
+    responses={
+        200: {"description": "The file.", "content": {"application/octet-stream": {}}},
+        **errors({404: "No such file.", 409: "Still being processed. See Retry-After."}),
+    },
+)
+async def download_file(file_id: FileId, db: DB, settings: Config, actor: TransferKey):
     return await library_ops.download_file(db, settings, actor, file_id)
 
 
-@router.get("/categories", response_model=list[NamedOut])
+@router.get(
+    "/categories",
+    response_model=list[NamedOut],
+    summary="List categories",
+    description="The categories a model can be put in.",
+    response_description="The categories.",
+)
 async def list_categories(db: DB, settings: Config, actor: Key):
     return await library_ops.list_categories(db, settings, actor)
 
 
-@router.get("/tags", response_model=list[NamedOut])
+@router.get(
+    "/tags",
+    response_model=list[NamedOut],
+    summary="List tags",
+    description="The tags in use.",
+    response_description="The tags.",
+)
 async def list_tags(db: DB, settings: Config, actor: Key):
     return await library_ops.list_tags(db, settings, actor)

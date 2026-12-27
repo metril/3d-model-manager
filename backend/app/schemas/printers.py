@@ -485,16 +485,18 @@ def status_from_state(state: dict) -> PrinterStatusOut:
 
 
 class PrintRequest(BaseModel):
-    file_id: int
-    plate: int = 1
-    subtask_name: str | None = None
-    use_ams: bool = False
-    ams_mapping: list[int] = Field(default_factory=lambda: [0])
-    bed_levelling: bool = True
-    flow_cali: bool = True
-    timelapse: bool = False
+    file_id: int = Field(description="A sliced .gcode.3mf file.")
+    plate: int = Field(1, description="Plate number.")
+    subtask_name: str | None = Field(None, description="Job name shown on the printer.")
+    use_ams: bool = Field(False, description="Feed from the AMS.")
+    ams_mapping: list[int] = Field(
+        default_factory=lambda: [0], description="AMS tray for each filament slot."
+    )
+    bed_levelling: bool = Field(True, description="Level the bed first.")
+    flow_cali: bool = Field(True, description="Calibrate flow first.")
+    timelapse: bool = Field(False, description="Record a timelapse.")
     # Explicit "plate is clear, print anyway" (needs printer control access).
-    plate_cleared: bool = False
+    plate_cleared: bool = Field(False, description="The plate is clear: print anyway.")
 
 
 class PrintJobOut(BaseModel):

@@ -449,6 +449,12 @@ const settingsRoute = createRoute({
   component: lazyRouteComponent(() => import("@/pages/SettingsPage"), "SettingsPage"),
 });
 
+const apiDocsRoute = createRoute({
+  getParentRoute: () => authenticatedRoute,
+  path: "/api-docs",
+  component: lazyRouteComponent(() => import("@/pages/ApiDocsPage"), "ApiDocsPage"),
+});
+
 const externalLinkRoute = createRoute({
   getParentRoute: () => authenticatedRoute,
   path: "/external/$id",
@@ -496,5 +502,6 @@ export const routeTree = rootRoute.addChildren([
     statsRoute,
     settingsRoute,
     externalLinkRoute,
+    apiDocsRoute,
   ]),
 ]);

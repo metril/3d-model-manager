@@ -176,5 +176,8 @@ class McpEndpoint:
         except HTTPException as exc:
             if exc.status_code == 401 and offer is not None:
                 sent = bool(authorization or api_key)
-                exc.headers = {"WWW-Authenticate": oauth.challenge(offer, token_sent=sent)}
+                exc.headers = {
+                    **(exc.headers or {}),
+                    "WWW-Authenticate": oauth.challenge(offer, token_sent=sent),
+                }
             raise

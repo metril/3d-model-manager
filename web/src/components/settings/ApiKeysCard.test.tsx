@@ -2,9 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ApiError } from "@/api/client";
+
 import { ApiKeysCard } from "@/components/settings/ApiKeysCard";
-import { ApiReferenceCard } from "@/components/settings/ApiReferenceCard";
-import { ENDPOINTS, curlFor } from "@/components/settings/apiKeysDocs";
 
 const { getMock, postMock, deleteMock } = vi.hoisted(() => ({
   getMock: vi.fn(),
@@ -29,7 +29,6 @@ function renderCard() {
   return render(
     <QueryClientProvider client={queryClient}>
       <ApiKeysCard />
-      <ApiReferenceCard />
     </QueryClientProvider>,
   );
 }
@@ -184,15 +183,52 @@ describe("ApiKeysCard", () => {
     await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/settings/api-keys/1"));
   });
 
-  it("documents every endpoint with a curl example", async () => {
+  it("offers Extend on the owner's unexpired keys that have an expiry", async () => {
+    const days = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
+    getMock.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === "/printers"
+          ? []
+          : [
+              { ...KEY, expires_at: days(60) },
+              { ...KEY, id: 2, label: "Never" },
+              { ...KEY, id: 3, label: "Bobs", user_id: 2, expires_at: days(5) },
+              { ...KEY, id: 4, label: "Gone", expires_at: "2020-01-01T00:00:00Z" },
+            ],
+      ),
+    );
+    postMock.mockResolvedValue(KEY);
     renderCard();
     await screen.findByText("Home Assistant");
-    expect(screen.getByText("API reference")).toBeInTheDocument();
-    for (const e of ENDPOINTS) {
-      expect(curlFor(e, "http://x")).toContain('-H "X-API-Key: $TDMM_KEY"');
-    }
-    expect(curlFor(ENDPOINTS[2], "http://x")).toBe(
-      'curl -X POST -H "X-API-Key: $TDMM_KEY" "http://x/api/ext/v2/printers/1/pause"',
+    fireEvent.click(screen.getByRole("button", { name: "Extend" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("option", { name: "30 days" })).toBeDisabled();
+    expect(within(dialog).getByLabelText("Extend by")).toHaveValue("90");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Extend" }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/settings/api-keys/1/extend", { expires_in_days: 90 }));
+  });
+
+  it("says when no choice would be later than the current expiry", async () => {
+    const far = new Date(Date.now() + 400 * 86_400_000).toISOString();
+    getMock.mockImplementation((path: string) =>
+      Promise.resolve(path === "/printers" ? [] : [{ ...KEY, expires_at: far }]),
     );
+    renderCard();
+    fireEvent.click(await screen.findByRole("button", { name: "Extend" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/would be later/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Extend" })).toBeDisabled();
+  });
+
+  it("says why an extension failed", async () => {
+    const soon = new Date(Date.now() + 86_400_000 * 2).toISOString();
+    getMock.mockImplementation((path: string) =>
+      Promise.resolve(path === "/printers" ? [] : [{ ...KEY, expires_at: soon }]),
+    );
+    postMock.mockRejectedValue(new ApiError(409, "key has expired"));
+    renderCard();
+    fireEvent.click(await screen.findByRole("button", { name: "Extend" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Extend" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("key has expired");
   });
 });
