@@ -3,7 +3,7 @@
 # exactly this reason -- the image needs both backend/ and web/.)
 
 # ---- Stage 1: build the frontend SPA ---------------------------------
-FROM node:26-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS web-build
+FROM node:26-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818 AS web-build
 
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
@@ -19,7 +19,7 @@ RUN npm run build
 # base -- copying it in would fail to run at all. Building from source on
 # the SAME base image as the runtime stage guarantees glibc compatibility
 # and, as a bonus, covers arm64 too (the prebuilt zip is amd64-only).
-FROM python:3.12-slim-trixie@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12fcd0a3d74c21a5b93a54 AS gltfpack-build
+FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS gltfpack-build
 
 RUN apt-get update && apt-get install -y --no-install-recommends git cmake g++ make
 
@@ -31,7 +31,7 @@ RUN cmake -S /src -B /build -DMESHOPT_BUILD_GLTFPACK=ON -DCMAKE_BUILD_TYPE=Relea
     && cmake --build /build --target gltfpack -j"$(nproc)"
 
 # ---- Stage 3: python runtime -------------------------------------------
-FROM python:3.12-slim-trixie@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12fcd0a3d74c21a5b93a54 AS runtime
+FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS runtime
 
 # uv is copied in as a static binary from its own distroless image (SPEC
 # Task 9), not pip-installed.

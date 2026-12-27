@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import { useState } from "react";
 import { PencilIcon, Trash2Icon } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -25,7 +26,7 @@ const TASK_GRID_CONTROL =
   "grid-cols-[5rem_1.75rem_1.75rem_minmax(0,1fr)] @xl:grid-cols-[minmax(0,1fr)_5.5rem_1.75rem_1.75rem_6.5rem]";
 const TASK_GRID_VIEW = "grid-cols-[6.5rem_minmax(0,1fr)] @xl:grid-cols-[minmax(0,1fr)_6.5rem]";
 
-function remaining(task: MaintenanceTask, t: (key: string, opts?: Record<string, unknown>) => string): string {
+function remaining(task: MaintenanceTask, t: TFunction): string {
   const parts: string[] = [];
   if (task.hours_remaining != null) {
     const h = Math.abs(task.hours_remaining).toFixed(1);

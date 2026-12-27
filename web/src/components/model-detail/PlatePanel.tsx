@@ -1,10 +1,11 @@
+import type { TFunction } from "i18next";
 import { lazy, Suspense, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ImageIcon, LayersIcon, LoaderCircleIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { formatCost, humanizeDuration } from "@/lib/format";
-import { plateLabel, safeColour, setSelectedPlate, type TFn, useIsActiveViewerBlob, useSelectedPlate } from "@/components/viewer/plates";
+import { plateLabel, safeColour, setSelectedPlate, useIsActiveViewerBlob, useSelectedPlate } from "@/components/viewer/plates";
 import { cn } from "@/lib/utils";
 import type { FileOut, PlateOut } from "@/api/types";
 
@@ -45,7 +46,7 @@ function metaLine(file: FileOut): string | null {
  * Est. cost: N.NN]`, skipping any part whose source value is null (Task 9
  * brief; the cost segment is the server-computed `est_cost`, shown when
  * non-null). */
-function plateCaption(plate: PlateOut, t: TFn): string {
+function plateCaption(plate: PlateOut, t: TFunction): string {
   const parts = [
     plateLabel(plate, t),
     plate.prediction_s !== null ? humanizeDuration(plate.prediction_s) : null,

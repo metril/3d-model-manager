@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import type { TagCounts, TagOut } from "@/api/types";
 
 export type SortKey = "name" | keyof TagCounts;
@@ -30,7 +31,7 @@ export function filterAndSort(
 }
 
 export function plural(
-  t: (key: string, opts?: Record<string, unknown>) => string,
+  t: TFunction,
   base: string,
   count: number,
   extra: Record<string, unknown> = {},

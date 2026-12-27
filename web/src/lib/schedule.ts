@@ -1,5 +1,6 @@
 /** T4 scheduling helpers: `datetime-local` <-> ISO UTC, and the draft shape
  * the PrintDialog / batch dialog / inline popover share. */
+import type { TFunction } from "i18next";
 import type { PreheatOverride, QueueEntry, QueueSchedulingFields } from "@/api/types";
 
 export interface ScheduleDraft {
@@ -118,7 +119,7 @@ export function entryDraft(entry: QueueEntry): ScheduleDraft {
 export function schedulingSummary(
   draft: ScheduleDraft,
   batch: BatchChoice,
-  t: (k: string, o?: Record<string, unknown>) => string,
+  t: TFunction,
 ): string {
   const parts: string[] = [];
   const iso = localToIso(draft.startAt);
