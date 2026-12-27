@@ -29,18 +29,22 @@ async def _drive(db_session, tmp_path):
     return root
 
 
-async def test_missing_root_refuses_uploads(authenticated_client, db_session, tmp_path):
+async def test_a_missing_root_takes_the_upload_and_creates_nothing(
+    authenticated_client, db_session, tmp_path
+):
     root = await _drive(db_session, tmp_path)
     model = await _model(authenticated_client)
     shutil.rmtree(root, ignore_errors=True)
 
     r = await authenticated_client.put(_url(model), content=corpus.box_stl())
 
-    assert r.status_code == 503 and "not connected" in r.json()["detail"], r.text
+    assert r.status_code == 201, r.text
     assert not root.exists()
 
 
-async def test_empty_mount_point_refuses_uploads(authenticated_client, db_session, tmp_path):
+async def test_nothing_is_written_to_an_empty_mount_point(
+    authenticated_client, db_session, tmp_path
+):
     root = await _drive(db_session, tmp_path)
     model = await _model(authenticated_client)
     assert (
@@ -53,7 +57,7 @@ async def test_empty_mount_point_refuses_uploads(authenticated_client, db_sessio
         _url(model, "b.stl") + "&allow_duplicate=true", content=corpus.box_stl()
     )
 
-    assert r.status_code == 503 and "not connected" in r.json()["detail"], r.text
+    assert r.status_code == 201, r.text
     assert list(root.iterdir()) == []
 
 
@@ -81,12 +85,14 @@ async def test_leftovers_do_not_make_a_mount_point_connected(
     (root / "lost+found").mkdir()
     (root / ".tdmm-probe-1").write_bytes(b"x")
     r = await authenticated_client.put(_again(model), content=body)
-    assert r.status_code == 503, r.text
+    assert r.status_code == 201, r.text
+    assert sorted(p.name for p in root.iterdir()) == [".tdmm-probe-1", "lost+found"]
 
     # The way forward for someone who means to start empty.
     (root / "start").mkdir()
-    r = await authenticated_client.put(_again(model), content=body)
+    r = await authenticated_client.put(_again(model, "c.stl"), content=body)
     assert r.status_code == 201, r.text
+    assert len(list(root.rglob("c.stl"))) == 1
 
 
 async def test_restore_before_the_files(authenticated_client, db_session, tmp_path):
@@ -95,7 +101,6 @@ async def test_restore_before_the_files(authenticated_client, db_session, tmp_pa
     root.mkdir()
     url = f"/api/files/{file_id}/download"
     assert (await authenticated_client.get(url)).status_code == 503
-    assert (await authenticated_client.put(_again(model), content=body)).status_code == 503
     root.rmdir()
     (tmp_path / "elsewhere").rename(root)
     assert (await authenticated_client.get(url)).content == body
@@ -183,7 +188,6 @@ async def test_moved_by_hand_then_edited(authenticated_client, db_session, tmp_p
     root, model, row, file_id, body = await _stored(authenticated_client, db_session, tmp_path)
     moved = tmp_path / "moved"
     root.rename(moved)
-    assert (await authenticated_client.put(_again(model), content=body)).status_code == 503
 
     r = await _move(authenticated_client, row, moved)
     assert r.status_code == 200, r.text

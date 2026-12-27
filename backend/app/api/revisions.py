@@ -27,7 +27,6 @@ from app.models import AssemblyThumb, Revision
 from app.models.enums import DerivativeStatus
 from app.schemas.library import DiffResponse, RevisionCreate, RevisionDetail, RevisionSummary
 from app.services import derivatives, library
-from app.services.storage_backends import wait_for_write
 from app.storage.base import StorageBackend
 from app.tasks.pipeline import requeue_missing_assembly
 
@@ -56,7 +55,6 @@ async def create_revision(
     settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_session),
 ) -> RevisionDetail:
-    await wait_for_write(db, backend)
     model = await library.get_model_by_id(db, model_id)
     require_owner_or_admin(ctx, model.created_by_user_id, "add a revision to")
     revision = await library.create_revision(

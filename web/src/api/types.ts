@@ -236,6 +236,7 @@ export interface FileOut {
   kind: BlobKind;
   mtime: string | null;
   verified_at: string | null;
+  waiting_for_storage?: boolean;
   meta: BlobMetaOut | null;
   thumb_ready: boolean;
   glb_status: GlbStatus | null;

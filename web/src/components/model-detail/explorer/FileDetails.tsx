@@ -94,7 +94,7 @@ export function FileDetails({ file, model }: { file: FileOut; model: ModelDetail
         <Field label={t("explorer.details.path")}>
           <span className="font-mono text-xs">{file.rel_path}</span>
         </Field>
-        <Field label={t("explorer.details.status")}>{file.verified_at ? t("explorer.stored") : t("explorer.processing")}</Field>
+        <Field label={t("explorer.details.status")}>{file.verified_at ? t("explorer.stored") : t(file.waiting_for_storage ? "explorer.waitingForStorage" : "explorer.processing")}</Field>
         <Field label={t("explorer.details.size")}>
           {humanizeBytes(file.size)} · {formatDateTime(file.mtime)}
         </Field>

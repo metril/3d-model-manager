@@ -342,16 +342,22 @@ async def create_model(
     db.add(revision)
     await db.flush()
 
-    def _write_storage() -> None:
-        backend.mkdirs(layout.revision_dir_key(slug, revision.dir_name))
-        layout.write_sidecar(backend, model.id, slug, model.name)
-
-    await anyio.to_thread.run_sync(_write_storage)
-
     model.current_revision_id = revision.id
     if commit:
         await db.commit()
+        queue_sidecar(model.id)
     return model
+
+
+def queue_sidecar(model_id: int) -> None:
+    """Have a worker (re)write the model's sidecar: storage may be away."""
+    from app.tasks import celery_app as _celery_app  # noqa: F401  (must load before ingest: cycle)
+    from app.tasks.ingest import write_model_sidecar
+
+    try:
+        write_model_sidecar.delay(model_id)
+    except Exception:  # noqa: BLE001 -- a scan or the next store writes it
+        log.warning("could not queue the sidecar of model %s", model_id, exc_info=True)
 
 
 def _unique_slug_sync(session: SyncSession, backend: StorageBackend, name: str) -> str:
@@ -425,8 +431,6 @@ def create_imported_model_sync(
     revision = Revision(model_id=model.id, number=1, name=initial_revision_name, dir_name=dir_name)
     session.add(revision)
     session.flush()
-    backend.mkdirs(layout.revision_dir_key(slug, dir_name))
-    layout.write_sidecar(backend, model.id, slug, model.name)
     for tag_name in tags:
         tag_name = tag_name.strip()
         if not tag_name:
@@ -685,16 +689,9 @@ async def patch_model(
     # (`metadata` is reserved on `Base`).
     if "metadata" in changes:
         model.metadata_json = changes["metadata"]
-    # The database accepts the change before anything is written to storage.
-    await db.flush()
-    if name_changing:
-        # Storage side effect before the commit (module docstring's ordering
-        # rule): if the sidecar write fails, the request fails and nothing
-        # about it is committed.
-        await anyio.to_thread.run_sync(
-            layout.write_sidecar, backend, model.id, model.slug, model.name
-        )
     await db.commit()
+    if name_changing:
+        queue_sidecar(model.id)
     if "category_id" in changes:
         # `expire_on_commit=False` (app.db.get_sessionmaker) means the
         # already-loaded `category` relationship would otherwise keep
@@ -1521,9 +1518,15 @@ async def build_revision_detail(
     from app.services import design_sources
 
     source_labels = await design_sources.labels_for(db, revision.id)
+    unverified = [f.id for f in sorted_files if f.verified_at is None]
+    waiting: set[int] = set()
+    if unverified:
+        stmt = jobs_service.waiting_store_jobs(Job.subject_id).where(Job.subject_id.in_(unverified))
+        waiting = set(await db.scalars(stmt))
     files = []
     for f in sorted_files:
         out = FileOut.from_model(f, enrichments.get(f.blob_hash))
+        out.waiting_for_storage = f.id in waiting
         out.design_source_label = source_labels.get(f.rel_path)
         out.tag_refs = file_refs.get(f.rel_path, [])
         out.embedded = embedded.get(f.id)
@@ -1876,14 +1879,6 @@ async def create_revision(
     )
 
     def _snapshot_copy() -> None:
-        if not old_files:
-            # Nothing to inherit a backend from -- an empty new revision
-            # still needs its directory to exist on the default write
-            # backend.
-            backend.mkdirs(layout.revision_dir_key(model.slug, dir_name))
-            return
-        for be in backend_by_id.values():
-            be.mkdirs(layout.revision_dir_key(model.slug, dir_name))
         for old_file in old_files:
             be = backend_by_id[old_file_backend_id[old_file.id]]
             new_key = layout.file_key(model.slug, dir_name, old_file.rel_path)

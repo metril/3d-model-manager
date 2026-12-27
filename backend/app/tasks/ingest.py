@@ -20,10 +20,13 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
+from sqlalchemy.orm import Session
+
 from app.config import get_settings
-from app.models import File, FileLocation
-from app.services import jobs, pending_deletes
+from app.models import File, FileLocation, Model, Revision
+from app.services import jobs, layout, pending_deletes
 from app.services.storage_backends import resolve_default_backend_sync
+from app.storage.base import StorageBackend
 from app.tasks import base, pipeline
 from app.tasks.celery_app import celery_app
 
@@ -39,6 +42,29 @@ def _spool_chunks(path: Path) -> Iterator[bytes]:
             if not chunk:
                 break
             yield chunk
+
+
+def _ensure_sidecar(session: Session, backend: StorageBackend, revision_id: int) -> None:
+    """Best effort: a model taken in while its drive was away has none yet."""
+    try:
+        model = session.get(Model, session.get_one(Revision, revision_id).model_id)
+        if model is not None and not backend.exists(layout.sidecar_key(model.slug)):
+            layout.write_sidecar(backend, model.id, model.slug, model.name)
+    except Exception:  # noqa: BLE001 -- a scan repairs it
+        logger.warning("could not write a model sidecar", exc_info=True)
+
+
+@celery_app.task(name="app.tasks.ingest.write_model_sidecar")
+def write_model_sidecar(model_id: int) -> None:
+    with base.sync_session() as session:
+        model = session.get(Model, model_id)
+        if model is None:
+            return
+        try:
+            backend, _ = resolve_default_backend_sync(session, get_settings())
+            layout.write_sidecar(backend, model.id, model.slug, model.name)
+        except Exception:  # noqa: BLE001 -- a scan or the next store writes it
+            logger.warning("could not write the sidecar of model %s", model_id, exc_info=True)
 
 
 @celery_app.task
@@ -122,6 +148,8 @@ def store_to_backend(job_id: str, file_id: int, spool_path: str, wait: bool = Tr
                 location.verified_at = now
             session.commit()
             jobs.mark_done(session, job_id)
+            _ensure_sidecar(session, backend, file.revision_id)
+            _ensure_sidecar(session, backend, file.revision_id)
             # Kick off this blob's processing pipeline (Task 2). A blob
             # shared by more than one File (dedup) can have this called once
             # per File that uploads it -- self-healing via retry rather than

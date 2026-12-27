@@ -35,9 +35,7 @@ from app.services.storage_backends import (
     connections,
     list_backends,
     overlapping_backends,
-    settle,
 )
-from app.storage import local
 from app.text import plural
 
 BEAT_KEY = "tdmm:hb:beat"
@@ -339,8 +337,6 @@ async def _smtp(cfg: ServerConfig) -> dict[str, ServiceStatus]:
 async def _storage(db: AsyncSession, settings: Settings) -> dict[str, ServiceStatus]:
     """Present only when a folder is not connected or locations overlap."""
     rows = await list_backends(db)
-    await db.commit()  # no connection held while the folders are looked at
-    await settle(settings, rows, local.STATUS_TIMEOUT_S)
     found = await anyio.to_thread.run_sync(connections, settings, rows)
     for state, level, what in (
         (False, "down", "storage not connected"),

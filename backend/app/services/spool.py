@@ -11,6 +11,7 @@ just the job id, e.g. for ``POST /api/jobs/{id}/retry``.
 from __future__ import annotations
 
 import contextlib
+import shutil
 import uuid
 from collections.abc import Iterable
 from pathlib import Path
@@ -42,6 +43,21 @@ def ensure_spool_dir(settings: Settings) -> Path:
     return directory
 
 
+# Kept free on the data volume: the database and Redis live there too.
+RESERVE_BYTES = 1024**3
+
+
+def ensure_space(settings: Settings) -> None:
+    """507 before taking a file in when the data volume is nearly full (files
+    wait in the spool while their storage is away)."""
+    if shutil.disk_usage(ensure_spool_dir(settings)).free < RESERVE_BYTES:
+        raise HTTPException(
+            status.HTTP_507_INSUFFICIENT_STORAGE,
+            "The data volume is nearly full. Free up space, or reconnect the storage "
+            "that files are waiting for, then try again.",
+        )
+
+
 def spool_path(settings: Settings, token: uuid.UUID | str) -> Path:
     """The path a given upload token's spool file lives (or would live) at."""
     return spool_dir(settings) / str(token)
@@ -49,6 +65,7 @@ def spool_path(settings: Settings, token: uuid.UUID | str) -> Path:
 
 # A body that sends nothing for this long is abandoned.
 STALL_TIMEOUT_S = 60
+_SPACE_CHECK_BYTES = 64 * 1024**2
 
 
 async def stream_to_spool(
@@ -69,7 +86,7 @@ async def stream_to_spool(
     it wrote -- callers only need their own cleanup path for failures that
     happen AFTER this returns (see ``app.api.uploads.upload_file``).
     """
-    await anyio.to_thread.run_sync(ensure_spool_dir, settings)
+    await anyio.to_thread.run_sync(ensure_space, settings)
     token = uuid.uuid4()
     path = spool_path(settings, token)
     hasher = blake3()
@@ -88,6 +105,8 @@ async def stream_to_spool(
                     raise HTTPException(status.HTTP_408_REQUEST_TIMEOUT, "upload stalled") from None
                 if not chunk:
                     continue
+                if size // _SPACE_CHECK_BYTES != (size + len(chunk)) // _SPACE_CHECK_BYTES:
+                    await anyio.to_thread.run_sync(ensure_space, settings)
                 size += len(chunk)
                 if max_size is not None and size > max_size:
                     raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, "upload too large")

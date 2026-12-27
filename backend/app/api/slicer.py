@@ -28,7 +28,6 @@ from app.schemas.slicer import IntakeOut
 from app.services import slicer_intake, spool
 from app.services.permissions import load_grants
 from app.services.server_config import get_server_config
-from app.services.storage_backends import wait_for_write
 from app.storage.base import StorageBackend
 
 _LIB_WRITE = require_token_perm("library:write")
@@ -49,8 +48,7 @@ async def intake(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "filename is required")
 
     max_upload = (await get_server_config(db)).max_upload_bytes
-    await wait_for_write(db, backend)
-    await anyio.to_thread.run_sync(spool.ensure_spool_dir, settings)
+    await anyio.to_thread.run_sync(spool.ensure_space, settings)
     token = uuid.uuid4()
     path = spool.spool_path(settings, token)
 

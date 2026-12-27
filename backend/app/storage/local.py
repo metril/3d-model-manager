@@ -21,7 +21,7 @@ staging temp file before the atomic replace.
 
 from __future__ import annotations
 
-import asyncio
+import contextlib
 import fcntl
 import os
 import shutil
@@ -32,8 +32,6 @@ from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
-import anyio
-import anyio.from_thread
 from blake3 import blake3
 
 from app.storage.base import EntryInfo, StatResult, WriteResult, is_system_dir
@@ -62,21 +60,27 @@ def is_empty(root: Path) -> bool:
         return all(is_system_dir(e.name) or e.name == "lost+found" for e in entries)
 
 
-# How long a write waits for a slow drive to answer (a spin-up takes seconds),
-# and how long a status page does.
-WRITE_TIMEOUT_S = 30.0
+# How long a status page waits for an answer, and after how long without one the
+# folder counts as down.
 STATUS_TIMEOUT_S = 1.0
-# A look this old is no longer just slow: no shared thread (the event loop, the
-# request thread pool) waits for it any longer.
-_BUSY_AFTER_S = 2.0
+HUNG_AFTER_S = 30.0
+
+
+def _state(path: Path) -> tuple[str, Path]:
+    """``missing``, ``empty`` or ``ok``, and the resolved root."""
+    try:
+        root = path.resolve()
+        return ("empty" if is_empty(root) else "ok"), root
+    except (FileNotFoundError, NotADirectoryError):
+        return "missing", path
 
 
 class _Look:
-    """One look at a root, in its own thread and shared by all who ask while it
-    runs: a call stuck in the kernel cannot be stopped."""
+    """One background look at a root, for status pages: a call stuck in the
+    kernel cannot be stopped, so a hung mount costs one thread."""
 
     def __init__(self, path: Path) -> None:
-        self.path = self.root = path
+        self.path = path
         self.started = time.monotonic()
         self.done = threading.Event()
         self.state = "missing"
@@ -84,11 +88,8 @@ class _Look:
 
     def run(self) -> None:
         try:
-            self.root = self.path.resolve()
-            self.state = "empty" if is_empty(self.root) else "ok"
-        except (FileNotFoundError, NotADirectoryError):
-            pass
-        except BaseException as exc:  # noqa: BLE001 -- handed to the callers
+            self.state, _ = _state(self.path)
+        except BaseException as exc:  # noqa: BLE001 -- handed to the caller
             self.error = exc
         finally:
             self.done.set()
@@ -97,44 +98,19 @@ class _Look:
         """What is left of ``limit`` seconds, counted from the start of the look."""
         return max(0.0, self.started + limit - time.monotonic())
 
-    def left(self) -> float:
-        return self.remaining(WRITE_TIMEOUT_S)
-
 
 _looks_lock = threading.Lock()
 _looks: dict[Path, _Look] = {}
 _connected: dict[Path, bool] = {}  # the last answer, for status pages
 
 
-def look_at(path: Path) -> _Look:
-    """The look running at ``path``, or a new one: at most one thread per folder."""
+def _look_at(path: Path) -> _Look:
     with _looks_lock:
         look = _looks.get(path)
         if look is None or look.done.is_set():
             look = _looks[path] = _Look(path)
             threading.Thread(target=look.run, daemon=True).start()
         return look
-
-
-async def settle(looks: Iterable[_Look], limit: float) -> None:
-    """Wait, holding no thread, until each look answers or is ``limit`` old."""
-    looks = list(looks)
-    while any(not look.done.is_set() and look.remaining(limit) for look in looks):
-        await anyio.sleep(0.02)
-
-
-def _in_shared_thread() -> bool:
-    """On the event loop or in the request thread pool, where others queue up."""
-    try:
-        anyio.from_thread.check_cancelled()
-        return True
-    except Exception:  # noqa: BLE001 -- "not a worker thread" differs by version
-        pass
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return False
-    return True
 
 
 def _utc(timestamp: float) -> datetime:
@@ -160,53 +136,43 @@ class LocalStorageBackend:
         return self._root
 
     def check_connected(self) -> None:
-        """Raise ``StorageNotConnected`` if the root does not answer, is missing,
-        or is empty although files are recorded on it."""
-        look = look_at(self._path)
-        limit = min(_BUSY_AFTER_S, WRITE_TIMEOUT_S) if _in_shared_thread() else WRITE_TIMEOUT_S
-        look.done.wait(look.remaining(limit))
-        self._judge(look)
+        """Raise ``StorageNotConnected`` if the root is missing, or empty although
+        files are recorded on it. For work that may wait as long as the disk
+        takes: requests only read, and ask this when a read fails."""
+        state, root = _state(self._path)
+        if self._down(state):
+            what = "missing" if state == "missing" else "empty although files are recorded in it"
+            raise StorageNotConnected(
+                f"Storage not connected: the folder of {self.label} is "
+                f"{what}. "
+                "Mount the drive and restart the containers, or fix the Docker mount. If you "
+                "moved the files, point this location at the new folder in Settings > Storage. "
+                "To start over with an empty folder, create any folder inside it."
+            )
+        self._root = root
 
-    async def wait_connected(self) -> None:
-        """``check_connected`` for a request: holds no thread while it waits."""
-        look = look_at(self._path)
-        await settle([look], WRITE_TIMEOUT_S)
-        await anyio.to_thread.run_sync(self._judge, look)
+    def _down(self, state: str) -> bool:
+        down = state == "missing" or (state == "empty" and self.records_files())
+        _connected[self._path] = not down
+        return down
 
     def status(self) -> bool | None:
         """Connected or not, for a status page; ``None`` while a slow drive has
         not answered and nothing is known from before."""
-        look = look_at(self._path)
-        look.done.wait(look.remaining(min(STATUS_TIMEOUT_S, WRITE_TIMEOUT_S)))
+        look = _look_at(self._path)
+        look.done.wait(look.remaining(STATUS_TIMEOUT_S))
         if not look.done.is_set():
-            return _connected.get(self._path) if look.left() else False
-        try:
-            self._judge(look)
-        except (StorageNotConnected, OSError):
-            return False
-        return True
+            return _connected.get(self._path) if look.remaining(HUNG_AFTER_S) else False
+        return look.error is None and not self._down(look.state)
 
-    def _judge(self, look: _Look) -> None:
-        if not look.done.is_set():
-            raise StorageNotConnected(
-                f"Storage not connected: the folder of {self.label} does not answer. "
-                "Check the mount."
-            )
-        if look.error is not None:
-            raise look.error
-        missing = look.state == "missing"
-        down = missing or (look.state == "empty" and self.records_files())
-        _connected[self._path] = not down
-        if not down:
-            self._root = look.root
-            return
-        raise StorageNotConnected(
-            f"Storage not connected: the folder of {self.label} is "
-            f"{'missing' if missing else 'empty although files are recorded in it'}. "
-            "Mount the drive and restart the containers, or fix the Docker mount. If you "
-            "moved the files, point this location at the new folder in Settings > Storage. "
-            "To start over with an empty folder, create any folder inside it."
-        )
+    @contextlib.contextmanager
+    def _explained(self) -> Iterator[None]:
+        """Say "storage not connected", not "file missing", when that is why."""
+        try:
+            yield
+        except (StorageKeyNotFound, OSError):
+            self.check_connected()
+            raise
 
     # -- key safety -----------------------------------------------------
 
@@ -298,10 +264,10 @@ class LocalStorageBackend:
         return WriteResult(hash=hasher.hexdigest(), size=size)
 
     def read(self, key: str, start: int = 0, end: int | None = None) -> Iterator[bytes]:
-        self.check_connected()
-        path = self._resolve(key)
-        if not path.is_file():
-            raise StorageKeyNotFound(key)
+        with self._explained():
+            path = self._resolve(key)
+            if not path.is_file():
+                raise StorageKeyNotFound(key)
         return self._read_range(path, start, end)
 
     @staticmethod
@@ -323,26 +289,29 @@ class LocalStorageBackend:
     # -- stat / exists / delete -------------------------------------------
 
     def stat(self, key: str) -> StatResult:
-        self.check_connected()
-        path = self._resolve(key)
-        if not path.is_file():
-            raise StorageKeyNotFound(key)
-        st = path.stat()
+        with self._explained():
+            path = self._resolve(key)
+            if not path.is_file():
+                raise StorageKeyNotFound(key)
+            st = path.stat()
         return StatResult(size=st.st_size, mtime=_utc(st.st_mtime))
 
     def exists(self, key: str) -> bool:
-        self.check_connected()
-        return self._resolve(key).is_file()
+        with self._explained():
+            found = self._resolve(key).is_file()
+        if not found:
+            self.check_connected()  # not found on a drive that is away means nothing
+        return found
 
     def delete(self, key: str) -> None:
-        self.check_connected()
-        path = self._resolve(key)
-        try:
-            path.unlink()
-        except FileNotFoundError as e:
-            raise StorageKeyNotFound(key) from e
-        except IsADirectoryError as e:
-            raise StorageError(f"storage key is a directory, not a file: {key!r}") from e
+        with self._explained():
+            path = self._resolve(key)
+            try:
+                path.unlink()
+            except FileNotFoundError as e:
+                raise StorageKeyNotFound(key) from e
+            except IsADirectoryError as e:
+                raise StorageError(f"storage key is a directory, not a file: {key!r}") from e
 
     # -- move / copy -------------------------------------------------------
 

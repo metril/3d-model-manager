@@ -644,7 +644,6 @@ def _store_redownload_as_new_revision(
     )
     s.add(revision)
     s.flush()
-    backend.mkdirs(layout.revision_dir_key(model.slug, dir_name))
 
     for sf in staged:
         library.store_imported_file_sync(

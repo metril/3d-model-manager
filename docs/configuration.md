@@ -183,9 +183,9 @@ When you save a new address, the app looks for some of your files there and asks
 
 ### Storage not connected
 
-A local folder that is missing, or empty although the app has files recorded in it, is treated as a drive that isn't mounted. The app refuses new files and keeps its records, so nothing lands on the server's own disk by mistake. Mount the drive on the host, then restart the containers (`docker compose restart`): a running container doesn't see a drive mounted afterwards. Or fix the folder in the Docker mount.
+A local folder that is missing, or empty although the app has files recorded in it, is treated as a drive that isn't mounted. Nothing is written to it and the app keeps its records, so nothing lands on the server's own disk by mistake. Mount the drive on the host, then restart the containers (`docker compose restart`): a running container doesn't see a drive mounted afterwards. Or fix the folder in the Docker mount.
 
-Files accepted just before the drive went away wait in the upload spool and are stored once it is back. An unreachable SMB or S3 backend works the same way.
+Uploads, imports, the watch folder and slice results are still accepted. They wait on the data volume, show as **waiting for storage** (also on the Jobs page), and are stored once the drive is back. New files are refused when that volume has less than 1 GiB free. An unreachable SMB or S3 backend works the same way. Making a new version copies files, so it needs the drive.
 
 If the folder is meant to be empty (for example you restored the database and the files are gone), create any folder inside it.
 

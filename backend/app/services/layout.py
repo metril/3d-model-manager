@@ -20,6 +20,8 @@ from slugify import slugify
 
 from app.models.enums import BlobFormat, BlobKind
 from app.storage.base import StorageBackend
+from app.storage.errors import StorageNotConnected
+from app.storage.local import LocalStorageBackend
 
 # Sidecar filename, per SPEC "Path layout": `<slug>/.3dmm.json`.
 log = logging.getLogger(__name__)
@@ -93,7 +95,20 @@ def object_matches(backend: StorageBackend, key: str, blob_hash: str) -> bool:
 
 def is_occupied(backend: StorageBackend, key: str) -> bool:
     """Whether storage already holds a file at or under ``key``."""
-    return backend.exists(key) or next(iter(backend.walk(key)), None) is not None
+    from app.services import storage_backends  # local: it imports this module
+
+    def look() -> bool:
+        return backend.exists(key) or next(iter(backend.walk(key)), None) is not None
+
+    if not isinstance(backend, LocalStorageBackend):
+        return look()
+    # A new name must not wait for a drive that is away or hung.
+    try:
+        return storage_backends.bounded(
+            ("occupied", str(backend._path)), look, storage_backends.LOCATE_TIMEOUT_S
+        )
+    except (storage_backends.Unanswered, StorageNotConnected):
+        return False
 
 
 def free_name(backends: Iterable[StorageBackend], prefix: str, name: str) -> str:

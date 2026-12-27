@@ -44,7 +44,8 @@ from app.services import jobs as jobs_service
 from app.services import tags as tags_svc
 from app.services.library import OpError
 from app.services.permissions import load_grants
-from app.services.storage_backends import resolve_default_backend, wait_for_write
+from app.services.storage_backends import resolve_default_backend
+from app.storage.errors import StorageNotConnected
 
 if TYPE_CHECKING:
     from fastapi.responses import StreamingResponse
@@ -329,7 +330,6 @@ async def create_model(
     require_write(actor)
     await _require_category(db, body.category_id)
     backend, _ = await resolve_default_backend(db, settings)
-    await wait_for_write(db, backend)
     model = await library.create_model(
         db,
         backend,
@@ -343,6 +343,7 @@ async def create_model(
     if body.tags:
         model.tags = await _tags(db, body.tags)
     await db.commit()
+    library.queue_sidecar(model.id)
     return _detail(await _load_model(db, actor, model.id), actor)
 
 
@@ -391,8 +392,6 @@ async def list_versions(
 async def create_version(
     db: AsyncSession, settings: Settings, actor: Actor, model_id: int, body: VersionCreate
 ) -> VersionCreated:
-    backend, _ = await resolve_default_backend(db, settings)
-    await wait_for_write(db, backend)  # before the row lock below
     model = await _owned_model(db, actor, model_id, lock=True)
     _require_current(model, body.base_version_id)
     omit = list(dict.fromkeys(body.replace_paths))
@@ -400,6 +399,7 @@ async def create_version(
         raise OpError(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown_path", "_snapshots/ is reserved"
         )
+    backend, _ = await resolve_default_backend(db, settings)
     try:
         revision = await library.create_revision(
             db,
@@ -545,7 +545,11 @@ async def upload_file(
         # Bytes without a row (dropped in by hand, or a move still tidying up).
         backend, _ = await resolve_default_backend(db, settings)
         key = layout.file_key(locked.slug, current.dir_name, path)
-        if await anyio.to_thread.run_sync(backend.exists, key):
+        try:
+            taken = await anyio.to_thread.run_sync(backend.exists, key)
+        except StorageNotConnected:  # taken in now, stored once the drive is back
+            taken = False
+        if taken:
             raise OpError(status.HTTP_409_CONFLICT, "path_exists", f"{path!r} already exists")
 
     result = await receive_upload(

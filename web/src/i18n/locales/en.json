@@ -2081,6 +2081,7 @@
     },
     "stored": "stored",
     "processing": "processing",
+    "waitingForStorage": "waiting for storage",
     "select": "Select {{path}}",
     "preview": "Preview",
     "hidePreview": "Hide preview",
