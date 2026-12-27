@@ -171,6 +171,7 @@ async def capture_reference(
     settings: Settings = Depends(get_settings),
 ) -> ReferenceOut:
     """Capture the current camera frame as an empty-plate reference."""
+    deny_over_mcp()
     await _get_enabled_or_404(db, printer_id)
     frame = await grab_frame(settings, printer_id)
     if frame is None:

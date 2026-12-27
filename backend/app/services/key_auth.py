@@ -31,10 +31,15 @@ class KeyAuth:
     owner_admin: bool
     owner_perms: frozenset[str]
 
+    def may_write(self, scope: str) -> bool:
+        """The owner still holds what writing under ``scope`` takes."""
+        needs = api_tokens.SCOPE_PERMS[scope] | api_tokens.SCOPE_NEEDS.get(scope, frozenset())
+        return needs <= self.owner_perms
+
     def has_scope(self, scope: str) -> bool:
-        """The key carries ``scope`` and its owner still has what it needs."""
-        needs = api_tokens.SCOPE_NEEDS.get(scope, frozenset())
-        return scope in (self.key.scopes or []) and needs <= self.owner_perms
+        """The key carries ``scope`` and its tools are open to the owner. The
+        ``library`` tools stay for reading; ``may_write`` closes its writes."""
+        return scope in (self.key.scopes or []) and (scope == "library" or self.may_write(scope))
 
     def allowed_printer(self, printer_id: int) -> bool:
         return not self.key.printer_ids or printer_id in self.key.printer_ids

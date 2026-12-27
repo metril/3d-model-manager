@@ -171,6 +171,7 @@ async def create_printer(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> PrinterOut:
+    deny_over_mcp()
     code = (payload.access_code or "").strip()
     if code in ("", _REDACTED_SENTINEL):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "access_code is required")
@@ -286,6 +287,7 @@ async def update_printer(
     settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_session),
 ) -> PrinterOut:
+    deny_over_mcp()
     printer = await _get_or_404(db, printer_id)
     data = payload.model_dump(exclude_unset=True)
     # A stored code is not sent to a new address on a non-admin's say-so
@@ -536,6 +538,7 @@ async def set_slot(
     without device fields it stays the plain tray list. Sending device fields
     without ``spool_id`` leaves the DB assignment untouched.
     """
+    deny_over_mcp()
     _validate_slot(unit, slot)
     printer = await _get_or_404(db, printer_id)
     device = payload.device_args()

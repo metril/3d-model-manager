@@ -212,15 +212,18 @@ class SlicerVersion(Base):
         CheckConstraint(
             "(profile_id IS NULL) <> (recipe_id IS NULL)", name="ck_slicer_versions_one_owner"
         ),
+        UniqueConstraint("profile_id", "version"),
+        UniqueConstraint("recipe_id", "version"),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     profile_id: Mapped[int | None] = mapped_column(
-        BigInteger, ForeignKey("slicer_profiles.id", ondelete="CASCADE"), index=True
+        BigInteger, ForeignKey("slicer_profiles.id", ondelete="CASCADE")
     )
     recipe_id: Mapped[int | None] = mapped_column(
-        BigInteger, ForeignKey("print_recipes.id", ondelete="CASCADE"), index=True
+        BigInteger, ForeignKey("print_recipes.id", ondelete="CASCADE")
     )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)  # per profile or recipe
     snapshot: Mapped[dict] = mapped_column(JSONB, nullable=False)
     user_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL"), index=True

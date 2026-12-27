@@ -27,6 +27,7 @@ from app.schemas.pipelines import (
 )
 from app.schemas.slicing import SliceJobOut
 from app.services import ownership, pipelines, slice_jobs
+from app.services.mcp_guard import deny_over_mcp
 from app.services.print_plan import recipe_compatibility_reason, recipe_scope_reason
 
 router = APIRouter(prefix="/slicer-pipelines", tags=["slicer-pipelines"])
@@ -138,6 +139,7 @@ async def create_pipeline(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> PipelineOut:
+    deny_over_mcp()
     await _check_recipe(db, payload.recipe_id)
     data = payload.model_dump(mode="json")
     row = SlicerPipeline(**data, created_by_user_id=ctx.user.id)
@@ -173,6 +175,7 @@ async def update_pipeline(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> PipelineOut:
+    deny_over_mcp()
     row = await _get_or_404(db, pipeline_id)
     ownership.require_edit(ctx, row.created_by_user_id, "pipeline", "edit")
     changes = payload.model_dump(exclude_unset=True, mode="json")
@@ -203,6 +206,7 @@ async def delete_pipeline(
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ) -> None:
+    deny_over_mcp()
     row = await _get_or_404(db, pipeline_id)
     ownership.require_edit(ctx, row.created_by_user_id, "pipeline", "delete")
     await db.delete(row)

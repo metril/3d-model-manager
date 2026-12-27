@@ -39,6 +39,7 @@ from app.schemas.finance import (
 from app.services import billing
 from app.services import settings_store as store
 from app.services.app_config import SETTINGS_KEY, get_app_config
+from app.services.mcp_guard import deny_over_mcp
 
 router = APIRouter(prefix="/finance", tags=["finance"])
 
@@ -113,6 +114,7 @@ async def put_config(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> FinanceConfigOut:
+    deny_over_mcp()
     await store.patch_value(db, SETTINGS_KEY, {"billing_enabled": payload.billing_enabled})
     await db.commit()
     if not payload.billing_enabled:
@@ -229,6 +231,7 @@ async def patch_cost_center(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> CostCenterOut:
+    deny_over_mcp()
     cfg = await get_app_config(db, settings)
     fields = payload.model_dump(exclude_unset=True)
     budget_changed = "budget_total" in fields or "budget_monthly" in fields
@@ -264,6 +267,8 @@ async def delete_cost_center(
     cost_center_id: int,
     db: AsyncSession = Depends(get_db),
 ) -> None:
+    deny_over_mcp()
+
     def _delete(s: Session) -> None:
         cc = _get_cc_or_404(s, cost_center_id)
         referenced = (

@@ -28,6 +28,7 @@ from app.crypto import decrypt_secret, encrypt_secret
 from app.db import get_db
 from app.models import Printer, SmartPlug
 from app.schemas.ops import PlugIn, PlugOut
+from app.services.mcp_guard import deny_over_mcp
 from app.services.redis_pool import get_async_redis
 from app.services.smart_plugs import manager
 from app.services.smart_plugs.drivers import PlugError, build_driver
@@ -208,6 +209,7 @@ async def create_plug(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> PlugOut:
+    deny_over_mcp()
     row = SmartPlug(created_by_user_id=ctx.user.id, kind=payload.kind, config_enc="")
     await _apply(db, row, payload, settings)
     db.add(row)
@@ -225,6 +227,7 @@ async def put_plug(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> PlugOut:
+    deny_over_mcp()
     row = await _plug(db, plug_id)
     await _apply(db, row, payload, settings)
     await db.commit()
@@ -238,6 +241,7 @@ async def put_plug(
     dependencies=[Depends(require_perm("settings:write"))],
 )
 async def delete_plug(plug_id: int, db: AsyncSession = Depends(get_db)) -> None:
+    deny_over_mcp()
     await db.delete(await _plug(db, plug_id))
     await db.commit()
 

@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.inventory import ColorCatalogEntry, Spool, SpoolSupplier, StorageLocation, Supplier
 from app.services import ownership
 from app.services.housekeeping import get_or_create_location, name_key
+from app.services.mcp_guard import deny_over_mcp
 
 if TYPE_CHECKING:
     from app.api.deps import AuthContext
@@ -328,6 +329,7 @@ def summarize(rows: list[dict]) -> dict[str, int]:
 
 
 async def apply(db: AsyncSession, rows: list[dict], ctx: AuthContext) -> dict[str, int]:
+    deny_over_mcp()
     user_id = ctx.user.id
     created = updated = errors = skipped = 0
     for r in rows:

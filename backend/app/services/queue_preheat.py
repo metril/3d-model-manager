@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.models import Setting
+from app.services.mcp_guard import deny_over_mcp
 
 PREHEAT_KEY = "queue_preheat"
 
@@ -61,6 +62,7 @@ def get_preheat_config_sync(session: Session) -> QueuePreheatConfig:
 
 
 async def set_preheat_config(db: AsyncSession, cfg: QueuePreheatConfig) -> QueuePreheatConfig:
+    deny_over_mcp()
     value = cfg.model_dump()
     row = await db.get(Setting, PREHEAT_KEY)
     if row is None:

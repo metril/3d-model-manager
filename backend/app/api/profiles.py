@@ -409,11 +409,12 @@ async def update_profile_settings(
 ) -> ProfileSettingsOut:
     profile = await _get_profile_or_404(db, profile_id)
     ownership.require_profile_edit(ctx, profile, "edit")
+    await db.run_sync(slicer_history.lock, profile)
+    before = slicer_history.snapshot(profile)
     if ps.is_system(profile):
         raise HTTPException(
             status.HTTP_409_CONFLICT, "system profiles are read-only; save as a new profile"
         )
-    before = slicer_history.snapshot(profile)
     profile.data = await _checked_edit(db, profile, payload)
     apply_meta(
         profile,
@@ -421,7 +422,7 @@ async def update_profile_settings(
             db, profile.kind, profile.name, profile.data, profile.printer_model, profile.nozzle_mm
         ),
     )
-    slicer_history.record(db, profile, before, ctx.user.id)
+    await db.run_sync(slicer_history.record, profile, before, ctx.user.id)
     await db.commit()
     await db.refresh(profile)
     return await _settings_out(db, ctx, profile)
@@ -540,6 +541,7 @@ async def update_profile(
     profile = await _get_profile_or_404(db, profile_id)
     ownership.require_profile_edit(ctx, profile, "edit")
     changes = payload.model_dump(exclude_unset=True)
+    await db.run_sync(slicer_history.lock, profile)
     before = slicer_history.snapshot(profile)
     for field, value in changes.items():
         setattr(profile, field, value)
@@ -557,7 +559,7 @@ async def update_profile(
         )
     if changes and profile.source is ProfileSource.SYNCED:
         profile.source = ProfileSource.BUILTIN  # user-edited: a re-sync must not overwrite it
-    slicer_history.record(db, profile, before, ctx.user.id)
+    await db.run_sync(slicer_history.record, profile, before, ctx.user.id)
     await db.commit()
     await db.refresh(profile)
     return await _profile_full(db, ctx, profile)
@@ -1132,14 +1134,15 @@ async def update_recipe(
     recipe = await _get_recipe_or_404(db, recipe_id)
     ownership.require_edit(ctx, recipe.created_by_user_id, "recipe", "edit")
     changes = payload.model_dump(exclude_unset=True)
+    await db.run_sync(slicer_history.lock, recipe)
+    before = slicer_history.snapshot(recipe)
     await _validate_recipe(db, ctx, changes, existing=recipe)
     target = ("target_printer_id", "target_printer_model", "printer_profile_id")
     if any(f in changes and changes[f] != getattr(recipe, f) for f in target):
         await queue_service.requeue_retargeted(db, recipe_id, ctx)
-    before = slicer_history.snapshot(recipe)
     for field, value in changes.items():
         setattr(recipe, field, value)
-    slicer_history.record(db, recipe, before, ctx.user.id)
+    await db.run_sync(slicer_history.record, recipe, before, ctx.user.id)
     await db.commit()
     await db.refresh(recipe)
     return (await _recipe_outs(db, ctx, [recipe]))[0]

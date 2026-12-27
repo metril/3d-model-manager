@@ -32,6 +32,7 @@ def upgrade() -> None:
         sa.Column("id", sa.BigInteger(), sa.Identity(), primary_key=True),
         sa.Column("profile_id", sa.BigInteger(), nullable=True),
         sa.Column("recipe_id", sa.BigInteger(), nullable=True),
+        sa.Column("version", sa.Integer(), nullable=False),
         sa.Column("snapshot", postgresql.JSONB(), nullable=False),
         sa.Column("user_id", sa.BigInteger(), nullable=True),
         *_origin_columns(),
@@ -44,9 +45,10 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "(profile_id IS NULL) <> (recipe_id IS NULL)", name="ck_slicer_versions_one_owner"
         ),
+        sa.UniqueConstraint("profile_id", "version", name="uq_slicer_versions_profile_id"),
+        sa.UniqueConstraint("recipe_id", "version", name="uq_slicer_versions_recipe_id"),
     )
-    for column in ("profile_id", "recipe_id", "user_id"):
-        op.create_index(f"ix_slicer_versions_{column}", "slicer_versions", [column])
+    op.create_index("ix_slicer_versions_user_id", "slicer_versions", ["user_id"])
     for column in _origin_columns():
         op.add_column("slice_jobs", column)
 

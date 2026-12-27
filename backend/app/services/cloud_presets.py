@@ -37,6 +37,7 @@ from app.config import Settings
 from app.models import SlicerProfile
 from app.models.enums import ProfileKind, ProfileSource
 from app.services import bambu_auth, slicer_history
+from app.services.mcp_guard import deny_over_mcp
 from app.services.profile_sanitize import sanitize_profile
 from app.services.slicer_profiles import apply_meta, compat_entries, derive_profile_meta
 
@@ -364,6 +365,8 @@ def _upsert_once(
         session.add(new_row)
         session.flush()
         return "created"
+    deny_over_mcp()
+    slicer_history.lock(session, row)
     before = slicer_history.snapshot(row)
     row.printer_model = model
     row.nozzle_mm = nozzle

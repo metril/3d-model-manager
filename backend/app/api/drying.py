@@ -55,6 +55,7 @@ async def get_drying_settings(db: AsyncSession = Depends(get_db)) -> DryingConfi
 async def put_drying_settings(
     payload: DryingConfig, db: AsyncSession = Depends(get_db)
 ) -> DryingConfig:
+    deny_over_mcp()
     return await set_drying_config(db, payload.model_dump())
 
 

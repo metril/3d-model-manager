@@ -2211,6 +2211,7 @@ async def finalize_upload(
             )
         ).scalar_one_or_none()
         if existing is not None:
+            deny_over_mcp()
             if await _file_store_pending(db, existing):
                 # The file being replaced hasn't finished its own store job
                 # yet: deleting its row now and dispatching a new job for the

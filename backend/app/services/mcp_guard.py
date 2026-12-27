@@ -6,7 +6,8 @@ with ``deny_over_mcp()``, so a tool that reaches one by mistake is refused.
 Web requests and workers never enter ``over_mcp``.
 
 The flag is a context variable: ``anyio.to_thread`` and ``run_sync`` carry it
-along, a bare ``threading.Thread`` or ``run_in_executor`` does not.
+along, a bare ``threading.Thread`` or ``run_in_executor`` only with
+``contextvars.copy_context``.
 """
 
 from __future__ import annotations
@@ -48,5 +49,6 @@ def current_origin() -> Origin:
 def deny_over_mcp() -> None:
     if _mcp.get() is not None:
         raise HTTPException(
-            status.HTTP_403_FORBIDDEN, "not allowed over MCP: no printing, queueing or deleting"
+            status.HTTP_403_FORBIDDEN,
+            "not allowed over MCP: no printing, queueing, settings, replacing or deleting",
         )

@@ -30,6 +30,7 @@ from app.config import Settings
 from app.crypto import decrypt_secret, encrypt_secret
 from app.models import Setting, User
 from app.services import settings_store as store
+from app.services.mcp_guard import deny_over_mcp
 from app.services.permissions import can_control_sync, load_grants
 
 SETTINGS_KEY = "home_assistant"
@@ -149,6 +150,7 @@ async def set_ha_config(db: AsyncSession, settings: Settings, patch: dict) -> Ha
     in ``patch`` replaces the stored value (absent -> keep); a secret field
     is kept on an absent key, ``None``, or ``"***"``, cleared on ``""``, and
     (re)encrypted on anything else. Always commits."""
+    deny_over_mcp()
     row = await db.get(Setting, SETTINGS_KEY)
     value: dict = dict(row.value) if row is not None else {}
 

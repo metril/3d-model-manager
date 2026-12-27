@@ -267,6 +267,7 @@ async def set_model_cover(
     leaking into file listings/zip export/storage totals and potentially
     winning the "first ok thumb by rel_path" gallery fallback.
     """
+    deny_over_mcp()
     model = await library.get_model_by_slug(db, slug)
     require_owner_or_admin(ctx, model.created_by_user_id, "set the cover of", "model")
     if model.current_revision_id is None:

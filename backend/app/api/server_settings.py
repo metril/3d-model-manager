@@ -32,6 +32,7 @@ from app.schemas.settings import (
     VpStatusOut,
 )
 from app.services import events, mailer, obico, orcaslicer_provision, two_factor
+from app.services.mcp_guard import deny_over_mcp
 from app.services.redis_pool import get_async_redis
 from app.services.server_config import (
     ENV_SEED,
@@ -107,6 +108,7 @@ async def put_server_settings(
     ctx: AuthContext = _admin,
     db: AsyncSession = Depends(get_db),
 ) -> ServerSettingsOut:
+    deny_over_mcp()
     await migrate_legacy_slicer(db)
     old = await get_server_config(db)
     incoming = ServerConfig.model_validate(payload.model_dump())

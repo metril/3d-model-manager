@@ -36,6 +36,7 @@ from sqlalchemy.orm import Session
 from app.models import SlicerProfile
 from app.models.enums import ProfileKind, ProfileSource
 from app.services import slicer_history
+from app.services.mcp_guard import deny_over_mcp
 from app.virtual_printer.catalog import MODELS as _SSDP_MODELS
 
 _KIND_BY_DIR = {
@@ -369,6 +370,8 @@ def upsert_profiles(
             skipped += 1
             not_owner.append(existing.name)
         else:
+            deny_over_mcp()
+            slicer_history.lock(session, existing)
             before = slicer_history.snapshot(existing)
             existing.printer_model = profile.printer_model
             existing.nozzle_mm = profile.nozzle_mm

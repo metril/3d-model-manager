@@ -24,6 +24,7 @@ from app.models import Printer
 from app.models.auth import User
 from app.services import mqtt_debug
 from app.services.ha_config import actor_status
+from app.services.mcp_guard import deny_over_mcp
 from app.services.mqtt_relay_config import (
     KEEP_SENTINEL,
     STATUS_KEY,
@@ -237,6 +238,7 @@ async def put_relay(
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> RelayOut:
+    deny_over_mcp()
     patch = payload.model_dump(exclude_unset=True)
     for k in (
         "enabled",

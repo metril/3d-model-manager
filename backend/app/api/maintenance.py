@@ -28,6 +28,7 @@ from app.schemas.ops import (
     MaintenanceTaskPatch,
 )
 from app.services import maintenance as svc
+from app.services.mcp_guard import deny_over_mcp
 
 router = APIRouter(
     prefix="/printers/{printer_id}/maintenance",
@@ -117,6 +118,7 @@ async def set_mode(
     _ctx: AuthContext = _control,
     db: AsyncSession = Depends(get_db),
 ) -> MaintenanceModeOut:
+    deny_over_mcp()
     printer = await _printer(db, printer_id)
     printer.maintenance_mode = payload.enabled
     await db.commit()

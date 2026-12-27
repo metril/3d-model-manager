@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import select
 
 from app import mcp_tools
-from app.models import SlicerVersion
-from app.services import mcp_guard
+from app.models import SlicerProfile, SlicerVersion
+from app.models.enums import ProfileKind, ProfileSource
+from app.services import mcp_guard, slicer_history
+from app.services.slicer_profiles import ParsedProfile, upsert_profiles
+from app.services.storage_backends import bounded
 from tests.test_mcp import app, connect, make_key, rest  # noqa: F401 (fixtures)
 
 pytestmark = pytest.mark.usefixtures("library_root", "data_dir")
@@ -145,3 +150,114 @@ async def test_web_edits_of_profiles_and_recipes_are_kept(authenticated_client, 
     ]
     assert rows[0].snapshot["data"] == {"a": "1"} and rows[0].user_id is not None
     assert rows[1].snapshot["name"] == "v recipe"
+
+
+@pytest.mark.parametrize("scope", ["library", "profiles", "inventory", "slice", "files"])
+async def test_a_lost_permission_closes_the_scope(
+    app,  # noqa: F811
+    make_user,
+    login_as,
+    db_session,
+    scope,
+):
+    user = await make_user("member")
+    r = await _mint(await login_as(user), *{"library", scope})
+    h = {"X-API-Key": r.json()["key"]}
+    server = app.state.mcp.server
+    register = server._registrar(scope)
+
+    @register("x")
+    async def probe() -> str:
+        return "ran"
+
+    async def seen(client):
+        listed = "probe" in {t.name for t in (await client.list_tools()).tools}
+        return listed, (await client.call_tool("probe", {})).is_error
+
+    async with connect(app, h) as client:
+        assert await seen(client) == (True, False)
+        user.role = "viewer"
+        await db_session.commit()
+        # The library tools stay, for reading; its writes are refused by name.
+        assert await seen(client) == ((True, False) if scope == "library" else (False, True))
+        if scope == "library":
+            result = await client.call_tool("create_model", {"model": {"name": "m"}})
+            assert result.is_error and "no_permission" in result.content[0].text
+
+
+async def test_a_tool_needs_a_scope(app, make_key):  # noqa: F811
+    server = app.state.mcp.server
+
+    async def stray() -> str:
+        return "ran"
+
+    with pytest.raises(ValueError, match="no key scope"):
+        server.tool()(stray)
+    with pytest.raises(ValueError, match="no key scope"):
+        server.add_tool(stray)
+    # Even one slipped past registration is neither listed nor run.
+    server._tool_manager.add_tool(stray)
+    _, h = await make_key()
+    async with connect(app, h) as client:
+        names = {t.name for t in (await client.list_tools()).tools}
+        assert "stray" not in names and "get_model" in names
+        assert (await client.call_tool("stray", {})).is_error
+
+
+def test_flag_follows_the_storage_timeout_thread():
+    with mcp_guard.over_mcp(mcp_guard.Origin("key")), pytest.raises(HTTPException):
+        bounded("mcp-flag", mcp_guard.deny_over_mcp, 5)
+
+
+async def _profile(client, name="p", **data) -> int:
+    body = {"name": name, "kind": "process", "data": data}
+    r = await client.post("/api/profiles", json=body)
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+async def _versions(db) -> list[SlicerVersion]:
+    return list(await db.scalars(select(SlicerVersion).order_by(SlicerVersion.version)))
+
+
+async def test_edits_at_the_same_time_all_leave_a_version(authenticated_client, db_session):
+    url = f"/api/profiles/{await _profile(authenticated_client, a='0')}"
+    edits = [authenticated_client.patch(url, json={"data": {"a": str(i)}}) for i in range(1, 9)]
+    assert {r.status_code for r in await asyncio.gather(*edits)} == {200}
+    rows = await _versions(db_session)
+    final = (await authenticated_client.get(url)).json()["data"]["a"]
+    assert [v.version for v in rows] == list(range(1, 9))
+    assert sorted([v.snapshot["data"]["a"] for v in rows] + [final]) == list("012345678")
+
+
+async def test_history_keeps_no_secrets_no_noise_and_only_the_newest(
+    authenticated_client, db_session, monkeypatch
+):
+    secrets = {"printhost_apikey": "k", "print_host": "u:pw@h", "post_process": ["sh"]}
+    url = f"/api/profiles/{await _profile(authenticated_client, a='0', **secrets)}"
+    # Only a secret changes: nothing to keep.
+    await authenticated_client.patch(url, json={"data": {"a": "0", "printhost_apikey": "n"}})
+    assert await _versions(db_session) == []
+    monkeypatch.setattr(slicer_history, "KEEP", 3)
+    for i in range(1, 6):
+        await authenticated_client.patch(url, json={"data": {"a": str(i), **secrets}})
+    rows = await _versions(db_session)
+    assert [v.version for v in rows] == [3, 4, 5]
+    assert all(set(v.snapshot["data"]) == {"a"} for v in rows)
+
+
+async def test_sync_writes_no_history_and_over_mcp_nothing_is_overwritten(db_session):
+    def parsed(a):
+        return [ParsedProfile(ProfileKind.PROCESS, "s", None, None, {"a": a})]
+
+    def run(s, a, source):
+        return upsert_profiles(s, parsed(a), None, source)
+
+    await db_session.run_sync(run, "1", ProfileSource.SYNCED)
+    await db_session.run_sync(run, "2", ProfileSource.SYNCED)
+    assert await _versions(db_session) == []
+    with mcp_guard.over_mcp(mcp_guard.Origin("key")), pytest.raises(HTTPException):
+        await db_session.run_sync(run, "3", None)
+    await db_session.rollback()
+    row = await db_session.scalar(select(SlicerProfile).where(SlicerProfile.name == "s"))
+    assert row.data == {"a": "2"}

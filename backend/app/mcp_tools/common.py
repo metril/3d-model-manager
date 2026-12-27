@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextvars import ContextVar
 from typing import Annotated, Any
 
 from fastapi import FastAPI, HTTPException, status
@@ -19,9 +20,11 @@ from app.api.ext_library import _CODES
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.services import key_auth, library_ops
-from app.services.library_ops import Actor
+from app.services.library_ops import Actor, OpError
 
 PATH = "/mcp"
+# The scope of the tool being run, set by the server.
+tool_scope: ContextVar[str] = ContextVar("mcp_tool_scope")
 
 
 class Transfer(BaseModel):
@@ -119,7 +122,8 @@ async def write[T](app: FastAPI, ctx: Context, tool: str, op: Op[T], *, audit: b
     async with session(app) as (db, settings):
         try:
             actor = library_ops.key_actor(auth)
-            library_ops.require_write(actor)
+            if not auth.may_write(tool_scope.get()):
+                raise OpError(403, "no_permission", "key owner lacks the permission")
             out = await op(db, settings, actor)
         except HTTPException as exc:
             if exc.status_code == status.HTTP_403_FORBIDDEN:

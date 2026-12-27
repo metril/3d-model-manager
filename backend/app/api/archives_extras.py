@@ -119,6 +119,7 @@ async def put_purge_settings(
     body: archive_settings.PurgePatch, db: AsyncSession = Depends(get_db)
 ) -> archive_settings.PurgeConfig:
     """Partial: only the fields sent change."""
+    deny_over_mcp()
     return await archive_settings.patch_purge_async(db, body)
 
 
@@ -618,6 +619,8 @@ async def timelapse_process(
     ctx: AuthContext = Depends(require_session),
     settings: Settings = Depends(get_settings),
 ) -> TimelapseJobOut:
+    if save_mode == "replace":
+        deny_over_mcp()
     arc, blob, path = await _timelapse(db, ctx, settings, archive_id)
     require_writer(ctx, (await _get_visible(db, ctx, archive_id))[1])
     if blob.format == BlobFormat.AVI:
