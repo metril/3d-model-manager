@@ -14,6 +14,7 @@ from app.api.deps import (
     require_owner_or_admin,
     require_perm,
     require_session,
+    require_vocabulary_admin,
     visible_printer_ids,
 )
 from app.db import get_db
@@ -47,6 +48,8 @@ from app.services import tags as tags_svc
 
 router = APIRouter(tags=["tags"])
 _W = [Depends(require_perm("library:write"))]
+# Changing an existing tag affects everyone's items.
+_A = [Depends(require_vocabulary_admin)]
 
 
 @router.get("/tags", response_model=list[TagOut])
@@ -81,18 +84,18 @@ def _bulk_out(ok: list[int], missing: list[int]) -> BulkOut:
 
 
 # Literal bulk paths are declared BEFORE ``/tags/{tag_id}...``.
-@router.post("/tags/bulk-delete", response_model=BulkOut, dependencies=_W)
+@router.post("/tags/bulk-delete", response_model=BulkOut, dependencies=_A)
 async def bulk_delete_tags(payload: BulkIdsIn, db: AsyncSession = Depends(get_db)) -> BulkOut:
     return _bulk_out(*await tags_svc.bulk_delete(db, payload.ids))
 
 
-@router.post("/tags/bulk-merge", response_model=BulkOut, dependencies=_W)
+@router.post("/tags/bulk-merge", response_model=BulkOut, dependencies=_A)
 async def bulk_merge_tags(payload: TagBulkMergeIn, db: AsyncSession = Depends(get_db)) -> BulkOut:
     """Merge every tag in ``ids`` into ``into_id`` in one transaction."""
     return _bulk_out(*await tags_svc.bulk_merge(db, payload.ids, payload.into_id))
 
 
-@router.post("/tags/bulk-update", response_model=BulkOut, dependencies=_W)
+@router.post("/tags/bulk-update", response_model=BulkOut, dependencies=_A)
 async def bulk_update_tags(payload: TagBulkUpdateIn, db: AsyncSession = Depends(get_db)) -> BulkOut:
     if "color" not in payload.model_fields_set:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "nothing to update")
@@ -201,17 +204,17 @@ async def tag_usage(
     )
 
 
-@router.patch("/tags/{tag_id}", response_model=TagOut, dependencies=_W)
+@router.patch("/tags/{tag_id}", response_model=TagOut, dependencies=_A)
 async def update_tag(tag_id: int, payload: TagUpdate, db: AsyncSession = Depends(get_db)) -> TagOut:
     return await tags_svc.update_tag(db, tag_id, payload)
 
 
-@router.delete("/tags/{tag_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=_W)
+@router.delete("/tags/{tag_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=_A)
 async def delete_tag(tag_id: int, db: AsyncSession = Depends(get_db)) -> None:
     await tags_svc.delete_tag(db, tag_id)
 
 
-@router.post("/tags/{tag_id}/merge", response_model=TagOut, dependencies=_W)
+@router.post("/tags/{tag_id}/merge", response_model=TagOut, dependencies=_A)
 async def merge_tag(tag_id: int, payload: TagMergeIn, db: AsyncSession = Depends(get_db)) -> TagOut:
     """Re-point every usage of ``tag_id`` to ``into_id`` (dupes collapse), then delete it."""
     return await tags_svc.merge_tags(db, tag_id, payload.into_id)

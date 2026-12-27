@@ -523,6 +523,7 @@
     "tags": {
       "title": "Tags",
       "description": "Rename, recolor, merge or delete tags. Tags are created and applied from the tag pickers on models, files, projects, prints and collections.",
+      "descriptionReadOnly": "Admins manage shared tags. You can create and apply them from the tag pickers on models, files, projects, prints and collections.",
       "loadError": "Couldn't load tags.",
       "retry": "Retry",
       "empty": "No tags yet.",

@@ -38,8 +38,9 @@ import { useUndoDelete } from "@/hooks/useUndoDelete";
 import { cn } from "@/lib/utils";
 
 const ROW_H = 52;
-// checkbox | tag | 7 count columns | actions
-const GRID = "grid grid-cols-[2rem_minmax(12rem,1fr)_repeat(7,4.75rem)_7.5rem] items-center gap-2 px-3";
+// Admin: checkbox | tag | 7 count columns | actions. Others: tag | 7 count columns.
+const ADMIN_GRID = "grid grid-cols-[2rem_minmax(12rem,1fr)_repeat(7,4.75rem)_7.5rem] items-center gap-2 px-3";
+const READ_GRID = "grid grid-cols-[minmax(12rem,1fr)_repeat(7,4.75rem)] items-center gap-2 px-3";
 const MIN_W = "min-w-[52rem]";
 
 const errMsg = (e: unknown, fallback: string) => (e instanceof ApiError ? e.detail : fallback);
@@ -47,7 +48,9 @@ const errMsg = (e: unknown, fallback: string) => (e instanceof ApiError ? e.deta
 export function TagManager() {
   const { t } = useTranslation();
   const tagsQuery = useTags();
-  const canWrite = useAuth().can("library:write");
+  // Changing a shared tag affects everyone, so only admins get the controls.
+  const isAdmin = useAuth().can("admin");
+  const grid = isAdmin ? ADMIN_GRID : READ_GRID;
   const deleteTag = useDeleteTag();
   // Single-row deletes hide the tag at once and DELETE after the Undo window.
   const undo = useUndoDelete<number>({
@@ -262,22 +265,26 @@ export function TagManager() {
 
         <div ref={scrollRef} className="h-[60vh] min-h-80 overflow-auto rounded-lg border" data-testid="tag-scroll">
           <div className={MIN_W}>
-            <div className={cn(GRID, "sticky top-0 z-10 h-10 border-b bg-card")} role="row">
-              <Checkbox
-                aria-label={t("settings.tags.selectAll")}
-                checked={allVisibleSelected ? true : someVisibleSelected ? "indeterminate" : false}
-                onCheckedChange={toggleAllVisible}
-                disabled={!canWrite || visible.length === 0}
-              />
+            <div className={cn(grid, "sticky top-0 z-10 h-10 border-b bg-card")} role="row">
+              {isAdmin && (
+                <Checkbox
+                  aria-label={t("settings.tags.selectAll")}
+                  checked={allVisibleSelected ? true : someVisibleSelected ? "indeterminate" : false}
+                  onCheckedChange={toggleAllVisible}
+                  disabled={visible.length === 0}
+                />
+              )}
               {header("name", t("settings.tags.col.tag"), "text-left")}
               {COUNT_COLUMNS.map((key) => (
                 <div key={key} className="flex justify-end">
                   {header(key, t(`settings.tags.col.${key}`))}
                 </div>
               ))}
-              <span className="text-right text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                {t("settings.tags.col.actions")}
-              </span>
+              {isAdmin && (
+                <span className="text-right text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                  {t("settings.tags.col.actions")}
+                </span>
+              )}
             </div>
             {visible.length === 0 ? (
               <EmptyState icon={SearchIcon} title={t("settings.tags.noMatch")} />
@@ -292,16 +299,17 @@ export function TagManager() {
                       role="row"
                       data-testid="tag-row"
                       data-selected={isSel || undefined}
-                      className={cn(GRID, "absolute inset-x-0 border-b hover:bg-muted/40", isSel && "bg-muted/60")}
+                      className={cn(grid, "absolute inset-x-0 border-b hover:bg-muted/40", isSel && "bg-muted/60")}
                       style={{ height: ROW_H, transform: `translateY(${vi.start}px)` }}
                     >
-                      <Checkbox
-                        aria-label={t("settings.tags.selectRow", { name: tag.name })}
-                        checked={isSel}
-                        disabled={!canWrite}
-                        onCheckedChange={() => {}}
-                        onClick={(e) => clickRow(vi.index, e.shiftKey)}
-                      />
+                      {isAdmin && (
+                        <Checkbox
+                          aria-label={t("settings.tags.selectRow", { name: tag.name })}
+                          checked={isSel}
+                          onCheckedChange={() => {}}
+                          onClick={(e) => clickRow(vi.index, e.shiftKey)}
+                        />
+                      )}
                       <button
                         type="button"
                         aria-label={t("settings.tags.viewUsage", { name: tag.name })}
@@ -324,38 +332,38 @@ export function TagManager() {
                           </span>
                         );
                       })}
-                      <div className="flex justify-end gap-0.5">
-                        <Button
-                          type="button"
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={`${t("settings.tags.edit")} ${tag.name}`}
-                          disabled={!canWrite}
-                          onClick={() => setEditing(tag)}
-                        >
-                          <PencilIcon className="size-3.5" />
-                        </Button>
-                        <TagPicker
-                          label={t("settings.tags.mergeInto")}
-                          options={all.filter((o) => o.id !== tag.id)}
-                          onPick={(into) => setMerging({ source: tag, into: byId.get(into.id) ?? into })}
-                          trigger={
-                            <Button type="button" size="sm" variant="ghost" disabled={!canWrite} aria-label={`${t("settings.tags.mergeInto")} ${tag.name}`}>
-                              {t("settings.tags.merge")}
-                            </Button>
-                          }
-                        />
-                        <Button
-                          type="button"
-                          size="icon-sm"
-                          variant="ghost"
-                          aria-label={`${t("settings.tags.delete")} ${tag.name}`}
-                          disabled={!canWrite}
-                          onClick={() => undo.remove([tag.id], t("settings.tags.deletedToast", { name: tag.name }))}
-                        >
-                          <Trash2Icon className="size-3.5 text-destructive" />
-                        </Button>
-                      </div>
+                      {isAdmin && (
+                        <div className="flex justify-end gap-0.5">
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-label={`${t("settings.tags.edit")} ${tag.name}`}
+                            onClick={() => setEditing(tag)}
+                          >
+                            <PencilIcon className="size-3.5" />
+                          </Button>
+                          <TagPicker
+                            label={t("settings.tags.mergeInto")}
+                            options={all.filter((o) => o.id !== tag.id)}
+                            onPick={(into) => setMerging({ source: tag, into: byId.get(into.id) ?? into })}
+                            trigger={
+                              <Button type="button" size="sm" variant="ghost" aria-label={`${t("settings.tags.mergeInto")} ${tag.name}`}>
+                                {t("settings.tags.merge")}
+                              </Button>
+                            }
+                          />
+                          <Button
+                            type="button"
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-label={`${t("settings.tags.delete")} ${tag.name}`}
+                            onClick={() => undo.remove([tag.id], t("settings.tags.deletedToast", { name: tag.name }))}
+                          >
+                            <Trash2Icon className="size-3.5 text-destructive" />
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -372,7 +380,7 @@ export function TagManager() {
     <Card>
       <CardHeader>
         <CardTitle>{t("settings.tags.title")}</CardTitle>
-        <CardDescription>{t("settings.tags.description")}</CardDescription>
+        <CardDescription>{t(isAdmin ? "settings.tags.description" : "settings.tags.descriptionReadOnly")}</CardDescription>
       </CardHeader>
       <CardContent>{body}</CardContent>
 

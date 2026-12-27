@@ -91,6 +91,29 @@ function renderManager() {
 
 const names = () => screen.getAllByTestId("tag-row").map((r) => within(r).getAllByTestId("tag-chip")[0].textContent);
 
+describe("TagManager permissions", () => {
+  it("shows a member the list without any change controls", async () => {
+    auth.allowed = false;
+    try {
+      renderManager();
+      expect(await screen.findByTestId("tag-count")).toHaveTextContent("4 of 4");
+      expect(screen.getByText(/Admins manage shared tags/)).toBeInTheDocument();
+      expect(screen.queryByRole("checkbox", { name: /Select/ })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^(Edit|Merge into…|Delete) / })).toBeNull();
+      expect(screen.queryByText("Actions")).toBeNull();
+    } finally {
+      auth.allowed = true;
+    }
+  });
+
+  it("shows an admin the change controls", async () => {
+    renderManager();
+    await screen.findByTestId("tag-count");
+    for (const name of ["Select Alpha", "Select all visible tags"]) expect(screen.getByRole("checkbox", { name })).toBeEnabled();
+    for (const name of ["Edit Alpha", "Merge into… Alpha", "Delete Alpha"]) expect(screen.getByRole("button", { name })).toBeEnabled();
+  });
+});
+
 describe("TagManager list", () => {
   it("filters by search (name + description), unused-only, and shows N of M", async () => {
     renderManager();
