@@ -16,7 +16,7 @@ Get 3D Model Manager running with Docker Compose, and upgrade it later.
    <!-- x-release-please-start-version -->
 
    ```sh
-   git clone --branch v0.43.5 https://github.com/metril/3d-model-manager.git
+   git clone --branch v0.43.6 https://github.com/metril/3d-model-manager.git
    cd 3d-model-manager
    cp .env.example .env
    ```
@@ -29,7 +29,7 @@ Get 3D Model Manager running with Docker Compose, and upgrade it later.
 
    ```sh
    COMPOSE_FILE=compose.yaml:compose.prod.yaml
-   IMAGE_TAG=0.43.5
+   IMAGE_TAG=0.43.6
    PUID=1000
    PGID=1000
    POSTGRES_PASSWORD=choose-a-password
@@ -62,7 +62,7 @@ Get 3D Model Manager running with Docker Compose, and upgrade it later.
 
    ```sh
    curl -s localhost:8080/api/health
-   # {"status":"ok","version":"0.43.5"}
+   # {"status":"ok","version":"0.43.6"}
    ```
 
    <!-- x-release-please-end -->

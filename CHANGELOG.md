@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.43.6](https://github.com/metril/3d-model-manager/compare/v0.43.5...v0.43.6) (2026-12-27)
+
+
+### Bug Fixes
+
+* remove scripts and printer hosts from 3MF files before slicing ([#485](https://github.com/metril/3d-model-manager/issues/485)) ([a082a29](https://github.com/metril/3d-model-manager/commit/a082a2983466d4c1173fbe8f2a5a4115207d8e0d))
+
 ## [0.43.5](https://github.com/metril/3d-model-manager/compare/v0.43.4...v0.43.5) (2026-12-27)
 
 
