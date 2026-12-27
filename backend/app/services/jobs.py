@@ -371,6 +371,36 @@ def mark_waiting(session: SyncSession, job_id: str, error: str) -> None:
     _publish(job)
 
 
+def waiting_store_jobs(*columns):
+    """Select (``columns`` of) the store jobs that wait for storage."""
+    return select(*columns or (Job,)).where(
+        Job.subject_type == "file",
+        Job.type == "store_to_backend",
+        Job.state == STATE_QUEUED,
+        Job.error.startswith(WAITING_FOR_STORAGE),
+    )
+
+
+def _drop(jobs: list[Job]) -> list[uuid.UUID]:
+    for job in jobs:
+        job.state = STATE_FAILED
+        job.error = "file deleted while it waited for storage"
+    return [job.id for job in jobs]
+
+
+async def drop_waiting(db: AsyncSession, file_ids: list[int]) -> list[uuid.UUID]:
+    """End the waiting store jobs of files about to be deleted, in the caller's
+    transaction. The row lock keeps the reaper and a starting store out; remove
+    the returned jobs' spool files after the commit."""
+    stmt = waiting_store_jobs().where(Job.subject_id.in_(file_ids)).with_for_update()
+    return _drop(list(await db.scalars(stmt)))
+
+
+def drop_waiting_sync(session: SyncSession, file_ids: list[int]) -> list[uuid.UUID]:
+    stmt = waiting_store_jobs().where(Job.subject_id.in_(file_ids)).with_for_update()
+    return _drop(list(session.scalars(stmt)))
+
+
 def mark_failed(session: SyncSession, job_id: str, error: str) -> None:
     """Mark a job failed -- or, if it has already run ``max_attempts`` times,
     auto-park it ``dead`` instead (Task 8: formal dead-letter state).

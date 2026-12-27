@@ -54,7 +54,7 @@ from pathlib import Path
 from app.config import Settings, get_settings
 from app.importers.download import stage_local_file
 from app.models.enums import BlobFormat, BlobKind
-from app.services import slicer_intake
+from app.services import pending_deletes, slicer_intake
 from app.services.layout import infer_blob_kind_format
 from app.services.redis_pool import get_sync_redis
 from app.services.slicer_naming import _safe_basename
@@ -170,7 +170,11 @@ def _scan_once(settings: Settings, watch_dir: Path) -> None:
 
         try:
             _import_one(settings, entry)
-        except Exception:
+        except Exception as exc:
+            # The drive may have gone since the tick began: then the file is fine.
+            _require_storage(settings)
+            if pending_deletes.unreachable(exc):
+                raise StorageNotConnected(str(exc)) from exc
             logger.exception("slicer watch: failed to import %r", entry.name)
             _move_to(entry, failed_dir)
             continue
@@ -183,6 +187,13 @@ def _require_storage(settings: Settings) -> None:
         backend, _ = resolve_default_backend_sync(s, settings)
     if isinstance(backend, LocalStorageBackend):
         backend.check_connected()
+        return
+    try:
+        backend.exists(".tdmm-probe-watch")
+    except Exception as exc:
+        if not pending_deletes.unreachable(exc):
+            raise
+        raise StorageNotConnected(f"storage does not answer: {exc}") from exc
 
 
 @celery_app.task(name="app.tasks.slicer_watch.scan_slicer_watch")

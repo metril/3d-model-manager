@@ -22,19 +22,18 @@ staging temp file before the atomic replace.
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import fcntl
 import os
 import shutil
 import tempfile
 import threading
 import time
-from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 import anyio
+import anyio.from_thread
 from blake3 import blake3
 
 from app.storage.base import EntryInfo, StatResult, WriteResult, is_system_dir
@@ -67,9 +66,9 @@ def is_empty(root: Path) -> bool:
 # and how long a status page does.
 WRITE_TIMEOUT_S = 30.0
 STATUS_TIMEOUT_S = 1.0
-# Callers that may wait on one folder at once; more are refused, so a hung
-# mount cannot collect every request.
-_MAX_WAITERS = 8
+# A look this old is no longer just slow: no shared thread (the event loop, the
+# request thread pool) waits for it any longer.
+_BUSY_AFTER_S = 2.0
 
 
 class _Look:
@@ -94,17 +93,21 @@ class _Look:
         finally:
             self.done.set()
 
+    def remaining(self, limit: float) -> float:
+        """What is left of ``limit`` seconds, counted from the start of the look."""
+        return max(0.0, self.started + limit - time.monotonic())
+
     def left(self) -> float:
-        return max(0.0, self.started + WRITE_TIMEOUT_S - time.monotonic())
+        return self.remaining(WRITE_TIMEOUT_S)
 
 
 _looks_lock = threading.Lock()
 _looks: dict[Path, _Look] = {}
-_waiting: Counter[Path] = Counter()
 _connected: dict[Path, bool] = {}  # the last answer, for status pages
 
 
-def _look(path: Path) -> _Look:
+def look_at(path: Path) -> _Look:
+    """The look running at ``path``, or a new one: at most one thread per folder."""
     with _looks_lock:
         look = _looks.get(path)
         if look is None or look.done.is_set():
@@ -113,20 +116,20 @@ def _look(path: Path) -> _Look:
         return look
 
 
-@contextlib.contextmanager
-def _turn(look: _Look) -> Iterator[float]:
-    """How long this caller may wait for ``look``."""
-    with _looks_lock:
-        allowed = look.done.is_set() or _waiting[look.path] < _MAX_WAITERS
-        _waiting[look.path] += 1
+async def settle(looks: Iterable[_Look], limit: float) -> None:
+    """Wait, holding no thread, until each look answers or is ``limit`` old."""
+    looks = list(looks)
+    while any(not look.done.is_set() and look.remaining(limit) for look in looks):
+        await anyio.sleep(0.02)
+
+
+def _in_shared_thread() -> bool:
+    """On the event loop or in the request thread pool, where others queue up."""
     try:
-        yield look.left() if allowed else 0.0
-    finally:
-        with _looks_lock:
-            _waiting[look.path] -= 1
-
-
-def _on_event_loop() -> bool:
+        anyio.from_thread.check_cancelled()
+        return True
+    except Exception:  # noqa: BLE001 -- "not a worker thread" differs by version
+        pass
     try:
         asyncio.get_running_loop()
     except RuntimeError:
@@ -159,28 +162,22 @@ class LocalStorageBackend:
     def check_connected(self) -> None:
         """Raise ``StorageNotConnected`` if the root does not answer, is missing,
         or is empty although files are recorded on it."""
-        look = _look(self._path)
-        if not look.done.is_set():
-            with _turn(look) as timeout:
-                if _on_event_loop():  # every other request is waiting on us
-                    timeout = min(timeout, STATUS_TIMEOUT_S)
-                look.done.wait(timeout)
+        look = look_at(self._path)
+        limit = min(_BUSY_AFTER_S, WRITE_TIMEOUT_S) if _in_shared_thread() else WRITE_TIMEOUT_S
+        look.done.wait(look.remaining(limit))
         self._judge(look)
 
     async def wait_connected(self) -> None:
         """``check_connected`` for a request: holds no thread while it waits."""
-        look = _look(self._path)
-        with _turn(look) as timeout:
-            deadline = time.monotonic() + timeout
-            while not look.done.is_set() and time.monotonic() < deadline:
-                await anyio.sleep(0.02)
+        look = look_at(self._path)
+        await settle([look], WRITE_TIMEOUT_S)
         await anyio.to_thread.run_sync(self._judge, look)
 
     def status(self) -> bool | None:
         """Connected or not, for a status page; ``None`` while a slow drive has
         not answered and nothing is known from before."""
-        look = _look(self._path)
-        look.done.wait(min(look.left(), STATUS_TIMEOUT_S))
+        look = look_at(self._path)
+        look.done.wait(look.remaining(min(STATUS_TIMEOUT_S, WRITE_TIMEOUT_S)))
         if not look.done.is_set():
             return _connected.get(self._path) if look.left() else False
         try:
@@ -301,9 +298,9 @@ class LocalStorageBackend:
         return WriteResult(hash=hasher.hexdigest(), size=size)
 
     def read(self, key: str, start: int = 0, end: int | None = None) -> Iterator[bytes]:
+        self.check_connected()
         path = self._resolve(key)
         if not path.is_file():
-            self.check_connected()
             raise StorageKeyNotFound(key)
         return self._read_range(path, start, end)
 
@@ -326,25 +323,23 @@ class LocalStorageBackend:
     # -- stat / exists / delete -------------------------------------------
 
     def stat(self, key: str) -> StatResult:
+        self.check_connected()
         path = self._resolve(key)
         if not path.is_file():
-            self.check_connected()
             raise StorageKeyNotFound(key)
         st = path.stat()
         return StatResult(size=st.st_size, mtime=_utc(st.st_mtime))
 
     def exists(self, key: str) -> bool:
-        if self._resolve(key).is_file():
-            return True
         self.check_connected()
-        return False
+        return self._resolve(key).is_file()
 
     def delete(self, key: str) -> None:
+        self.check_connected()
         path = self._resolve(key)
         try:
             path.unlink()
         except FileNotFoundError as e:
-            self.check_connected()
             raise StorageKeyNotFound(key) from e
         except IsADirectoryError as e:
             raise StorageError(f"storage key is a directory, not a file: {key!r}") from e

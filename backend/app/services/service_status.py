@@ -31,7 +31,13 @@ from app.services.launcher_token import launcher_headers
 from app.services.mqtt_relay_config import STATUS_KEY as RELAY_STATUS_KEY
 from app.services.mqtt_relay_config import get_relay_config
 from app.services.server_config import ServerConfig, get_server_config
-from app.services.storage_backends import connections, list_backends, overlapping_backends
+from app.services.storage_backends import (
+    connections,
+    list_backends,
+    overlapping_backends,
+    settle,
+)
+from app.storage import local
 from app.text import plural
 
 BEAT_KEY = "tdmm:hb:beat"
@@ -334,6 +340,7 @@ async def _storage(db: AsyncSession, settings: Settings) -> dict[str, ServiceSta
     """Present only when a folder is not connected or locations overlap."""
     rows = await list_backends(db)
     await db.commit()  # no connection held while the folders are looked at
+    await settle(settings, rows, local.STATUS_TIMEOUT_S)
     found = await anyio.to_thread.run_sync(connections, settings, rows)
     for state, level, what in (
         (False, "down", "storage not connected"),

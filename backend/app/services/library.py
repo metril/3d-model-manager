@@ -74,7 +74,7 @@ from app.schemas.library import (
     RevisionSummary,
     TagOut,
 )
-from app.services import assembly_files, derivatives, file_parts, layout, pending_deletes
+from app.services import assembly_files, derivatives, file_parts, layout, pending_deletes, spool
 from app.services import jobs as jobs_service
 from app.services import tags as tags_svc
 from app.services.app_config import get_app_config
@@ -86,7 +86,6 @@ from app.services.storage_backends import (
 )
 from app.storage.base import StorageBackend
 from app.storage.errors import StorageKeyNotFound
-from app.storage.local import LocalStorageBackend
 from app.text import noun
 
 if TYPE_CHECKING:
@@ -309,8 +308,6 @@ async def create_model(
     409, an unexpected storage error) rolls back the model too, instead of
     leaving an orphan, file-less Model durably committed on its own.
     """
-    if isinstance(backend, LocalStorageBackend):
-        await backend.wait_connected()
     slug = await _unique_slug(db, backend, name)
     # `tags=[]` marks the relationship collection as already-loaded on this
     # (about to become persistent) instance -- without it, a bare
@@ -540,7 +537,7 @@ def store_imported_file_sync(
     )
     args = [str(job.id), file.id, str(staged.spool_path)]
     if inline:
-        store_to_backend(*args)
+        store_to_backend(*args, wait=False)
         session.refresh(file)
     else:
         store_to_backend.apply_async(args=args, task_id=str(job.id))
@@ -758,6 +755,7 @@ async def hard_delete_model(
             )
         ).scalars()
     )
+    dropped = await jobs_service.drop_waiting(db, [f.id for f in files])
     if await _files_store_pending(db, files):
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -780,6 +778,7 @@ async def hard_delete_model(
     queued = await pending_deletes.queue_async(db, targets)
     await db.execute(sa_delete(Model).where(Model.id == model.id))
     await db.commit()
+    spool.discard(settings, dropped)
     await pending_deletes.purge_async(settings, queued, down)
 
 
@@ -835,6 +834,9 @@ async def bulk_hard_delete_models(
         )
     ).all()
     pending_file_ids = await _files_store_pending(db, [f for f, _ in files_with_model_id])
+    pending_file_ids -= set(
+        await db.scalars(jobs_service.waiting_store_jobs(Job.subject_id))
+    )  # each model's delete drops its own
     blocked = {model_id for file, model_id in files_with_model_id if file.id in pending_file_ids}
     if blocked:
         raise HTTPException(
@@ -1763,8 +1765,6 @@ async def create_revision(
     case). ``backend`` is still used as the mkdirs target for a fresh, empty
     revision (no old files to inherit a backend from).
     """
-    if isinstance(backend, LocalStorageBackend):
-        await backend.wait_connected()
     await lock_model_row(db, model)
     max_number = await db.scalar(
         select(func.max(Revision.number)).where(Revision.model_id == model.id)
@@ -2351,6 +2351,7 @@ async def delete_file(db: AsyncSession, settings: Settings, file_id: int) -> Non
             status.HTTP_409_CONFLICT,
             "file belongs to a revision that is not the model's current revision",
         )
+    dropped = await jobs_service.drop_waiting(db, [file.id])
     if await _file_store_pending(db, file):
         # Deleting a row whose store job is still in flight would race
         # `store_to_backend`'s own writes -- reject rather than remove a row
@@ -2358,6 +2359,7 @@ async def delete_file(db: AsyncSession, settings: Settings, file_id: int) -> Non
         raise HTTPException(status.HTTP_409_CONFLICT, "file is still processing; retry once stored")
 
     await _hard_delete_file_row(db, settings, file=file, model=model)
+    spool.discard(settings, dropped)
 
 
 async def lock_model_row(db: AsyncSession, model: Model) -> None:
@@ -2585,10 +2587,12 @@ async def try_delete_duplicate_copy(
     await lock_model_row(db, model)
     if model.current_revision_id != file.revision_id:
         return "not_current_revision"
+    dropped = await jobs_service.drop_waiting(db, [file.id])
     if await _file_store_pending(db, file):
         return "store_pending"
 
     await _hard_delete_file_row(db, settings, file=file, model=model, down=down)
+    spool.discard(settings, dropped)
     return None
 
 

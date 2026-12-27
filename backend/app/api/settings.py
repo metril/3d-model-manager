@@ -63,6 +63,7 @@ from app.services import jobs as jobs_service
 from app.services import settings_store as store
 from app.services import storage_backends as storage_backends_service
 from app.services.storage_probe import probe_backend
+from app.storage import local
 from app.storage.base import StorageBackend
 from app.storage.config import (
     SECRET_FIELD_BY_BACKEND,
@@ -221,13 +222,11 @@ def _ask_first(code: str) -> JSONResponse:
     )
 
 
-def _is_new_folder(root: Path) -> bool:
-    try:
-        return storage_backends_service.bounded(
-            ("new", root), lambda: not root.exists(), storage_backends_service.LOCATE_TIMEOUT_S
-        )
-    except OSError:
-        return False  # the probe says what is wrong
+async def _is_new_folder(root: Path) -> bool:
+    look = local.look_at(root)
+    await local.settle([look], storage_backends_service.LOCATE_TIMEOUT_S)
+    # Anything else (no answer, no permission) is for the probe to report.
+    return look.done.is_set() and look.error is None and look.state == "missing"
 
 
 async def _probe(settings: Settings, build: Callable[[], StorageBackend]) -> ConnectionTestOut:
@@ -280,7 +279,7 @@ async def test_storage_settings(
     if isinstance(config, LocalConfig):
         await db.commit()
         root = Path(config.root or settings.library_root)
-        if await anyio.to_thread.run_sync(_is_new_folder, root):
+        if await _is_new_folder(root):
             return ConnectionTestOut(
                 ok=True,
                 detail="This folder does not exist yet; it is created when you add it.",
@@ -409,6 +408,7 @@ async def list_storage_backends(
 ) -> list[StorageBackendOut]:
     rows = await storage_backends_service.list_backends(db)
     await db.commit()  # the folder checks below may wait on a mount
+    await storage_backends_service.settle(settings, rows, local.STATUS_TIMEOUT_S)
     overlaps = await anyio.to_thread.run_sync(
         storage_backends_service.overlapping_backends, settings, rows
     )

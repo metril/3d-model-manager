@@ -44,6 +44,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.models import Blob, File, FileLocation, StorageBackendRow
 from app.services.storage_config import decrypt_config_row, encrypt_config_secret
+from app.storage import local
 from app.storage.base import StorageBackend
 from app.storage.config import (
     LocalConfig,
@@ -52,7 +53,7 @@ from app.storage.config import (
     parse_storage_config,
 )
 from app.storage.errors import StorageError
-from app.storage.local import WRITE_TIMEOUT_S, LocalStorageBackend
+from app.storage.local import LocalStorageBackend
 from app.storage.location import Location, location_of
 from app.storage.registry import get_backend
 from app.text import noun, plural
@@ -163,6 +164,7 @@ async def reject_overlapping_location(
         )
 
     try:
+        await settle(settings, rows, LOCATE_TIMEOUT_S)
         name = await anyio.to_thread.run_sync(clash)
     except Unanswered:
         raise HTTPException(
@@ -179,19 +181,45 @@ async def reject_overlapping_location(
 def _locate(key: Hashable, settings: Settings, config: StorageConfig) -> Location:
     if not isinstance(config, LocalConfig):
         return location_of(settings, config)  # no disk involved
-    return bounded(key, lambda: location_of(settings, config), LOCATE_TIMEOUT_S)
+    look = _looked_at(_root_of(settings, config))
+    return Location(("local",), look.root.parts)
 
 
 def _root_of(settings: Settings, config: LocalConfig) -> Path:
     return Path(config.root or settings.library_root)
 
 
+def _looked_at(root: Path) -> local._Look:
+    """A look at ``root``, waited for while it is young."""
+    look = local.look_at(root)
+    look.done.wait(look.remaining(LOCATE_TIMEOUT_S))
+    if not look.done.is_set():
+        raise Unanswered(f"{root} did not answer in {LOCATE_TIMEOUT_S} s")
+    if look.error is not None:
+        raise look.error
+    return look
+
+
 def _present(settings: Settings, config: LocalConfig) -> bool:
-    root = _root_of(settings, config)
     try:
-        return bounded(("present", root), root.is_dir, LOCATE_TIMEOUT_S)
+        return _looked_at(_root_of(settings, config)).state != "missing"
     except OSError:
         return False
+
+
+async def settle(settings: Settings, rows: Sequence[StorageBackendRow], limit: float) -> None:
+    """Wait for ``rows``'s local folders while holding no thread, so that the
+    threaded work which follows never sits on one that hangs."""
+    looks = []
+    for row in rows:
+        try:
+            data, _ = decrypt_config_row(settings, dict(row.config))
+            config = parse_storage_config(data)
+        except Exception:  # noqa: BLE001 -- the threaded work reports it
+            continue
+        if isinstance(config, LocalConfig):
+            looks.append(local.look_at(_root_of(settings, config)))
+    await local.settle(looks, limit)
 
 
 def _records_on(session: Session, backend_id: int) -> bool:
@@ -317,8 +345,9 @@ def make_root(settings: Settings, config: StorageConfig) -> None:
         return
     root = _root_of(settings, config)
     try:
-        bounded(("make", root), lambda: root.mkdir(parents=True, exist_ok=True), WRITE_TIMEOUT_S)
-    except OSError:
+        if _looked_at(root).state == "missing":
+            root.mkdir(parents=True, exist_ok=True)
+    except OSError:  # includes a folder that does not answer
         log.warning("could not create the storage folder %s", root, exc_info=True)
 
 

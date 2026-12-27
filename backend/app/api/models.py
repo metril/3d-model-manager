@@ -45,6 +45,7 @@ from app.services import tags as tags_svc
 from app.services import trash as trash_service
 from app.services.bed_fit import fit_for_selection
 from app.services.http_names import content_disposition_attachment
+from app.services.storage_backends import wait_for_write
 from app.storage.base import StorageBackend
 from app.tasks.importing import redownload_model as redownload_model_task
 from app.tasks.ingest import store_to_backend
@@ -74,6 +75,7 @@ async def create_model(
     settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_session),
 ) -> ModelDetail:
+    await wait_for_write(db, backend)
     model = await library.create_model(
         db,
         backend,

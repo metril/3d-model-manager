@@ -10,7 +10,9 @@ just the job id, e.g. for ``POST /api/jobs/{id}/retry``.
 
 from __future__ import annotations
 
+import contextlib
 import uuid
+from collections.abc import Iterable
 from pathlib import Path
 
 import anyio
@@ -98,3 +100,10 @@ async def stream_to_spool(
         await anyio.to_thread.run_sync(lambda: path.unlink(missing_ok=True))
         raise
     return token, path, hasher.hexdigest(), size
+
+
+def discard(settings: Settings, tokens: Iterable[uuid.UUID | str]) -> None:
+    """Remove the spool files of ``tokens``; best effort."""
+    for token in tokens:
+        with contextlib.suppress(OSError):
+            spool_path(settings, token).unlink(missing_ok=True)

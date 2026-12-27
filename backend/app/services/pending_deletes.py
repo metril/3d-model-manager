@@ -51,6 +51,7 @@ from app.models.library import File, Model, storage_name_fold_sql
 from app.models.storage import FileLocation, PendingStorageDelete, StorageBackendRow
 from app.services import layout
 from app.services.storage_backends import (
+    LOCATE_TIMEOUT_S,
     Unanswered,
     backend_for_id_sync,
     backend_opener_sync,
@@ -59,6 +60,7 @@ from app.services.storage_backends import (
     location_for_id_sync,
     overlapping_backends,
     resolve_default_backend_sync,
+    settle,
 )
 from app.storage.base import StorageBackend
 from app.storage.errors import StorageKeyNotFound, StorageNotConnected
@@ -125,6 +127,7 @@ async def _locations_overlap_async(db: AsyncSession) -> bool:
     rows = (await db.scalars(select(StorageBackendRow))).all()
     if len(rows) < 2:
         return False
+    await settle(get_settings(), rows, LOCATE_TIMEOUT_S)
     return bool(await anyio.to_thread.run_sync(overlapping_backends, get_settings(), rows))
 
 

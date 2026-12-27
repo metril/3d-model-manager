@@ -44,7 +44,7 @@ from app.services import jobs as jobs_service
 from app.services import tags as tags_svc
 from app.services.library import OpError
 from app.services.permissions import load_grants
-from app.services.storage_backends import resolve_default_backend
+from app.services.storage_backends import resolve_default_backend, wait_for_write
 
 if TYPE_CHECKING:
     from fastapi.responses import StreamingResponse
@@ -329,6 +329,7 @@ async def create_model(
     require_write(actor)
     await _require_category(db, body.category_id)
     backend, _ = await resolve_default_backend(db, settings)
+    await wait_for_write(db, backend)
     model = await library.create_model(
         db,
         backend,
@@ -390,6 +391,8 @@ async def list_versions(
 async def create_version(
     db: AsyncSession, settings: Settings, actor: Actor, model_id: int, body: VersionCreate
 ) -> VersionCreated:
+    backend, _ = await resolve_default_backend(db, settings)
+    await wait_for_write(db, backend)  # before the row lock below
     model = await _owned_model(db, actor, model_id, lock=True)
     _require_current(model, body.base_version_id)
     omit = list(dict.fromkeys(body.replace_paths))
@@ -397,7 +400,6 @@ async def create_version(
         raise OpError(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "unknown_path", "_snapshots/ is reserved"
         )
-    backend, _ = await resolve_default_backend(db, settings)
     try:
         revision = await library.create_revision(
             db,

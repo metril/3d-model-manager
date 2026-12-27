@@ -42,7 +42,9 @@ def _spool_chunks(path: Path) -> Iterator[bytes]:
 
 
 @celery_app.task
-def store_to_backend(job_id: str, file_id: int, spool_path: str) -> None:
+def store_to_backend(job_id: str, file_id: int, spool_path: str, wait: bool = True) -> None:
+    """``wait`` False: a caller that needs the outcome now, so storage being
+    away is a failure like any other."""
     settings = get_settings()
     with base.sync_session() as session:
         # Workstream C task C2: new writes always land on the DEFAULT
@@ -134,7 +136,7 @@ def store_to_backend(job_id: str, file_id: int, spool_path: str) -> None:
             # so.
             pipeline.start_pipeline_sync(session, blob_hash=expected_hash, file_id=file_id)
     except Exception as exc:
-        if pending_deletes.unreachable(exc) and path.is_file():
+        if wait and pending_deletes.unreachable(exc) and path.is_file():
             logger.warning("store job %s waits for storage: %s", job_id, exc)
             with base.sync_session() as session:
                 jobs.mark_waiting(session, job_id, str(exc))

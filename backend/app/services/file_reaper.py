@@ -113,47 +113,57 @@ def _delete(
 
 
 def _requeue_waiting(session: SyncSession, settings: Settings) -> None:
-    """Run again the store jobs that waited for storage, if it answers now."""
-    waiting = session.execute(
-        select(Job, File)
-        .join(File, File.id == Job.subject_id)
-        .where(
-            Job.subject_type == "file",
-            Job.type == "store_to_backend",
-            Job.state == jobs_service.STATE_QUEUED,
-            Job.error.startswith(jobs_service.WAITING_FOR_STORAGE),
+    """Run again the store jobs that waited for storage, if it answers now; end
+    those whose file is gone."""
+    rows = session.execute(
+        jobs_service.waiting_store_jobs(Job.id, File.id, File.storage_path).outerjoin(
+            File, File.id == Job.subject_id
         )
     ).all()
+    waiting = []
+    for job_id, file_id, storage_path in rows:
+        if file_id is not None:
+            waiting.append((job_id, file_id, storage_path))
+            continue
+        jobs_service.mark_failed(session, str(job_id), "file no longer exists")
+        spool.discard(settings, [job_id])
     if not waiting:
         return
     from app.tasks.ingest import store_to_backend
 
     try:
         backend, _ = resolve_default_backend_sync(session, settings)
-        backend.exists(waiting[0][1].storage_path)
+        backend.exists(waiting[0][2])
     except SoftTimeLimitExceeded:
         raise
     except Exception:
         log.warning("%d store jobs still wait for storage", len(waiting), exc_info=True)
         return
-    for job, file in waiting:
-        job_id, file_id = str(job.id), file.id
-        path = spool.spool_path(settings, job.id)
-        if not path.is_file():
-            jobs_service.mark_failed(session, job_id, "spool file no longer exists")
+    for job_id, file_id, _path in waiting:
+        path = spool.spool_path(settings, job_id)
+        # Claim it: a delete may have ended the job since it was read. A new age,
+        # so a failure for another reason gets the usual hour.
+        claimed = session.execute(
+            jobs_service.waiting_store_jobs(Job).where(Job.id == job_id).with_for_update()
+        ).scalar_one_or_none()
+        if claimed is None:
+            session.commit()
             continue
-        # A new age: if it now fails for another reason, give it the usual hour.
-        job.created_at = func.now()
-        job.error = None
+        if not path.is_file():
+            jobs_service.mark_failed(session, str(job_id), "spool file no longer exists")
+            continue
+        claimed.created_at = func.now()
+        claimed.error = None
         session.commit()
+        args = [str(job_id), file_id, str(path)]
         try:
-            store_to_backend.apply_async(args=[job_id, file_id, str(path)], task_id=job_id)
+            store_to_backend.apply_async(args=args, task_id=str(job_id))
         except SoftTimeLimitExceeded:
             raise
         except Exception:
             session.rollback()
             log.exception("could not queue store job %s again", job_id)
-            jobs_service.mark_waiting(session, job_id, "could not queue the store")
+            jobs_service.mark_waiting(session, str(job_id), "could not queue the store")
 
 
 def reap_unverified_files_sync(
