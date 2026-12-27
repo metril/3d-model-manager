@@ -76,6 +76,7 @@ from app.api import (
     models,
     notes,
     notifications,
+    oauth,
     obico,
     oidc,
     orcaslicer,
@@ -120,6 +121,7 @@ from app.api.health import router as health_router
 
 api_router = APIRouter()
 api_router.include_router(health_router)
+api_router.include_router(oauth.consent_router)
 api_router.include_router(auth.public_router)
 api_router.include_router(two_factor.public_router)
 api_router.include_router(oidc.public_router)
@@ -169,6 +171,7 @@ protected_router.include_router(server_settings.router)
 protected_router.include_router(settings.router)
 protected_router.include_router(settings.api_tokens_router)
 protected_router.include_router(api_keys.router)
+protected_router.include_router(oauth.connections_router)
 protected_router.include_router(obico.settings_router)
 protected_router.include_router(home_assistant.router)
 protected_router.include_router(home_assistant.entities_router)

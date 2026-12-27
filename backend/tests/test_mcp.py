@@ -411,7 +411,8 @@ async def test_auth_and_revocation(app, rest, make_user, login_as, db_session):
 
     for bad in ({}, {"X-API-Key": "tdmm_nope"}, {"Authorization": "Basic x"}):
         r = await post(rest, bad)
-        assert r.status_code == 401 and r.headers["WWW-Authenticate"] == "Bearer"
+        # On loopback the 401 also says where to sign in (test_oauth_flow).
+        assert r.status_code == 401 and r.headers["WWW-Authenticate"].startswith("Bearer")
         assert r.json()["code"] == "unauthorized"
     assert (await session.get("/api/auth/me")).status_code == 200
     r = await session.post("/mcp", json=rpc(), headers=ACCEPT)

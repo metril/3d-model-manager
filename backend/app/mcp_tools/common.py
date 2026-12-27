@@ -98,6 +98,7 @@ async def audit_call(db: AsyncSession, auth: key_auth.KeyAuth, user_id: int, act
         key_label=auth.key.label,
         action=action,
         path=PATH,
+        kind=auth.kind,
         **extra,
     )
 

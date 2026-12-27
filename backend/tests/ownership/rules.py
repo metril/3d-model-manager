@@ -432,6 +432,8 @@ DELETE /api/settings/api-tokens/{token_id}
 POST /api/settings/api-keys
 DELETE /api/settings/api-keys/{key_id}
 POST /api/settings/api-keys/{key_id}/rotate
+POST /api/oauth/requests/{request_id}/decision
+DELETE /api/settings/connections/{connection_id}
 PUT /api/user-notifications/preferences
 """
 
@@ -440,6 +442,8 @@ POST /api/auth/login
 POST /api/auth/2fa/verify
 POST /api/auth/2fa/email/send
 POST /api/archives/confirm/{token}/{verdict}
+POST /oauth/token
+POST /oauth/revoke
 """
 
 # The extension's site-wide collection cache: a copy of remote lists, no owner.

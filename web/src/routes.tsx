@@ -8,6 +8,7 @@ import { printersQueryOptions } from "@/api/printers";
 import type { Features, PrinterOut } from "@/api/types";
 import { can } from "@/lib/permissions";
 import { AppShell } from "@/components/AppShell";
+import { isFramed } from "@/lib/framed";
 import { safeRedirect } from "@/lib/redirect";
 import { parseCollectionsSearch } from "@/pages/collectionsSearch";
 import { parseLibrarySearch, type LibrarySearch } from "@/pages/librarySearch";
@@ -90,6 +91,22 @@ const orcaslicerRoute = createRoute({
   path: "/slicer",
   beforeLoad: (args) => sessionGuard(args),
   component: lazyRouteComponent(() => import("@/pages/OrcaSlicerPage"), "OrcaSlicerPage"),
+});
+
+// MCP sign-in: a standalone page. Signed out goes through `/login` and back; a user who
+// still must enrol in 2FA stays here and is told so. Framed, it asks the server nothing.
+const oauthConsentRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/oauth/consent",
+  beforeLoad: async ({ context, location }) => {
+    if (isFramed()) return;
+    try {
+      await context.queryClient.ensureQueryData(authQueryOptions);
+    } catch {
+      throw redirect({ to: "/login", search: { redirect: safeRedirect(location.href) ?? undefined } });
+    }
+  },
+  component: lazyRouteComponent(() => import("@/pages/OAuthConsentPage"), "OAuthConsentPage"),
 });
 
 // Q4 camera surfaces, all OUTSIDE the AppShell layout. `/camera/$id` and
@@ -441,6 +458,7 @@ const externalLinkRoute = createRoute({
 export const routeTree = rootRoute.addChildren([
   loginRoute,
   viewerWindowRoute,
+  oauthConsentRoute,
   orcaslicerRoute,
   cameraWindowRoute,
   cameraShortcutRoute,

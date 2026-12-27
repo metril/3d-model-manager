@@ -66,6 +66,9 @@ SCOPE_NEEDS: dict[str, frozenset[str]] = {"slice": frozenset({"printers:print"})
 # MCP areas: each adds tools to a ``library`` key and needs that scope with it.
 AREA_SCOPES = frozenset({"profiles", "inventory", "slice", "files"})
 SCOPES = tuple(SCOPE_PERMS)
+AREA_ORDER = ("profiles", "inventory", "slice", "files")
+# The areas that have MCP tools. Sign-in offers no others.
+MCP_AREAS: frozenset[str] = frozenset({"profiles", "inventory", "slice", "files"})
 DEFAULT_RATE_LIMIT = 120  # requests / minute / key
 MAX_RATE_LIMIT = 6000
 

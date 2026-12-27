@@ -27,7 +27,9 @@ from fastapi import FastAPI, HTTPException, status
 from fastapi.responses import FileResponse
 
 _API_PREFIX = "api"
-_DECLINED_PREFIXES = (f"{_API_PREFIX}/", "slicer/", "mcp/")
+_DECLINED_PREFIXES = (f"{_API_PREFIX}/", "slicer/", "mcp/", "oauth/", ".well-known/")
+# The one page of the web app under /oauth/.
+_CONSENT_PAGE = "oauth/consent"
 
 
 _NO_CACHE_FILES = {"sw.js", "manifest.webmanifest"}
@@ -45,7 +47,9 @@ def mount_spa(app: FastAPI, static_dir: Path) -> None:
     async def spa_fallback(full_path: str) -> FileResponse:
         # Bare `/slicer` is a client-side route (full-page embed); only
         # `/slicer/...` belongs to the proxy.
-        if full_path == _API_PREFIX or full_path.startswith(_DECLINED_PREFIXES):
+        if full_path in (_API_PREFIX, "oauth", ".well-known") or (
+            full_path.startswith(_DECLINED_PREFIXES) and full_path.rstrip("/") != _CONSENT_PAGE
+        ):
             # Never serve the SPA shell for an unmatched /api/*, /mcp/* or
             # /slicer/* (owned by the OrcaSlicer proxy) path -- it keeps 404ing
             # as normal JSON, via FastAPI's default handler.

@@ -105,9 +105,9 @@ describe("ApiKeysCard", () => {
     const dialog = await screen.findByRole("dialog");
     const box = (name: RegExp) => within(dialog).getByRole("checkbox", { name });
     fireEvent.click(box(/Manage queue/));
-    expect(box(/Manage my models/)).toBeDisabled();
+    expect(box(/Manage your models/)).toBeDisabled();
     fireEvent.click(box(/Manage queue/));
-    fireEvent.click(box(/Manage my models/));
+    fireEvent.click(box(/Manage your models/));
     for (const name of [/Control printers/, /Manage queue/, /Upload \/ import/]) expect(box(name)).toBeDisabled();
     expect(box(/^Read status/)).toBeEnabled();
   });
@@ -123,12 +123,12 @@ describe("ApiKeysCard", () => {
     expect(within(dialog).getByText("Can't print, queue or delete files.")).toBeInTheDocument();
     expect(within(dialog).queryByRole("checkbox", { name: /Slice your models/ })).not.toBeInTheDocument();
     expect(box(/Change print settings/)).toBeDisabled();
-    fireEvent.click(box(/Manage my models/));
+    fireEvent.click(box(/Manage your models/));
     fireEvent.click(box(/Change print settings/));
     // Unchecking library takes its areas with it.
-    fireEvent.click(box(/Manage my models/));
+    fireEvent.click(box(/Manage your models/));
     expect(box(/Change print settings/)).not.toBeChecked();
-    fireEvent.click(box(/Manage my models/));
+    fireEvent.click(box(/Manage your models/));
     fireEvent.click(box(/Change print settings/));
     fireEvent.change(within(dialog).getByLabelText("Key label"), { target: { value: "AI" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Create key" }));

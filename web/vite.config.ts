@@ -59,14 +59,18 @@ export default defineConfig({
   },
   server: {
     proxy: {
+      // Sign-in compares Origin and Host, so these keep the dev server's Host.
+      // Listed before '/api': the first match wins.
+      '/api/oauth': { target: 'http://localhost:8080' },
       '/api': {
         target: 'http://localhost:8080',
         changeOrigin: true,
       },
-      '^/mcp$': {
-        target: 'http://localhost:8080',
-        changeOrigin: true,
-      },
+      '^/mcp$': { target: 'http://localhost:8080' },
+      // Not all of /oauth/: /oauth/consent is a page of this app. The Host header
+      // is kept, so the server's sign-in addresses stay on the dev origin.
+      '^/oauth/(authorize|token|revoke)': { target: 'http://localhost:8080' },
+      '^/\\.well-known/oauth-': { target: 'http://localhost:8080' },
     },
   },
   test: {

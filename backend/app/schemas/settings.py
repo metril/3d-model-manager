@@ -291,6 +291,9 @@ class ServerSettingsOut(BaseModel):
     seeded_from_env: dict[str, str]
     ignored_env: list[str]
     derived: ServerDerivedOut
+    mcp_oauth_status: Literal[
+        "ready", "off", "needs_https_public_url", "public_url_has_path", "local_only"
+    ]
 
 
 class SlicerTestIn(BaseModel):

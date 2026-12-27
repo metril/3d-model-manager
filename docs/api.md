@@ -2,7 +2,7 @@
 
 Control the app from your own scripts, using an API key.
 
-To connect an AI tool instead, see [MCP](mcp.md).
+To connect an AI tool instead, see [MCP](mcp.md). Those tools can sign in without a key. A tool that signed in can use `/mcp` only, not this API.
 
 ## Create a key
 
@@ -22,7 +22,7 @@ A key acts as you. It never gets more rights than you have, and never gets admin
 | `control` | **Control printers** | Pause, resume, stop, temperature, fan, light, speed, home, air duct, clear errors |
 | `queue` | **Manage queue** | Add, reorder and cancel queue entries, start prints, start slice jobs |
 | `upload` | **Upload / import** | Create models and revisions, upload files, import from a URL |
-| `library` | **Manage my models** | The [library API](#library-api) |
+| `library` | **Manage your models** | The [library API](#library-api) |
 
 `library` can only be combined with `read`.
 

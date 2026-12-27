@@ -45,7 +45,7 @@ You need an x86-64 Linux machine, Git, and Docker with Compose 2.24 or newer. [I
    <!-- x-release-please-start-version -->
 
    ```sh
-   git clone --branch v0.44.0 https://github.com/metril/3d-model-manager.git
+   git clone --branch v0.46.0 https://github.com/metril/3d-model-manager.git
    cd 3d-model-manager
    cp .env.example .env
    ```
@@ -58,7 +58,7 @@ You need an x86-64 Linux machine, Git, and Docker with Compose 2.24 or newer. [I
 
    ```sh
    COMPOSE_FILE=compose.yaml:compose.prod.yaml
-   IMAGE_TAG=0.44.0
+   IMAGE_TAG=0.46.0
    PUID=1000
    PGID=1000
    POSTGRES_PASSWORD=choose-a-password
@@ -87,15 +87,14 @@ Then [set up a backup](docs/backup.md).
 
 ## Connect an AI tool
 
-The app has an MCP server built in, so tools like Claude Code can search and organize your library. Create a key under **Settings > API** with the **Manage my models** scope, then:
+The app has an MCP server built in, so tools like Claude Code can search and organize your library. Set an `https://` **Public URL** under **Settings > Server**, then add the server and sign in:
 
 ```sh
-export MODELS_MCP_KEY='tdmm_your_key_here'
-claude mcp add --transport http --scope user 3d-models https://models.example.com/mcp \
-  --header "Authorization: Bearer $MODELS_MCP_KEY"
+claude mcp add --transport http --scope user 3d-models https://models.example.com/mcp
+claude mcp login 3d-models
 ```
 
-[Use your library from AI tools](docs/mcp.md) covers other clients and what an AI can and cannot do.
+[Use your library from AI tools](docs/mcp.md) covers API keys for tools that can't sign in, other clients, and what an AI can and cannot do.
 
 ## Documentation
 

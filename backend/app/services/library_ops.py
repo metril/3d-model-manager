@@ -19,7 +19,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import Settings
-from app.models import ApiToken, Blob, BlobParts, Category, File, Job, Model, Revision, Tag, User
+from app.models import (
+    ApiToken,
+    Blob,
+    BlobParts,
+    Category,
+    File,
+    Job,
+    Model,
+    OAuthGrant,
+    Revision,
+    Setting,
+    Tag,
+    User,
+)
 from app.models.enums import DerivativeKind, DerivativeStatus
 from app.models.library import model_tags
 from app.schemas.ext_library import (
@@ -43,7 +56,9 @@ from app.services import blob_parts, layout, library
 from app.services import jobs as jobs_service
 from app.services import tags as tags_svc
 from app.services.library import OpError
+from app.services.oauth import resource_current
 from app.services.permissions import load_grants
+from app.services.server_config import SETTINGS_KEY, config_from_row
 from app.services.storage_backends import resolve_default_backend
 from app.storage.errors import StorageNotConnected
 
@@ -75,24 +90,34 @@ def key_actor(auth: KeyAuth) -> Actor:
     models: no admin bypass, and a model without a creator is nobody's."""
     if "library" not in (auth.key.scopes or []):
         raise OpError(status.HTTP_403_FORBIDDEN, "missing_scope", "missing scope: library")
-    user_id = auth.ctx.user.id
-    key_id, token_hash = auth.key.id, auth.key.token_hash
+    user_id, kind, key_id = auth.ctx.user.id, auth.kind, auth.key.id
+    # What must be unchanged: a key's secret, a connection's audience.
+    stamp = auth.key.token_hash if kind == "key" else auth.key.resource
     cached = (auth.key, auth.ctx.user, *auth.ctx.groups)
 
     async def revalidate(db: AsyncSession) -> None:
         for row in cached:  # so that the reads below see the database
             if row in db:
                 db.expunge(row)
-        key = await db.get(ApiToken, key_id)
+        if kind == "key":
+            key = await db.get(ApiToken, key_id)
+            valid = (
+                key is not None
+                and key.token_hash == stamp
+                and (key.expires_at is None or key.expires_at > datetime.now(UTC))
+            )
+        else:
+            key = await db.get(OAuthGrant, key_id)
+            # Read afresh: the switch or the Public URL may have changed.
+            row = await db.get(Setting, SETTINGS_KEY, populate_existing=True)
+            cfg = config_from_row(row.value if row else None)
+            valid = (
+                key is not None
+                and key.expires_at > datetime.now(UTC)
+                and resource_current(cfg, stamp)
+            )
         owner = await db.get(User, user_id)
-        if (
-            key is None
-            or key.token_hash != token_hash
-            or (key.expires_at is not None and key.expires_at <= datetime.now(UTC))
-            or "library" not in (key.scopes or [])
-            or owner is None
-            or not owner.is_active
-        ):
+        if not valid or "library" not in (key.scopes or []) or owner is None or not owner.is_active:
             raise OpError(status.HTTP_401_UNAUTHORIZED, "unauthorized", "Not authenticated")
         _, perms, _ = await load_grants(db, owner)
         if "library:write" not in perms:

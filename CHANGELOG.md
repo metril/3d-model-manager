@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.46.0](https://github.com/metril/3d-model-manager/compare/v0.45.0...v0.46.0) (2026-12-27)
+
+
+### Features
+
+* sign in to connect an AI tool ([#491](https://github.com/metril/3d-model-manager/issues/491)) ([b8de055](https://github.com/metril/3d-model-manager/commit/b8de0558e7af645c456643a2c37c34951c45ccc2))
+
+## [0.45.0](https://github.com/metril/3d-model-manager/compare/v0.44.0...v0.45.0) (2026-12-27)
+
+
+### Features
+
+* permission areas and a safety guard for AI tools ([#489](https://github.com/metril/3d-model-manager/issues/489)) ([a000d88](https://github.com/metril/3d-model-manager/commit/a000d888b7c07235c4c07ac82749f3dcaf1826b8))
+
+
+### Bug Fixes
+
+* keep files safe when a storage drive isn't connected ([#484](https://github.com/metril/3d-model-manager/issues/484)) ([90b787b](https://github.com/metril/3d-model-manager/commit/90b787b0de329cb5f0bf7dab2dfd746b0cdf95d9))
+
 ## [0.44.0](https://github.com/metril/3d-model-manager/compare/v0.43.6...v0.44.0) (2026-12-27)
 
 

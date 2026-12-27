@@ -93,6 +93,9 @@ _PATH_PARAM_VALUES = {
     # M10 Workstream A: browser-extension API-token management.
     "token_id": "1",
     "key_id": "1",
+    # MCP sign-in: a pending request and a connection.
+    "request_id": "nope",
+    "connection_id": "1",
     # Branch 4 Task 1: print queue entries.
     "entry_id": "1",
     # Branch 5 Task 1: per-model print history.

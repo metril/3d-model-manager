@@ -28,6 +28,9 @@ self.addEventListener("fetch", (event) => {
   // The Orca slicer iframe is a separate app, not our SPA shell.
   if (url.pathname === "/slicer" || url.pathname.startsWith("/slicer/")) return;
 
+  // MCP and its sign-in belong to the server; the consent page is never the offline shell.
+  if (url.pathname === "/mcp" || url.pathname.startsWith("/oauth/") || url.pathname.startsWith("/.well-known/")) return;
+
   // Navigations: network first, fall back to the cached shell when offline.
   if (req.mode === "navigate") {
     event.respondWith(

@@ -2846,7 +2846,7 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "How to upload one NEW path to the current version: send the returned request with the file as the raw body and your own key. An existing path is refused: call create_version with replace_paths first. If the upload answers 409 'duplicate' (another model has the same bytes) and that is intended, add &allow_duplicate=true.",
+  "description": "How to upload one NEW path to the current version: send the returned request with the file as the raw body. Where Authorization says <your key>, put your API key there. An existing path is refused: call create_version with replace_paths first. If the upload answers 409 'duplicate' (another model has the same bytes) and that is intended, add &allow_duplicate=true.",
   "inputSchema": {
    "properties": {
     "path": {
@@ -2898,7 +2898,7 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "How to download a file: send the returned request with your own key.",
+  "description": "How to download a file: send the returned request. Where Authorization says <your key>, put your API key there.",
   "inputSchema": {
    "properties": {
     "file_id": {
