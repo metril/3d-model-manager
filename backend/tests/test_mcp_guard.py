@@ -3,6 +3,9 @@
 ``GUARDED`` is every service that starts with ``deny_over_mcp()``. A new
 function that looks like one of those must be added to it, or to ``EXEMPT``
 with the reason it is safe.
+
+The scan reads the code, so it is a net and not a proof: raw SQL
+(``text("DELETE ...")``) and writes through other names are not seen.
 """
 
 from __future__ import annotations
@@ -30,6 +33,7 @@ SCANNED = ("api", "services")
 GUARDED = set(
     [
         "api.admin:put_printer_access",
+        "api.admin_ops:run_backup",
         "api.admin_mqtt:put_relay",
         "api.archives_extras:delete_photo",
         "api.archives_extras:put_purge_settings",
@@ -93,6 +97,11 @@ GUARDED = set(
         "services.archive_blobs:delete_archives",
         "services.archive_purge:run_purge",
         "services.archive_sources:clear",
+        "services.ops_settings:set_ops_config",
+        "services.backup:restore_settings",
+        "services.archive_settings:set_purge_async",
+        "services.archive_settings:set_confirm_async",
+        "services.archive_settings:patch_purge_async",
         "services.batches:create_batch",
         "services.batches:delete_batch",
         "services.batches:dispatch_batch",
@@ -169,7 +178,39 @@ CONDITIONAL = set(
 )
 
 _EXEMPT: dict[str, str] = {
+    "a library scan's own run state, or the colour catalogue": """
+        api.housekeeping:update_catalog
+        api.scan:trigger_scan
+        tasks.scan:schedule_scan_library
+    """,
+    "removes only its own temporary, staged or cached files": """
+        api.archive_gcode:printer_file_gcode
+        api.archives_extras:_slot_mutation
+        api.archives_extras:_stage_upload
+        api.combine:_copy_to_temp
+        api.combine:file_objects
+        api.combine:orient_files
+        api.files:_resolve_gcode_member
+        api.files:_spool_to_temp_file
+        api.files:_stream_gcode_member
+        api.printer_control:_active_objects
+        api.printer_ops:download_sd
+        api.slicer:intake
+        services.archive_sources:_stage_library_file
+        services.archive_sources:store_path
+        services.bed_fit:_local_3mf
+        services.firmware:download_image
+        services.layer_timelapse:keep_for_history
+        services.orcaslicer_plugin:_install_blocking
+        services.orcaslicer_provision:_atomic
+        services.orcaslicer_provision:_write
+        services.orcaslicer_sessions:_copy_in
+        services.orcaslicer_sessions:_create
+        services.projects:add_attachment
+        services.spool:stream_to_spool
+    """,
     "only reads, computes or names a channel": """
+        services.printer_status:overlay_hold_flags
         api.archives:reprint_archive
         api.archives:require_print_access
         api.archives_extras:_purge_cfg
@@ -213,6 +254,12 @@ _EXEMPT: dict[str, str] = {
         tasks.slicing:queue_job_id
     """,
     "only calls a guarded service": """
+        api.uploads:upload_file
+        services.slicer_intake:resolve_and_attach
+        api.archives_extras:put_confirm_settings
+        api.admin_ops:restore_settings
+        api.admin_ops:put_ops_settings
+        api.admin_ops:_restore
         api.archives:delete_archive
         api.archives_extras:_run
         api.archives_extras:purge_run
@@ -256,6 +303,11 @@ _EXEMPT: dict[str, str] = {
         api.trash:restore
     """,
     "helper of a guarded or allowed service, never a way in": """
+        services.archive_blobs:unlink_all
+        services.billing:reserve
+        services.billing:transfer
+        services.queue:_append_position
+        services.queue:_take_first_slot
         api.printers:_hold_pinned_work
         api.schedules:_put_job
         services.archive_blobs:release_blobs
@@ -287,6 +339,12 @@ _EXEMPT: dict[str, str] = {
         services.trash:_release_queue_entries
     """,
     "runs in a worker, listener or at startup, never for a request": """
+        services.layer_timelapse:sweep_kept
+        tasks.assembly_views:render
+        tasks.importing:import_from_url
+        tasks.orcaslicer_exchange:scan_orcaslicer_exchange
+        tasks.pipeline:render_assembly_thumb
+        tasks.scan:scan_library
         services.archive:_archive_job
         services.backup:_discard_partial
         services.backup:_prune
@@ -405,7 +463,6 @@ _EXEMPT: dict[str, str] = {
     """,
     "the print log and links kept with models: no file is removed": """
         api.archives:_set_model
-        api.archives_extras:put_confirm_settings
         api.external_links:create_external_link
         api.external_links:delete_external_link
         api.external_links:update_external_link
@@ -416,8 +473,6 @@ _EXEMPT: dict[str, str] = {
         services.archive_settings:get_purge
         services.archive_settings:get_purge_async
         services.archive_settings:get_purge_stats_async
-        services.archive_settings:patch_purge_async
-        services.archive_settings:set_purge_async
         services.archive_settings:set_purge_stats
         services.prints:create_print
         services.prints:patch_print
@@ -425,10 +480,6 @@ _EXEMPT: dict[str, str] = {
         services.prints:recount_print_counts_sync
     """,
     "processing, imports and backups: deletes no library file": """
-        api.admin_ops:_restore
-        api.admin_ops:put_ops_settings
-        api.admin_ops:restore_settings
-        api.admin_ops:run_backup
         api.archives_extras:_publish_photo
         api.collections:set_collection_mode
         api.finance:create_cost_center
@@ -438,7 +489,6 @@ _EXEMPT: dict[str, str] = {
         api.settings:put_import_tokens_settings
         services.assembly_views:_enqueue
         services.backup:_run_backends
-        services.backup:restore_settings
         services.backup:run_backup
         services.collections:delete_pending
         services.collections:set_mode
@@ -456,7 +506,6 @@ _EXEMPT: dict[str, str] = {
         services.jobs:_retry_render_assembly_thumb
         services.jobs:_retry_store_to_backend
         services.jobs:retry_job
-        services.ops_settings:set_ops_config
         services.orcaslicer_plugin:_run_locked
         services.remote_collections:replace_list_items
         services.remote_collections:replace_list_items_sync
@@ -580,8 +629,20 @@ _NAME = re.compile(
 )
 _QUEUE_ROWS = {"PrintQueueEntry", "PrintJob", "PrintBatch"}
 _SINKS = {"command_channel", "queue_sync", "queue_async"}
-_SESSIONS = re.compile(r"^(db|s|session|__table__|\w+_tags)$")
+_SESSIONS = re.compile(r"^(s|\w*(db|sess|session)\w*|__table__|\w+_tags)$")
 _BACKENDS = re.compile(r"^(backend|be|dest|a|\w+_backend)$")
+# Queue-entry (and printer) fields that decide whether or when something runs.
+_RUNS = {
+    "manual_start",
+    "review_state",
+    "hold_reason",
+    "scheduled_at",
+    "position",
+    "awaiting_plate_clear",
+    "released_at",
+    "deleted_at",
+}
+_ENTRIES = {"e", "entry", "item", "queued"}
 
 
 def _last(node: ast.expr) -> str:
@@ -589,37 +650,62 @@ def _last(node: ast.expr) -> str:
 
 
 def _queue_state(node: ast.expr) -> bool:
-    return any(isinstance(n, ast.Name) and n.id == "QueueState" for n in ast.walk(node))
+    """A queue state, by name or as text."""
+    return isinstance(getattr(node, "value", None), str) or any(
+        isinstance(n, ast.Name) and n.id == "QueueState" for n in ast.walk(node)
+    )
+
+
+def _writes(field: str, value: ast.expr) -> bool:
+    return field in _RUNS or (field == "state" and _queue_state(value))
+
+
+def _removes(node: ast.Call) -> bool:
+    name = _last(node.func)
+    receiver = _last(node.func.value) if isinstance(node.func, ast.Attribute) else ""
+    if name in ("unlink", "rmtree") or (name == "remove" and receiver == "os"):
+        return True
+    if any(isinstance(a, ast.Attribute) and a.attr == "delete" for a in node.args):
+        return True  # run_sync(db.delete, row)
+    return name == "delete" and bool(
+        isinstance(node.func, ast.Name)  # SQL delete(...)
+        or _SESSIONS.match(receiver)
+        or _BACKENDS.match(receiver)
+    )
 
 
 def _acts(fn: ast.AST) -> bool:
-    """Makes or releases a queue row or print job, talks to a printer, deletes
-    a row or writes to storage."""
+    """Makes, changes or releases a queue row or print job, talks to a printer,
+    deletes a row or file, or writes to storage."""
     for node in ast.walk(fn):
         if isinstance(node, ast.Call):
             name = _last(node.func)
             receiver = _last(node.func.value) if isinstance(node.func, ast.Attribute) else ""
-            if name in _QUEUE_ROWS | _SINKS:
-                return True
-            if name == "delete" and (
-                isinstance(node.func, ast.Name)  # SQL delete(...)
-                or _SESSIONS.match(receiver)
-                or _BACKENDS.match(receiver)
-            ):
+            if name in _QUEUE_ROWS | _SINKS or _removes(node):
                 return True
             if name == "write" and _BACKENDS.match(receiver):
                 return True
-            for kw in node.keywords:
-                if kw.arg == "released_at" or (kw.arg == "state" and _queue_state(kw.value)):
+            if name == "update" and any(_last(a) == "PrintQueueEntry" for a in node.args):
+                return True
+            if name == "setattr" and len(node.args) == 3:
+                target, field, value = node.args
+                if isinstance(field, ast.Constant):
+                    if _writes(field.value, value):
+                        return True
+                elif _last(target) in _ENTRIES:
                     return True
-                if kw.arg == "replace" and getattr(kw.value, "value", None) is True:
+            for kw in node.keywords:
+                named = not isinstance(kw.value, ast.Constant) and _queue_state(kw.value)
+                if kw.arg == "released_at" or (kw.arg == "state" and named):
+                    return True
+                if name == "values" and _writes(kw.arg or "", kw.value):
+                    return True
+                if kw.arg == "replace" and getattr(kw.value, "value", True) is not False:
                     return True
         if isinstance(node, ast.Assign | ast.AnnAssign) and node.value is not None:
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for target in targets:
-                attr = getattr(target, "attr", "")
-                if attr == "released_at" or (attr == "state" and _queue_state(node.value)):
-                    return True
+            if any(_writes(getattr(t, "attr", ""), node.value) for t in targets):
+                return True
         if isinstance(node, ast.Attribute) and _last(node.value) == "send_to_printer":
             return True
     return False
@@ -746,6 +832,25 @@ def test_every_printing_queueing_or_deleting_service_is_listed():
         "def release_entry(e):\n    e.released_at = now()",
         "def requeue(e):\n    e.state = QueueState.READY",
         "def overwrite(backend, key):\n    backend.write(key, [])",
+        "def a(e):\n    e.manual_start = False",
+        "def a(e):\n    e.review_state = ok",
+        "def a(e):\n    e.hold_reason = None",
+        "def a(e):\n    e.scheduled_at = None",
+        "def a(e):\n    e.position = 0",
+        "def a(e):\n    e.state = 'ready'",
+        "def a(p):\n    p.awaiting_plate_clear = False",
+        "def a(m):\n    m.deleted_at = now()",
+        "def a(db):\n    db.execute(update(PrintQueueEntry).values(copies=2))",
+        "def a(db):\n    db.execute(sa.update(Row).values(manual_start=False))",
+        "def a(db):\n    db.execute(delete(Row))",
+        "def a(e):\n    setattr(e, 'manual_start', False)",
+        "def a(entry, k, v):\n    setattr(entry, k, v)",
+        "def a(path):\n    path.unlink()",
+        "def a(path):\n    shutil.rmtree(path)",
+        "def a(path):\n    os.remove(path)",
+        "async def a(db, x):\n    await db.run_sync(x.delete, 1)",
+        "def a(sync_db, x):\n    sync_db.delete(x)",
+        "def a(x, flag):\n    x.save(replace=flag)",
     ],
 )
 def test_the_scan_sees(source):

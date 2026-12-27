@@ -11,12 +11,13 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from app import mcp_tools
-from app.models import SlicerProfile, SlicerVersion
+from app.models import Model, PrintQueueEntry, SlicerProfile, SlicerVersion
 from app.models.enums import ProfileKind, ProfileSource
-from app.services import mcp_guard, slicer_history
+from app.services import mcp_guard, queue, slicer_history
 from app.services.slicer_profiles import ParsedProfile, upsert_profiles
 from app.services.storage_backends import bounded
 from tests.test_mcp import app, connect, make_key, rest  # noqa: F401 (fixtures)
+from tests.test_queue_api import _recipe
 
 pytestmark = pytest.mark.usefixtures("library_root", "data_dir")
 
@@ -261,3 +262,18 @@ async def test_sync_writes_no_history_and_over_mcp_nothing_is_overwritten(db_ses
     await db_session.rollback()
     row = await db_session.scalar(select(SlicerProfile).where(SlicerProfile.name == "s"))
     assert row.data == {"a": "2"}
+
+
+async def test_mcp_cannot_retarget_a_recipe_prints_wait_on(db_session):
+    recipe = await _recipe(db_session)
+    with mcp_guard.over_mcp(mcp_guard.Origin("key")):
+        await queue.requeue_retargeted(db_session, recipe.id, None)  # nothing waits
+    model = Model(name="m", slug="retarget")
+    db_session.add(model)
+    await db_session.flush()
+    db_session.add(PrintQueueEntry(model_id=model.id, recipe_id=recipe.id, position=1))
+    await db_session.commit()
+    with mcp_guard.over_mcp(mcp_guard.Origin("key")), pytest.raises(HTTPException) as exc:
+        await queue.requeue_retargeted(db_session, recipe.id, None)
+    assert exc.value.status_code == 409
+    assert "save a copy" in exc.value.detail

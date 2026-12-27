@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from app.config import Settings
 from app.crypto import encrypt_secret
 from app.services import settings_store as store
+from app.services.mcp_guard import deny_over_mcp
 
 OPS_KEY = "ops"
 UPDATE_CACHE_KEY = "update_cache"
@@ -71,6 +72,7 @@ def get_ops_config_sync(session: Session, settings: Settings) -> OpsConfig:
 
 
 async def set_ops_config(db: AsyncSession, settings: Settings, patch: dict) -> OpsConfig:
+    deny_over_mcp()
     from app.services import schedules  # local: schedules imports this module
 
     gated = "update_check_enabled" in patch  # lock order: the job's row, then this one

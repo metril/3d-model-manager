@@ -52,7 +52,7 @@ from app.services.dispatcher import (
     link_clone_to_project,
     needs_slice,
 )
-from app.services.mcp_guard import deny_over_mcp
+from app.services.mcp_guard import current_origin, deny_over_mcp
 from app.services.print_plan import estimate_item_sync
 from app.services.queue_filaments import details_for_entries
 from app.services.queue_position import QUEUE_POSITION_LOCK
@@ -1027,6 +1027,20 @@ async def requeue_retargeted(db: AsyncSession, recipe_id: int, ctx: AuthContext)
     """``recipe_id`` is about to point elsewhere: the caller's entries that take
     their printer from it go behind those already waiting. Other people's stay
     where they are, so nobody is pushed back for the caller's edit."""
+    if current_origin().via != "app":
+        waiting = await db.scalar(
+            select(PrintQueueEntry.id)
+            .where(
+                PrintQueueEntry.recipe_id == recipe_id,
+                PrintQueueEntry.state.not_in((QueueState.DONE, QueueState.DISPATCHED)),
+            )
+            .limit(1)
+        )
+        if waiting is not None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "prints are waiting on this recipe: save a copy instead",
+            )
     if _may_jump(ctx):
         return
     await db.execute(select(func.pg_advisory_xact_lock(QUEUE_POSITION_LOCK)))
