@@ -510,6 +510,8 @@ export interface JobOut {
   error: string | null;
   created_at: string;
   updated_at: string;
+  /** May retry it. */
+  can_edit: boolean;
 }
 
 // -- settings / storage config (backend/app/schemas/settings.py, Task 7) --
@@ -1796,6 +1798,8 @@ export interface QueueEntry {
   id: number;
   model_id: number;
   position: number;
+  /** A member may only trade places between their own entries with the same value. */
+  swap_group?: string;
   added_at: string;
   model: ModelSummary;
   // Round 8 Task 3: the newest sliced `.gcode.3mf` file on the model's

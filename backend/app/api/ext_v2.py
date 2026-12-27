@@ -566,7 +566,7 @@ async def create_import(
 ) -> ImportOut:
     from app.services.imports import start_import_with_options
 
-    imp, created = await start_import_with_options(db, payload, auth.ctx.user.id)
+    imp, created = await start_import_with_options(db, payload, auth.ctx)
     if not created:
         response.status_code = status.HTTP_200_OK
     return ImportOut.from_model(imp)

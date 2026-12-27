@@ -5,13 +5,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { SpoolOut } from "@/api/types";
 import { SpoolTable } from "@/components/inventory/SpoolTable";
 
-const { getMock, postMock } = vi.hoisted(() => ({ getMock: vi.fn(), postMock: vi.fn() }));
+const { getMock, postMock, toastMock, authBox } = vi.hoisted(() => ({
+  getMock: vi.fn(),
+  postMock: vi.fn(),
+  toastMock: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+  authBox: { admin: false },
+}));
+vi.mock("sonner", () => ({ toast: toastMock }));
 
 vi.mock("@/api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/client")>();
   return { ...actual, api: { ...actual.api, get: getMock, post: postMock } };
 });
-vi.mock("@/api/auth", () => ({ useAuth: () => ({ can: () => true, canPrinter: () => true }) }));
+vi.mock("@/api/auth", () => ({ useAuth: () => ({ can: (p: string) => p !== "admin" || authBox.admin, canPrinter: () => true }) }));
 vi.mock("@/components/ui/select", () => import("@/test/selectMock"));
 
 function spool(id: number, color: string): SpoolOut {
@@ -36,6 +42,7 @@ describe("SpoolTable selection toolbar", () => {
   beforeEach(() => {
     getMock.mockReset();
     postMock.mockReset();
+    toastMock.success.mockReset();
     getMock.mockImplementation((path: string) => {
       if (path.startsWith("/spools")) return Promise.resolve([spool(1, "Red"), spool(2, "Blue")]);
       if (path === "/storage-locations") return Promise.resolve([{ id: 3, name: "Shelf A", identifier: null, created_at: "" }]);
@@ -76,7 +83,7 @@ describe("SpoolTable selection toolbar", () => {
   });
 
   it("delete asks for confirmation with the count before posting", async () => {
-    postMock.mockResolvedValue(undefined);
+    postMock.mockResolvedValue({ results: [{ id: 1, ok: true }, { id: 2, ok: true }], not_found: [] });
     renderTable();
     await screen.findByText("Red");
     fireEvent.click(screen.getByLabelText("Select all spools"));
@@ -86,14 +93,69 @@ describe("SpoolTable selection toolbar", () => {
     const confirm = screen.getAllByRole("button", { name: "Delete" }).at(-1)!;
     fireEvent.click(confirm);
     await waitFor(() => expect(postMock).toHaveBeenCalledWith("/spools/bulk-delete", { ids: [1, 2] }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Deleted 2 spools"));
   });
 
   it("archive posts bulk-archive for the selection", async () => {
-    postMock.mockResolvedValue(undefined);
+    postMock.mockResolvedValue({ results: [{ id: 2, ok: true }], not_found: [] });
     renderTable();
     await screen.findByText("Red");
     fireEvent.click(screen.getByLabelText("Select PLA Blue"));
     fireEvent.click(screen.getByRole("button", { name: "Archive" }));
     await waitFor(() => expect(postMock).toHaveBeenCalledWith("/spools/bulk-archive", { ids: [2] }));
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith("Archived 1 spool"));
+  });
+});
+
+describe("SpoolTable with other people's spools", () => {
+  beforeEach(() => {
+    getMock.mockReset();
+    postMock.mockReset();
+    toastMock.success.mockReset();
+    getMock.mockImplementation((path: string) => {
+      if (path.startsWith("/spools"))
+        return Promise.resolve([spool(1, "Red"), spool(2, "Blue"), { ...spool(3, "Jade"), can_edit: false }]);
+      if (path === "/admin/users") return Promise.resolve([{ id: 4, username: "cara", is_active: true }]);
+      return Promise.resolve([]);
+    });
+  });
+  const skippedRow = { id: 3, ok: false, code: "not_owner" };
+
+  it("counts deleted spools from the result and reports the skipped one", async () => {
+    postMock.mockResolvedValue({ results: [{ id: 1, ok: true }, skippedRow], not_found: [] });
+    renderTable();
+    await screen.findByText("Red");
+    fireEvent.click(screen.getByLabelText("Select all spools"));
+    expect(screen.getByText("1 that belongs to someone else will be skipped.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText("Delete 2 spools?")).toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" }).at(-1)!);
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalled());
+    const message = String(toastMock.success.mock.calls[0][0]);
+    expect(message).toContain("1 spool");
+    expect(message).toContain("Skipped 1 that belongs to someone else.");
+  });
+
+  it("offers no edit or delete when everything selected is someone else's", async () => {
+    renderTable();
+    await screen.findByText("Red");
+    fireEvent.click(screen.getByLabelText("Select PLA Jade"));
+    for (const name of ["Bulk edit", "Archive", "Delete"]) expect(screen.queryByRole("button", { name })).toBeNull();
+  });
+
+  it("lets an admin change the owner", async () => {
+    authBox.admin = true;
+    postMock.mockResolvedValue({ type: "spools", count: 1, dry_run: false });
+    renderTable();
+    await screen.findByText("Red");
+    fireEvent.click(screen.getByLabelText("Select PLA Red"));
+    fireEvent.click(screen.getByRole("button", { name: "Change owner…" }));
+    await screen.findByRole("option", { name: "cara" });
+    fireEvent.change(screen.getByLabelText("New owner"), { target: { value: "4" } });
+    fireEvent.click(screen.getByRole("button", { name: "Change owner" }));
+    await waitFor(() =>
+      expect(postMock).toHaveBeenCalledWith("/admin/ownership/assign", { type: "spools", ids: [1], to_user: 4 }),
+    );
+    authBox.admin = false;
   });
 });

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BulkEditDialog } from "@/components/inventory/BulkEditDialog";
@@ -41,5 +42,17 @@ describe("BulkEditDialog last dried", () => {
     fireEvent.click(screen.getByRole("button", { name: /\d/ }));
     await waitFor(() => expect(postMock).toHaveBeenCalled());
     expect(postMock.mock.calls[0][1].update).toEqual({ last_dried_at: new Date("2026-01-02T03:04").toISOString() });
+  });
+});
+
+describe("BulkEditDialog with other people's spools", () => {
+  it("reports how many were skipped", async () => {
+    getMock.mockReset().mockResolvedValue([]);
+    postMock.mockReset().mockResolvedValue({ results: [{ id: 1, ok: true }, { id: 2, ok: false, code: "not_owner" }], not_found: [] });
+    const spy = vi.spyOn(toast, "success");
+    setup();
+    fireEvent.click(screen.getByRole("checkbox", { name: /Last dried/ }));
+    fireEvent.click(screen.getByRole("button", { name: /\d/ }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith("Updated 1 spool. Skipped 1 that belongs to someone else."));
   });
 });

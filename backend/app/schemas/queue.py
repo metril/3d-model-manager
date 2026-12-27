@@ -184,6 +184,8 @@ class QueueEntryOut(BaseModel):
     id: int
     model_id: int
     position: int
+    # A member may only trade places between their own entries with the same value.
+    swap_group: str
     added_at: datetime
     model: ModelSummary
     # Round 8 Task 3: the newest (highest File.id) file on the model's

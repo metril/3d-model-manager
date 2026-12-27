@@ -73,15 +73,20 @@ async def assign(
         where.append(model.id.in_(ids))
     else:
         where.append(owner == from_user if from_user is not None else owner.is_(None))
+    if model is Print:
+        where.append(Print.print_job_id.is_(None))  # the rest follow "print_history"
     if model is SlicerProfile:
         where.append(SlicerProfile.source != ProfileSource.SYNCED)  # shared, nobody's
     if dry_run:
         return await db.scalar(select(func.count()).select_from(model).where(*where)) or 0
     # Linked rows first: they are matched against the parent's old owner.
     for child, joins in _LINKED.get(kind, []):
+        # A job's archive and log rows follow it, whoever they name.
+        if model is not PrintJob:
+            joins = (*joins, child.created_by_user_id.is_not_distinct_from(owner))
         await db.execute(
             update(child)
-            .where(*joins, *where, child.created_by_user_id.is_not_distinct_from(owner))
+            .where(*joins, *where)
             .values(created_by_user_id=to_user)
             .execution_options(synchronize_session=False)
         )

@@ -7,9 +7,11 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import select
 
-from app.models import AuditLog
+from app.models import AuditLog, PrintJob
+from app.models.enums import PrintJobOrigin, PrintJobState
 from app.models.inventory import Spool
 from app.models.kprofiles import SpoolKProfile
+from app.models.library import Print
 from app.schemas.admin import OwnedType
 from app.services import ownership_admin
 
@@ -93,3 +95,28 @@ async def test_refusals(team, db_session):
     db_session.add(new)
     await db_session.commit()
     assert (await admin.post(URL, json=body)).status_code == 409
+
+
+async def test_job_rows_follow_history_not_prints(team, db_session):
+    old, new, *_, admin = team
+    job = PrintJob(
+        origin=PrintJobOrigin.EXTERNAL,
+        subtask_name="j",
+        state=PrintJobState.FINISHED,
+        created_by_user_id=old.id,
+    )
+    db_session.add(job)
+    await db_session.commit()
+    logged = Print(print_job_id=job.id, source="auto", created_by_user_id=old.id)
+    manual = Print(source="manual", created_by_user_id=old.id)
+    db_session.add_all([logged, manual])
+    await db_session.commit()
+    body = {"from_user": old.id, "to_user": new.id}
+
+    assert (await admin.post(URL, json={"type": "prints", **body})).json()["count"] == 1
+    await db_session.refresh(logged)
+    assert logged.created_by_user_id == old.id
+    assert (await admin.post(URL, json={"type": "print_history", **body})).json()["count"] == 1
+    for row in (job, logged, manual):
+        await db_session.refresh(row)
+        assert row.created_by_user_id == new.id

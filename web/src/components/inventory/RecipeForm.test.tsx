@@ -88,11 +88,11 @@ function recipe(overrides: Partial<PrintRecipe> = {}): PrintRecipe {
   };
 }
 
-function renderForm(r: PrintRecipe) {
+function renderForm(r: PrintRecipe, onCopy?: () => void) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={queryClient}>
-      <RecipeForm open onOpenChange={() => {}} recipe={r} />
+      <RecipeForm open onOpenChange={() => {}} recipe={r} onCopy={onCopy} />
     </QueryClientProvider>,
   );
 }
@@ -192,5 +192,15 @@ describe("RecipeForm arrange option", () => {
     await screen.findByRole("option", { name: "Mini draft" });
     fireEvent.change(screen.getByLabelText("Arrange"), { target: { value: choice } });
     expect(await saved()).toHaveProperty("arrange", value);
+  });
+});
+
+describe("RecipeForm: someone else's recipe", () => {
+  it("is read only and offers a copy", async () => {
+    renderForm(recipe({ can_edit: false, created_by_username: "bob" }), () => {});
+    expect(await screen.findByText(/Added by bob/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Name")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /save/i })).toBeNull();
+    expect(screen.getByRole("button", { name: "Make a copy" })).toBeInTheDocument();
   });
 });

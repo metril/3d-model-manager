@@ -214,3 +214,37 @@ describe("CloudPresetsDialog", () => {
     expect(await screen.findByText(/Connect your Bambu Lab account under Settings/)).toBeInTheDocument();
   });
 });
+
+describe("PipelineForm: someone else's pipeline", () => {
+  it("is read only and offers a copy", async () => {
+    getMock.mockResolvedValue([]);
+    const theirs = { id: 5, name: "Bob pipeline", recipe_id: 3, pre_steps: [], final: "slice", can_edit: false, created_by_username: "bob" };
+    wrap(<PipelineForm open onOpenChange={() => {}} pipeline={theirs as never} onCopy={() => {}} />);
+    expect(await screen.findByText(/Added by bob/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Name")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /save/i })).toBeNull();
+    expect(screen.getByRole("button", { name: "Make a copy" })).toBeInTheDocument();
+  });
+});
+
+describe("CloudPresetsDialog: someone else's preset", () => {
+  it("says which were skipped", async () => {
+    getMock.mockImplementation((path: string) => {
+      if (path === "/cloud-presets/status")
+        return Promise.resolve({
+          orca: { connected: true, account: null, needs_reconnect: false, pending: false },
+          bambu: { connected: false, account: null, needs_reconnect: false, pending: false },
+        });
+      if (path === "/cloud-presets/orca/presets")
+        return Promise.resolve({
+          presets: [{ preset_id: "a", name: "My PLA", kind: "filament", updated_time: null, status: "new", profile_id: null }],
+          removed: [],
+        });
+      return Promise.resolve(null);
+    });
+    postMock.mockResolvedValue({ created: 0, updated: 0, skipped: [{ name: "My PLA", reason: "not_owner" }], failed: [] });
+    wrap(<CloudPresetsDialog open onOpenChange={() => {}} canWrite canAdmin />);
+    fireEvent.click(await screen.findByRole("button", { name: /Import new & changed \(1\)/ }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Skipped 1 that belongs to someone else. My PLA");
+  });
+});

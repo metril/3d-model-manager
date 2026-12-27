@@ -734,7 +734,11 @@ function PrintDialogBody({
       () => {
         close();
         toast.success(
-          needsReview(auth.data, effectivePrinterId) ? t("printDialog.sentForReview") : t("printDialog.queuedNext"),
+          needsReview(auth.data, effectivePrinterId)
+            ? t("printDialog.sentForReview")
+            : mayJumpQueue(auth.data)
+              ? t("printDialog.queuedNext")
+              : t("ownership.queuedBeforeMine"),
         );
         onSent?.();
       },
@@ -839,7 +843,9 @@ function PrintDialogBody({
       },
       () => {
         close();
-        toast.success(t("printDialog.slicingThenSending", { printer: selectedPrinter?.name ?? t("printDialog.printerLower") }));
+        // Without the right to jump the queue, other people's prints still go first.
+        const key = mayJumpQueue(auth.data) ? "printDialog.slicingThenSending" : "ownership.slicingThenQueued";
+        toast.success(t(key, { printer: selectedPrinter?.name ?? t("printDialog.printerLower") }));
       },
     );
   }

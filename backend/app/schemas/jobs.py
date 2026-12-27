@@ -26,6 +26,7 @@ class JobOut(BaseModel):
     error: str | None
     created_at: datetime
     updated_at: datetime
+    can_edit: bool = False  # may retry it
 
     @classmethod
     def from_model(cls, job: Job) -> JobOut:

@@ -361,3 +361,35 @@ describe("ProfilesPage scope bar", () => {
     expect(getMock).toHaveBeenCalledWith(expect.stringContaining("printer_id=7"));
   });
 });
+
+describe("ProfilesPage: someone else's items", () => {
+  const asTheirs = () => {
+    const base = getMock.getMockImplementation()!;
+    getMock.mockImplementation((path: string) => {
+      if (path.startsWith("/recipes")) return Promise.resolve([recipe({ can_edit: false })]);
+      if (path.startsWith("/profiles?"))
+        return Promise.resolve({ items: [profile({ can_edit: false })], total: 1, nozzle_source: null });
+      return base(path);
+    });
+  };
+
+  it("views a profile and copies a recipe, with no edit or delete", async () => {
+    asTheirs();
+    renderPage();
+    expect(await screen.findByRole("link", { name: "View A1 mini 0.4" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Edit A1 mini 0.4" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Recipes" }));
+    expect(await screen.findByRole("button", { name: "Make a copy of Standard PLA" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete Standard PLA" })).toBeNull();
+  });
+
+  it("names the bundle entries it skipped", async () => {
+    postFormMock.mockResolvedValue({ created: 1, updated: 0, not_owner: ["Bob PLA"] });
+    renderPage();
+    await screen.findByText("A1 mini 0.4");
+    fireEvent.click(screen.getByRole("button", { name: "Import" }));
+    fireEvent.change(await screen.findByLabelText(/bundle/i), { target: { files: [new File(["z"], "p.zip")] } });
+    fireEvent.click(screen.getByRole("button", { name: "Upload bundle" }));
+    expect(await screen.findByText(/Skipped 1 that belongs to someone else\. Bob PLA/)).toBeInTheDocument();
+  });
+});

@@ -349,6 +349,7 @@ describe("PrintDialog", () => {
         expect.objectContaining({ file_id: 10, front: true, cost_center_id: 2 }),
       ),
     );
+    await waitFor(() => expect(toastSuccessMock).toHaveBeenCalledWith("Queued before your other prints"));
   });
 
   it("swaps 'Send now' for 'Queue before mine' when the printer requires review, even with billing off", async () => {
@@ -718,7 +719,7 @@ describe("PrintDialog", () => {
         expect.objectContaining({ file_id: 10, recipe_id: 9, printer_id: 5, front: true }),
       ),
     );
-    expect(toastSuccessMock).toHaveBeenCalledWith("Slicing, then sending to Printer A");
+    expect(toastSuccessMock).toHaveBeenCalledWith("Slicing, then queued for Printer A");
   });
 
   describe("bed fit", () => {

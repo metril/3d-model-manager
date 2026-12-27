@@ -176,7 +176,6 @@ POST /api/print/plan
 POST /api/print/send
 POST /api/archives/{archive_id}/reprint
 POST /api/collections/sync
-POST /api/scan
 POST /api/spools/labels
 POST /api/spools/labels/preview
 POST /api/storage-locations/labels
@@ -288,6 +287,7 @@ POST /api/settings/server/slicer/test
 PUT /api/settings/storage
 POST /api/settings/storage/test
 POST /api/settings/storage/migrate
+POST /api/scan
 POST /api/settings/storage/backends
 PUT /api/settings/storage/backends/{backend_id}
 DELETE /api/settings/storage/backends/{backend_id}
@@ -439,3 +439,36 @@ def entries(kind: str) -> list[tuple[str, str]]:
 
 def declared() -> list[tuple[str, str]]:
     return [e for kind in KINDS for e in entries(kind)]
+
+
+# ``USE`` / ``ADD_ONLY`` routes that are sent another item's id: why that's fine,
+# or that it's refused. Each needs a case in ``test_foreign``.
+_READS = "reads the items to print them out"
+_COPY = "makes the caller's own copy"
+_REFERS = "the new item only refers to it"
+FOREIGN = {
+    ("POST", "/api/files/{file_id}/slicer-link"): "a link that opens the file",
+    ("POST", "/api/slicer-pipelines/{pipeline_id}/run"): "slicing into a model is owner-checked",
+    ("POST", "/api/print/plan"): "works out a print, saves nothing",
+    ("POST", "/api/print/send"): "printing others' files is allowed",
+    ("POST", "/api/archives/{archive_id}/reprint"): "printing others' files is allowed",
+    ("POST", "/api/spools/labels"): _READS,
+    ("POST", "/api/spools/labels/preview"): _READS,
+    ("POST", "/api/storage-locations/labels"): _READS,
+    ("POST", "/api/files/{file_id}/recipe-from-settings"): _COPY,
+    ("POST", "/api/profiles/{profile_id}/settings/save-as"): _COPY,
+    ("POST", "/api/projects/from-template/{template_id}"): _COPY,
+    ("POST", "/api/projects/{project_id}/create-template"): _COPY,
+    ("POST", "/api/models/{model_id}/prints"): "adds the caller's own entry to the model's log",
+    ("POST", "/api/notes"): "adds the caller's own note",
+    ("POST", "/api/recipes"): _REFERS,
+    ("POST", "/api/slicer-pipelines"): _REFERS,
+    ("POST", "/api/projects"): _REFERS,
+    ("POST", "/api/batches"): _REFERS,
+    ("POST", "/api/queue"): "others' files may be queued; others' batches are refused",
+    ("POST", "/api/queue/plates"): "others' files may be queued; others' batches are refused",
+    ("POST", "/api/ext/v2/queue"): "others' files may be queued; others' batches are refused",
+    ("POST", "/api/imports"): "takes no collection here",
+    ("POST", "/api/ext/imports"): "others' collections are refused",
+    ("POST", "/api/ext/v2/imports"): "others' collections are refused",
+}

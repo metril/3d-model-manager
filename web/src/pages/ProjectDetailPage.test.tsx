@@ -1,11 +1,13 @@
 import type { ReactNode } from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ProjectDetailPage } from "@/pages/ProjectDetailPage";
 
-const { auth, idle } = vi.hoisted(() => ({
+const { auth, idle, toastInfo, runs } = vi.hoisted(() => ({
   auth: { id: 7 },
+  toastInfo: vi.fn(),
+  runs: { data: [] as unknown[] },
   idle: () => ({ mutate: () => {}, isPending: false }),
 }));
 
@@ -15,7 +17,8 @@ vi.mock("@tanstack/react-router", () => ({
   useParams: () => ({ id: "1" }),
 }));
 vi.mock("@/api/auth", () => ({ useAuth: () => ({ data: auth, can: (perm: string) => perm !== "admin" }) }));
-vi.mock("@/api/archives", () => ({ useArchives: () => ({ data: [] }) }));
+vi.mock("@/api/archives", () => ({ useArchives: () => runs }));
+vi.mock("sonner", () => ({ toast: { info: toastInfo, success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/api/library", () => ({ useModelSearchQuery: () => ({ data: undefined }) }));
 vi.mock("@/components/tags/EntityTags", () => ({ EntityTags: () => null }));
 vi.mock("@/api/projects", async (orig) => ({
@@ -45,7 +48,10 @@ vi.mock("@/api/projects", async (orig) => ({
   useAddItem: idle,
   usePatchItem: idle,
   useDeleteItem: idle,
-  useLinkArchives: idle,
+  useLinkArchives: () => ({
+    isPending: false,
+    mutate: (_: unknown, opts?: { onSuccess?: (res: { skipped: number[] }) => void }) => opts?.onSuccess?.({ skipped: [5] }),
+  }),
   useUploadAttachment: idle,
   useDeleteAttachment: idle,
 }));
@@ -68,5 +74,17 @@ describe("ProjectDetailPage permissions", () => {
     expect(screen.queryByRole("button", { name: /queue remaining/i })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Status")).toBeDisabled();
     expect(screen.getByRole("button", { name: /template/i })).toBeInTheDocument();
+  });
+});
+
+describe("ProjectDetailPage run links", () => {
+  it("says when someone else's run was skipped", () => {
+    auth.id = 7;
+    runs.data = [{ id: 5, result: "completed", model_name: "Vase" }];
+    render(<ProjectDetailPage />);
+    fireEvent.change(screen.getByLabelText("Archive to link"), { target: { value: "5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Link" }));
+    expect(toastInfo).toHaveBeenCalledWith("Skipped 1 that belongs to someone else.");
+    runs.data = [];
   });
 });

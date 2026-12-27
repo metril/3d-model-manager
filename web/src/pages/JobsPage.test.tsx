@@ -58,6 +58,7 @@ function fakeJob(overrides: Partial<JobOut> = {}): JobOut {
     attempts: 1,
     max_attempts: 3,
     error: "conversion crashed",
+    can_edit: true,
     created_at: "2026-07-05T00:00:00Z",
     updated_at: "2026-07-05T00:00:00Z",
     ...overrides,
@@ -164,5 +165,14 @@ describe("JobsPage", () => {
     fireEvent.change(screen.getByLabelText("Filter by state"), { target: { value: "all" } });
 
     expect(await screen.findByText("No jobs match this filter.")).toBeInTheDocument();
+  });
+});
+
+describe("JobsPage: someone else's job", () => {
+  it("offers no Retry", async () => {
+    getMock.mockReset().mockResolvedValue([fakeJob({ can_edit: false })]);
+    renderJobsPage();
+    expect(await screen.findByText("conversion crashed")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   });
 });
