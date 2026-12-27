@@ -8,6 +8,7 @@ name: CI
 # Deliberately pull_request-only. Push-to-main is covered by release.yml, which
 # re-runs these same gates as a `needs:` barrier in front of the GHCR publish;
 # triggering here as well would bill every merge twice for an identical tree.
+# release.yml skips a suite that already passed here on the same files.
 # The cost is duplicated job definitions across the two files -- this repo has
 # no reusable-workflow layer and isn't big enough to warrant one.
 #
@@ -17,7 +18,8 @@ name: CI
 # lives in e2e.yml (nightly + on demand + the `run-e2e` PR label).
 #
 # Path filtering: the `changes` job (dorny/paths-filter) lets a PR skip suites
-# whose inputs it did not touch. Non-PR runs (workflow_dispatch) never skip.
+# whose inputs it did not touch. A release PR that only bumps version numbers
+# skips the slow suites too (scripts/ci_skip.py). Non-PR runs (workflow_dispatch) never skip.
 # Required checks that get skipped still report success (a job skipped by `if`
 # does); the sharded backend suite goes through the `backend-test-gate`
 # aggregator, which accepts success OR skipped.
@@ -52,12 +54,19 @@ jobs:
       pull-requests: read
     outputs:
       # Anything that is not a pull_request (workflow_dispatch) runs everything.
-      backend: ${{ github.event_name != 'pull_request' || steps.f.outputs.backend == 'true' }}
-      web: ${{ github.event_name != 'pull_request' || steps.f.outputs.web == 'true' }}
+      backend: ${{ github.event_name != 'pull_request' || (steps.f.outputs.backend == 'true' && steps.v.outputs.version_only != 'true') }}
+      web: ${{ github.event_name != 'pull_request' || (steps.f.outputs.web == 'true' && steps.v.outputs.version_only != 'true') }}
       extension: ${{ github.event_name != 'pull_request' || steps.f.outputs.extension == 'true' }}
       slicer: ${{ github.event_name != 'pull_request' || steps.f.outputs.slicer == 'true' }}
-      docker: ${{ github.event_name != 'pull_request' || steps.f.outputs.docker == 'true' }}
+      docker: ${{ github.event_name != 'pull_request' || (steps.f.outputs.docker == 'true' && steps.v.outputs.version_only != 'true') }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2   # the merge commit and its parent, main
+      - name: Is this only a version bump?
+        id: v
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/ci_skip.py version-only
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: f
         with:
@@ -266,13 +275,15 @@ jobs:
     # Branch protection requires this exact name; it aggregates the shards.
     # Passes when every shard succeeded OR the suite was skipped by path filter.
     name: Backend tests (pytest + testcontainers)
-    needs: backend-test
+    needs: [changes, backend-test]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: All shards must succeed (or be skipped)
         run: |
-          echo "shards: ${{ needs.backend-test.result }}"
+          echo "changes: ${{ needs.changes.result }}, shards: ${{ needs.backend-test.result }}"
+          # If path detection failed, the shards were skipped for the wrong reason.
+          [ "${{ needs.changes.result }}" = "success" ] || exit 1
           case "${{ needs.backend-test.result }}" in
             success | skipped) ;;
             *) exit 1 ;;

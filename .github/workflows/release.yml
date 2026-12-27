@@ -91,11 +91,40 @@ jobs:
           done
 
   # ---- Gates -------------------------------------------------------------
-  # Copies of ci.yml's jobs. ci.yml is pull_request-only, so these do not
-  # duplicate work -- they are what stops a red main from publishing :edge.
+  # Copies of ci.yml's jobs: they stop a red main from publishing :edge. A suite
+  # is skipped when it already passed on exactly these files on the pull request,
+  # or when this commit only bumps the version of one that passed. Anything the
+  # `verified` job cannot confirm (or its failure) means the suite runs.
+  #
+  # A skipped job also skips everything downstream of it, so jobs after `tests`
+  # need their own `if` with `!cancelled()`.
+
+  verified:
+    name: What was already tested
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read   # find the merged pull request
+      actions: read         # read its CI results
+    outputs:
+      lint: ${{ steps.v.outputs.lint }}
+      backend: ${{ steps.v.outputs.backend }}
+      web: ${{ steps.v.outputs.web }}
+      extension: ${{ steps.v.outputs.extension }}
+      slicer: ${{ steps.v.outputs.slicer }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: v
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/ci_skip.py verified
 
   backend-lint:
     name: Backend lint (ruff)
+    needs: verified
+    if: ${{ !cancelled() && needs.verified.outputs.lint != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -117,6 +146,8 @@ jobs:
 
   backend-test-shard:
     name: Backend tests shard (${{ matrix.shard }}/8)
+    needs: verified
+    if: ${{ !cancelled() && needs.verified.outputs.backend != 'true' }}
     runs-on: ubuntu-24.04
     # Pinned: ubuntu-latest moved to 26.04, which drops libosmesa6 (f3d needs OSMesa).
     permissions:
@@ -194,20 +225,10 @@ jobs:
           --durations-path=.test_durations
           -m 'not e2e and not live_importer and not perf'
 
-  backend-test:
-    # Aggregator: downstream jobs `needs: backend-test`, so the id and name stay.
-    name: Backend tests
-    needs: backend-test-shard
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - name: All shards must succeed
-        run: |
-          echo "shards: ${{ needs.backend-test-shard.result }}"
-          [ "${{ needs.backend-test-shard.result }}" = "success" ]
-
   web:
     name: Web
+    needs: verified
+    if: ${{ !cancelled() && needs.verified.outputs.web != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -233,6 +254,8 @@ jobs:
 
   extension:
     name: Extension tests
+    needs: verified
+    if: ${{ !cancelled() && needs.verified.outputs.extension != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -244,10 +267,10 @@ jobs:
       # Glob form -- the bare-directory form is broken on Node 24.
       - run: node --test extension/test/*.test.js
 
-  # ---- Build -------------------------------------------------------------
-
   slicer-wrapper:
     name: Slicer wrapper tests (mocked CLI)
+    needs: verified
+    if: ${{ !cancelled() && needs.verified.outputs.slicer != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -265,6 +288,29 @@ jobs:
         working-directory: slicer
         run: uv run --frozen pytest -q
 
+  tests:
+    # scripts/ci_skip.py looks this job up by name on the previous commit.
+    name: All tests passed
+    needs: [verified, backend-lint, backend-test-shard, web, extension, slicer-wrapper]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every suite passed here or on the pull request
+        run: |
+          ok=0
+          check() {
+            echo "$1: $2 (already tested: ${3:-unknown})"
+            [ "$2" = "success" ] || { [ "$2" = "skipped" ] && [ "$3" = "true" ]; } || ok=1
+          }
+          check lint "${{ needs.backend-lint.result }}" "${{ needs.verified.outputs.lint }}"
+          check backend "${{ needs.backend-test-shard.result }}" "${{ needs.verified.outputs.backend }}"
+          check web "${{ needs.web.result }}" "${{ needs.verified.outputs.web }}"
+          check extension "${{ needs.extension.result }}" "${{ needs.verified.outputs.extension }}"
+          check slicer "${{ needs.slicer-wrapper.result }}" "${{ needs.verified.outputs.slicer }}"
+          exit $ok
+
+  # ---- Build -------------------------------------------------------------
+
   # Slicer sidecar image: build, run the real smoke slice (20 mm cube with the
   # bundled A1 mini profiles) against the container, then publish
   # ghcr.io/<owner>/3d-model-manager-slicer. Independent of the app image.
@@ -272,7 +318,8 @@ jobs:
   # run additionally: :latest, :X.Y.Z, :X.Y, :X (same ladder as the app image).
   slicer-image:
     name: Slicer sidecar image
-    needs: [release-please, slicer-wrapper]
+    needs: [release-please, tests]
+    if: ${{ !cancelled() && needs.release-please.result == 'success' && needs.tests.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -515,7 +562,8 @@ jobs:
 
   build:
     name: Build ${{ matrix.arch }}
-    needs: [release-please, backend-lint, backend-test, web, extension]
+    needs: [release-please, tests]
+    if: ${{ !cancelled() && needs.release-please.result == 'success' && needs.tests.result == 'success' }}
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read     # checkout only
@@ -628,6 +676,7 @@ jobs:
   merge:
     name: Merge manifest list
     needs: [release-please, build]
+    if: ${{ !cancelled() && needs.release-please.result == 'success' && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
