@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -291,6 +292,7 @@ def upsert_remote(
     user_id: int | None,
     *,
     overwrite_local: bool = False,
+    editable: Callable[[SlicerProfile], bool] | None = None,
 ) -> str:
     """``_upsert_once`` that survives a concurrent sync inserting the same
     preset (unique ``cloud_id`` / name): roll back the savepoint and retry,
@@ -299,7 +301,12 @@ def upsert_remote(
         try:
             with session.begin_nested():
                 return _upsert_once(
-                    session, remote, content, user_id, overwrite_local=overwrite_local
+                    session,
+                    remote,
+                    content,
+                    user_id,
+                    overwrite_local=overwrite_local,
+                    editable=editable,
                 )
         except IntegrityError:
             if attempt == 2:
@@ -314,16 +321,19 @@ def _upsert_once(
     user_id: int | None,
     *,
     overwrite_local: bool = False,
+    editable: Callable[[SlicerProfile], bool] | None = None,
 ) -> str:
     """Create or refresh the row for ``remote``; returns ``created`` /
     ``updated`` / the skip reason (``local_modified`` / ``conflict`` /
-    ``up_to_date``)."""
+    ``up_to_date`` / ``not_owner``)."""
     rows = local_rows(session, remote.source)
     row = rows.get(remote.preset_id)
     remote_hash = content_hash(content)
     st = status_of(row, remote_hash)
     if st == UP_TO_DATE:
         return UP_TO_DATE
+    if row is not None and editable is not None and not editable(row):
+        return "not_owner"
     if st in (LOCAL_MODIFIED, CONFLICT) and not overwrite_local:
         return st
 

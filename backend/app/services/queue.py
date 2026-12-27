@@ -469,15 +469,33 @@ async def list_queue(
     return await _to_out(db, settings, entries, redis)
 
 
-async def _append_position(db: AsyncSession, *, front: bool) -> int:
+def _may_jump(ctx: AuthContext | None) -> bool:
+    """Whether ``ctx`` may put entries ahead of other people's."""
+    return ctx is None or ctx.is_admin or ctx.can("queue:review")
+
+
+async def _append_position(db: AsyncSession, *, front: bool, only_own: int | None = None) -> int:
+    """``front`` with ``only_own`` means ahead of that user's waiting entries
+    only, not of anyone else's (the end when they have none)."""
     # Transaction-scoped: released on commit/rollback; serialises concurrent enqueues.
     await db.execute(select(func.pg_advisory_xact_lock(QUEUE_POSITION_LOCK)))
     if front:
-        await db.execute(
-            update(PrintQueueEntry).values(position=PrintQueueEntry.position + 1),
-            execution_options={"synchronize_session": "fetch"},
-        )
-        return 1
+        first: int | None = 1
+        if only_own is not None:
+            first = await db.scalar(
+                select(func.min(PrintQueueEntry.position)).where(
+                    PrintQueueEntry.created_by_user_id == only_own,
+                    PrintQueueEntry.state != QueueState.DONE,
+                )
+            )
+        if first is not None:
+            await db.execute(
+                update(PrintQueueEntry)
+                .where(PrintQueueEntry.position >= first)
+                .values(position=PrintQueueEntry.position + 1),
+                execution_options={"synchronize_session": "fetch"},
+            )
+            return first
     max_position = await db.scalar(select(func.max(PrintQueueEntry.position)))
     return (max_position or 0) + 1
 
@@ -598,7 +616,9 @@ async def enqueue_file(
     if payload.batch_id is not None and await db.get(PrintBatch, payload.batch_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"batch {payload.batch_id} not found")
 
-    position = await _append_position(db, front=payload.front)
+    position = await _append_position(
+        db, front=payload.front, only_own=None if _may_jump(ctx) else ctx.user.id
+    )
     entry = PrintQueueEntry(
         model_id=revision.model_id,
         file_id=file.id,
@@ -866,6 +886,9 @@ async def move_entry(
     total = await db.scalar(select(func.count()).select_from(PrintQueueEntry)) or 0
     clamped = max(1, min(position, total))
     old = entry.position
+    if clamped < old and not _may_jump(ctx) and await _move_among_own(db, entry, clamped, ctx):
+        await db.commit()
+        return await list_queue(db, settings, ctx)
     # Shift only the rows between the old and new slot by one (dense order kept).
     pos = PrintQueueEntry.position
     if clamped < old:
@@ -880,6 +903,42 @@ async def move_entry(
     await db.commit()
 
     return await list_queue(db, settings, ctx)
+
+
+async def _move_among_own(
+    db: AsyncSession, entry: PrintQueueEntry, target: int, ctx: AuthContext
+) -> bool:
+    """Move earlier without getting ahead of anyone else: when other people's
+    waiting entries lie in between, the caller's entries swap places among
+    themselves and everyone else stays put; 403 when there is nothing to swap.
+    False when only the caller's own lie in between (a plain move is fine)."""
+    await db.execute(select(func.pg_advisory_xact_lock(QUEUE_POSITION_LOCK)))
+    waiting = list(
+        (
+            await db.scalars(
+                select(PrintQueueEntry)
+                .where(
+                    PrintQueueEntry.position >= target,
+                    PrintQueueEntry.position <= entry.position,
+                    PrintQueueEntry.state != QueueState.DONE,
+                )
+                .order_by(PrintQueueEntry.position)
+            )
+        ).all()
+    )
+    mine = [e for e in waiting if e.created_by_user_id == ctx.user.id]
+    if len(mine) == len(waiting):  # nobody else's in between
+        return False
+    if len(mine) < 2:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "You can't move your print ahead of other people's prints.",
+        )
+    slots = sorted(e.position for e in mine)
+    ordered = [entry, *[e for e in mine if e.id != entry.id]]
+    for row, slot in zip(ordered, slots, strict=True):
+        row.position = slot
+    return True
 
 
 _SCHEDULING_FIELDS = (

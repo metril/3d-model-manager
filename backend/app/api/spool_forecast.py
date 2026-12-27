@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import AuthContext, require_perm, require_session
 from app.db import get_db
 from app.models.inventory import StockSkuSettings
+from app.services import ownership
 from app.services import stock_forecast_db as fdb
 
 router = APIRouter(prefix="/spools/forecast", tags=["spools"])
@@ -31,6 +32,7 @@ class SkuRowOut(BaseModel):
     lead_time_days: int
     status: str
     snoozed: bool
+    can_edit: bool = False  # per-SKU settings are shared: add, or admin to change
 
 
 class DemandOut(BaseModel):
@@ -51,6 +53,7 @@ class ForecastOut(BaseModel):
     queue_shortfalls: list[ShortfallOut]
     alert_count: int
     generated_at: str
+    can_edit: bool = False  # the global config: admin only
 
 
 class ConfigPatch(BaseModel):
@@ -76,7 +79,24 @@ class SkuPatch(BaseModel):
 async def get_forecast(
     db: AsyncSession = Depends(get_db), ctx: AuthContext = Depends(require_session)
 ) -> dict:
-    return await db.run_sync(fdb.build_report)
+    report = await db.run_sync(fdb.build_report)
+    have = set(
+        (
+            await db.execute(
+                select(
+                    StockSkuSettings.material_type,
+                    StockSkuSettings.brand,
+                    StockSkuSettings.color_key,
+                )
+            )
+        ).all()
+    )
+    add = ctx.can("inventory:write")
+    for row in report["skus"]:
+        key = (row["material"], row["brand"] or "", row["color"] or "")
+        row["can_edit"] = ctx.is_admin or (add and key not in have)
+    report["can_edit"] = ctx.is_admin
+    return report
 
 
 @router.put(
@@ -84,7 +104,12 @@ async def get_forecast(
     response_model=fdb.ForecastConfig,
     dependencies=[Depends(require_perm("inventory:write"))],
 )
-async def put_config(body: ConfigPatch, db: AsyncSession = Depends(get_db)) -> fdb.ForecastConfig:
+async def put_config(
+    body: ConfigPatch,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> fdb.ForecastConfig:
+    ownership.require_shared_admin(ctx, "stock settings", "change")
     return await db.run_sync(lambda s: fdb.set_config(s, body.model_dump(exclude_none=True)))
 
 
@@ -116,6 +141,8 @@ async def put_sku(
             created_by_user_id=ctx.user.id,
         )
         db.add(row)
+    else:
+        ownership.require_shared_admin(ctx, "stock settings", "change")
     for k, v in body.model_dump(exclude={"material", "brand", "color"}, exclude_none=True).items():
         setattr(row, k, v)
     await db.commit()

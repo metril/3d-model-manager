@@ -16,7 +16,7 @@ from redis.asyncio import Redis
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.archives import archive_out, archive_select
+from app.api.archives import archive_select, stamp_archives
 from app.api.deps import AuthContext, visible_printer_ids
 from app.config import Settings
 from app.models.library import PrintQueueEntry
@@ -172,7 +172,9 @@ def _sort_key(row: object) -> tuple[datetime, int]:
     return (job.finished_at or datetime.min.replace(tzinfo=UTC), archive.id)
 
 
-async def _last_runs(db: AsyncSession, printer_ids: list[int]) -> dict[int, list[ArchiveOut]]:
+async def _last_runs(
+    db: AsyncSession, ctx: AuthContext, printer_ids: list[int]
+) -> dict[int, list[ArchiveOut]]:
     """<=5 newest-finished archives per printer, via a row_number() window
     over a single query -- never one query per printer."""
     if not printer_ids:
@@ -197,11 +199,13 @@ async def _last_runs(db: AsyncSession, printer_ids: list[int]) -> dict[int, list
     out: dict[int, list[ArchiveOut]] = {}
     for pid, rs in grouped.items():
         rs.sort(key=_sort_key, reverse=True)
-        out[pid] = [archive_out(r) for r in rs[:5]]
+        out[pid] = await stamp_archives(db, ctx, rs[:5])
     return out
 
 
-async def _recent_runs(db: AsyncSession, printer_ids: list[int]) -> list[ArchiveOut]:
+async def _recent_runs(
+    db: AsyncSession, ctx: AuthContext, printer_ids: list[int]
+) -> list[ArchiveOut]:
     """<=10 newest-finished archives across every visible printer."""
     if not printer_ids:
         return []
@@ -212,7 +216,7 @@ async def _recent_runs(db: AsyncSession, printer_ids: list[int]) -> list[Archive
         .limit(10)
     )
     rows = (await db.execute(stmt)).all()
-    return [archive_out(r) for r in rows]
+    return await stamp_archives(db, ctx, rows)
 
 
 async def build_overview(
@@ -227,7 +231,7 @@ async def build_overview(
 
     statuses = await _statuses(db, redis, printers)
     active_jobs = await _active_jobs(db, settings, printer_ids)
-    last_runs = await _last_runs(db, printer_ids)
+    last_runs = await _last_runs(db, ctx, printer_ids)
     ha_alerts = await _ha_alerts(redis, printer_ids)
     stalled = (
         {
@@ -278,6 +282,6 @@ async def build_overview(
         for p in printers
     ]
 
-    recent_runs = await _recent_runs(db, printer_ids)
+    recent_runs = await _recent_runs(db, ctx, printer_ids)
 
     return PrintersOverviewOut(printers=items, up_next=up_next_entries[:3], recent_runs=recent_runs)

@@ -75,7 +75,7 @@ async def add_tag(
     ctx: AuthContext = Depends(require_session),
 ) -> TagOut:
     model = await library.get_model_by_id(db, model_id)
-    require_owner_or_admin(ctx, model.created_by_user_id, "retag")
+    require_owner_or_admin(ctx, model.created_by_user_id, "retag", "model")
     return await library.add_tag_to_model(db, model_id, payload.name, payload.color)
 
 
@@ -232,7 +232,7 @@ async def remove_tag(
     ctx: AuthContext = Depends(require_session),
 ) -> None:
     model = await library.get_model_by_id(db, model_id)
-    require_owner_or_admin(ctx, model.created_by_user_id, "retag")
+    require_owner_or_admin(ctx, model.created_by_user_id, "retag", "model")
     await library.remove_tag_from_model(db, model_id, name)
 
 
@@ -247,7 +247,7 @@ async def set_model_tags(
     ctx: AuthContext = Depends(require_session),
 ) -> list[TagRef]:
     model = await library.get_model_by_id(db, model_id)
-    require_owner_or_admin(ctx, model.created_by_user_id, "retag")
+    require_owner_or_admin(ctx, model.created_by_user_id, "retag", "model")
     refs = await tags_svc.set_entity_tags(db, "model", model_id, payload.tag_ids)
     model.updated_at = func.now()
     await db.commit()
@@ -262,7 +262,7 @@ async def set_model_file_tags(
     ctx: AuthContext = Depends(require_session),
 ) -> list[TagRef]:
     model = await library.get_model_by_id(db, model_id)
-    require_owner_or_admin(ctx, model.created_by_user_id, "retag")
+    require_owner_or_admin(ctx, model.created_by_user_id, "retag", "model")
     return await tags_svc.set_file_tags(db, model_id, payload.rel_path, payload.tag_ids)
 
 
@@ -310,5 +310,5 @@ async def set_collection_tags(
     row = await db.get(FollowedCollection, collection_id)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "collection not found")
-    require_owner_or_admin(ctx, row.created_by_user_id)
+    require_owner_or_admin(ctx, row.created_by_user_id, "retag", "collection")
     return await tags_svc.set_entity_tags(db, "collection", collection_id, payload.tag_ids)

@@ -63,3 +63,6 @@ class MaterialOut(BaseModel):
     # `app.services.materials` (one `GROUP BY`/`COUNT` for the whole list,
     # never per-material).
     print_count: int = 0
+    # Shared list: only admins change or delete.
+    can_edit: bool = False
+    created_by_username: str | None = None

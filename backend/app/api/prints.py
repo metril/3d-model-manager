@@ -13,6 +13,7 @@ import anyio
 from fastapi import APIRouter, Depends, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.archives import require_print_access
 from app.api.deps import (
     AuthContext,
     require_owner_or_admin,
@@ -22,6 +23,7 @@ from app.api.deps import (
 )
 from app.config import Settings, get_settings
 from app.db import get_db
+from app.models import PrintJob
 from app.models.library import Print
 from app.schemas.prints import PrintCreateIn, PrintOut, PrintPatchIn
 from app.services import library
@@ -31,6 +33,9 @@ from app.services.archive_blobs import unlink_all
 from app.services.costing import CostRates
 
 router = APIRouter(tags=["prints"])
+
+# What someone may set on a print nobody owns, with print access to its printer.
+_ANNOTATIONS = {"notes", "quality", "failure_reason"}
 
 
 @router.post(
@@ -88,7 +93,18 @@ async def patch_print(
 ) -> PrintOut:
     row = await db.get(Print, print_id)
     if row is not None:  # unknown id falls through to the service's 404
-        require_owner_or_admin(ctx, row.created_by_user_id, "edit")
+        job = await db.get(PrintJob, row.print_job_id) if row.print_job_id else None
+        # A print nobody owns (started outside the app) may be rated by those who
+        # can print there; its bookkeeping stays with admins.
+        if (
+            row.created_by_user_id is None
+            and job is not None
+            and job.created_by_user_id is None
+            and payload.model_fields_set <= _ANNOTATIONS
+        ):
+            require_print_access(ctx, job)
+        else:
+            require_owner_or_admin(ctx, row.created_by_user_id, "edit", "print")
     rates = CostRates.from_config(await get_app_config(db, settings))
     return await prints_service.patch_print(
         db, print_id, payload.model_dump(exclude_unset=True), rates, ctx.user.id
@@ -108,6 +124,6 @@ async def delete_print(
 ) -> None:
     row = await db.get(Print, print_id)
     if row is not None:  # unknown id falls through to the service's 404
-        require_owner_or_admin(ctx, row.created_by_user_id)
+        require_owner_or_admin(ctx, row.created_by_user_id, "delete", "print")
     paths = await prints_service.delete_print(db, print_id, settings)
     await anyio.to_thread.run_sync(unlink_all, paths)

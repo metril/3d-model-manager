@@ -18,6 +18,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.archives import can_write
 from app.api.deps import AuthContext, require_owner_or_admin, visible_jobs
 from app.config import Settings
 from app.models.audit_log import AuditLog
@@ -46,7 +47,7 @@ async def get_or_404(db: AsyncSession, project_id: int) -> Project:
 async def get_owned(db: AsyncSession, ctx: AuthContext, project_id: int) -> Project:
     """Project for a MUTATION: creator or admin only (like models)."""
     p = await get_or_404(db, project_id)
-    require_owner_or_admin(ctx, p.created_by_user_id)
+    require_owner_or_admin(ctx, p.created_by_user_id, "change", "project")
     return p
 
 
@@ -819,13 +820,22 @@ async def list_archives(
 
 async def link_archives(
     db: AsyncSession, ctx: AuthContext, project_id: int, ids: list[int], *, unlink: bool
-) -> int:
+) -> tuple[int, list[int]]:
+    """Returns ``(changed, skipped ids)``. Linking takes only prints the caller
+    may edit (it can move them out of another project); unlinking from your own
+    project takes any."""
     p = await get_owned(db, ctx, project_id)
-    astmt = select(PrintArchive).where(PrintArchive.id.in_(ids))
+    astmt = (
+        select(PrintArchive, PrintJob)
+        .join(PrintJob, PrintJob.id == PrintArchive.print_job_id)
+        .where(PrintArchive.id.in_(ids))
+    )
     visible = visible_jobs(ctx)
     if visible is not None:
-        astmt = astmt.join(PrintJob, PrintJob.id == PrintArchive.print_job_id).where(visible)
-    arcs = (await db.execute(astmt)).scalars().all()
+        astmt = astmt.where(visible)
+    rows = (await db.execute(astmt)).all()
+    skipped = [] if unlink else [a.id for a, job in rows if not can_write(ctx, job)]
+    arcs = [a for a, _ in rows if a.id not in skipped]
     n = 0
     for a in arcs:
         if unlink:
@@ -846,7 +856,7 @@ async def link_archives(
         )
         p.updated_at = datetime.now(UTC)
     await db.commit()
-    return n
+    return n, skipped
 
 
 async def timeline(

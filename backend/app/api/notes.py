@@ -48,7 +48,7 @@ async def patch_note(
 ) -> NoteOut:
     note = await db.get(Note, note_id)
     if note is not None:  # unknown id falls through to the service's 404
-        require_owner_or_admin(ctx, note.created_by_user_id, "edit")
+        require_owner_or_admin(ctx, note.created_by_user_id, "edit", "note")
     return await library.patch_note(db, note_id, payload.body)
 
 
@@ -64,5 +64,5 @@ async def delete_note(
 ) -> None:
     note = await db.get(Note, note_id)
     if note is not None:  # unknown id falls through to the service's 404
-        require_owner_or_admin(ctx, note.created_by_user_id)
+        require_owner_or_admin(ctx, note.created_by_user_id, "delete", "note")
     await library.delete_note(db, note_id)

@@ -312,6 +312,8 @@ def upsert_profiles(
     parsed: list[ParsedProfile],
     user_id: int | None,
     source: ProfileSource | None = None,
+    *,
+    editable: Callable[[SlicerProfile], bool] | None = None,
 ) -> dict:
     """Get-or-creates a `SlicerProfile` row per `(kind, name)` -- a
     re-import of the same bundle updates `data`/`printer_model`/`nozzle_mm`
@@ -327,6 +329,7 @@ def upsert_profiles(
     created = 0
     updated = 0
     skipped = 0
+    not_owner: list[str] = []
     for profile in parsed:
         if isinstance(profile.data, dict) and "include" in profile.data:
             # Stale, unresolved flatten from an older slicer bundle: refuse it
@@ -361,6 +364,9 @@ def upsert_profiles(
             created += 1
         elif source is ProfileSource.SYNCED and existing.source is not ProfileSource.SYNCED:
             skipped += 1
+        elif editable is not None and not editable(existing):
+            skipped += 1
+            not_owner.append(existing.name)
         else:
             existing.printer_model = profile.printer_model
             existing.nozzle_mm = profile.nozzle_mm
@@ -368,7 +374,10 @@ def upsert_profiles(
             apply_meta(existing, meta)
             updated += 1
     session.commit()
-    return {"created": created, "updated": updated, "skipped": skipped}
+    result: dict = {"created": created, "updated": updated, "skipped": skipped}
+    if not_owner:
+        result["not_owner"] = not_owner
+    return result
 
 
 def _norm_model(model: str | None) -> str:

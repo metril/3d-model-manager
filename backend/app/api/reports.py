@@ -37,7 +37,7 @@ async def resolve_duplicates_report(
             await db.execute(select(Model.created_by_user_id).where(Model.id.in_(model_ids)))
         ).scalars()
         for owner in owners:
-            require_owner_or_admin(ctx, owner)
+            require_owner_or_admin(ctx, owner, "delete", "model")
 
     return await reports_service.resolve_duplicates(
         db, settings, keep=payload.keep, authorize_models=authorize

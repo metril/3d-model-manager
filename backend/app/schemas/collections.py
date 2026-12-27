@@ -31,6 +31,8 @@ class FollowedCollectionOut(BaseModel):
     # item 17); empty when nothing has a ready cover yet.
     preview_thumbnails: list[str] = []
     tag_refs: list[TagRef] = []
+    can_edit: bool = False
+    created_by_username: str | None = None
 
     @classmethod
     def from_model(
@@ -87,6 +89,8 @@ class PendingImportOut(BaseModel):
     # `app.services.collections.resolve_display_collections`'s docstring).
     group_collection_id: int
     group_title: str
+    can_edit: bool = False
+    created_by_username: str | None = None
 
     @classmethod
     def from_model(cls, row: PendingImport, group: tuple[int, str]) -> PendingImportOut:

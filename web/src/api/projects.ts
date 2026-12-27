@@ -250,7 +250,7 @@ export function useAddModelsToProject() {
 
 export function useLinkArchives(id: number) {
   return useProjectMutation(({ ids, unlink }: { ids: number[]; unlink: boolean }) =>
-    api.post<Record<string, number>>(`/projects/${id}/archives${unlink ? "/remove" : ""}`, {
+    api.post<{ linked?: number; unlinked?: number; skipped?: number[] }>(`/projects/${id}/archives${unlink ? "/remove" : ""}`, {
       archive_ids: ids,
     }),
   );

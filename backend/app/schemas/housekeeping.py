@@ -48,6 +48,8 @@ class SupplierOut(BaseModel):
     note: str | None
     created_at: datetime
     spool_count: int = 0
+    can_edit: bool = False
+    created_by_username: str | None = None
 
 
 SensorKind = Literal["temperature", "humidity", "other"]
@@ -97,6 +99,8 @@ class SensorOut(BaseModel):
     last_state: str | None
     last_changed_at: datetime | None
     alerting: bool
+    can_edit: bool = False
+    created_by_username: str | None = None
 
 
 class ReadingOut(BaseModel):
@@ -142,6 +146,8 @@ class LocationOut(BaseModel):
     created_at: datetime
     spool_count: int = 0
     sensors: list[SensorOut] = []
+    can_edit: bool = False
+    created_by_username: str | None = None
 
 
 def _hex(v: str | None) -> str | None:
@@ -182,6 +188,8 @@ class CatalogOut(BaseModel):
     is_default: bool
     extra_colors: list[str] | None
     effect_type: str | None
+    can_edit: bool = False
+    created_by_username: str | None = None
 
 
 class CatalogNearestOut(CatalogOut):
@@ -218,6 +226,7 @@ class BulkItem(BaseModel):
     id: int
     ok: bool
     error: str | None = None
+    code: str | None = None  # "not_owner": someone else's, skipped
 
 
 class BulkOut(BaseModel):
@@ -258,6 +267,8 @@ class ImportResultOut(BaseModel):
     created: int
     updated: int
     errors: int
+    # Rows left alone because they belong to someone else; omitted when none.
+    skipped: int = Field(default=0, exclude_if=lambda v: not v)
 
 
 class LabelsIn(BaseModel):

@@ -1,4 +1,14 @@
 {
+  "ownership": {
+    "addedBy": "Added by {{name}}",
+    "readOnly": "Only the person who added this or an admin can change it.",
+    "sharedAdminOnly": "Only an admin can change or delete shared lists.",
+    "makeCopy": "Make a copy",
+    "updated_one": "Updated {{count}}.",
+    "updated_other": "Updated {{count}}.",
+    "skipped_one": "Skipped {{count}} that belongs to someone else.",
+    "skipped_other": "Skipped {{count}} that belong to someone else."
+  },
   "common": {
     "moreActions": "More actions",
     "deletedPrinter": "{{name}} (deleted)",

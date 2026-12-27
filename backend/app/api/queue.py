@@ -155,7 +155,7 @@ async def retry_entry(
 ) -> QueueEntryOut:
     entry = await db.get(PrintQueueEntry, entry_id)
     if entry is not None:  # unknown id falls through to the service's 404
-        require_owner_or_admin(ctx, entry.created_by_user_id)
+        require_owner_or_admin(ctx, entry.created_by_user_id, "retry", "queue entry")
     return await queue_service.retry_entry(db, settings, entry_id)
 
 
@@ -172,7 +172,7 @@ async def cancel_slice(
 ) -> QueueEntryOut:
     entry = await db.get(PrintQueueEntry, entry_id)
     if entry is not None:  # unknown id falls through to the service's 404
-        require_owner_or_admin(ctx, entry.created_by_user_id)
+        require_owner_or_admin(ctx, entry.created_by_user_id, "cancel", "queue entry")
     return await queue_service.cancel_slicing(db, settings, entry_id)
 
 
@@ -203,7 +203,7 @@ async def remove_entry(
 ) -> None:
     entry = await db.get(PrintQueueEntry, entry_id)
     if entry is not None:  # unknown id falls through to the service's 404
-        require_owner_or_admin(ctx, entry.created_by_user_id)
+        require_owner_or_admin(ctx, entry.created_by_user_id, "remove", "queue entry")
     await queue_service.remove_entry(db, entry_id)
 
 
@@ -224,7 +224,10 @@ async def move_entry(
     """
     entry = await db.get(PrintQueueEntry, entry_id)
     if entry is not None:  # unknown id falls through to the service's 404
-        require_owner_or_admin(ctx, entry.created_by_user_id)
+        # Reviewers may reorder anyone's entry; its other settings stay the owner's.
+        reorder_only = payload.model_fields_set <= {"position"}
+        if not (reorder_only and ctx.can("queue:review")):
+            require_owner_or_admin(ctx, entry.created_by_user_id, "edit", "queue entry")
     return await queue_service.update_entry(db, settings, entry_id, payload, ctx)
 
 
@@ -256,7 +259,7 @@ async def cancel_schedule(
 ) -> QueueEntryOut:
     entry = await db.get(PrintQueueEntry, entry_id)
     if entry is not None:
-        require_owner_or_admin(ctx, entry.created_by_user_id)
+        require_owner_or_admin(ctx, entry.created_by_user_id, "cancel", "queue entry")
     return await queue_service.cancel_schedule(db, settings, entry_id)
 
 
