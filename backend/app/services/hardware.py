@@ -71,6 +71,7 @@ from app.services import (
     layout,
 )
 from app.services.assemblies import ValidationOpError, parse_body
+from app.services.hardware_import import safety
 from app.services.library import OpError
 from app.services.mcp_guard import deny_over_mcp
 
@@ -345,7 +346,7 @@ async def listed(
     )
     for f, licenses in await db.execute(stmt):
         entry = HardwareFileOut.model_validate(f, from_attributes=True)
-        entry.licenses = licenses
+        entry.licenses = safety.credits(licenses)
         files.setdefault(f.hardware_id, []).append(entry)
     holders = [*rows, *(s for r in rows for s in r.sources)]
     ids = {h.cad_by_user_id for h in holders if h.cad_by_user_id is not None}
@@ -371,7 +372,7 @@ async def _packs(db: AsyncSession, ids: list[int]) -> dict[int, list[PackRef]]:
     for row, meta in await db.execute(stmt):
         meta = meta or {}
         text = lambda k: meta.get(k) if isinstance(meta.get(k), str) else None  # noqa: B023,E731
-        listed_ = lambda k: meta.get(k) if isinstance(meta.get(k), list) else None  # noqa: B023,E731
+        listed_ = lambda k: safety.credits(meta.get(k))  # noqa: B023,E731
         out_.setdefault(row.hardware_id, []).append(
             PackRef(
                 name=row.pack,
@@ -587,6 +588,7 @@ async def _page(
     start: int,
     page_size: int,
     viewer: tuple[int, bool] | None,
+    after: int = 0,
 ) -> HardwarePage:
     query = hardware_search.words(q or "")
     words = [HardwareItem.search.like(hardware_search.like(w), escape="\\") for w in query]
@@ -611,13 +613,22 @@ async def _page(
     where = words + narrow
     total = await db.scalar(select(func.count()).select_from(HardwareItem).where(*where))
     stmt = select(HardwareItem).where(*where).order_by(*order).offset(start).limit(page_size)
+    if filters.cad_missing:
+        # Files arrive between two pages, so the next one starts after an id, not at a count.
+        stmt = select(HardwareItem).where(*where, HardwareItem.id > after)
+        stmt = stmt.order_by(HardwareItem.id).offset(start).limit(page_size + 1)
     rows = list(await db.scalars(stmt))
+    more = len(rows) > page_size
+    rows = rows[:page_size]
     page = HardwarePage(
         items=await listed(db, rows, viewer),
         total=total,
         print_allowance=hardware_dimensions.PRINT_ALLOWANCE,
     )
-    if start + len(rows) < total:
+    if filters.cad_missing:
+        if more:
+            page.next_cursor = str(rows[-1].id)
+    elif start + len(rows) < total:
         page.next_cursor = str(start + len(rows))
     held_only = filters.in_stock_of is not None or filters.cad_missing
     if q and start == 0 and not held_only:
@@ -652,15 +663,22 @@ async def search_many(
     if any("\x00" in v or len(v) > 200 for v in texts if v is not None):
         raise OpError(422, "invalid", "q, category and kind must be plain text of at most 200")
     start = (page - 1) * page_size
+    after = 0
     if cursor is not None:
-        if len(queries) != 1 or not (cursor.isdecimal() and len(cursor) <= 9):
+        longest = 18 if filters.cad_missing else 9
+        if len(queries) != 1 or not (cursor.isdecimal() and len(cursor) <= longest):
             raise OpError(422, "invalid", "cursor: a next_cursor, with its one q")
         start = int(cursor)
+        if filters.cad_missing:
+            start, after = 0, start
     if filters.head is not None and len(filters.head) > 40:
         raise OpError(422, "invalid", "head must be plain text of at most 40")
     if "\x00" in (filters.thread or "") + (filters.head or ""):
         raise OpError(422, "invalid", "thread and head must be plain text")
-    return [await _page(db, q, category, kind, filters, start, page_size, viewer) for q in queries]
+    return [
+        await _page(db, q, category, kind, filters, start, page_size, viewer, after)
+        for q in queries
+    ]
 
 
 async def search(

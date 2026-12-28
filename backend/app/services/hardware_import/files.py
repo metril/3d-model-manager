@@ -96,7 +96,7 @@ class Cache:
             media = str(declared.get("mediatype", ""))
             if kind == "other" and media.split("/")[0] == "image":
                 kind = "image"
-            licenses = declared.get("licenses")
+            licenses = safety.credits(declared.get("licenses"))
             out.append(
                 {
                     **found,
@@ -106,7 +106,7 @@ class Cache:
                     "role": one["role"],
                     "kind": kind,
                     "draw": False,
-                    "licenses": licenses if isinstance(licenses, list) else None,
+                    "licenses": licenses,
                     "license": _license(licenses),
                     "source_url": _source_url(declared.get("sources")),
                     "pose": _pose(declared.get("part:pose")),
@@ -120,16 +120,20 @@ class Cache:
         return out, notes
 
 
-def _license(value) -> str | None:
-    """The one licence a file names, if it names one."""
+def _license(licenses: list | None) -> str | None:
+    """The one licence a file names, if it names one; in the words it was said
+    in where the app's export made the name from them."""
     from app.schemas.hardware import FileCreditIn
-    from app.services.hardware_export import UNSTATED
+    from app.services.hardware_export import licence_name
 
-    if value == UNSTATED or not (isinstance(value, list) and len(value) == 1):
+    if not licenses or len(licenses) != 1:
         return None
-    name = value[0].get("name") if isinstance(value[0], dict) else None
+    name, title = licenses[0].get("name"), licenses[0].get("title")
+    if name == "unstated":
+        return None
+    said = title if title and name == licence_name(title) else name
     with contextlib.suppress(ValueError):
-        return FileCreditIn.model_validate({"license": name}).license
+        return FileCreditIn.model_validate({"license": said}).license
     return None
 
 

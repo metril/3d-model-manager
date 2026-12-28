@@ -56,3 +56,19 @@ describe("file credit", () => {
     expect(posted).toEqual([{ ids: [4] }, {}]);
   });
 });
+
+describe("bad stored licences", () => {
+  it("still shows the files", () => {
+    const files = [
+      { ...file, id: 1, name: "a.step", license: null, licenses: [null] },
+      { ...file, id: 2, name: "b.step", license: null, licenses: [null, 5, { name: 7 }, { name: "MIT" }] },
+      { ...file, id: 3, name: "c.step", license: null, licenses: "MIT" },
+    ];
+    wrap(<Files hardware={{ id: 1, files, sources: [] } as unknown as HardwareOut} />);
+    const [a, b, c] = screen.getAllByRole("listitem").map((li) => li.textContent);
+    expect(a).toContain("a.step");
+    expect(b).toContain("MIT");
+    expect(b).not.toContain("7");
+    expect(c).toContain("c.step");
+  });
+});

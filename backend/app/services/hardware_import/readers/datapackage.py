@@ -130,8 +130,15 @@ def _package(data: dict, members: dict, zf, notes: list[str]) -> Package:
         info = members.get(name)
         return None if info is None else zf.open(info)
 
+    meta = {k: v for k, v in data.items() if k != "resources"}
+    for key in ("licenses", "sources", "contributors"):
+        if key in meta:
+            if found := safety.credits(meta[key]):
+                meta[key] = found
+            else:
+                del meta[key]
     package = Package(
-        meta={k: v for k, v in data.items() if k != "resources"},
+        meta=meta,
         tables=[],
         profile=profile,
         notes=notes,
@@ -237,8 +244,8 @@ def _table(package, resource, name, paths, members, profile: bool) -> Table | No
         rows=rows,
         set=set_ if isinstance(set_, dict) else {},
         key=[primary] if isinstance(primary, str) else [str(k) for k in primary],
-        licenses=resource.get("licenses"),
-        sources=resource.get("sources"),
+        licenses=safety.credits(resource.get("licenses")),
+        sources=safety.credits(resource.get("sources")),
         missing=[str(v) for v in missing] if isinstance(missing, list) else [""],
         guess=not profile and not columns,
     )

@@ -562,6 +562,19 @@
   "description": "Search the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, magnets, bearings, rods, pins, springs, O-rings, rivets, spacers and free kinds), several searches in one call, common sizes first. A typed size no entry is (such as 'm3x8 shcs', 'insert m3', '608') comes back in suggested: nothing has to be added to use it. get_hardware gives sizes, hole sizes and CAD of entries and suggested ones. Filters by numbers leave out entries without that value; with length_to the longest come first. An entry's id is the hardware_id of a guide item, and one of its sources (makers) its source_id. Printed models are found with search_models. With more to come, an answer has next_cursor: pass it back as cursor, with that one q.",
   "inputSchema": {
    "properties": {
+    "cad": {
+     "anyOf": [
+      {
+       "const": "missing",
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "missing: only entries with no CAD file, their makers' included"
+    },
     "category": {
      "anyOf": [
       {

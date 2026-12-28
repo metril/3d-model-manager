@@ -53,6 +53,17 @@ _FORMULA = ("=", "+", "-", "@")
 UNSTATED = [{"name": "unstated", "title": "Licence not stated"}]
 
 
+def licence_name(text: str) -> str:
+    """A name the Data Package standard takes, for a licence said in words."""
+    name = re.sub(r"[^a-zA-Z0-9._-]+", "-", text).strip("-") or "other"
+    return "other" if name.lower() == "unstated" and name != text else name
+
+
+def _licence(text: str) -> dict:
+    name = licence_name(text)
+    return {"name": name} if name == text else {"name": name, "title": text}
+
+
 def _cell(value: Any) -> str:
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -132,19 +143,18 @@ class _Export:
         self.kinds: set[str] = set()
         self.packs: set[str] = set()
         self.plain = False  # an entry of no pack
+        self.meta: dict[str, dict] = {}  # pack: its descriptor
+        self.by_pack: dict[tuple, list | None] = {}  # (entry, maker, pack): its licences
 
     def batch(self, items: list[HardwareItem]) -> None:
         ids = [i.id for i in items]
         links: dict[tuple[int, int | None], HardwarePackEntry] = {}
         stmt = select(HardwarePackEntry).where(any_of(HardwarePackEntry.hardware_id, ids))
+        self.by_pack = {}
         for link in self.session.scalars(stmt.order_by(HardwarePackEntry.id)):
             links.setdefault((link.hardware_id, link.source_id), link)
-        meta = {
-            p.name: p.descriptor
-            for p in self.session.scalars(
-                select(HardwarePack).where(HardwarePack.name.in_({x.pack for x in links.values()}))
-            )
-        }
+            self.by_pack[link.hardware_id, link.source_id, link.pack] = link.licenses
+        packs = {x.pack for x in links.values()}
         files: dict[tuple[int, int | None], list] = {}
         if self.with_files:
             stmt = (
@@ -156,6 +166,13 @@ class _Export:
             )
             for file, fmt, packed in self.session.execute(stmt):
                 files.setdefault((file.hardware_id, file.source_id), []).append((file, fmt, packed))
+                if packed:
+                    packs.add(packed.pack)
+        if new := packs - self.meta.keys():
+            stmt = select(HardwarePack).where(HardwarePack.name.in_(new))
+            found = {p.name: p.descriptor for p in self.session.scalars(stmt)}
+            self.meta |= {name: found.get(name) or {} for name in new}
+        meta = self.meta
         for item in items:
             self.entry(item, links, meta, files)
 
@@ -216,18 +233,11 @@ class _Export:
         if packed and packed.licenses:
             return packed.licenses
         if file.license:
-            return [{"name": file.license}]
+            return [_licence(file.license)]
         if packed:
             source_id = None if holder is item else holder.id
-            stmt = select(HardwarePackEntry.licenses).where(
-                HardwarePackEntry.hardware_id == item.id,
-                HardwarePackEntry.pack == packed.pack,
-                HardwarePackEntry.source_id.is_not_distinct_from(source_id),
-            )
-            pack = select(HardwarePack.descriptor).where(HardwarePack.name == packed.pack)
-            found = self.session.scalar(stmt.limit(1))
-            found = found or (self.session.scalar(pack) or {}).get("licenses")
-            if found:
+            found = self.by_pack.get((item.id, source_id, packed.pack))
+            if found := found or self.meta[packed.pack].get("licenses"):
                 return found
         return UNSTATED
 

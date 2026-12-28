@@ -29,8 +29,8 @@ function Named({ items }: { items: { name?: string; title?: string; path?: strin
 /** `ref`: where the focus goes on a new step. */
 export function PackHead({ row, ref }: { row: HardwareImport; ref?: Ref<HTMLDivElement> }) {
   const { t } = useTranslation();
-  const licenses = row.pack?.licenses ?? [];
-  const sources = (row.pack?.sources ?? []) as { title?: string; path?: string }[];
+  const licenses = (row.pack?.licenses ?? []).filter(Boolean);
+  const sources = ((row.pack?.sources ?? []) as { title?: string; path?: string }[]).filter(Boolean);
   const home = web(row.pack?.homepage);
   return (
     <div ref={ref} tabIndex={-1} className="min-w-0 rounded-sm text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50">

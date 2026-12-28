@@ -28,10 +28,19 @@ function webHost(url: string | null | undefined) {
   }
 }
 
+/** What an older import stored may be anything. */
+function licenceNames(rows: unknown) {
+  if (!Array.isArray(rows)) return "";
+  return rows
+    .map((row: { title?: unknown; name?: unknown } | null) => row?.title || row?.name)
+    .filter((said) => typeof said === "string")
+    .join(", ");
+}
+
 /** Where a file came from and its licence. */
 function Credit({ file }: { file: HardwareFile }) {
   const host = webHost(file.source_url);
-  const license = file.license || file.licenses?.map((l) => l.title || l.name).filter(Boolean).join(", ");
+  const license = file.license || licenceNames(file.licenses);
   if (!host && !license) return null;
   return (
     <span className="text-xs break-words text-muted-foreground">

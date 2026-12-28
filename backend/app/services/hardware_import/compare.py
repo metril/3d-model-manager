@@ -9,7 +9,13 @@ from sqlalchemy import BigInteger, String, func, literal, select
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Session
 
-from app.models import HardwareFile, HardwareItem, HardwarePackEntry, HardwareSource
+from app.models import (
+    HardwareFile,
+    HardwareItem,
+    HardwarePackEntry,
+    HardwarePackFile,
+    HardwareSource,
+)
 from app.services import hardware
 
 
@@ -35,6 +41,7 @@ class Found:
     files: dict[int, list[HardwareFile]]
     # entries someone else's stock or guides rely on: what they are stays
     used: set[int] = field(default_factory=set)
+    packed: set[int] = field(default_factory=set)  # files a pack brought: under its licence
 
 
 def is_used(session: Session, hardware_id: int, user_id: int) -> bool:
@@ -74,6 +81,9 @@ def lookup(
         },
         files=files,
     )
+    stored = [f.id for same in files.values() for f in same]
+    stmt = select(HardwarePackFile.file_id).where(any_of(HardwarePackFile.file_id, stored))
+    found.packed = set(session.scalars(stmt))
     # asked only where a row says the entry is another size now
     corrected = set()
     for c in candidates:
@@ -112,6 +122,29 @@ def holder_of(file: dict, item, source, has_drawn: bool):
 
 
 NOT_YOURS = "added by someone else"
+SAID = {"source_url": "source", "license": "licence"}
+
+
+def held(stored: list, f: dict, item, source, has_drawn: bool):
+    """The stored file with these bytes: of whom it would go to, if one is."""
+    holder = holder_of(f, item, source, has_drawn)
+    source_id = None if holder is item or holder is None else holder.id
+    same = [s for s in stored if s.blob_hash == f["hash"]]
+    return next((s for s in same if s.source_id == source_id), same[0])
+
+
+def owner(file: HardwareFile, item: HardwareItem):
+    return next((s for s in item.sources if s.id == file.source_id), item)
+
+
+def unsaid(file: HardwareFile, f: dict, packed: bool) -> dict:
+    """What the pack says of these bytes and the stored file does not."""
+    out = {}
+    if f.get("source_url") and not file.source_url:
+        out["source_url"] = f["source_url"]
+    if f.get("license") and not (file.license or packed):
+        out["license"] = f["license"]
+    return out
 
 
 def plan(found: Found, who: Who, candidate: dict) -> dict:
@@ -167,6 +200,15 @@ def plan(found: Found, who: Who, candidate: dict) -> dict:
     has_drawn = item.cad_file_id is not None
     for f in files:
         if f["hash"] in hashes:
+            have = held(stored, f, item, source, has_drawn)
+            if not (empty := unsaid(have, f, have.id in found.packed)):
+                continue
+            if who.may_edit(owner(have, item)):
+                out["fill"] += [f"{SAID[k]} of {have.name}" for k in empty]
+            else:
+                out.setdefault("notes", []).append(
+                    f"{have.name}: source and licence not filled in, {NOT_YOURS}"
+                )
             continue
         holder = holder_of(f, item, source, has_drawn)
         if holder is None:

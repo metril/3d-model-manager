@@ -497,7 +497,10 @@ def register(tool: Callable, app: FastAPI) -> None:
                         for i in p.items[:size]
                     ]
                     entry: dict = {"total": p.total, "items": items}
-                    if start + len(items) < p.total:
+                    if cad == "missing":  # the cursor is the last id shown
+                        if len(items) < len(p.items) or p.next_cursor:
+                            entry["next_cursor"] = str(p.items[len(items) - 1].id)
+                    elif start + len(items) < p.total:
                         entry["next_cursor"] = str(start + len(items))
                     if p.suggested:
                         entry["suggested"] = [

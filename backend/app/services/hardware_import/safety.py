@@ -87,3 +87,19 @@ def clean(value: Any) -> Any:
     if isinstance(value, list):
         return [clean(v) for v in value]
     return value
+
+
+def credits(value: Any) -> list[dict] | None:
+    """``licenses``, ``sources`` or ``contributors``: the objects that name
+    something, in text."""
+    if not isinstance(value, list):
+        return None
+    keys = ("name", "title", "path")
+    out = [
+        x
+        for x in value
+        if isinstance(x, dict)
+        and any(k in x for k in keys)
+        and all(isinstance(x[k], str) for k in keys if k in x)
+    ]
+    return out or None
