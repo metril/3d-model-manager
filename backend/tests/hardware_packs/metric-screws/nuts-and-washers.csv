@@ -1,0 +1,11 @@
+kind,style,thread,notes
+nut,hex,M2,
+nut,hex,M3,
+nut,hex,M4,
+nut,hex,M5,
+nut,lock,M3,Use once
+nut,lock,M4,Use once
+washer,flat,M2,
+washer,flat,M3,
+washer,flat,M4,
+washer,flat,M5,

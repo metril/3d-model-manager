@@ -2,6 +2,7 @@ import { useTranslation } from "react-i18next";
 
 import { ApiError } from "@/api/client";
 import { useServerSettings } from "@/api/serverSettings";
+import { HardwareLibraryCard } from "@/components/settings/server/HardwareLibraryCard";
 import { LimitsCard } from "@/components/settings/server/LimitsCard";
 import { LogsCard } from "@/components/settings/server/LogsCard";
 import { MqttRelayCard } from "@/components/settings/server/MqttRelayCard";
@@ -44,6 +45,7 @@ export function ServerTab() {
       ) : null}
       <PublicUrlCard data={data} />
       <LimitsCard data={data} />
+      <HardwareLibraryCard data={data} />
       <SlicerServerCard data={data} />
       <OrcaSlicerServerCard data={data} />
       <OrcaPrintersCard data={data} />

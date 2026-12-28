@@ -40,6 +40,18 @@ PATCH /api/hardware-stock/{stock_id}
 DELETE /api/hardware-stock/{stock_id}
 PATCH /api/hardware/{hardware_id}/sources/{source_id}
 DELETE /api/hardware/{hardware_id}/sources/{source_id}
+PUT /api/hardware/imports/{import_id}/mapping
+POST /api/hardware/imports/{import_id}/apply
+POST /api/hardware/imports/{import_id}/cancel
+POST /api/hardware/imports/{import_id}/resume
+POST /api/hardware/imports/{import_id}/undo
+DELETE /api/hardware/imports/{import_id}
+DELETE /api/hardware/mappings/{mapping_id}
+PUT /api/ext/v2/library/hardware/imports/{import_id}/mapping
+POST /api/ext/v2/library/hardware/imports/{import_id}/apply
+POST /api/ext/v2/library/hardware/imports/{import_id}/cancel
+POST /api/ext/v2/library/hardware/imports/{import_id}/resume
+MCP apply_hardware_import
 PATCH /api/revisions/{revision_id}/guide
 DELETE /api/files/{file_id}
 PATCH /api/files/{file_id}
@@ -178,6 +190,12 @@ POST /api/materials
 POST /api/hardware
 POST /api/ext/v2/library/hardware
 MCP add_hardware
+POST /api/hardware/imports
+POST /api/hardware/imports/from-library
+PUT /api/hardware/mappings
+POST /api/ext/v2/library/hardware/imports
+POST /api/ext/v2/library/hardware/imports/from-library
+MCP preview_hardware_import
 POST /api/hardware/{hardware_id}/sources
 POST /api/hardware-stock
 POST /api/ext/v2/library/hardware-stock
@@ -215,6 +233,8 @@ MCP save_recipe
 
 # Uses things (others' included) without changing them.
 USE = """
+POST /api/hardware/export
+POST /api/ext/v2/library/hardware/export
 POST /api/files/{file_id}/slicer-link
 POST /api/slicer-pipelines/{pipeline_id}/run
 POST /api/print/plan
@@ -235,6 +255,9 @@ MCP get_assembly
 MCP get_assembly_image
 MCP get_guide_step_image
 MCP get_assembly_guide
+MCP list_hardware_packs
+MCP get_hardware_import
+MCP get_hardware_import_upload
 PUT /api/revisions/{revision_id}/guide/progress
 DELETE /api/revisions/{revision_id}/guide/progress
 PUT /api/revisions/{revision_id}/guide/build
@@ -427,6 +450,7 @@ POST /api/admin/oidc-providers
 PATCH /api/admin/oidc-providers/{provider_id}
 DELETE /api/admin/oidc-providers/{provider_id}
 POST /api/admin/blobs/leftovers/cleanup
+DELETE /api/hardware/pack-kinds/{kind_id}
 POST /api/admin/backups/run
 POST /api/admin/backups/{run_id}/restore-settings
 POST /api/admin/updates/check
@@ -518,6 +542,8 @@ _READS = "reads the items to print them out"
 _COPY = "makes the caller's own copy"
 _REFERS = "the new item only refers to it"
 FOREIGN = {
+    ("POST", "/api/hardware/export"): "the catalogue is shared; changes nothing",
+    ("POST", "/api/ext/v2/library/hardware/export"): "the catalogue is shared; changes nothing",
     ("PUT", "/api/revisions/{revision_id}/guide/progress"): "the caller's own tick",
     ("DELETE", "/api/revisions/{revision_id}/guide/progress"): "clears the caller's own ticks",
     ("PUT", "/api/revisions/{revision_id}/guide/build"): "the caller's own build",
@@ -549,4 +575,6 @@ FOREIGN = {
     ("POST", "/api/imports"): "takes no collection here",
     ("POST", "/api/ext/imports"): "others' collections are refused",
     ("POST", "/api/ext/v2/imports"): "others' collections are refused",
+    ("POST", "/api/hardware/imports"): "another's saved mapping is not found",
+    ("POST", "/api/ext/v2/library/hardware/imports"): "another's saved mapping is not found",
 }

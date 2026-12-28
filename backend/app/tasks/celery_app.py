@@ -100,6 +100,7 @@ celery_app.conf.update(
         "app.tasks.mail",
         "app.tasks.auth",
         "app.tasks.schedules",
+        "app.tasks.hardware_import",
     ),
 )
 
@@ -124,6 +125,12 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.scheduler.dispatch_scheduled",
         "schedule": scheduler._CADENCE_S,
     }
+}
+
+# Resumes hardware imports of a killed worker, and forgets old ones.
+celery_app.conf.beat_schedule["hardware-imports"] = {
+    "task": "app.tasks.hardware_import.sweep",
+    "schedule": 300,
 }
 
 # Additive: recovers terminal jobs whose archive enqueue was lost (P2).

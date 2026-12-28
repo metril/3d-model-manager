@@ -167,8 +167,8 @@ def _forward(
     printer set (always for keys) get only allowed printers' print/printer
     events; others are unfiltered. ``printer.state_changed`` is an internal
     wake-up and never leaves; ``printer.*`` needs ``want_printer``.
-    ``guide_progress.*`` and ``guide_build.*`` reach only their own user's
-    sessions."""
+    ``guide_progress.*``, ``guide_build.*`` and ``hardware_import.*`` reach only
+    their own user's sessions."""
     try:
         ev = json.loads(data)
     except ValueError:
@@ -176,7 +176,7 @@ def _forward(
     typ = ev.get("type", "") if isinstance(ev, dict) else ""
     if typ == STATE_CHANGED:
         return False
-    if typ.startswith(("guide_progress.", "guide_build.")):
+    if typ.startswith(("guide_progress.", "guide_build.", "hardware_import.")):
         return user_id is not None and ev.get("user_id") == user_id
     if typ.startswith("printer."):
         return want_printer and ev.get("printer_id") in ids

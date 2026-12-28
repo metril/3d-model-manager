@@ -43,6 +43,15 @@ from app.models.guides import (
     HardwareStock,
     RevisionGuide,
 )
+from app.models.hardware_import import (
+    HardwareImport,
+    HardwareImportRow,
+    HardwareKindDef,
+    HardwareMapping,
+    HardwarePack,
+    HardwarePackEntry,
+    HardwarePackFile,
+)
 from app.models.home_assistant import HaLink
 from app.models.inventory import (
     ColorCatalogEntry,
@@ -125,7 +134,14 @@ __all__ = [
     "GroupMember",
     "HaLink",
     "HardwareFile",
+    "HardwareImport",
+    "HardwareImportRow",
     "HardwareItem",
+    "HardwareKindDef",
+    "HardwareMapping",
+    "HardwarePack",
+    "HardwarePackEntry",
+    "HardwarePackFile",
     "HardwareSource",
     "HardwareStock",
     "VirtualPrinter",

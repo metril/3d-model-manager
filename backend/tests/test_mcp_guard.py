@@ -32,6 +32,10 @@ SCANNED = ("api", "services")
 
 GUARDED = set(
     [
+        "services.hardware_imports:delete_mapping",
+        "services.hardware_imports:remove",
+        "services.hardware_imports:remove_kind",
+        "services.hardware_imports:undo",
         "api.admin:put_printer_access",
         "api.admin_ops:run_backup",
         "api.admin_mqtt:put_relay",
@@ -193,6 +197,17 @@ CONDITIONAL = set(
 )
 
 _EXEMPT: dict[str, str] = {
+    "hardware imports: adds to the shared catalogue, overwrites and removes nothing": """
+        api.ext_library_hardware:cancel_import
+        api.ext_library_hardware:resume_import
+        api.hardware_import:cancel_import
+        api.hardware_import:resume_import
+        services.hardware_export:build
+        services.hardware_imports:apply
+        services.hardware_imports:cancel
+        services.hardware_imports:create_from_library
+        services.hardware_imports:resume
+    """,
     "rows of an assembly guide, which update_assembly_guide is for": """
         services.guide_store:drop_steps
         services.guide_store:drop_uses
@@ -355,6 +370,9 @@ _EXEMPT: dict[str, str] = {
         api.trash:purge
         api.trash:purge_all
         api.trash:restore
+        api.hardware_import:delete_import
+        api.hardware_import:delete_mapping
+        api.hardware_import:delete_pack_kind
     """,
     "helper of a guarded or allowed service, never a way in": """
         services.archive_blobs:unlink_all
@@ -391,6 +409,21 @@ _EXEMPT: dict[str, str] = {
         services.tags:_replace
         services.trash:_hold_queue_entries
         services.trash:_release_queue_entries
+        services.hardware_imports:_fetch
+        services.hardware_imports:_new
+        services.hardware_imports:_queue
+        services.hardware_imports:_reread
+        services.hardware_imports:_run
+        services.hardware_imports:_start
+        services.hardware_import.run:_reindex
+        services.hardware_import.run:_run_of
+        services.hardware_import.run:_take_back_stock
+        services.hardware_import.run:_undo_batch
+        tasks.assembly_views:queue_import_cad
+        services.hardware_import.differences:_put_back
+        services.hardware_import.differences:_replace
+        services.hardware_import.run:forget
+        services.hardware_import.run:undo
     """,
     "runs in a worker, listener or at startup, never for a request": """
         services.layer_timelapse:sweep_kept
@@ -451,6 +484,10 @@ _EXEMPT: dict[str, str] = {
         tasks.slicer_watch:scan_slicer_watch
         tasks.slicing:sweep_stuck_slice_jobs
         tasks.trash:purge_expired
+        services.hardware_import.run:apply
+        tasks.hardware_import:run_import
+        tasks.hardware_import:sweep
+        tasks.hardware_import:queue
     """,
     "queued only by a route that is itself guarded when it destroys": """
         tasks.importing:redownload_model

@@ -19,7 +19,7 @@ vi.mock("@/api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/client")>()),
   api: {
     get: async (url: string) =>
-      url === "/hardware/kinds" ? [] : { items: [], total: 0, next_cursor: null, suggested: server.suggested, understood: null },
+      url === "/hardware/kinds" || url === "/hardware/imports" ? [] : { items: [], total: 0, next_cursor: null, suggested: server.suggested, understood: null },
     post: async (_url: string, body: unknown) => {
       server.posted.push(body);
       return { results: [{ index: 0, status: "added", item: { id: 4, name: "Bearing 608", files: [], sources: [] }, error: null }] };

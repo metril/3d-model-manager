@@ -29,6 +29,7 @@
 
 - Store STL, 3MF, STEP, OBJ, IGES, G-code and related files locally, on an SMB share or in S3.
 - View models in the browser, keep revisions, group parts into projects and clean up duplicates.
+- Build along with interactive 3D assembly guides, and keep parts lists and a stock of screws and other hardware.
 - Import from Printables, Thingiverse and MakerWorld, or use the browser extension while you browse.
 - Print to Bambu Lab printers over your network, with a queue, camera, AMS and print history.
 - Slice on the server with your own profiles, or open OrcaSlicer in the browser.
@@ -107,7 +108,7 @@ Get it running:
 
 Use it:
 
-- [Library](docs/library.md): import, organize, view, assemblies
+- [Library](docs/library.md): import, organize, view, assemblies, assembly guides, hardware
 - [Printing](docs/printing.md): printers, slicing, queue, spools, costs
 - [OrcaSlicer in your browser](docs/orcaslicer.md): the optional slicer window
 - [Browser extension](extension/README.md): save models from gallery sites
@@ -117,6 +118,7 @@ Connect and build:
 - [Integrations](docs/integrations.md): Home Assistant, Spoolman, notifications, smart plugs
 - [API](docs/api.md): keys, scopes and errors for scripts
 - [AI tools (MCP)](docs/mcp.md): connect an assistant
+- [Hardware packs](docs/hardware-packs.md): the format for sharing lists of parts
 - [Development](docs/development.md): build, test and release
 - [ARM64 status](docs/arm64-status.md): why there are no arm64 images
 

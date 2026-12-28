@@ -58,6 +58,7 @@ PUBLIC_ROUTES = {
 # themselves don't matter -- these requests are never expected to reach a
 # handler, only to prove the router-level auth dependency fires first.
 _PATH_PARAM_VALUES = {
+    "kind_id": "acme:thing",
     "slug": "placeholder-slug",
     "model_id": "1",
     "user_id": "1",
@@ -121,6 +122,7 @@ _PATH_PARAM_VALUES = {
     "hardware_id": "1",
     "source_id": "1",
     "stock_id": "1",
+    "mapping_id": "1",
     "comment_id": "1",
     "build_id": "1",
     # Q10: Obico detection events + one-shot snapshot nonce.

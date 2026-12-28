@@ -26,6 +26,8 @@ export interface ServerConfig {
   max_download_bytes: number;
   sse_heartbeat_s: number;
   log_level: LogLevel;
+  /** Index of hardware packs (https); "" is off. */
+  hardware_library_url: string;
   slicer_enabled: boolean;
   slicer_url: string;
   slice_timeout_s: number;

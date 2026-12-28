@@ -1380,6 +1380,7 @@ export type AppEvent =
   | GuideWarningsEvent
   | GuideCommentsEvent
   | HardwareUpdatedEvent
+  | HardwareImportUpdatedEvent
   | AssemblyHolesEvent
   | HardwareStockEvent
   | GuideBuildEvent
@@ -1420,6 +1421,16 @@ export interface GuideCommentsEvent {
 export interface HardwareUpdatedEvent {
   type: "hardware.updated";
   ids: number[];
+}
+
+/** A hardware pack import moved on (`user_id`: whose it is). */
+export interface HardwareImportUpdatedEvent {
+  type: "hardware_import.updated";
+  id: number;
+  user_id: number;
+  state: HardwareImportState | "deleted";
+  done: number;
+  total: number | null;
 }
 
 /** A guide's warnings were counted again. */
@@ -3518,12 +3529,183 @@ export interface HardwareOut {
   /** The file drawn in the shape's place. */
   cad?: HardwareCad | null;
   files: HardwareFile[];
+  /** The packs that name it: source and licence. */
+  packs: HardwarePackRef[];
   /** Whether the caller may change the entry's files and the entry. */
   can_edit: boolean;
   /** Its makers. */
   sources: HardwareSource[];
   /** Own stock of exactly this entry; only in `GET /api/hardware`. */
   mine?: number;
+}
+
+export interface HardwarePackRef {
+  name: string;
+  title: string | null;
+  version: string | null;
+  /** Of this maker. */
+  source_id: number | null;
+  /** Data Package `licenses`, `sources`, `contributors`. */
+  licenses: { name?: string; path?: string; title?: string }[] | null;
+  sources: { title?: string; path?: string }[] | null;
+  contributors: { title?: string }[] | null;
+  homepage: string | null;
+  /** Columns the app does not know ("More"). */
+  extra: Record<string, unknown> | null;
+}
+
+// Hardware packs: POST /api/hardware/imports?filename= (raw body) or /from-library {pack},
+// poll or listen until `ready`, show the rows, POST {id}/apply.
+// Also: PUT {id}/mapping, POST {id}/cancel|resume|undo, DELETE {id}, GET|PUT|DELETE
+// /api/hardware/mappings, GET /api/hardware/packs, /export?ids=&files=, /pack-schema, /pack-kinds.
+export type HardwareImportState =
+  | "reading" | "ready" | "applying" | "undoing" | "done" | "failed" | "cancelled" | "undone";
+/** adds: only adds (a maker, empty fields, files). differs: has differences; `adds` of
+ *  the row says what else it adds. */
+export type HardwareImportRowStatus = "new" | "adds" | "differs" | "same" | "refused";
+
+export interface HardwareImport {
+  id: number;
+  state: HardwareImportState;
+  filename: string;
+  pack: {
+    name: string;
+    title?: string;
+    version?: string;
+    licenses?: HardwarePackRef["licenses"];
+    homepage?: string;
+    [more: string]: unknown;
+  } | null;
+  counts: Record<HardwareImportRowStatus, number>;
+  /** Rows the last apply took. */
+  picked: number;
+  /** Rows an apply writes something for: of the selection in the answer of apply,
+   *  else of every row. */
+  changes: number;
+  /** Rows that would change nothing but your stock. */
+  stock_only: number;
+  /** Heading: field, told by the values. Apply needs `confirm_guesses` while set. */
+  guessed: Record<string, string> | null;
+  total: number | null;
+  done: number;
+  error: string | null;
+  notes: string[];
+  /** Heading: field, common column, "text", or null (kept). */
+  columns: Record<string, string | null> | null;
+  /** Heading: up to 3 of its values, as written. */
+  samples: Record<string, string[]> | null;
+  mapping: HardwareMapping | null;
+  /** Kind: rows. */
+  kinds: Record<string, number>;
+  by_ai: boolean;
+  created_at: string;
+  /** What runs, or was stopped (cancelled, failed) and resume goes on with. */
+  phase: "reading" | "applying" | "undoing" | null;
+  /** Rows that have been applied: then the mapping cannot change. */
+  applied: number;
+  /** What an undo removed and kept; `kept.entries`/`makers` are listed per row. */
+  undo: { removed: HardwareUndoCounts; kept: HardwareUndoCounts } | null;
+}
+
+export interface HardwareUndoCounts {
+  entries: number;
+  makers: number;
+  stock: number;
+}
+
+export interface HardwareImportRow {
+  n: number;
+  table: string;
+  line: number;
+  status: HardwareImportRowStatus;
+  /** Why refused, or a note (a file left out). */
+  reason: string | null;
+  kind: string;
+  name: string;
+  spec: HardwareSpec | null;
+  maker: HardwareSourceIn | null;
+  notes: string | null;
+  quantity: number | null;
+  files: string[];
+  /** Of a changed row: "maker", empty fields, file names. */
+  adds: string[];
+  /** Kept as they are: field: [have, pack]. */
+  differences: Record<string, [unknown, unknown]>;
+  /** Differences that cannot be taken: why. A row is takable if one is not here. */
+  blocked: Record<string, string>;
+  /** Changes nothing but your stock; `stock: true` picks it. */
+  stocks: boolean;
+  /** Differences taken. */
+  taken: string[];
+  picked: boolean;
+  applied: boolean;
+  hardware_id: number | null;
+  /** Left by an undo; `hardware_id` and `name` are of the entry, for a link. */
+  kept: { what: "entry" | "maker"; why: string; hardware_id: number; name: string }[];
+}
+
+/** `GET /api/hardware/imports/{id}/entries?status=&kind=&q=&cursor=&limit=`. */
+export interface HardwareExportIn {
+  /** `POST /api/hardware/export`: these entries; null: all. */
+  ids?: number[] | null;
+  files?: boolean;
+}
+
+export interface HardwareImportRowPage {
+  items: HardwareImportRow[];
+  total: number;
+  next_cursor: number | null;
+}
+
+/** `POST {id}/apply`; `{}` takes every row not refused. */
+export interface HardwareImportSelect {
+  rows?: number[] | null;
+  exclude?: number[];
+  status?: HardwareImportRowStatus[] | null;
+  kind?: string | null;
+  q?: string | null;
+  /** `rows[].n` picked besides what the filters and `exclude` say. */
+  include?: number[];
+  /** Rows whose differences to take (also picked). */
+  take?: number[];
+  /** Take the differences of every picked row. */
+  take_all?: boolean;
+  /** The guessed columns are right (else 409 `confirm_guesses`). */
+  confirm_guesses?: boolean;
+  /** Write nothing: the answer says `picked` and `changes`. */
+  dry_run?: boolean;
+  /** Take quantity as own stock where there is none yet; picks `stocks` rows too,
+   *  whatever `status`/`kind`/`q`/`rows` say, but not excluded ones. */
+  stock?: boolean;
+}
+
+export interface HardwareMapping {
+  columns?: Record<string, string | null>;
+  /** Same in every row, such as `kind` or `head`. */
+  set?: Record<string, string>;
+  /** Heading: the unit of its numbers, over the one the heading says. */
+  units?: Record<string, "mm" | "cm" | "m" | "in" | "ft">;
+}
+
+export interface HardwareSavedMapping {
+  id: number;
+  name: string;
+  mapping: HardwareMapping;
+}
+
+export interface HardwareLibrary {
+  /** False: no library address is set (Server settings). */
+  enabled: boolean;
+  packs: {
+    name: string;
+    title: string | null;
+    version: string | null;
+    parts: number | null;
+    bytes: number | null;
+    license: string | null;
+    /** Version applied here. */
+    installed: string | null;
+  }[];
 }
 
 /** One maker's version of a catalogue entry. */
@@ -3661,6 +3843,8 @@ export interface HardwareFile {
   size: number;
   /** Of one maker only; null: of every maker. */
   source_id: number | null;
+  /** Of the pack it came from. */
+  licenses?: HardwarePackRef["licenses"];
   /** The one guides draw. */
   drawn?: boolean;
   /** Chosen to be drawn and not converted: the one drawn before stays. */

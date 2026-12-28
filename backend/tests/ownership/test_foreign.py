@@ -6,11 +6,13 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import func, select, update
 
+from app.models import HardwareMapping
 from app.models.enums import BlobFormat, BlobKind
 from app.models.library import Model, PrintBatch, Revision
 from tests.ownership import rules
 from tests.ownership.test_owned import (  # noqa: F401  (fixtures)
     _cloud,
+    _hardware,
     _pipeline,
     _snapshot,
     _unchanged,
@@ -290,6 +292,36 @@ async def test_foreign_remark_refused(people, db_session, broken, status, code):
     r = await clients["intruder"].post(url, json={"body": "b", "step_id": step})
     assert (r.status_code, r.json()["code"]) == (status, code), r.text
     _unchanged(before, await _snapshot(db_session))
+
+
+async def _mapping(w) -> int:
+    row = await w.add(HardwareMapping(user_id=w.owner.id, name="m", mapping={}))
+    return row.id
+
+
+@case("POST", "/api/hardware/imports", refused=404)
+async def _import_with_mapping(w, gcode):
+    params = {"filename": "l.txt", "mapping_id": await _mapping(w)}
+    return "/api/hardware/imports", {"params": params, "content": b"M3x8 socket head"}
+
+
+@case("POST", "/api/ext/v2/library/hardware/imports", refused=404)
+async def _lib_import_with_mapping(w, gcode):
+    url, kw = await _import_with_mapping(w, gcode)
+    headers = await w.key("library", "inventory")
+    return "/api/ext/v2/library/hardware/imports", {**kw, "headers": headers}
+
+
+@case("POST", "/api/hardware/export")
+async def _export_ticked(w, gcode):
+    return "/api/hardware/export", {"json": {"ids": [(await _hardware(w)).id]}}
+
+
+@case("POST", "/api/ext/v2/library/hardware/export")
+async def _lib_export_ticked(w, gcode):
+    url, kw = await _export_ticked(w, gcode)
+    headers = await w.key("library", "inventory")
+    return "/api/ext/v2/library/hardware/export", {**kw, "headers": headers}
 
 
 def test_every_foreign_route_has_a_case():

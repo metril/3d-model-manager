@@ -1,0 +1,72 @@
+{
+  "$schema": "https://raw.githubusercontent.com/metril/3d-model-manager-hardware/main/profiles/hardware-pack/1.0/profile.json",
+  "name": "metric-screws",
+  "title": "Metric screws, nuts and washers",
+  "version": "1.0.0",
+  "licenses": [
+    {
+      "name": "CC0-1.0"
+    }
+  ],
+  "keywords": [
+    "screws",
+    "metric"
+  ],
+  "resources": [
+    {
+      "name": "screws",
+      "path": "screws.csv",
+      "type": "table",
+      "part:role": "parts",
+      "part:set": {
+        "kind": "screw"
+      },
+      "schema": {
+        "fields": [
+          {
+            "name": "head",
+            "type": "string"
+          },
+          {
+            "name": "thread",
+            "type": "string"
+          },
+          {
+            "name": "length",
+            "type": "number"
+          },
+          {
+            "name": "standard",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "nuts-and-washers",
+      "path": "nuts-and-washers.csv",
+      "type": "table",
+      "part:role": "parts",
+      "schema": {
+        "fields": [
+          {
+            "name": "kind",
+            "type": "string"
+          },
+          {
+            "name": "style",
+            "type": "string"
+          },
+          {
+            "name": "thread",
+            "type": "string"
+          },
+          {
+            "name": "notes",
+            "type": "string"
+          }
+        ]
+      }
+    }
+  ]
+}

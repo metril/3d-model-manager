@@ -31,7 +31,6 @@ from app.services import (
     blob_parts,
     guides,
     hardware,
-    hardware_shapes,
 )
 from app.services import guide_store as store
 from app.services.library import OpError
@@ -205,7 +204,7 @@ def _drawn_form(entry, holder) -> tuple[dict, int, float] | None:
         shape = {"cad": pose["blob"], "faces": pose["faces"]}
         shape["pose"] = {k: pose[k] for k in ("unit", "rotation", "seat")}
         return shape, pose["faces"], hardware_cad.posed_length(pose)
-    if (nominal := hardware_shapes.shape(entry.category, entry.spec)) is None:
+    if (nominal := hardware.shape_of(entry)) is None:
         return None
     shape = nominal.model_dump(mode="json")
     return shape, len(hardware_mesh.build(shape).faces), nominal.length

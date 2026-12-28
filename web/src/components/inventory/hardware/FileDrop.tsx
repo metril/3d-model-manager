@@ -6,12 +6,12 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-export function FileDrop({ onFiles, disabled }: { onFiles: (files: File[]) => void; disabled?: boolean }) {
+export function FileDrop({ onFiles, disabled, single }: { onFiles: (files: File[]) => void; disabled?: boolean; single?: boolean }) {
   const { t } = useTranslation();
   const [over, setOver] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const take = (list: FileList | null) => {
-    if (list?.length && !disabled) onFiles([...list]);
+    if (list?.length && !disabled) onFiles(single ? [list[0]] : [...list]);
   };
   return (
     <div
@@ -30,15 +30,15 @@ export function FileDrop({ onFiles, disabled }: { onFiles: (files: File[]) => vo
     >
       <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => input.current?.click()}>
         <UploadIcon />
-        {t("hardwarePage.chooseFiles")}
+        {t(single ? "hardwareImport.chooseFile" : "hardwarePage.chooseFiles")}
       </Button>
-      <span className="text-xs text-muted-foreground">{t("hardwarePage.dropHint")}</span>
+      <span className="text-xs text-muted-foreground">{t(single ? "hardwareImport.dropHint" : "hardwarePage.dropHint")}</span>
       <input
         ref={input}
         type="file"
-        multiple
+        multiple={!single}
         hidden
-        aria-label={t("hardwarePage.chooseFiles")}
+        aria-label={t(single ? "hardwareImport.chooseFile" : "hardwarePage.chooseFiles")}
         onChange={(e) => {
           take(e.target.files);
           e.target.value = "";

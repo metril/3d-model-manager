@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from math import gcd
 from typing import Any
 
 from app.schemas.hardware import thread_form
@@ -35,12 +36,38 @@ def num(value: float) -> str:
     return f"{value:.6f}".rstrip("0").rstrip(".")
 
 
+def is_inch(thread: Any) -> bool:
+    """#4-40 and 1/4-20 are; M3 and ST2.2 are not."""
+    return isinstance(thread, str) and (thread[:1] == "#" or thread[:1].isdigit())
+
+
+def _fraction(value: float) -> tuple[int, str] | None:
+    """``(whole, "3/16" or "")`` of a length that is a whole number of 1/64 in."""
+    parts = value / 25.4 * 64
+    if abs(parts - round(parts)) > 1e-3 or round(parts) < 1:
+        return None
+    whole, rest = divmod(round(parts), 64)
+    common = gcd(rest, 64)
+    return whole, f"{rest // common}/{64 // common}" if rest else ""
+
+
+def length(value: float, inch: bool) -> str:
+    """A length (mm) in a name; beside an inch thread it says its unit."""
+    if not inch:
+        return num(value)
+    if found := _fraction(value):
+        return " ".join(str(x) for x in found if x) + '"'
+    return f"{num(value)} mm"
+
+
 def words(text: str) -> list[str]:
     """Query and entry alike: ``M3x8mm`` and ``m3 x 8`` both become ``m3``, ``8``."""
     text = text.lower().replace("×", "x")
     text = re.sub(r"\bm[0-9.]+x[0-9.]+", lambda m: thread_form(m[0]).lower(), text)
     text = re.sub(r"(?<=[\d\s])x(?=[\d\s])", " ", text)
     text = re.sub(r"(?<=\d)\s*mm\b", "", text)
+    text = re.sub(r'(?<=\d)\s*["″]', "", text)  # 3/16"
+    text = re.sub(r"(?<![\d./-])(\d+) (\d+/\d+)(?![\d-])", r"\1-\2", text)  # 1 1/2
     text = re.sub(r"\b(din|iso)[\s-]*(?=\d)", r"\1", text)
     text = re.sub(r"\bod(?=\d)", "od ", text)
     # Not the hyphen of 4-40.
@@ -68,7 +95,7 @@ def like(token: str) -> str:
 def exact(query: list[str]) -> str | None:
     """The pattern of the entries that are exactly the size asked for."""
     threads = [w for w in query if re.match(r"(m|st)\d", w) or re.match(r"#?\d+(/\d+)?-\d", w)]
-    numbers = [w for w in query if re.fullmatch(r"\d+(\.\d+)?", w)]
+    numbers = [w for w in query if re.fullmatch(r"\d+(\.\d+)?|(\d+-)?\d+/\d+", w)]
     pair = threads[:1] + numbers[:1] if threads else numbers[:2]
     return like(f"={pair[0]}x{pair[1]}") if len(pair) == 2 else None
 
@@ -87,19 +114,41 @@ def columns(
     said += [f"{k} {v}" for k, v in (spec.get("fields") or {}).items()]
     found = words(" ".join(t for t in said if t))
     found += [w[3:] for w in found if re.match(r"(din|iso)\d", w)]  # "4762" alone
-    thread, length = spec.get("thread"), spec.get("length")
+    thread, long = spec.get("thread"), spec.get("length")
     across = thread.lower() if thread else spec.get("diameter")
-    if across and length:
-        found.append(f"={across if thread else num(across)}x{num(length)}")
+    if across and long:
+        across = across if thread else num(across)
+        found.append(f"={across}x{num(long)}")
+    if is_inch(thread):  # found by the mm too, and by inches written either way
+        for key, value in spec.items():
+            if not isinstance(value, int | float) or isinstance(value, bool):
+                continue
+            found.append(num(value))
+            if fraction := _fraction(value):
+                said = "-".join(str(x) for x in fraction if x)
+                found.append(said)
+                if key == "length":
+                    found.append(f"={across}x{said}")
     size = re.match(r"M([0-9.]+)", thread) if thread else None
     common = (not thread or bool(size and 2 <= float(size[1].rstrip(".")) <= 8)) and (
-        length is None or 4 <= length <= 40
+        long is None or 4 <= long <= 40
     )
     return {
         "search": f" {' '.join(found)} ",
         "rank": 0 if common else 1,
-        "sort_key": natural(name),
+        # by the real length, not by how a fraction is written
+        "sort_key": natural(_in_mm(name) if is_inch(thread) else name),
     }
+
+
+def _in_mm(name: str) -> str:
+    def mm(m: re.Match) -> str:
+        whole, top, bottom, alone = m.groups()
+        inches = int(alone) if alone else int(whole or 0) + int(top) / int(bottom)
+        return num(inches * 25.4)
+
+    name = re.sub(r'(?<![\d/])(?:(?:(\d+) )?(\d+)/(\d+)|(\d+))"', mm, name)
+    return re.sub(r"(?<=\d) mm\b", "", name)
 
 
 def natural(name: str) -> str:

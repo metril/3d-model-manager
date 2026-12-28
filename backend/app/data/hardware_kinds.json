@@ -1,0 +1,1023 @@
+{
+  "kinds": [
+    {
+      "id": "screw",
+      "version": 1,
+      "title": "Screw",
+      "plural": "Screws",
+      "aliases": ["bolt", "machine screw", "cap screw"],
+      "seat": "into",
+      "tone": "steel",
+      "name": [
+        {"when": {"head": "set"}, "text": "Set screw, {thread} x {length}[, {self_tapping}][, {drive}][, {material}][, {finish}]"},
+        {
+          "when": {"head": "shoulder"},
+          "text": "Shoulder screw, {shoulder_diameter} x {shoulder_length}, {thread} x {length}[, {drive}][, {material}][, {finish}]"
+        },
+        {"text": "Screw, {head} head, {thread} x {length}[, {self_tapping}][, {drive}][, {material}][, {finish}]"}
+      ],
+      "standard": [
+        {"when": {"head": "socket", "thread.system": "M", "self_tapping": false}, "text": "ISO 4762"},
+        {"when": {"head": "button", "thread.system": "M", "self_tapping": false}, "text": "ISO 7380"},
+        {"when": {"head": "countersunk", "thread.system": "M", "self_tapping": false}, "text": "ISO 10642"},
+        {"when": {"head": "hex", "thread.system": "M", "self_tapping": false}, "text": "ISO 4017"}
+      ],
+      "fields": [
+        {
+          "name": "head",
+          "title": "Head",
+          "type": "string",
+          "options": [
+            {"value": "socket", "aliases": ["shcs", "din912", "iso4762", "socket head cap", "allen", "cylinder"]},
+            {"value": "button", "aliases": ["bhcs", "iso7380"]},
+            {"value": "countersunk", "aliases": ["fhcs", "din7991", "iso10642", "flat head", "csk"]},
+            {"value": "pan", "aliases": ["din7985"]},
+            {"value": "hex", "aliases": ["din933", "iso4017", "hexagon"]},
+            {"value": "set", "label": "set (no head)", "aliases": ["grub", "set screw", "grub screw", "headless", "din913", "iso4026"]},
+            {"value": "cheese", "aliases": ["din84"]},
+            {"value": "low_profile", "label": "low profile socket", "aliases": ["din7984", "low head"]},
+            {"value": "flange", "label": "hex flange", "aliases": ["din6921"]},
+            {"value": "button_flange", "label": "button flange", "aliases": ["flanged button"]},
+            {"value": "thumb", "aliases": ["thumb screw", "knurled"]},
+            {"value": "shoulder", "aliases": ["shoulder screw", "iso7379"]}
+          ],
+          "constraints": {"required": true}
+        },
+        {"name": "thread", "title": "Thread", "type": "string", "format": "thread", "example": "M3", "constraints": {"required": true}},
+        {
+          "name": "length",
+          "title": "Length",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["len", "l"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {
+          "name": "shoulder_diameter",
+          "title": "Shoulder diameter",
+          "type": "number",
+          "unit": "mm",
+          "when": {"head": "shoulder"},
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {
+          "name": "shoulder_length",
+          "title": "Shoulder length",
+          "type": "number",
+          "unit": "mm",
+          "when": {"head": "shoulder"},
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {"name": "self_tapping", "title": "Self-tapping", "type": "boolean", "default": false, "aliases": ["self tapping"]},
+        {
+          "name": "drive",
+          "title": "Drive",
+          "type": "string",
+          "options": [
+            {"value": "hex", "aliases": ["allen key"]},
+            {"value": "torx", "aliases": ["tx"]},
+            {"value": "phillips", "aliases": ["ph"]},
+            {"value": "slotted"},
+            {"value": "pozidriv", "aliases": ["pz"]}
+          ]
+        },
+        {"name": "material", "title": "Material", "type": "string", "example": "steel A2"},
+        {"name": "finish", "title": "Finish", "type": "string", "example": "black oxide"}
+      ],
+      "shape": [
+        {
+          "when": {"head": "socket"},
+          "let": [
+            {"d": "thread.d"},
+            {"table": "socket_head", "by": "thread.size", "else": {"dk": "1.7*d", "k": "d", "key": "0.8*d"}},
+            {"rs": "min(0.5773502692*key, 0.65*d)"}
+          ],
+          "solids": [
+            {
+              "solid": "lathe",
+              "points": [[0, "-length"], ["d/2", "-length"], ["d/2", 0], ["dk/2", 0], ["dk/2", "k"], ["rs", "k"], ["rs", "k-0.5*k"], [0, "k-0.5*k"]]
+            }
+          ]
+        },
+        {
+          "when": {"head": "button"},
+          "let": [
+            {"d": "thread.d"},
+            {"table": "button_head", "by": "thread.size", "else": {"dk": "1.9*d", "k": "0.55*d", "key": "0.65*d"}},
+            {"rk": "dk/2"},
+            {"rs": "min(0.5773502692*key, 0.55*rk)"}
+          ],
+          "solids": [
+            {
+              "solid": "lathe",
+              "points": [
+                [0, "-length"],
+                ["d/2", "-length"],
+                ["d/2", 0],
+                ["rk", 0],
+                ["rk", "0.25*k"],
+                ["0.85*rk", "0.68*k"],
+                ["0.6*rk", "k"],
+                ["rs", "k"],
+                ["rs", "0.45*k"],
+                [0, "0.45*k"]
+              ]
+            }
+          ]
+        },
+        {
+          "when": {"head": "countersunk"},
+          "let": [
+            {"d": "thread.d"},
+            {"table": "countersunk_head", "by": "thread.size", "else": {"dk": "1.87*d", "k": "0.6*d", "key": "0.65*d"}},
+            {"cone": "min(length, k)"},
+            {"rb": "min(dk/2, d/2 + k - cone)"},
+            {"rim": "max(min(0, dk/2 - d/2 - k), -cone)"},
+            {"rs": "min(0.5773502692*key, 0.65*d)"},
+            {"deep": "0.6*min(length, k)"}
+          ],
+          "solids": [
+            {
+              "solid": "lathe",
+              "points": [[0, "-length"], ["rb", "-length"], ["rb", "-cone"], ["dk/2", "rim"], ["dk/2", 0], ["rs", 0], ["rs", "-deep"], [0, "-deep"]]
+            }
+          ]
+        },
+        {
+          "when": {"head": "pan"},
+          "let": [{"d": "thread.d"}, {"table": "pan_head", "by": "thread.size", "else": {"dk": "2*d", "k": "0.7*d"}}, {"rk": "dk/2"}],
+          "solids": [
+            {
+              "solid": "lathe",
+              "points": [
+                [0, "-length"],
+                ["d/2", "-length"],
+                ["d/2", 0],
+                ["rk", 0],
+                ["rk", "0.6*k"],
+                ["0.8*rk", "0.9*k"],
+                ["0.5*rk", "k"],
+                ["0.4*rk", "k"],
+                ["0.4*rk", "0.4*k"],
+                [0, "0.4*k"]
+              ]
+            }
+          ]
+        },
+        {
+          "when": {"head": "hex"},
+          "let": [{"d": "thread.d"}, {"table": "hex_head", "by": "thread.size", "else": {"s": "1.8*d", "k": "0.7*d"}}],
+          "solids": [{"solid": "bar", "across": "s", "sides": 6, "from": 0, "to": "k"}, {"solid": "bar", "across": "d", "from": "-length", "to": 0}]
+        },
+        {
+          "when": {"head": "set"},
+          "let": [
+            {"d": "thread.d"},
+            {"table": "set_screw_key", "by": "thread.size", "else": {"key": "0.5*d"}},
+            {"rs": "min(0.5773502692*key, 0.4*d)"},
+            {"deep": "min(0.6*d, 0.6*length)"}
+          ],
+          "solids": [{"solid": "lathe", "points": [[0, "-length"], ["d/2", "-length"], ["d/2", 0], ["rs", 0], ["rs", "-deep"], [0, "-deep"]]}]
+        },
+        {
+          "when": {"head": ["cheese", "low_profile"]},
+          "let": [{"d": "thread.d"}, {"k": "0.65*d"}],
+          "solids": [
+            {
+              "solid": "lathe",
+              "points": [[0, "-length"], ["d/2", "-length"], ["d/2", 0], ["0.9*d", 0], ["0.9*d", "k"], ["0.45*d", "k"], ["0.45*d", "k-0.5*k"], [0, "k-0.5*k"]]
+            }
+          ]
+        },
+        {
+          "when": {"head": "flange"},
+          "let": [{"d": "thread.d"}, {"table": "hex_head", "by": "thread.size", "else": {"s": "1.6*d", "k": "d"}}],
+          "solids": [
+            {"solid": "bar", "across": "2.2*d", "from": 0, "to": "0.2*d"},
+            {"solid": "bar", "across": "s", "sides": 6, "from": "0.2*d", "to": "max(k, 0.7*d)"},
+            {"solid": "bar", "across": "d", "from": "-length", "to": 0}
+          ]
+        },
+        {
+          "when": {"head": "button_flange"},
+          "let": [{"d": "thread.d"}, {"k": "0.55*d"}, {"c": "0.15*d"}],
+          "solids": [
+            {
+              "solid": "lathe",
+              "points": [
+                [0, "-length"],
+                ["d/2", "-length"],
+                ["d/2", 0],
+                ["1.2*d", 0],
+                ["1.2*d", "c"],
+                ["0.9*d", "c"],
+                ["0.6*d", "k"],
+                ["0.35*d", "k"],
+                ["0.35*d", "0.45*k"],
+                [0, "0.45*k"]
+              ]
+            }
+          ]
+        },
+        {
+          "when": {"head": "thumb"},
+          "let": [{"d": "thread.d"}],
+          "solids": [{"solid": "bar", "across": "3*d", "from": 0, "to": "1.2*d"}, {"solid": "bar", "across": "d", "from": "-length", "to": 0}]
+        },
+        {
+          "when": {"head": "shoulder"},
+          "let": [{"d": "thread.d"}, {"ds": "shoulder_diameter"}],
+          "solids": [
+            {"solid": "bar", "across": "1.5*ds", "from": 0, "to": "0.7*ds"},
+            {"solid": "bar", "across": "ds", "from": "-shoulder_length", "to": 0},
+            {"solid": "bar", "across": "d", "from": "-shoulder_length-length", "to": "-shoulder_length"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "nut",
+      "version": 1,
+      "title": "Nut",
+      "plural": "Nuts",
+      "seat": "onto",
+      "tone": "steel",
+      "name": "Nut, {style}, {thread}[, {material}][, {finish}]",
+      "standard": [{"when": {"style": "hex", "thread.system": "M"}, "text": "ISO 4032"}],
+      "fields": [
+        {
+          "name": "style",
+          "title": "Style",
+          "type": "string",
+          "options": [
+            {"value": "hex", "aliases": ["din934", "iso4032", "hexagon"]},
+            {"value": "lock", "aliases": ["din985", "nyloc", "nylock", "nylon"]},
+            {"value": "square", "aliases": ["din557"]},
+            {"value": "square_thin", "label": "square thin", "aliases": ["din562", "thin square"]},
+            {"value": "flange", "aliases": ["din6923"]},
+            {"value": "t_slot", "label": "T-slot", "aliases": ["t-nut", "tnut", "t nut"]}
+          ],
+          "constraints": {"required": true}
+        },
+        {"name": "thread", "title": "Thread", "type": "string", "format": "thread", "example": "M3", "constraints": {"required": true}},
+        {"name": "material", "title": "Material", "type": "string", "example": "steel A2"},
+        {"name": "finish", "title": "Finish", "type": "string", "example": "black oxide"}
+      ],
+      "shape": [
+        {
+          "when": {"style": "hex"},
+          "let": [{"d": "thread.d"}, {"bore": "1.08*d"}, {"table": "hex_nut", "by": "thread.size", "else": {"s": "1.8*d", "m": "0.8*d"}}],
+          "solids": [{"solid": "bar", "across": "s", "hole": "bore", "sides": 6, "from": 0, "to": "m"}]
+        },
+        {
+          "when": {"style": "lock"},
+          "let": [
+            {"d": "thread.d"},
+            {"bore": "1.08*d"},
+            {"table": "hex_nut", "by": "thread.size", "else": {"s": "1.8*d", "m": "0.8*d"}},
+            {"table": "lock_nut", "by": "thread.size", "else": {"sl": "s", "h": "1.2*d"}},
+            {"body": "min(m, 0.75*h)"}
+          ],
+          "solids": [
+            {"solid": "bar", "across": "sl", "hole": "bore", "sides": 6, "from": 0, "to": "body"},
+            {"solid": "bar", "across": "0.9*sl", "hole": "bore", "from": "body", "to": "h"}
+          ]
+        },
+        {
+          "when": {"style": "square"},
+          "let": [{"d": "thread.d"}, {"bore": "1.08*d"}, {"table": "square_nut", "by": "thread.size", "else": {"s": "1.8*d", "m": "0.8*d"}}],
+          "solids": [{"solid": "bar", "across": "s", "hole": "bore", "sides": 4, "from": 0, "to": "m"}]
+        },
+        {
+          "when": {"style": "square_thin"},
+          "let": [{"d": "thread.d"}, {"bore": "1.08*d"}, {"table": "square_thin_nut", "by": "thread.size", "else": {"s": "1.8*d", "m": "0.6*d"}}],
+          "solids": [{"solid": "bar", "across": "s", "hole": "bore", "sides": 4, "from": 0, "to": "m"}]
+        },
+        {
+          "when": {"style": "flange"},
+          "let": [
+            {"d": "thread.d"},
+            {"bore": "1.08*d"},
+            {"table": "flange_nut", "by": "thread.size", "else": {"s": "1.6*d", "m": "d", "dc": "2.3*d", "c": "0.2*d"}}
+          ],
+          "solids": [
+            {"solid": "bar", "across": "dc", "hole": "bore", "from": 0, "to": "c"},
+            {"solid": "bar", "across": "s", "hole": "bore", "sides": 6, "from": "c", "to": "m"}
+          ]
+        },
+        {
+          "when": {"style": "t_slot"},
+          "let": [{"d": "thread.d"}, {"bore": "1.08*d"}],
+          "solids": [
+            {"solid": "box", "size": ["3.2*d", "1.9*d", "0.8*d"], "from": 0},
+            {"solid": "bar", "across": "1.7*d", "hole": "bore", "from": "0.8*d", "to": "1.15*d"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "washer",
+      "version": 1,
+      "title": "Washer",
+      "plural": "Washers",
+      "seat": "onto",
+      "tone": "steel",
+      "name": "Washer, {style}, {thread}[, {material}][, {finish}]",
+      "standard": [{"when": {"style": "flat", "thread.system": "M"}, "text": "ISO 7089"}, {"when": {"style": "large", "thread.system": "M"}, "text": "ISO 7093"}],
+      "fields": [
+        {
+          "name": "style",
+          "title": "Style",
+          "type": "string",
+          "options": [
+            {"value": "flat", "aliases": ["din125", "iso7089", "plain"]},
+            {"value": "large", "aliases": ["din9021", "iso7093", "penny", "fender"]},
+            {"value": "spring", "aliases": ["din127", "split"]}
+          ],
+          "constraints": {"required": true}
+        },
+        {"name": "thread", "title": "Thread", "type": "string", "format": "thread", "example": "M3", "constraints": {"required": true}},
+        {"name": "material", "title": "Material", "type": "string", "example": "steel A2"},
+        {"name": "finish", "title": "Finish", "type": "string", "example": "black oxide"}
+      ],
+      "shape": [
+        {
+          "when": {"style": "flat"},
+          "let": [{"d": "thread.d"}, {"table": "washer", "by": "thread.size", "else": {"hole": "1.08*d", "outside": "2.2*d", "h": "0.16*d"}}],
+          "solids": [{"solid": "bar", "across": "outside", "hole": "hole", "from": 0, "to": "h"}]
+        },
+        {
+          "when": {"style": "large"},
+          "let": [{"d": "thread.d"}, {"table": "large_washer", "by": "thread.size", "else": {"hole": "1.08*d", "outside": "3*d", "h": "0.16*d"}}],
+          "solids": [{"solid": "bar", "across": "outside", "hole": "hole", "from": 0, "to": "h"}]
+        },
+        {
+          "when": {"style": "spring"},
+          "let": [{"d": "thread.d"}, {"table": "spring_washer", "by": "thread.size", "else": {"hole": "1.08*d", "outside": "2*d", "h": "0.16*d"}}],
+          "solids": [{"solid": "bar", "across": "outside", "hole": "hole", "from": 0, "to": "h"}]
+        }
+      ]
+    },
+    {
+      "id": "insert",
+      "version": 1,
+      "title": "Threaded insert",
+      "plural": "Threaded inserts",
+      "aliases": ["insert"],
+      "seat": "into",
+      "tone": "brass",
+      "name": [
+        {"when": {"style": "wood"}, "text": "Wood insert, {thread} x {length}, OD {outside_diameter}[, {material}][, {finish}]"},
+        {"text": "Heat-set insert, {thread} x {length}, OD {outside_diameter}[, {material}][, {finish}]"}
+      ],
+      "fields": [
+        {
+          "name": "style",
+          "title": "Style",
+          "type": "string",
+          "default": "heat_set",
+          "options": [
+            {"value": "heat_set", "label": "heat-set", "aliases": ["heat set", "heatset", "melt-in"]},
+            {"value": "wood", "aliases": ["wood insert", "screw-in", "rampa"]}
+          ]
+        },
+        {"name": "thread", "title": "Thread", "type": "string", "format": "thread", "example": "M3", "constraints": {"required": true}},
+        {
+          "name": "length",
+          "title": "Length",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["len", "l"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {
+          "name": "outside_diameter",
+          "title": "Outside diameter",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["od", "outer diameter"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {"name": "material", "title": "Material", "type": "string", "example": "steel A2"},
+        {"name": "finish", "title": "Finish", "type": "string", "example": "black oxide"}
+      ],
+      "shape": [
+        {
+          "when": {"style": "wood"},
+          "let": [{"d": "thread.d"}, {"ro": "outside_diameter/2"}, {"bore": "min(d/2, 0.8*ro)"}],
+          "solids": [{"solid": "bar", "across": "2*ro", "hole": "2*bore", "from": "-length", "to": 0}]
+        },
+        {
+          "let": [
+            {"d": "thread.d"},
+            {"ro": "outside_diameter/2"},
+            {"bore": "min(d/2, 0.8*ro)"},
+            {"groove": "max(bore + (ro - bore)/2, 0.88*ro)"},
+            {"lead": "min(0.12*length, ro - groove)"}
+          ],
+          "solids": [
+            {
+              "solid": "lathe",
+              "points": [
+                ["bore", "-length"],
+                ["ro-lead", "-length"],
+                ["ro", "lead-length"],
+                ["ro", "-0.6*length"],
+                ["groove", "-0.6*length"],
+                ["groove", "-0.42*length"],
+                ["ro", "-0.42*length"],
+                ["ro", 0],
+                ["bore", 0]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "standoff",
+      "version": 1,
+      "title": "Standoff",
+      "plural": "Standoffs",
+      "aliases": ["stand-off", "hex spacer"],
+      "seat": "onto",
+      "tone": "steel",
+      "name": "Standoff, {ends}, {thread} x {length}[, {material}][, {finish}]",
+      "fields": [
+        {
+          "name": "ends",
+          "title": "Ends",
+          "type": "string",
+          "options": [
+            {"value": "male_female", "label": "male-female", "aliases": ["m-f", "mf", "male female"]},
+            {"value": "female_female", "label": "female-female", "aliases": ["f-f", "ff", "female female"]}
+          ],
+          "constraints": {"required": true}
+        },
+        {"name": "thread", "title": "Thread", "type": "string", "format": "thread", "example": "M3", "constraints": {"required": true}},
+        {
+          "name": "length",
+          "title": "Body length",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["len", "l"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {"name": "material", "title": "Material", "type": "string", "example": "steel A2"},
+        {"name": "finish", "title": "Finish", "type": "string", "example": "black oxide"}
+      ],
+      "shape": [
+        {
+          "when": {"ends": "female_female"},
+          "let": [{"d": "thread.d"}, {"table": "hex_nut", "by": "thread.size", "else": {"s": "1.8*d", "m": "0.8*d"}}, {"inner": "min(d/2, 0.4*s)"}],
+          "solids": [{"solid": "bar", "across": "s", "hole": "2*inner", "sides": 6, "from": 0, "to": "length"}]
+        },
+        {
+          "when": {"ends": "male_female"},
+          "let": [
+            {"d": "thread.d"},
+            {"table": "hex_nut", "by": "thread.size", "else": {"s": "1.8*d", "m": "0.8*d"}},
+            {"inner": "min(d/2, 0.4*s)"},
+            {"floor": "length - min(2*d, 0.8*length)"}
+          ],
+          "solids": [
+            {
+              "solid": "lathe",
+              "points": [[0, 0], ["s/2", 0], ["s/2", "length"], ["inner", "length"], ["inner", "floor"], [0, "floor"]],
+              "sides": 6,
+              "hole": "inner"
+            },
+            {"solid": "bar", "across": "d", "from": "-2*d", "to": 0}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "magnet",
+      "version": 1,
+      "title": "Magnet",
+      "plural": "Magnets",
+      "aliases": ["neodymium"],
+      "seat": "into",
+      "tone": "magnet",
+      "name": [
+        {"when": {"shape": "disc"}, "text": "Magnet, {diameter} x {thickness}[, {grade}][, {material}][, {finish}]"},
+        {"text": "Magnet, {length} x {width} x {thickness}[, {grade}][, {material}][, {finish}]"}
+      ],
+      "interchangeable": [["length", "width"]],
+      "fields": [
+        {
+          "name": "shape",
+          "title": "Shape",
+          "type": "string",
+          "options": [{"value": "disc", "aliases": ["round", "disk"]}, {"value": "block", "aliases": ["rectangular", "bar", "square"]}],
+          "constraints": {"required": true}
+        },
+        {
+          "name": "diameter",
+          "title": "Diameter",
+          "type": "number",
+          "unit": "mm",
+          "when": {"shape": "disc"},
+          "aliases": ["dia", "d"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {
+          "name": "length",
+          "title": "Length",
+          "type": "number",
+          "unit": "mm",
+          "when": {"shape": "block"},
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {
+          "name": "width",
+          "title": "Width",
+          "type": "number",
+          "unit": "mm",
+          "when": {"shape": "block"},
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {
+          "name": "thickness",
+          "title": "Thickness",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["height", "t", "h"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {"name": "grade", "title": "Grade", "type": "string", "example": "N42"},
+        {"name": "material", "title": "Material", "type": "string", "example": "steel A2"},
+        {"name": "finish", "title": "Finish", "type": "string", "example": "black oxide"}
+      ],
+      "shape": [
+        {"when": {"shape": "disc"}, "solids": [{"solid": "bar", "across": "diameter", "from": "-thickness", "to": 0}]},
+        {"when": {"shape": "block"}, "solids": [{"solid": "box", "size": ["length", "width", "thickness"], "from": "-thickness"}]}
+      ]
+    },
+    {
+      "id": "bearing",
+      "version": 1,
+      "title": "Bearing",
+      "plural": "Bearings",
+      "aliases": ["ball bearing"],
+      "seat": "into",
+      "tone": "steel",
+      "name": "Bearing {code}[, {bore} x {outside_diameter} x {width}][, {material}][, {finish}]",
+      "fields": [
+        {"name": "code", "title": "Code", "type": "string", "format": "bearing_code", "example": "608-2RS", "constraints": {"required": true}},
+        {
+          "name": "bore",
+          "title": "Bore",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["id", "inner diameter"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {
+          "name": "outside_diameter",
+          "title": "Outside diameter",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["od", "outer diameter"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {
+          "name": "width",
+          "title": "Width",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["w"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {"name": "material", "title": "Material", "type": "string", "example": "steel A2"},
+        {"name": "finish", "title": "Finish", "type": "string", "example": "black oxide"}
+      ],
+      "shape": [
+        {
+          "let": [
+            {"ro": "outside_diameter/2"},
+            {"ri": "min(bore/2, 0.9*ro)"},
+            {"a": "ri + 0.3*(ro - ri)"},
+            {"b": "ro - 0.3*(ro - ri)"},
+            {"deep": "0.15*width"}
+          ],
+          "solids": [
+            {
+              "solid": "lathe",
+              "points": [
+                ["ri", "-width"],
+                ["a", "-width"],
+                ["a", "deep-width"],
+                ["b", "deep-width"],
+                ["b", "-width"],
+                ["ro", "-width"],
+                ["ro", 0],
+                ["b", 0],
+                ["b", "-deep"],
+                ["a", "-deep"],
+                ["a", 0],
+                ["ri", 0]
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "threaded_rod",
+      "version": 1,
+      "title": "Threaded rod",
+      "plural": "Threaded rods",
+      "aliases": ["stud", "studding", "all-thread", "din975", "din976"],
+      "seat": "into",
+      "tone": "steel",
+      "name": "Threaded rod, {thread} x {length}[, {material}][, {finish}]",
+      "fields": [
+        {"name": "thread", "title": "Thread", "type": "string", "format": "thread", "example": "M3", "constraints": {"required": true}},
+        {
+          "name": "length",
+          "title": "Length",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["len", "l"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {"name": "material", "title": "Material", "type": "string", "example": "steel A2"},
+        {"name": "finish", "title": "Finish", "type": "string", "example": "black oxide"}
+      ],
+      "shape": [{"solids": [{"solid": "bar", "across": "thread.d", "from": "-length", "to": 0}]}]
+    },
+    {
+      "id": "pin",
+      "version": 1,
+      "title": "Pin",
+      "plural": "Pins",
+      "aliases": ["dowel", "dowel pin", "din7", "iso2338"],
+      "seat": "into",
+      "tone": "steel",
+      "name": "Pin, {diameter} x {length}[, {material}][, {finish}]",
+      "fields": [
+        {
+          "name": "diameter",
+          "title": "Diameter",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["dia", "d"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {
+          "name": "length",
+          "title": "Length",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["len", "l"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {"name": "material", "title": "Material", "type": "string", "example": "steel A2"},
+        {"name": "finish", "title": "Finish", "type": "string", "example": "black oxide"}
+      ],
+      "shape": [{"solids": [{"solid": "bar", "across": "diameter", "from": "-length", "to": 0}]}]
+    },
+    {
+      "id": "spring",
+      "version": 1,
+      "title": "Spring",
+      "plural": "Springs",
+      "aliases": ["compression spring"],
+      "seat": "onto",
+      "tone": "steel",
+      "name": "Spring, OD {outside_diameter}, wire {wire}, {length} long[, {material}][, {finish}]",
+      "fields": [
+        {
+          "name": "outside_diameter",
+          "title": "Outside diameter",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["od"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {
+          "name": "wire",
+          "title": "Wire",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["wire diameter"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {
+          "name": "length",
+          "title": "Free length",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["len", "l"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {"name": "rate", "title": "Rate", "type": "number", "unit": "N/mm", "identity": false},
+        {"name": "material", "title": "Material", "type": "string", "example": "steel A2"},
+        {"name": "finish", "title": "Finish", "type": "string", "example": "black oxide"}
+      ],
+      "shape": [{"solids": [{"solid": "bar", "across": "outside_diameter", "hole": "max(outside_diameter - 2*wire, 0)", "from": 0, "to": "length"}]}]
+    },
+    {
+      "id": "o_ring",
+      "version": 1,
+      "title": "O-ring",
+      "plural": "O-rings",
+      "aliases": ["oring", "o ring"],
+      "seat": "onto",
+      "tone": "dark",
+      "name": "O-ring, {inside_diameter} x {section}[, {material}][, {finish}]",
+      "fields": [
+        {
+          "name": "inside_diameter",
+          "title": "Inside diameter",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["id"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {
+          "name": "section",
+          "title": "Section",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["cs", "cross section"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {"name": "material", "title": "Material", "type": "string", "example": "steel A2"},
+        {"name": "finish", "title": "Finish", "type": "string", "example": "black oxide"}
+      ],
+      "shape": [
+        {
+          "let": [{"w": "section/2"}, {"c": "inside_diameter/2 + w"}, {"q": "0.70710678*w"}],
+          "solids": [
+            {
+              "solid": "lathe",
+              "points": [["c", 0], ["c+q", "w-q"], ["c+w", "w"], ["c+q", "w+q"], ["c", "2*w"], ["c-q", "w+q"], ["c-w", "w"], ["c-q", "w-q"]]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "rivet",
+      "version": 1,
+      "title": "Rivet",
+      "plural": "Rivets",
+      "aliases": ["blind rivet", "pop rivet"],
+      "seat": "into",
+      "tone": "steel",
+      "name": "Rivet, {head} head, {diameter} x {length}[, {material}][, {finish}]",
+      "fields": [
+        {
+          "name": "head",
+          "title": "Head",
+          "type": "string",
+          "options": [
+            {"value": "dome", "aliases": ["round"]},
+            {"value": "countersunk", "aliases": ["flat"]},
+            {"value": "large", "label": "large flange", "aliases": ["wide"]}
+          ],
+          "constraints": {"required": true}
+        },
+        {
+          "name": "diameter",
+          "title": "Diameter",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["dia", "d"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {
+          "name": "length",
+          "title": "Length",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["len", "l"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {"name": "material", "title": "Material", "type": "string", "example": "steel A2"},
+        {"name": "finish", "title": "Finish", "type": "string", "example": "black oxide"}
+      ],
+      "shape": [
+        {
+          "when": {"head": "countersunk"},
+          "let": [{"r": "diameter/2"}, {"k": "min(0.4*diameter, length)"}],
+          "solids": [{"solid": "lathe", "points": [[0, "-length"], ["r", "-length"], ["r", "-k"], ["1.8*r", 0], [0, 0]]}]
+        },
+        {
+          "let": [{"r": "diameter/2"}, {"k": "0.35*diameter"}],
+          "solids": [{"solid": "lathe", "points": [[0, "-length"], ["r", "-length"], ["r", 0], ["2*r", 0], ["1.6*r", "0.7*k"], [0, "k"]]}]
+        }
+      ]
+    },
+    {
+      "id": "spacer",
+      "version": 1,
+      "title": "Spacer",
+      "plural": "Spacers",
+      "aliases": ["sleeve", "bushing"],
+      "seat": "onto",
+      "tone": "steel",
+      "name": "Spacer, ID {inside_diameter}, OD {outside_diameter}, {length} long[, {material}][, {finish}]",
+      "fields": [
+        {
+          "name": "inside_diameter",
+          "title": "Inside diameter",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["id"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {
+          "name": "outside_diameter",
+          "title": "Outside diameter",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["od"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {
+          "name": "length",
+          "title": "Length",
+          "type": "number",
+          "unit": "mm",
+          "aliases": ["len", "l"],
+          "constraints": {"exclusiveMinimum": 0, "required": true}
+        },
+        {"name": "material", "title": "Material", "type": "string", "example": "steel A2"},
+        {"name": "finish", "title": "Finish", "type": "string", "example": "black oxide"}
+      ],
+      "shape": [{"solids": [{"solid": "bar", "across": "outside_diameter", "hole": "inside_diameter", "from": 0, "to": "length"}]}]
+    },
+    {
+      "id": "custom",
+      "version": 1,
+      "title": "Something else",
+      "plural": "Other parts",
+      "seat": "onto",
+      "tone": "steel",
+      "name": "{kind}[, {label}][, {size}][, {material}][, {finish}]",
+      "description": "A part of a kind nobody has defined. A pack never writes 'custom': any unknown word in the kind column ends up here, as 'kind'.",
+      "fields": [
+        {"name": "kind", "title": "What it is", "type": "string", "example": "Clip", "constraints": {"required": true}},
+        {"name": "label", "title": "Which one", "type": "string"},
+        {"name": "size", "title": "Size x, y, z", "type": "array", "unit": "mm", "description": "Three numbers; z points out of the hole."},
+        {"name": "fields", "title": "Anything else", "type": "object"},
+        {"name": "material", "title": "Material", "type": "string", "example": "steel A2"},
+        {"name": "finish", "title": "Finish", "type": "string", "example": "black oxide"}
+      ],
+      "shape": [{"solids": [{"solid": "box", "size": ["size.0", "size.1", "size.2"], "from": 0}]}]
+    }
+  ],
+  "tables": {
+    "socket_head": {
+      "note": "ISO 4762: head diameter, head height, key",
+      "columns": ["dk", "k", "key"],
+      "rows": {
+        "M2": [3.8, 2, 1.5],
+        "M2.5": [4.5, 2.5, 2],
+        "M3": [5.5, 3, 2.5],
+        "M4": [7, 4, 3],
+        "M5": [8.5, 5, 4],
+        "M6": [10, 6, 5],
+        "M8": [13, 8, 6],
+        "M10": [16, 10, 8],
+        "M12": [18, 12, 10]
+      }
+    },
+    "button_head": {
+      "note": "ISO 7380-1: head diameter, head height, key",
+      "columns": ["dk", "k", "key"],
+      "rows": {
+        "M3": [5.7, 1.65, 2],
+        "M4": [7.6, 2.2, 2.5],
+        "M5": [9.5, 2.75, 3],
+        "M6": [10.5, 3.3, 4],
+        "M8": [14, 4.4, 5],
+        "M10": [17.5, 5.5, 6],
+        "M12": [21, 6.6, 8]
+      }
+    },
+    "countersunk_head": {
+      "note": "ISO 10642 (below M3 ISO 7046-1), real head: head diameter, head height, key",
+      "columns": ["dk", "k", "key"],
+      "rows": {
+        "M1.6": [3.0, 1, 1.04],
+        "M2": [3.8, 1.2, 1.3],
+        "M2.5": [4.7, 1.5, 1.625],
+        "M3": [5.54, 1.86, 2],
+        "M4": [7.53, 2.48, 2.5],
+        "M5": [9.43, 3.1, 3],
+        "M6": [11.34, 3.72, 4],
+        "M8": [15.24, 4.96, 5],
+        "M10": [19.22, 6.2, 6],
+        "M12": [23.12, 7.44, 8]
+      }
+    },
+    "pan_head": {
+      "note": "DIN 7985: head diameter, head height",
+      "columns": ["dk", "k"],
+      "rows": {"M2": [4, 1.6], "M2.5": [5, 2], "M3": [6, 2.4], "M4": [8, 3.1], "M5": [10, 3.8], "M6": [12, 4.6], "M8": [16, 6]}
+    },
+    "hex_head": {
+      "note": "ISO 4017: across flats, head height",
+      "columns": ["s", "k"],
+      "rows": {
+        "M2": [4, 1.4],
+        "M2.5": [5, 1.7],
+        "M3": [5.5, 2],
+        "M4": [7, 2.8],
+        "M5": [8, 3.5],
+        "M6": [10, 4],
+        "M8": [13, 5.3],
+        "M10": [16, 6.4],
+        "M12": [18, 7.5]
+      }
+    },
+    "set_screw_key": {
+      "note": "ISO 4026: key",
+      "columns": ["key"],
+      "rows": {"M2": [0.9], "M2.5": [1.3], "M3": [1.5], "M4": [2], "M5": [2.5], "M6": [3], "M8": [4], "M10": [5], "M12": [6]}
+    },
+    "hex_nut": {
+      "note": "ISO 4032: across flats, height",
+      "columns": ["s", "m"],
+      "rows": {
+        "M2": [4, 1.6],
+        "M2.5": [5, 2],
+        "M3": [5.5, 2.4],
+        "M4": [7, 3.2],
+        "M5": [8, 4.7],
+        "M6": [10, 5.2],
+        "M8": [13, 6.8],
+        "M10": [16, 8.4],
+        "M12": [18, 10.8]
+      }
+    },
+    "lock_nut": {
+      "note": "DIN 985: across flats, height with the ring",
+      "columns": ["sl", "h"],
+      "rows": {"M3": [5.5, 4], "M4": [7, 5], "M5": [8, 5], "M6": [10, 6], "M8": [13, 8], "M10": [17, 10], "M12": [19, 12]}
+    },
+    "square_thin_nut": {
+      "note": "DIN 562: across flats, height",
+      "columns": ["s", "m"],
+      "rows": {"M2": [4, 1.2], "M2.5": [5, 1.6], "M3": [5.5, 1.8], "M4": [7, 2.2], "M5": [8, 2.7], "M6": [10, 3.2], "M8": [13, 4], "M10": [16, 5]}
+    },
+    "square_nut": {
+      "note": "DIN 557: across flats, height",
+      "columns": ["s", "m"],
+      "rows": {"M5": [8, 4], "M6": [10, 5], "M8": [13, 6.5], "M10": [17, 8], "M12": [19, 10]}
+    },
+    "flange_nut": {
+      "note": "DIN 6923: across flats, height, flange diameter, flange thickness",
+      "columns": ["s", "m", "dc", "c"],
+      "rows": {"M5": [8, 5, 11.8, 1], "M6": [10, 6, 14.2, 1.1], "M8": [13, 8, 17.9, 1.2], "M10": [15, 10, 21.8, 1.5], "M12": [18, 12, 26, 1.8]}
+    },
+    "washer": {
+      "note": "ISO 7089: hole, outside, thickness",
+      "columns": ["hole", "outside", "h"],
+      "rows": {
+        "M2": [2.2, 5, 0.3],
+        "M2.5": [2.7, 6, 0.5],
+        "M3": [3.2, 7, 0.5],
+        "M4": [4.3, 9, 0.8],
+        "M5": [5.3, 10, 1],
+        "M6": [6.4, 12, 1.6],
+        "M8": [8.4, 16, 1.6],
+        "M10": [10.5, 20, 2],
+        "M12": [13, 24, 2.5]
+      }
+    },
+    "large_washer": {
+      "note": "ISO 7093-1: hole, outside, thickness",
+      "columns": ["hole", "outside", "h"],
+      "rows": {
+        "M3": [3.2, 9, 0.8],
+        "M4": [4.3, 12, 1],
+        "M5": [5.3, 15, 1],
+        "M6": [6.4, 18, 1.6],
+        "M8": [8.4, 24, 2],
+        "M10": [10.5, 30, 2.5],
+        "M12": [13, 37, 3]
+      }
+    },
+    "spring_washer": {
+      "note": "DIN 127 B: hole, outside, thickness",
+      "columns": ["hole", "outside", "h"],
+      "rows": {
+        "M2": [2.1, 4.4, 0.5],
+        "M2.5": [2.6, 5.1, 0.6],
+        "M3": [3.1, 6.2, 0.8],
+        "M4": [4.1, 7.6, 0.9],
+        "M5": [5.1, 9.2, 1.2],
+        "M6": [6.1, 11.8, 1.6],
+        "M8": [8.1, 14.8, 2],
+        "M10": [10.2, 18.1, 2.2],
+        "M12": [12.2, 21.1, 2.5]
+      }
+    }
+  }
+}

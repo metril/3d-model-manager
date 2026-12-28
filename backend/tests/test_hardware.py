@@ -60,7 +60,7 @@ def test_key_and_name_normalisation():
     disc = entry(category="magnet", shape="disc", diameter=6, thickness=2)
     assert built(disc)["name"] == "Magnet, 6 x 2"
     bearing = entry(category="bearing", code="608", bore=8, outside_diameter=22, width=7)
-    assert built(bearing)["name"] == "Bearing 608"
+    assert built(bearing)["name"] == "Bearing 608, 8 x 22 x 7"
     for bad in (
         screw(thread="M"),
         screw(length=0),
@@ -249,7 +249,12 @@ def test_seed_equals_what_the_service_builds():
     rows = list(_migration().seed_rows())
     assert len({r["key"] for r in rows}) == len(rows) > 150
     for row in rows:
-        assert built({"spec": row["spec"]}) == {k: v for k, v in row.items() if k != "builtin"}
+        now = built({"spec": row["spec"]})
+        then = {k: v for k, v in row.items() if k != "builtin"}
+        if row["category"] == "bearing":  # f2c7a9d4b6e1 renames these: the size is in the name
+            assert now["name"].startswith(then["name"] + ", ")
+            then["name"] = now["name"]
+        assert now == then
 
 
 async def test_upgrade_and_downgrade(scratch_db):
@@ -312,7 +317,7 @@ async def test_search_spellings(member):
     for q in ("OD4.6", "od 4.6", "inserts"):
         assert await names(member, q) == ["Heat-set insert, M3 x 4, OD 4.6"], q
     for q in ("608 2rs", "608-2RS", "bearings"):
-        assert await names(member, q) == ["Bearing 608-2RS"], q
+        assert await names(member, q) == ["Bearing 608-2RS, 8 x 22 x 7"], q
     assert await names(member, "m3 8 screws") == screws[:1]
 
 

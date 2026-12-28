@@ -48,6 +48,8 @@ VIEWER_ALLOWLIST: set[tuple[str, str]] = {
     ("PUT", "/api/revisions/{revision_id}/guide/build"),
     ("POST", "/api/revisions/{revision_id}/guide/build/finish"),
     ("POST", "/api/guide-builds/{build_id}/undo"),
+    # Exports entries every viewer can read; POST only carries the ticked ids.
+    ("POST", "/api/hardware/export"),
     # P5 spool tray plan: a plan preview mutates nothing -- per-printer
     # access (when a printer_id is given) is checked inside the handler
     # itself, not via a global permission gate.

@@ -15,7 +15,7 @@ from mcp.server.mcpserver import Context, Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 
-from app.mcp_tools import answers, files, inventory, library, profiles, slicing
+from app.mcp_tools import answers, files, hardware_packs, inventory, library, profiles, slicing
 from app.mcp_tools.common import (
     audit_call,
     request_state,
@@ -25,7 +25,7 @@ from app.mcp_tools.common import (
 )
 from app.services import api_tokens, mcp_guard
 
-MODULES = (library, inventory, slicing, files, profiles)
+MODULES = (library, inventory, hardware_packs, slicing, files, profiles)
 
 
 # Values of these keys are one line; others (notes, descriptions) may have more.
