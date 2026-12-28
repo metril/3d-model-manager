@@ -1,5 +1,5 @@
 /** Copies, how far the build is, and what to do with it. */
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useAuth } from "@/api/auth";
@@ -34,7 +34,10 @@ export function BuildBar({ model, guide }: { model: ModelDetail; guide: GuideOut
   const done = build?.parts.reduce((sum, p) => sum + Math.min(p.done, p.needed), 0) ?? 0;
   const missing = build?.parts.some((p) => p.missing > 0) ?? false;
   const printable = guide.parts.length > 0 && can("printers:print");
-  const busy = setCopies.isPending || finish.isPending || undo.isPending;
+  // Finish stays focusable while off, so that focus has a way back to it, and
+  // enabled while things save: the click that blurred the field must still land.
+  const finishButton = useRef<HTMLButtonElement>(null);
+  const empty = !!build && !build.parts.some((p) => p.done > 0 || p.ticked) && !build.items.some((i) => i.ticked);
   const id = `build-copies-${guide.revision_id}`;
 
   return (
@@ -73,14 +76,23 @@ export function BuildBar({ model, guide }: { model: ModelDetail; guide: GuideOut
           )}
           <ConfirmDialog
             trigger={
-              <Button type="button" variant="outline" className="w-[110px]" disabled={!build || busy}>
+              <Button
+                ref={finishButton}
+                type="button"
+                variant="outline"
+                className="w-[110px] aria-disabled:opacity-50"
+                disabled={!build}
+                aria-disabled={empty || undefined}
+                title={empty ? t("guideBuild.empty") : undefined}
+                onClick={(e) => empty && e.preventDefault()}
+              >
                 {t("guideBuild.finish")}
               </Button>
             }
             title={t("guideBuild.finishTitle")}
             description={t("guideBuild.finishBody")}
             confirmLabel={t("guideBuild.finish")}
-            onConfirm={() => finish.mutate()}
+            onConfirm={finish.send}
           />
         </div>
       </div>
@@ -98,12 +110,18 @@ export function BuildBar({ model, guide }: { model: ModelDetail; guide: GuideOut
         ) : finished !== null && build?.id === null ? (
           <>
             <span className="truncate">{t("guideBuild.finished")}</span>
-            <Button type="button" variant="link" size="xs" disabled={busy} onClick={() => undo.mutate(finished)}>
+            <Button type="button" variant="link" size="xs" onClick={() => {
+                undo.send(finished);
+                // The button goes away.
+                finishButton.current?.focus();
+              }}>
               {t("guideBuild.undo")}
             </Button>
           </>
         ) : printable && build && !missing ? (
           <span className="truncate">{t("guideBuild.nothingLeft")}</span>
+        ) : empty ? (
+          <span className="truncate">{t("guideBuild.empty")}</span>
         ) : null}
       </p>
       {printing && build && (

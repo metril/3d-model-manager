@@ -9,6 +9,7 @@ import { BuildCostBlock } from "@/components/guide/BuildCostBlock";
 import { partComponents, showInScroller, stepsUsing } from "@/components/guide/guideParts";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useGuideState } from "@/components/model-detail/dock/viewerState";
+import { ROW_LINE } from "@/components/ui/row-line";
 import { cn } from "@/lib/utils";
 
 /** Header and rows share it; all three tables, so they line up. Narrower than
@@ -108,64 +109,62 @@ export function PartsList({
               </>
             );
             return (
-              <div
-                key={row.id}
-                ref={isOpen ? openRow : undefined}
-                data-row={`${kind}:${row.id}`}
-                tabIndex={-1}
-                className={cn(
-                  "rounded-sm border-b border-border/50 outline-none last:border-0 focus:ring-2 focus:ring-ring",
-                  isOpen && "bg-muted",
-                )}
-              >
-                <div role="row" className={cn(COLUMNS, "items-center px-1")}>
-                  <span role="cell" className="flex justify-center">
-                    <Checkbox
-                      aria-label={t("guidePage.gathered", { name: row.name })}
-                      checked={progress.data?.[kind].includes(row.id) ?? false}
-                      disabled={!progress.data}
-                      onCheckedChange={(done) => tick.mutate({ kind, id: row.id, done: done === true })}
-                    />
-                  </span>
-                  <span role="cell" className="min-w-0 break-words">
-                    {kind === "part" ? (
-                      <button
-                        type="button"
-                        aria-pressed={isOpen}
-                        onClick={() => choose(row.id)}
-                        className="block min-h-11 w-full rounded-sm py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-                      >
-                        {text}
-                      </button>
-                    ) : (
-                      <span className="flex min-h-11 flex-col justify-center py-1">{text}</span>
-                    )}
-                  </span>
-                  <span role="cell" className={cn(quantityAt, "tabular-nums")}>{row.quantity}</span>
-                  <span role="cell" className={cn(doneAt, "tabular-nums")}>{made && `${made.done}/${made.needed}`}</span>
-                  <span role="cell" className="hidden truncate @2xl:block">{kind === "part" && state}</span>
-                  {kind === "part" && (
-                    // Two lines kept in the narrowest, where one may not do.
-                    <span role="cell" className="col-start-2 -col-end-1 line-clamp-2 min-h-8 pb-1 text-xs font-medium @2xs:line-clamp-1 @2xs:min-h-4 @2xl:hidden">
-                      {state}
+              // The line is on a square box of its own; only the focus ring is round.
+              <div key={row.id} ref={isOpen ? openRow : undefined} className={ROW_LINE}>
+                <div
+                  data-row={`${kind}:${row.id}`}
+                  tabIndex={-1}
+                  className={cn("rounded-sm outline-none focus:ring-2 focus:ring-ring focus:ring-inset", isOpen && "bg-muted")}
+                >
+                  <div role="row" className={cn(COLUMNS, "items-center px-1")}>
+                    <span role="cell" className="flex justify-center">
+                      <Checkbox
+                        aria-label={t("guidePage.gathered", { name: row.name })}
+                        checked={progress.data?.[kind].includes(row.id) ?? false}
+                        disabled={!progress.data}
+                        onCheckedChange={(done) => tick.mutate({ kind, id: row.id, done: done === true })}
+                      />
                     </span>
+                    <span role="cell" className="min-w-0 break-words">
+                      {kind === "part" ? (
+                        <button
+                          type="button"
+                          aria-pressed={isOpen}
+                          onClick={() => choose(row.id)}
+                          className="block min-h-11 w-full rounded-sm py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                        >
+                          {text}
+                        </button>
+                      ) : (
+                        <span className="flex min-h-11 flex-col justify-center py-1">{text}</span>
+                      )}
+                    </span>
+                    <span role="cell" className={cn(quantityAt, "tabular-nums")}>{row.quantity}</span>
+                    <span role="cell" className={cn(doneAt, "tabular-nums")}>{made && `${made.done}/${made.needed}`}</span>
+                    <span role="cell" className="hidden truncate @2xl:block">{kind === "part" && state}</span>
+                    {kind === "part" && (
+                      // Two lines kept in the narrowest, where one may not do.
+                      <span role="cell" className="col-start-2 -col-end-1 line-clamp-2 min-h-8 pb-1 text-xs font-medium @2xs:line-clamp-1 @2xs:min-h-4 @2xl:hidden">
+                        {state}
+                      </span>
+                    )}
+                  </div>
+                  {steps.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1 pr-1 pb-2 pl-9 text-xs">
+                      <span className="text-muted-foreground">{t("guidePage.usedIn")}</span>
+                      {steps.map((step) => (
+                        <button
+                          key={step.id}
+                          type="button"
+                          onClick={() => onStep(step.id)}
+                          className="min-h-7 max-w-full rounded-md border border-border bg-card px-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
+                        >
+                          {step.title}
+                        </button>
+                      ))}
+                    </div>
                   )}
                 </div>
-                {steps.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1 pr-1 pb-2 pl-9 text-xs">
-                    <span className="text-muted-foreground">{t("guidePage.usedIn")}</span>
-                    {steps.map((step) => (
-                      <button
-                        key={step.id}
-                        type="button"
-                        onClick={() => onStep(step.id)}
-                        className="min-h-7 max-w-full rounded-md border border-border bg-card px-2 text-left outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50"
-                      >
-                        {step.title}
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
             );
           })}

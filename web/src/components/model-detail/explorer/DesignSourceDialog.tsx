@@ -21,6 +21,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { nativeSelectClass } from "@/components/ui/native-select";
+import { ROW_LINE } from "@/components/ui/row-line";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 
@@ -91,7 +92,7 @@ export function DesignSourceDialog({ file, model, onClose }: Props) {
 function Row({ label, htmlFor, children }: { label: string; htmlFor?: string; children: ReactNode }) {
   const Label = htmlFor ? "label" : "div";
   return (
-    <div className="grid gap-x-3 gap-y-1 border-b border-border/60 py-1.5 last:border-b-0 sm:grid-cols-[9rem_minmax(0,1fr)]">
+    <div className={`grid gap-x-3 gap-y-1 py-1.5 sm:grid-cols-[9rem_minmax(0,1fr)] ${ROW_LINE}`}>
       <Label htmlFor={htmlFor} className="pt-1.5 text-[13px]">{label}</Label>
       <div className="min-w-0">{children}</div>
     </div>

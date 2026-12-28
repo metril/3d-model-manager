@@ -84,7 +84,7 @@ export function ModelPreviewPane({ model, onClose }: { model: ModelSummary; onCl
           )}
         </div>
 
-        <dl className="divide-y divide-border/50">
+        <dl className="divide-y divide-border">
           {model.source_site ? (
             <Kv label={t("library.preview.source")}>
               {detail?.source_url ? (

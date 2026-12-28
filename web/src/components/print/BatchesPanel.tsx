@@ -483,7 +483,7 @@ function BatchRow({
       }
       below={
         open ? (
-          <dl className="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-x-6 gap-y-2 border-t border-border/50 bg-muted/30 px-3 py-2 pl-10 text-xs">
+          <dl className="grid grid-cols-[repeat(auto-fill,minmax(10rem,1fr))] gap-x-6 gap-y-2 border-t border-border bg-muted/30 px-3 py-2 pl-10 text-xs">
             {drawerFields.map(([k, v]) => (
               <div key={k} className="min-w-0">
                 <dt className="text-muted-foreground uppercase">{k}</dt>

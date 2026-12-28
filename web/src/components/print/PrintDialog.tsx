@@ -34,7 +34,7 @@
  * sliced file -- collapse to "Mapped after slicing" instead of calling
  * `/print/plan`.
  */
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, useRef } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
@@ -479,6 +479,9 @@ function PrintDialogBody({
   const [draftResetNow] = useChanged(JSON.stringify([baseChoice, settingOverrides]));
   if (draftResetNow) setDraftBatchId(null);
 
+  // A repeated click is dropped: the buttons hear of the request a tick later.
+  const queuing = useRef(false);
+  const sending = useRef(false);
   const enqueueRaw = useEnqueue();
   const enqueuePlates = useEnqueuePlates();
   const createBatch = useCreateBatch();
@@ -491,6 +494,11 @@ function PrintDialogBody({
   /** Every queue submit goes through here so the T4 scheduling fields (and the
    * "new batch" path: create + dispatch instead of a bare enqueue) apply. */
   function submitQueue(body: QueueEnqueueBody, onSuccess: () => void) {
+    if (queuing.current) return;
+    queuing.current = true;
+    const settled = () => {
+      queuing.current = false;
+    };
     const fields = draftToFields(sched);
     if (batchChoice.mode === "new") {
       const dispatchDraft = (batchId: number) =>
@@ -499,7 +507,7 @@ function PrintDialogBody({
           toast.error(t("queueSched.batchDraftOnly"));
         });
       if (draftBatchId != null) {
-        void dispatchDraft(draftBatchId);
+        void dispatchDraft(draftBatchId).finally(settled);
         return;
       }
       const name =
@@ -525,7 +533,8 @@ function PrintDialogBody({
           setDraftBatchId(b.id);
           return dispatchDraft(b.id);
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(settled);
       return;
     }
     const withBatch = typeof batchChoice.mode === "number" ? { ...fields, batch_id: batchChoice.mode } : fields;
@@ -533,6 +542,7 @@ function PrintDialogBody({
       { ...body, ...withBatch },
       {
         onSuccess,
+        onSettled: settled,
         onError: (e) => {
           if (e instanceof ApiError && e.code === "does_not_fit") setRefusedFor(body.recipe_id ?? null);
         },
@@ -541,7 +551,8 @@ function PrintDialogBody({
   }
   /** All-plates queue submit: one batch entry per plate, any printer allowed. */
   function submitPlates(extra: Partial<QueueEnqueuePlatesBody>, onSuccess: () => void) {
-    if (effectiveFileId == null) return;
+    if (effectiveFileId == null || queuing.current) return;
+    queuing.current = true;
     const { batch_id: _batch, ...fields } = draftToFields(sched);
     const batchFields =
       typeof batchChoice.mode === "number"
@@ -569,6 +580,9 @@ function PrintDialogBody({
       },
       {
         onSuccess,
+        onSettled: () => {
+          queuing.current = false;
+        },
         onError: (e) => {
           if (e instanceof ApiError && e.code === "does_not_fit") setRefusedFor(extra.recipe_id ?? null);
         },
@@ -759,6 +773,8 @@ function PrintDialogBody({
       handleSendNext();
       return;
     }
+    if (sending.current) return;
+    sending.current = true;
     sendPrint.mutate(
       {
         file_id: effectiveFileId,
@@ -776,6 +792,9 @@ function PrintDialogBody({
           close();
           toast.success(t("printDialog.sentToPrinter"));
           onSent?.();
+        },
+        onSettled: () => {
+          sending.current = false;
         },
         onError: (e) => {
           // The client's `sendNext` guess can be wrong (e.g. a group's

@@ -1,4 +1,5 @@
 /** One's own build of a model's guide: what is printed, missing and what it costs. */
+import { useRef } from "react";
 import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/api/client";
@@ -43,7 +44,7 @@ export function useBuildActions(modelId: number, revisionId: number) {
     mutationFn: () => {
       // Read when sent: a change of copies saved just before counts.
       const build = queryClient.getQueryData<GuideBuild>(key)!;
-      const body: GuideBuildFinishIn = { build: build.id, copies: build.copies, take: [] };
+      const body: GuideBuildFinishIn = { build: build.id, started_at: build.started_at, copies: build.copies, take: [] };
       return api.post<GuideBuildFinishOut>(`${url(revisionId)}/finish`, body);
     },
     onSuccess: async (out) => {
@@ -65,5 +66,17 @@ export function useBuildActions(modelId: number, revisionId: number) {
     onError: reread,
     onSettled: () => queryClient.setQueryData(finishedKey(revisionId), null),
   });
-  return { setCopies, finish, undo, finished: finished.data ?? null };
+  // A repeat while one is under way is dropped: the page hears of it a tick later.
+  const running = useRef(false);
+  const once = (send: (done: { onSettled: () => void }) => void) => {
+    if (running.current) return;
+    running.current = true;
+    send({ onSettled: () => (running.current = false) });
+  };
+  return {
+    setCopies,
+    finish: { isPending: finish.isPending, send: () => once((done) => finish.mutate(undefined, done)) },
+    undo: { isPending: undo.isPending, send: (id: number) => once((done) => undo.mutate(id, done)) },
+    finished: finished.data ?? null,
+  };
 }
