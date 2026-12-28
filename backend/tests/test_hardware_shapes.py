@@ -180,6 +180,31 @@ def test_washer_rows(style, d):
     assert (min(r) * 2, max(r) * 2, max(z)) == pytest.approx((hole, outside, h))
 
 
+# ISO 7046-1 and ISO 14581, real head (published tables of the two; bd_warehouse's
+# iso14581 k agrees, its dk is the sharp one): dk, k
+CROSS_COUNTERSUNK = rows(
+    "M2 3.8 1.2; M2.5 4.7 1.5; M3 5.5 1.65; M4 8.4 2.7; M5 9.3 2.7; M6 11.3 3.3;"
+    " M8 15.8 4.65; M10 18.3 5"
+)
+# ISO 7045 and ISO 14583 (bd_warehouse iso14583; Fuller Fasteners' ISO 7045): dk, k
+CROSS_PAN = rows(
+    "M2 4 1.6; M2.5 5 2.1; M3 5.6 2.4; M4 8 3.1; M5 9.5 3.7; M6 12 4.6; M8 16 6; M10 20 7.5"
+)
+
+
+@pytest.mark.parametrize("drive", ["phillips", "torx"])
+@pytest.mark.parametrize("head, table", [("countersunk", CROSS_COUNTERSUNK), ("pan", CROSS_PAN)])
+def test_a_head_goes_by_its_drive(head, table, drive):
+    for d, (dk, k) in table.items():
+        spec = {"head": head, "thread": thread(d), "length": 20, "drive": drive}
+        r, z = points(build("screw", **spec).solids[0])
+        assert max(r) * 2 == pytest.approx(dk)
+        if head == "pan":
+            assert max(z) == pytest.approx(k)
+        else:
+            assert [d / 2, -k] in [pytest.approx([a, b]) for a, b in zip(r, z, strict=True)]
+
+
 def test_other_threads_go_by_proportion():
     assert diameter("#4-40") == pytest.approx(2.8448)
     assert diameter("1/4-20") == pytest.approx(6.35)

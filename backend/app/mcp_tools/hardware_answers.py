@@ -69,7 +69,7 @@ def _part(found: Any, asked: Any, links: Links) -> dict:
             part = json.dumps(spec, ensure_ascii=False, separators=(",", ":"))
         out["seat"] = found.seat
         out["cad"] = links.cad(part)
-        if proportion := hardware_dimensions.estimated(category, spec):
+        if proportion := hardware_dimensions.estimated(category, spec, found.standard):
             out["cad"]["estimated"] = f"{proportion}: drawn by proportion, not a standard"
     if files := getattr(found, "files", None):
         out["files"] = [

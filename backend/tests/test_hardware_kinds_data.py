@@ -78,6 +78,20 @@ def test_the_data_builds_what_the_app_builds(category):
     assert not wrong, wrong[:3]
 
 
+@pytest.mark.parametrize("drive", ["hex", "torx", "phillips", "pozidriv", "slotted"])
+@pytest.mark.parametrize("head", ["countersunk", "pan"])
+def test_the_data_goes_by_the_drive_as_the_app_does(head, drive):
+    spec = {"head": head, "thread": "M4", "length": 10, "drive": drive}
+    body = {"spec": {"category": "screw", **spec}}
+    app = hardware.build(HardwareEntryIn.model_validate(body).spec)
+    kind = app_kinds()["screw"]
+    values = kind.read(spec)
+    assert kind.standard(values) == app["standard"]
+    ours = hardware_shapes.shape("screw", app["spec"]).solids[0].model_dump()["profile"]
+    theirs = kind.shape(values)["solids"][0]["profile"]
+    assert max(r for r, _ in theirs) == pytest.approx(max(r for r, _ in ours))
+
+
 # kinds and heads the app's own forms do not build: they must be drawn and named
 _NEWER = [
     ("screw", {"head": h, "thread": "M4", "length": 10})

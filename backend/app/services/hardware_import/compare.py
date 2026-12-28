@@ -16,7 +16,7 @@ from app.models import (
     HardwarePackFile,
     HardwareSource,
 )
-from app.services import hardware
+from app.services import hardware, hardware_shapes
 
 
 @dataclass
@@ -147,6 +147,15 @@ def unsaid(file: HardwareFile, f: dict, packed: bool) -> dict:
     return out
 
 
+def same_standard(one: str | None, other: str | None) -> bool:
+    """However they are written."""
+
+    def read(text: str | None):
+        return set(hardware_shapes.standards(text)) or " ".join((text or "").lower().split())
+
+    return read(one) == read(other)
+
+
 def plan(found: Found, who: Who, candidate: dict) -> dict:
     """``source``: adds the maker; ``fill``: empty fields it fills; ``files``:
     names it adds; ``differences``: ``{field: [have, pack]}``, taken only when the
@@ -182,6 +191,10 @@ def plan(found: Found, who: Who, candidate: dict) -> dict:
         elif found.by_key.get(candidate["key"]) not in (None, item):
             why = "another entry is already that part"
         differs("part", item.name, candidate["name"], why)
+    elif (said := candidate.get("stated_standard")) and not same_standard(item.standard, said):
+        # offered, never filled: it changes the sizes the head is drawn with
+        why = None if who.may_edit(item) else NOT_YOURS
+        differs("standard", item.standard, said, why)
     compare("notes", item.notes, candidate["notes"], item)
     out["source"] = wanted is not None and source is None
     if source is not None and wanted:
