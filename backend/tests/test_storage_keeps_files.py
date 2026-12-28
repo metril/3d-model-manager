@@ -17,7 +17,6 @@ from pathlib import Path
 
 import pytest
 from blake3 import blake3
-from celery.result import _set_task_join_will_block
 from sqlalchemy import select
 
 from app.config import get_settings
@@ -49,8 +48,6 @@ def _forget_folders():
     local._connected.clear()
     sb._hung.clear()
     sb._places.clear()
-    # Eager tasks in two threads can leave this process-wide flag set.
-    _set_task_join_will_block(False)
 
 
 def _stl(tag: object) -> bytes:
