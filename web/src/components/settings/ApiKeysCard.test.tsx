@@ -19,9 +19,6 @@ vi.mock("@/api/client", async (importOriginal) => {
 
 vi.mock("@/api/auth", () => ({ useAuth: () => ({ data: { id: 1 } }) }));
 
-const { areas } = vi.hoisted(() => ({ areas: [] as string[] }));
-vi.mock("@/components/settings/apiKeyAreas", () => ({ MCP_AREAS: areas }));
-
 const writeText = vi.fn().mockResolvedValue(undefined);
 
 function renderCard() {
@@ -62,7 +59,9 @@ describe("ApiKeysCard", () => {
   it("lists keys with scopes and never a secret", async () => {
     renderCard();
     expect(await screen.findByText("Home Assistant")).toBeInTheDocument();
-    expect(screen.getByText(/read, control/)).toBeInTheDocument();
+    const scopes = screen.getByRole("list", { name: "Home Assistant scopes" });
+    expect(scopes).toHaveTextContent("Printer statusread");
+    expect(scopes).toHaveTextContent("Printer controlcontrol");
     expect(screen.getByText(/tdmm_abcde/)).toBeInTheDocument();
   });
 
@@ -75,8 +74,12 @@ describe("ApiKeysCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create key" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText("Key label"), { target: { value: "CI" } });
-    fireEvent.click(within(dialog).getByLabelText(/Manage queue/));
-    fireEvent.click(await within(dialog).findByLabelText("A1 mini"));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Queue" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Printers: On all printers" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "A1 mini" }));
+    expect(screen.getByRole("checkbox", { name: "All printers" })).not.toBeChecked();
+    fireEvent.keyDown(screen.getByRole("checkbox", { name: "A1 mini" }), { key: "Escape" });
+    expect(within(dialog).getByRole("button", { name: "Printers: Only on A1 mini" })).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText("Expires"), { target: { value: "30" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Create key" }));
 
@@ -97,43 +100,66 @@ describe("ApiKeysCard", () => {
     expect(screen.queryByText("tdmm_SECRETVALUE")).not.toBeInTheDocument();
   });
 
-  it("never offers the library scope together with printer or upload scopes", async () => {
+  async function openCreate() {
     renderCard();
     await screen.findByText("Home Assistant");
     fireEvent.click(screen.getByRole("button", { name: "Create key" }));
     const dialog = await screen.findByRole("dialog");
-    const box = (name: RegExp) => within(dialog).getByRole("checkbox", { name });
-    fireEvent.click(box(/Manage queue/));
-    expect(box(/Manage your models/)).toBeDisabled();
-    fireEvent.click(box(/Manage queue/));
-    fireEvent.click(box(/Manage your models/));
-    for (const name of [/Control printers/, /Manage queue/, /Upload \/ import/]) expect(box(name)).toBeDisabled();
-    expect(box(/^Read status/)).toBeEnabled();
-  });
+    const box = (name: string) => within(dialog).getByRole("checkbox", { name });
+    return { dialog, box };
+  }
 
-  it("offers the offered MCP areas under the library scope only", async () => {
-    areas.push("profiles");
-    postMock.mockResolvedValue({ ...KEY, key: "tdmm_AREAS" });
-    renderCard();
-    await screen.findByText("Home Assistant");
-    fireEvent.click(screen.getByRole("button", { name: "Create key" }));
-    const dialog = await screen.findByRole("dialog");
-    const box = (name: RegExp) => within(dialog).getByRole("checkbox", { name });
-    expect(within(dialog).getByText("Can't print, queue or delete files.")).toBeInTheDocument();
-    expect(within(dialog).queryByRole("checkbox", { name: /Slice your models/ })).not.toBeInTheDocument();
-    expect(box(/Change print settings/)).toBeDisabled();
-    fireEvent.click(box(/Manage your models/));
-    fireEvent.click(box(/Change print settings/));
-    // Unchecking library takes its areas with it.
-    fireEvent.click(box(/Manage your models/));
-    expect(box(/Change print settings/)).not.toBeChecked();
-    fireEvent.click(box(/Manage your models/));
-    fireEvent.click(box(/Change print settings/));
+  it("offers every scope in any mix, with areas taking Models along", async () => {
+    postMock.mockResolvedValue({ ...KEY, key: "tdmm_MIX" });
+    const { dialog, box } = await openCreate();
+    expect(within(dialog).getByRole("checkbox", { checked: true })).toBe(box("Printer status"));
+    fireEvent.click(box("Slicing"));
+    expect(box("Models")).toBeChecked();
+    // Unticking Models takes its areas with it.
+    fireEvent.click(box("Models"));
+    expect(box("Slicing")).not.toBeChecked();
+    for (const name of ["File changes", "Printer control", "Queue", "Uploads"]) fireEvent.click(box(name));
     fireEvent.change(within(dialog).getByLabelText("Key label"), { target: { value: "AI" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Create key" }));
     await waitFor(() => expect(postMock).toHaveBeenCalled());
-    expect(postMock.mock.calls[0][1]).toMatchObject({ scopes: ["read", "library", "profiles"] });
-    areas.length = 0;
+    const sent = postMock.mock.calls[0][1].scopes as string[];
+    expect([...sent].sort()).toEqual(["control", "files", "library", "queue", "read", "upload"]);
+  });
+
+  it("says live what the key can do to printers", async () => {
+    const { dialog, box } = await openCreate();
+    const says = (text: string) => expect(within(dialog).getByRole("status")).toHaveTextContent(text);
+    says("Can't control printers or print.");
+    fireEvent.click(box("Queue"));
+    says("Can add to the queue.");
+    fireEvent.click(box("Printer control"));
+    says("Can control printers and add to the queue.");
+    fireEvent.click(box("Queue"));
+    says("Can control printers.");
+  });
+
+  it("drops the printer limit while no printer scope is ticked", async () => {
+    postMock.mockResolvedValue({ ...KEY, key: "tdmm_NOLIMIT" });
+    const { dialog, box } = await openCreate();
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Printers: On all printers" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "A1 mini" }));
+    fireEvent.keyDown(screen.getByRole("checkbox", { name: "A1 mini" }), { key: "Escape" });
+    fireEvent.click(box("Printer status"));
+    // Hidden by CSS, which keeps its room.
+    expect(within(dialog).getByRole("button", { name: /^Printers:/ })).toHaveClass("invisible");
+    fireEvent.click(box("Models"));
+    fireEvent.change(within(dialog).getByLabelText("Key label"), { target: { value: "lib" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create key" }));
+    await waitFor(() => expect(postMock).toHaveBeenCalled());
+    expect(postMock.mock.calls[0][1]).toMatchObject({ scopes: ["library"], printer_ids: null });
+  });
+
+  it("shows the server's refusal", async () => {
+    postMock.mockRejectedValue(new ApiError(403, "you lack the permission"));
+    const { dialog } = await openCreate();
+    fireEvent.change(within(dialog).getByLabelText("Key label"), { target: { value: "x" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create key" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("you lack the permission");
   });
 
   it("rotates a key after confirming and shows the new secret", async () => {

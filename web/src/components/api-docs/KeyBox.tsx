@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import type { PrinterOut } from "@/api/types";
 import { ExpiryText } from "@/components/ExpiryText";
+import { ALL_SCOPES, scopeNameKey } from "@/components/settings/apiKeyAreas";
 import { CreateKeyDialog } from "@/components/settings/CreateKeyDialog";
 import { ScopeChip } from "@/components/api-docs/parts";
 import type { ApiKeyCheck, KeyInfo } from "@/components/api-docs/useApiKeyCheck";
@@ -15,8 +16,6 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-const SCOPES = ["read", "control", "queue", "upload", "library"];
-const AI_SCOPES = ["profiles", "inventory", "slice", "files"];
 
 export function KeyBox({ apiKey, printers }: { apiKey: ApiKeyCheck; printers: PrinterOut[] }) {
   const { t } = useTranslation();
@@ -63,21 +62,22 @@ export function KeyBox({ apiKey, printers }: { apiKey: ApiKeyCheck; printers: Pr
           {t("apiDocs.createKey")}
         </Button>
       </div>
-      <div className="flex min-h-6 flex-wrap items-center gap-x-4 gap-y-2">
-        <ul className="flex flex-wrap gap-1.5" aria-label={t("apiDocs.scopesLabel")}>
-          {SCOPES.map((scope) => (
-            <li key={scope} className="flex">
+      <div className="flex flex-col gap-2">
+        <ul className="grid grid-cols-[repeat(auto-fill,minmax(min(15rem,100%),1fr))] gap-1.5" aria-label={t("apiDocs.scopesLabel")}>
+          {ALL_SCOPES.map((scope) => (
+            <li key={scope} className="grid">
               <ScopeChip
                 check
-                className={cn("w-21", !info && "border-dashed")}
+                className={cn("min-w-0 justify-start gap-1.5 px-2", !info && "border-dashed")}
                 state={!info ? "plain" : info.scopes.includes(scope) ? "held" : "lacking"}
               >
-                {scope}
+                <span className="min-w-0 flex-1 truncate text-left">{t(scopeNameKey(scope))}</span>
+                <code className="w-[4.5rem] shrink-0 text-left font-mono text-muted-foreground">{scope}</code>
               </ScopeChip>
             </li>
           ))}
         </ul>
-        <div role="status" className="min-w-0 text-sm text-muted-foreground">
+        <div role="status" className="min-h-5 min-w-0 text-sm text-muted-foreground">
           {info ? (
             <Note info={info} printers={printers} />
           ) : result.status === "expired" ? (
@@ -104,7 +104,6 @@ function Note({ info, printers }: { info: KeyInfo; printers: PrinterOut[] }) {
   const { t } = useTranslation();
   const ids = info.printer_ids;
   const name = (id: number) => printers.find((p) => p.id === id)?.name ?? t("apiDocs.printerFallback", { id });
-  const ai = info.scopes.filter((s) => AI_SCOPES.includes(s)).length;
   return (
     <>
       {!ids ? (
@@ -132,7 +131,6 @@ function Note({ info, printers }: { info: KeyInfo; printers: PrinterOut[] }) {
           .
         </>
       )}{" "}
-      {ai > 0 && <>{t("apiDocs.aiScopes", { count: ai })} </>}
       <ExpiryText expiresAt={info.expires_at} period />
     </>
   );

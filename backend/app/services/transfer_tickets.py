@@ -124,7 +124,8 @@ async def authenticate(
         if row.expires_at is not None and row.expires_at <= datetime.now(UTC):
             raise bad
         await api_tokens.touch(db, row)
-        return await key_auth.admit(db, settings, row)
+        # The ticket was handed out over MCP.
+        return (await key_auth.admit(db, settings, row)).for_mcp()
     offer = oauth.oauth_offer(await get_server_config(db, settings), request)
     if offer is None:
         raise bad

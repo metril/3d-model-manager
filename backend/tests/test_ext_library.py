@@ -84,13 +84,9 @@ async def _paths(client, h, vid) -> list[str]:
 # -- scope ----------------------------------------------------------------------
 
 
-async def test_library_scope_combines_only_with_read(authenticated_client):
+async def test_library_scope_combines_with_any_other(authenticated_client):
     for scopes in (["library", "upload"], ["library", "queue"], ["library", "read", "control"]):
-        r = await authenticated_client.post(
-            "/api/settings/api-keys", json={"label": "x", "scopes": scopes}
-        )
-        assert r.status_code == 422, scopes
-    await _mint(authenticated_client, "library", "read")
+        await _mint(authenticated_client, *scopes)
 
 
 async def test_scope_needs_library_write(viewer_client):

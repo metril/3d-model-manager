@@ -14,6 +14,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { ExpiryText } from "@/components/ExpiryText";
 import { CreateKeyDialog, MintedKey, type Minted } from "@/components/settings/CreateKeyDialog";
 import { ExtendKeyDialog } from "@/components/settings/ExtendKeyDialog";
+import { SCOPED_ITEM, ScopeList } from "@/components/settings/scopeRows";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -68,7 +69,7 @@ export function ApiKeysCard() {
               <DialogTitle>{t("apiKeys.rotated", { label: rotated.label })}</DialogTitle>
               <DialogDescription>{t("apiKeys.copyNow")}</DialogDescription>
             </DialogHeader>
-            <MintedKey secret={rotated.key} scopes={rotated.scopes} onDismiss={() => setRotated(null)} />
+            <MintedKey secret={rotated.key} onDismiss={() => setRotated(null)} />
           </>
         )}
       </FormDialog>
@@ -80,7 +81,7 @@ function KeyList({ keys, onRotated }: { keys: ApiKeyOut[]; onRotated: (v: Minted
   const { t } = useTranslation();
   if (keys.length === 0) return <p className="text-sm text-muted-foreground">{t("apiKeys.none")}</p>;
   return (
-    <ul className="divide-y divide-border">
+    <ul className="@container divide-y divide-border">
       {keys.map((k) => (
         <KeyRow key={k.id} apiKey={k} onRotated={onRotated} />
       ))}
@@ -107,23 +108,21 @@ function KeyRow({ apiKey, onRotated }: { apiKey: ApiKeyOut; onRotated: (v: Minte
   const { kind } = useExpiry(apiKey.expires_at);
   const expired = kind === "expired";
   return (
-    <li className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
+    <li className={SCOPED_ITEM}>
       <div className="min-w-0 break-words">
-        <p className="text-sm font-medium text-foreground">
-          {apiKey.label}{" "}
-          {apiKey.key_prefix && <code className="text-xs text-muted-foreground">{apiKey.key_prefix}…</code>}
-        </p>
-        <p className="text-xs text-muted-foreground">
-          {apiKey.scopes.join(", ")}
-          {" · "}
-          {apiKey.printer_ids ? t("apiKeys.printersCount", { count: apiKey.printer_ids.length }) : t("apiKeys.allPrinters")} ·{" "}
-          {t("apiKeys.perMin", { n: apiKey.rate_limit_per_min })}
-        </p>
-        <p className="text-xs text-muted-foreground">
-          {t("apiKeys.created_at", { date: formatDate(apiKey.created_at) })} ·{" "}
-          {apiKey.last_used_at ? t("apiKeys.lastUsed", { date: formatDate(apiKey.last_used_at) }) : t("apiKeys.neverUsed")} ·{" "}
-          <ExpiryText expiresAt={apiKey.expires_at} />
-        </p>
+        <p className="text-sm font-medium text-foreground">{apiKey.label}</p>
+        <div className="text-xs leading-5 text-muted-foreground">
+          {apiKey.key_prefix && <p className="font-mono">{apiKey.key_prefix}…</p>}
+          <p>
+            {apiKey.printer_ids ? t("apiKeys.printersCount", { count: apiKey.printer_ids.length }) : t("apiKeys.allPrinters")} ·{" "}
+            {t("apiKeys.perMin", { n: apiKey.rate_limit_per_min })}
+          </p>
+          <p>{t("apiKeys.created_at", { date: formatDate(apiKey.created_at) })}</p>
+          <p>{apiKey.last_used_at ? t("apiKeys.lastUsed", { date: formatDate(apiKey.last_used_at) }) : t("apiKeys.neverUsed")}</p>
+          <p>
+            <ExpiryText expiresAt={apiKey.expires_at} />
+          </p>
+        </div>
         {failed && (
           <p role="alert" className="mt-1 text-xs text-destructive">
             {revoke.error instanceof ApiError ? revoke.error.detail : t("apiKeys.revokeError")}
@@ -140,7 +139,8 @@ function KeyRow({ apiKey, onRotated }: { apiKey: ApiKeyOut; onRotated: (v: Minte
           </p>
         )}
       </div>
-      <div className="flex shrink-0 flex-wrap gap-2">
+      <ScopeList scopes={apiKey.scopes} of={apiKey.label} />
+      <div className="flex flex-wrap gap-2 self-start @xl:flex-col">
         {!expired && apiKey.expires_at !== null && apiKey.user_id === me && (
           <Button
             type="button"

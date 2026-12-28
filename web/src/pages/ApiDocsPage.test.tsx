@@ -120,7 +120,7 @@ const open = (name: RegExp) => {
 };
 const send = (scope: ReturnType<typeof open>) => scope.getByRole("button", { name: "Send" });
 const chips = () =>
-  within(screen.getByRole("list", { name: "Printing and library scopes" }))
+  within(screen.getByRole("list", { name: "Scopes" }))
     .getAllByRole("listitem")
     .map((li) => li.firstElementChild!.getAttribute("data-state") === "held");
 
@@ -151,12 +151,12 @@ describe("ApiDocsPage", () => {
     const set = vi.spyOn(Storage.prototype, "setItem");
     const { client } = await renderPage();
     expect(screen.getByText("No key yet.")).toBeInTheDocument();
-    expect(chips()).toEqual([false, false, false, false, false]);
+    expect(chips()).toEqual(Array(9).fill(false));
     const queue = open(/\/queue ?Queue/);
     expect(queue.getByText("Needs a key")).toBeInTheDocument();
     await paste();
     expect(screen.getByText(/All printers\./)).toBeInTheDocument();
-    expect(chips()).toEqual([true, true, true, false, false]);
+    expect(chips()).toEqual([false, false, false, false, false, true, true, true, false]);
     const [, init] = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/ping"))!;
     expect(init).toMatchObject({ credentials: "omit", headers: { "X-API-Key": SECRET } });
     expect(queue.getByText(/^curl /).textContent).not.toContain(SECRET);
@@ -195,14 +195,13 @@ describe("ApiDocsPage", () => {
     expect(screen.getByText(/Expires in 1 minute/)).toBeInTheDocument();
     act(() => vi.advanceTimersByTime(60_000));
     expect(screen.getByText(/This key expired on/)).toBeInTheDocument();
-    expect(chips()).toEqual([false, false, false, false, false]);
+    expect(chips()).toEqual(Array(9).fill(false));
   });
 
   it("disables Send with a reason", async () => {
     info.scopes = ["read", "profiles", "files"];
     await renderPage();
     await paste();
-    expect(screen.getByText(/Also has 2 scopes that only work for AI tools/)).toBeInTheDocument();
     expect(open(/\/queue ?Queue/).getByText("This key lacks queue")).toBeInTheDocument();
     const thing = open(/brand-new/);
     expect(thing.getByText("Fill in thing")).toBeInTheDocument();
@@ -330,7 +329,7 @@ describe("ApiDocsPage", () => {
     expect(items).toEqual(["waiting or held", "failed <b>now</b>"]);
     expect(entry.getByText("failed").tagName).toBe("CODE");
     expect(row(/^DELETE/)).toHaveTextContent("queue (on this key)");
-    expect(screen.getByRole("list", { name: "Printing and library scopes" })).toHaveTextContent("upload (not on this key)");
+    expect(screen.getByRole("list", { name: "Scopes" })).toHaveTextContent("Uploadsupload (not on this key)");
   });
 
   it("names many printers in a popover", async () => {

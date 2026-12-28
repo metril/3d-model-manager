@@ -184,7 +184,7 @@ class McpEndpoint:
             auth = None
             if not api_key and token.startswith(oauth.ACCESS_PREFIX):
                 auth = await oauth.authenticate(db, settings, offer, token)
-            return auth or await key_auth.authenticate(db, settings, token)
+            return (auth or await key_auth.authenticate(db, settings, token)).for_mcp()
         except HTTPException as exc:
             if exc.status_code == 401 and offer is not None:
                 sent = bool(authorization or api_key)

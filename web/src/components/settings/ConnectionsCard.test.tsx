@@ -44,7 +44,9 @@ describe("ConnectionsCard", () => {
     getMock.mockResolvedValue([MINE, THEIRS]);
     renderIn(<ConnectionsCard />);
     expect(await screen.findByText("mine.example.com")).toBeInTheDocument();
-    expect(screen.getAllByText("Manage your models · Slice your models")).toHaveLength(2);
+    const lists = screen.getAllByRole("list", { name: / scopes$/ });
+    expect(lists).toHaveLength(2);
+    expect(lists[0]).toHaveTextContent("ModelslibrarySlicingslice");
     expect(screen.getByText(/User kim/)).toBeInTheDocument();
     expect(screen.queryByText(/User admin/)).not.toBeInTheDocument();
   });
