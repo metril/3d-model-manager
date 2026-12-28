@@ -692,7 +692,10 @@ export default function ModelViewer({
   onPartLoaded,
   onExplodeModeChange,
   onCameraPresetClear,
+  viewCube = true,
 }: {
+  /** The orientation cube in the corner. */
+  viewCube?: boolean;
   parts: ViewerPart[];
   background: string;
   lighting: LightingRig;
@@ -1257,9 +1260,7 @@ export default function ModelViewer({
           around the default controls' target and call `invalidate()` per
           step, so this works under `frameloop="demand"` unmodified. */}
       <GizmoHelper alignment="bottom-left" margin={[64, 112]} renderPriority={2}>
-        <group ref={gizmoRef}>
-          <GizmoViewcube />
-        </group>
+        <group ref={gizmoRef}>{viewCube && <GizmoViewcube />}</group>
         <CameraPresetTween preset={tools.cameraPreset} onSettled={handlePresetSettled} />
       </GizmoHelper>
 

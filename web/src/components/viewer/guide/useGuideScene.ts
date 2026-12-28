@@ -1,6 +1,6 @@
 /** The assembly view state with guide playback laid over it: which copies show,
  * and what the scene needs to move and tint them. */
-import { useEffect, useMemo } from "react";
+import { useLayoutEffect, useMemo } from "react";
 
 import type { GuideCamera } from "@/api/types";
 import type { AssemblyViewState } from "@/components/viewer/assembly/useAssemblyView";
@@ -32,7 +32,8 @@ export function useGuideScene(
   playback: GuidePlayback,
   { actionId, playing, run, selected }: PlaybackSnapshot,
 ): AssemblyViewState | null {
-  useEffect(() => playback.setActions(actions), [playback, actions]);
+  // Layout effect: set before a frame of the new scene can ask what follows.
+  useLayoutEffect(() => playback.setActions(actions), [playback, actions]);
   const index = actions.findIndex((a) => a.action.id === actionId);
   const components = assembly?.doc.components;
   const frame = useMemo(

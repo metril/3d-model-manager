@@ -22,6 +22,7 @@ import { ViewerStage } from "@/components/viewer/ViewerStage";
 import { PlaybackBar } from "@/components/viewer/guide/PlaybackBar";
 import { useViewerScene } from "@/components/viewer/useViewerScene";
 import { glbFiles } from "@/components/viewer/viewable";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 import { useWakeLock } from "@/lib/useWakeLock";
 import { cn } from "@/lib/utils";
 
@@ -69,6 +70,7 @@ function BackLink({ slug }: { slug: string }) {
 }
 
 function Stage({ model }: { model: ModelDetail }) {
+  const wide = useMediaQuery("(min-width: 640px)", true);
   const { assembly } = useViewerState();
   const glbable = useMemo(() => glbFiles(model), [model]);
   const { stageProps } = useViewerScene({
@@ -79,7 +81,7 @@ function Stage({ model }: { model: ModelDetail }) {
     defaultAllChecked: true,
     profilesHidden: true,
   });
-  return <ViewerStage {...stageProps} assembly={assembly} variant="window" showWindowButtons={false} externalPlayback />;
+  return <ViewerStage {...stageProps} assembly={assembly} variant="window" showWindowButtons={false} externalPlayback compact={!wide} />;
 }
 
 function Reader({ model, guide }: { model: ModelDetail; guide: GuideOut }) {

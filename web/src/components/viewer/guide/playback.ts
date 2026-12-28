@@ -36,6 +36,8 @@ export interface PlaybackSnapshot {
 
 const IDLE: PlaybackSnapshot = { actionId: null, playing: false, speed: 1, selected: [], run: 0, draft: null };
 
+const HOLD_S = 1.5;
+
 export function prefersReducedMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 }
@@ -46,6 +48,8 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
   let snapshot = IDLE;
   let progress = 0;
   let last: number | null = null;
+  /** Seconds an action's end has been held (reduced motion). */
+  let held = 0;
   let onShow: (() => void) | null = null;
   let actions: FlatAction[] = [];
   const listeners = new Set<() => void>();
@@ -65,12 +69,14 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
     progressListeners.forEach((fn) => fn(progress));
   }
 
-  /** Runs from the current progress; reduced motion jumps to the end. */
+  /** Runs from the current progress. Reduced motion jumps to the action's end,
+   * which `tick` holds before going on. */
   function run(patch: Partial<PlaybackSnapshot> = {}) {
     const jump = reduced();
     if (jump) move(1);
     last = null;
-    update({ ...patch, playing: !jump });
+    held = 0;
+    update({ ...patch, playing: true });
   }
 
   /** The actions of the step the current one is in. */
@@ -148,8 +154,15 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
       // The first frame only starts the clock. A stall moves 0.25 s at most.
       const dt = last === null ? 0 : Math.min(0.25, Math.max(0, now - last) / 1000);
       last = now;
-      move(clamp(progress + (dt * snapshot.speed) / duration));
-      if (progress < 1) return;
+      if (reduced()) {
+        move(1);
+        held += dt;
+        // Asked here, not on show: the first one may still be fetching the guide.
+        if (held < HOLD_S && following()) return;
+      } else {
+        move(clamp(progress + (dt * snapshot.speed) / duration));
+        if (progress < 1) return;
+      }
       const next = following();
       if (next) playback.show(next);
       else update({ playing: false });
