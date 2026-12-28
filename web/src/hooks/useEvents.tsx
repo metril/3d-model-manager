@@ -7,7 +7,7 @@
  * manual refresh.
  */
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { api } from "@/api/client";
@@ -17,6 +17,8 @@ import type { AppEvent } from "@/api/types";
 import i18n from "@/i18n";
 import { goToModel } from "@/components/orcaslicer/orcaslicerNav";
 import { EventsContext, type EventsContextValue, type Listener } from "@/hooks/eventsContext";
+import { LIST as IMPORT_LIST, one as importKey, rowsKey as importRowsKey } from "@/api/hardwareImports";
+import type { HardwareImport, HardwareImportUpdatedEvent } from "@/api/types";
 
 // Minimum time between session probes triggered by `onerror` (below) --
 // a real network blip can fire `onerror` repeatedly as the browser retries
@@ -30,12 +32,28 @@ const ES_CLOSED = 2;
 export const RECONNECT_BASE_MS = 1000;
 export const RECONNECT_MAX_MS = 30_000;
 
+/** Progress is written into what is on screen: an import of 50,000 rows says so
+ * hundreds of times. Only a new state is read again. */
+function importMoved(queryClient: QueryClient, event: HardwareImportUpdatedEvent) {
+  const { id, state, done, total } = event;
+  const old = queryClient.getQueryData<HardwareImport>(importKey(id));
+  const moved = (row: HardwareImport) => (row.id === id && row.state === state ? { ...row, done, total } : row);
+  queryClient.setQueryData<HardwareImport[]>(IMPORT_LIST, (list) => list?.map(moved));
+  if (old?.state === state) {
+    queryClient.setQueryData<HardwareImport>(importKey(id), moved(old));
+    return;
+  }
+  void queryClient.invalidateQueries({ queryKey: importKey(id) });
+  void queryClient.invalidateQueries({ queryKey: IMPORT_LIST });
+  void queryClient.invalidateQueries({ queryKey: importRowsKey(id) });
+}
+
 /** Everything the stream keeps fresh; refetched after a re-open. */
 const RESYNC_KEYS = [
   "queue", "jobs", "models", "printers", "print-jobs",
   "archives", "spools", "imports", "scan", "revisions", "slice-job", "orcaslicer", "guide-progress", "guide-comments",
   "guide-warnings", "hardware", "guide-build",
-  "hardware-stock", "projects", "assembly-holes",
+  "hardware-stock", "projects", "assembly-holes", "hardware-imports", "hardware-import-rows",
 ];
 
 export function EventsProvider({ children }: { children: ReactNode }) {
@@ -170,6 +188,11 @@ export function EventsProvider({ children }: { children: ReactNode }) {
           void queryClient.invalidateQueries({ queryKey: ["guide-build"] });
           // Open searches: those on screen are read again, the rest when opened.
           void queryClient.invalidateQueries({ queryKey: ["hardware"] });
+          return;
+        }
+
+        if (parsed.type === "hardware_import.updated") {
+          importMoved(queryClient, parsed);
           return;
         }
 

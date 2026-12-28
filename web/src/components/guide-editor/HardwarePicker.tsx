@@ -1,13 +1,14 @@
 /** "Add" that opens a catalogue search, with a new-entry form and a custom
  * item underneath. A typed size that no entry is comes first. */
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { PlusIcon } from "lucide-react";
+import { DownloadIcon, PlusIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { useAuth } from "@/api/auth";
 import { useHardwareSearch, type KindFilterValue } from "@/api/hardware";
 import type { HardwareOut } from "@/api/types";
 import { KindSelect } from "@/components/inventory/hardware/filters";
+import { ImportDialog } from "@/components/inventory/hardware/import/ImportDialog";
 import { LoadMore } from "@/components/inventory/hardware/shared";
 import { EXAMPLES, useAddSuggestion } from "@/components/inventory/hardware/typed";
 import { Button } from "@/components/ui/button";
@@ -38,6 +39,8 @@ export function HardwarePicker({
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState<{ start: object | null } | null>(null);
   const [text, setText] = useState("");
+  // Once asked for it stays, with what is ticked.
+  const [importing, setImporting] = useState<boolean>();
   const [filter, setFilter] = useState<KindFilterValue>();
   const q = useDebouncedValue(text.trim(), 250);
   const search = useHardwareSearch(q, open, filter);
@@ -145,6 +148,12 @@ export function HardwarePicker({
                   {t("guideEditor.newEntry")}
                 </Button>
               )}
+              {canAdd && (
+                <Button type="button" variant="ghost" className="w-full justify-start" onClick={pick(() => setImporting(true))} onKeyDown={own}>
+                  <DownloadIcon />
+                  {t("hardwareImport.button")}
+                </Button>
+              )}
               {onCustom && (
                 <Button type="button" variant="ghost" className="w-full justify-start" onClick={pick(onCustom)} onKeyDown={own}>
                   <PlusIcon />
@@ -155,6 +164,14 @@ export function HardwarePicker({
           </Command>
         </PopoverContent>
       </Popover>
+      {importing !== undefined && (
+        <ImportDialog
+          open={importing}
+          onClose={() => setImporting(false)}
+          // Back to the search, as it was.
+          afterClose={() => setOpen(true)}
+        />
+      )}
       {creating && <NewHardwareDialog start={creating.start} onClose={() => setCreating(null)} onAdded={onPick} />}
     </>
   );
