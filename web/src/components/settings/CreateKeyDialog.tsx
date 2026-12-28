@@ -139,7 +139,7 @@ function CreateForm({
     <div role="group" aria-labelledby={id}>
       {/* The same height with a control at its end or without. */}
       <div className="-mx-4 flex h-11 items-center justify-between gap-2 border-y bg-secondary px-4">
-        <h3 id={id} className="min-w-0 text-[15px] leading-[18px] font-semibold max-sm:text-sm max-[359px]:text-[13px]">
+        <h3 id={id} className="min-w-0 text-[13px] leading-[18px] font-semibold min-[360px]:text-sm sm:text-[15px]">
           {title}
         </h3>
         {end}
@@ -208,7 +208,9 @@ function CreateForm({
               value={printerIds}
               onChange={setPrinterIds}
               // Hidden, it keeps its space.
-              className={cn("w-40 text-sm max-sm:w-[150px] max-sm:text-[13px] max-[359px]:w-[120px] max-[359px]:pr-1.5 max-[359px]:pl-2 max-[359px]:text-xs", !printerScoped && "invisible")}
+              className={cn(
+                "w-[120px] pr-1.5 pl-2 text-xs min-[360px]:w-[150px] min-[360px]:pr-2 min-[360px]:pl-2.5 min-[360px]:text-[13px] sm:w-40 sm:text-sm",
+                !printerScoped && "invisible")}
             />
           ),
         )}
@@ -219,7 +221,7 @@ function CreateForm({
             {create.error instanceof ApiError ? create.error.detail : t("apiKeys.createError")}
           </p>
         ) : (
-          <p role="status" className="min-w-0 text-muted-foreground max-[359px]:min-h-10">
+          <p role="status" className="min-h-10 min-w-0 text-muted-foreground min-[360px]:min-h-0">
             {t(`apiKeys.can.${can}`)}
           </p>
         )}

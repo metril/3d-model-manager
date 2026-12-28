@@ -68,10 +68,10 @@ export function KeyBox({ apiKey, printers }: { apiKey: ApiKeyCheck; printers: Pr
             <li key={scope} className="grid">
               <ScopeChip
                 check
-                className={cn("min-w-0 justify-start gap-1.5 px-2", !info && "border-dashed")}
+                className={cn("h-auto min-h-6 min-w-0 justify-start gap-1.5 px-2 whitespace-normal", !info && "border-dashed")}
                 state={!info ? "plain" : info.scopes.includes(scope) ? "held" : "lacking"}
               >
-                <span className="min-w-0 flex-1 truncate text-left">{t(scopeNameKey(scope))}</span>
+                <span className="min-w-0 flex-1 text-left">{t(scopeNameKey(scope))}</span>
                 <code className="w-[4.5rem] shrink-0 text-left font-mono text-muted-foreground">{scope}</code>
               </ScopeChip>
             </li>
