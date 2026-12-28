@@ -27,7 +27,7 @@ import {
   type Draft,
   type HistoryAction,
 } from "./draft";
-import { applied, buildOps, conflicts, rebase, stepsToRewrite } from "./patch";
+import { applied, buildOps, carryOver, carrySaved, conflicts, rebase, stepsToRewrite } from "./patch";
 import { defaultPath, moveStart, readSimple, setSimple, startAxis } from "./paths";
 
 const hardware = { id: 7, name: "Screw, socket head, M3 x 8" } as HardwareOut;
@@ -268,6 +268,52 @@ describe("history", () => {
     expect(run(rename("a", "k"), rename("ab", "k")).past).toHaveLength(1);
     expect(run(rename("a", "k"), { type: "commit" }, rename("ab", "k")).past).toHaveLength(2);
     expect(run(rename("a", "k"), rename("b", "j")).past).toHaveLength(2);
+  });
+});
+
+describe("history across saves", () => {
+  const outline = saved();
+  const from = { outline, draft: fromOutline(outline) };
+  const s1 = step("s1");
+  const sent = removeStep(updateStep(from.draft, s1, (s) => ({ ...s, title: "new" })), "s2");
+  const written = { ...s1, title: "new" };
+  const out = {
+    version: outline.version + 1,
+    revision_id: 1,
+    removed: ["s2"],
+    warnings: [],
+    steps: [{ ...summaryOf(written), version: outline.version + 1, section: "s" }],
+  };
+  const next = { outline: applied(outline, sent, out, true), draft: fromOutline(applied(outline, sent, out, true)) };
+  const before = new Map([["s1", s1], ["s2", step("s2")]]);
+  const carry = (d: Draft) => carrySaved(d, sent, next.draft, before, new Map([["s1", written]]));
+
+  it("undoes past a save as a normal change", () => {
+    expect(carry(sent)).toBe(next.draft);
+    const undone = carry(from.draft);
+    expect(undone.steps).toEqual({ s1, s2: step("s2") });
+    expect(buildOps(next.draft, undone)).toEqual([
+      { op: "put_step", section: "s", step: s1 },
+      { op: "put_step", section: "s", step: step("s2"), position: 2 },
+    ]);
+    // Redone, nothing is unsaved.
+    expect(carry({ ...sent })).toBe(next.draft);
+    const state = historyReducer({ past: [from.draft], present: sent, future: [], merge: null }, { type: "carry", map: carry });
+    expect(state.present).toBe(next.draft);
+    expect(state.past).toHaveLength(1);
+  });
+
+  it("drops only what someone else's version replaced", () => {
+    const theirs = { ...outline, version: 9, sections: outline.sections.map((s) => ({ ...s, steps: s.steps.map((x) => (x.id === "s1" ? { ...x, version: 9 } : x)) })) };
+    const to = { outline: theirs, draft: fromOutline(theirs) };
+    const mine = updateStep(sent, step("s0"), (s) => ({ ...s, title: "also" }));
+    const carried = carryOver(mine, from, to);
+    expect(Object.keys(carried.steps)).toEqual(["s0"]);
+    expect(carried.sections[0].steps).toEqual(["s0", "s1"]);
+    expect(carryOver(mine, from, to, { s1: "mine" }).steps.s1.title).toBe("new");
+    // A change to their step alone is no undo step any more.
+    const edited = updateStep(from.draft, s1, (s) => ({ ...s, title: "new" }));
+    expect(carryOver(edited, from, to)).toBe(to.draft);
   });
 });
 

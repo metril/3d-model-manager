@@ -27,7 +27,7 @@ import { addSection, addStep, emptyStep, moveSection, moveStep, newId, removeSec
 const POINTER = { activationConstraint: { distance: 4 } };
 const KEYBOARD = { coordinateGetter: sortableKeyboardCoordinates };
 
-export function StepList({
+export const StepList = memo(function StepList({
   stepId,
   warned,
   onSelect,
@@ -43,15 +43,32 @@ export function StepList({
     useSensor(PointerSensor, POINTER),
     useSensor(KeyboardSensor, KEYBOARD),
   );
-  const numbers = new Map(view.steps.map((s, i) => [s.id, i + 1]));
   // One function for every row, so an unchanged row isn't drawn again.
   const select = useRef(onSelect);
   useLayoutEffect(() => {
     select.current = onSelect;
   });
   const pick = useCallback((id: string) => select.current(id), []);
+  const add = useRef<(section: string) => void>(() => {});
+  useLayoutEffect(() => {
+    add.current = (section) => {
+      const id = newId(draft, "step");
+      edit((d) => addStep(d, section, emptyStep(id, t("guideEditor.newStep"))));
+      onSelect(id);
+    };
+  });
+  const addTo = useCallback((section: string) => add.current(section), []);
+  // The row in hand stays mounted, however far the list scrolls.
+  const [active, setActive] = useState<string | null>(null);
+
+  const starts: number[] = [];
+  view.sections.reduce((from, section) => {
+    starts.push(from);
+    return from + section.steps.length;
+  }, 1);
 
   function drop({ active, over }: DragEndEvent) {
+    setActive(null);
     if (!over || over.id === active.id) return;
     const target = draft.sections.find((s) => s.id === over.id || s.steps.includes(String(over.id)));
     if (!target) return;
@@ -61,34 +78,32 @@ export function StepList({
 
   return (
     <div className="space-y-3 p-3">
-      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={drop}>
-        {view.sections.map((section, i) => (
-          <Section
-            key={section.id}
-            section={section}
-            first={i === 0}
-            last={i === view.sections.length - 1}
-            onAdd={() => {
-              const id = newId(draft, "step");
-              edit((d) => addStep(d, section.id, emptyStep(id, t("guideEditor.newStep"))));
-              onSelect(id);
-            }}
-          >
-            <SortableContext items={draft.sections[i].steps} strategy={verticalListSortingStrategy}>
-              {section.steps.map((step) => (
-                <StepRow
-                  key={step.id}
-                  id={step.id}
-                  title={step.title}
-                  number={numbers.get(step.id)!}
-                  selected={step.id === stepId}
-                  warned={warned.has(step.id)}
-                  onSelect={pick}
-                />
-              ))}
-            </SortableContext>
-          </Section>
-        ))}
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        onDragStart={(e) => setActive(String(e.active.id))}
+        onDragCancel={() => setActive(null)}
+        onDragEnd={drop}
+      >
+        {view.sections.map((section, i) => {
+          const items = draft.sections[i].steps;
+          return (
+            <Section
+              key={section.id}
+              section={section}
+              items={items}
+              from={starts[i]}
+              first={i === 0}
+              last={i === view.sections.length - 1}
+              stepId={stepId && items.includes(stepId) ? stepId : null}
+              active={active && items.includes(active) ? active : null}
+              warned={warned}
+              edit={edit}
+              onAdd={addTo}
+              onSelect={pick}
+            />
+          );
+        })}
       </DndContext>
       <Button
         type="button"
@@ -100,23 +115,48 @@ export function StepList({
       </Button>
     </div>
   );
-}
+});
 
-function Section({
-  section,
-  first,
-  last,
-  onAdd,
-  children,
-}: {
+interface SectionProps {
   section: ViewSection;
+  items: string[];
+  /** The number of its first step. */
+  from: number;
   first: boolean;
   last: boolean;
-  onAdd: () => void;
-  children: React.ReactNode;
-}) {
+  stepId: string | null;
+  active: string | null;
+  warned: ReadonlySet<string>;
+  edit: ReturnType<typeof useEditor>["edit"];
+  onAdd: (section: string) => void;
+  onSelect: (stepId: string) => void;
+}
+
+/** An edit elsewhere gives a section a new object with the same content. */
+function sameSection({ section: a, ...was }: SectionProps, { section: b, ...now }: SectionProps) {
+  return (
+    a.id === b.id &&
+    a.title === b.title &&
+    a.steps.length === b.steps.length &&
+    a.steps.every((step, i) => step === b.steps[i]) &&
+    (Object.keys(now) as (keyof typeof now)[]).every((key) => was[key] === now[key])
+  );
+}
+
+const Section = memo(function Section({
+  section,
+  items,
+  from,
+  first,
+  last,
+  stepId,
+  active,
+  warned,
+  edit,
+  onAdd,
+  onSelect,
+}: SectionProps) {
   const { t } = useTranslation();
-  const { edit } = useEditor();
   const { setNodeRef, isOver } = useDroppable({ id: section.id });
   const [open, setOpen] = useState(false);
   return (
@@ -162,35 +202,60 @@ function Section({
             </div>
           </PopoverContent>
         </Popover>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label={t("guideEditor.addStepTo", { name: section.title })} onClick={onAdd}>
+        <Button type="button" variant="ghost" size="icon-sm" aria-label={t("guideEditor.addStepTo", { name: section.title })} onClick={() => onAdd(section.id)}>
           <PlusIcon />
         </Button>
       </div>
-      <ul className="mt-1 min-h-2 space-y-1">{children}</ul>
+      <ul className="mt-1 min-h-2 space-y-1">
+        <SortableContext items={items} strategy={verticalListSortingStrategy}>
+          {section.steps.map((step, i) => (
+            <StepRow
+              key={step.id}
+              id={step.id}
+              title={step.title}
+              number={from + i}
+              selected={step.id === stepId}
+              held={step.id === active}
+              warned={warned.has(step.id)}
+              onSelect={onSelect}
+            />
+          ))}
+        </SortableContext>
+      </ul>
     </section>
   );
-}
+}, sameSection);
 
-const StepRow = memo(function StepRow({
-  id,
-  title,
-  number,
-  selected,
-  warned,
-  onSelect,
-}: {
+interface RowProps {
   id: string;
   title: string;
   number: number;
   selected: boolean;
   warned: boolean;
   onSelect: (stepId: string) => void;
-}) {
+}
+
+/** Out of view a row is only its height: it takes no part in dragging, which
+ * costs the square of the number of rows that do. */
+const StepRow = memo(function StepRow({ held, ...row }: RowProps & { held: boolean }) {
+  const { ref, inView, height } = useInView();
+  if (inView || row.selected || held) return <SortableRow {...row} watch={ref} />;
+  return <li ref={ref} style={{ height }} />;
+});
+
+function SortableRow({
+  id,
+  title,
+  number,
+  selected,
+  warned,
+  onSelect,
+  watch,
+}: RowProps & { watch: ReturnType<typeof useInView>["ref"] }) {
   const { t } = useTranslation();
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
     id,
   });
-  const { ref: watch, ...view } = useInView();
   // Stable, so a row drawn again keeps its observers.
   const ref = useCallback(
     (node: HTMLLIElement | null) => {
@@ -199,42 +264,36 @@ const StepRow = memo(function StepRow({
     },
     [setNodeRef, watch],
   );
-  // Out of view a row is only its height; it stays a drag target.
-  const shown = view.inView || selected || isDragging;
   return (
     <li
       ref={ref}
-      style={{ transform: CSS.Translate.toString(transform), transition, height: shown ? undefined : view.height }}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
         "grid grid-cols-[1.25rem_1.5rem_minmax(0,1fr)_1rem] items-center gap-1 rounded-lg px-1.5",
         selected ? "bg-primary/15" : "hover:bg-muted/50",
         isDragging && "relative z-10 bg-muted",
       )}
     >
-      {shown && (
-        <>
-          <button
-            type="button"
-            ref={setActivatorNodeRef}
-            {...attributes}
-            {...listeners}
-            aria-label={t("guideEditor.drag", { name: title })}
-            className="flex h-8 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-          >
-            <GripVerticalIcon className="size-3.5" />
-          </button>
-          <button
-            type="button"
-            aria-current={selected ? "step" : undefined}
-            onClick={() => onSelect(id)}
-            className="col-span-2 grid min-h-9 grid-cols-subgrid items-center py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-          >
-            <span className={cn("tabular-nums", selected ? "text-primary" : "text-muted-foreground")}>{number}</span>
-            <span className="min-w-0 break-words">{title || t("guideEditor.untitled")}</span>
-          </button>
-          {warned && <TriangleAlertIcon className="size-3.5 text-amber-500" aria-label={t("guideEditor.toCheck")} />}
-        </>
-      )}
+      <button
+        type="button"
+        ref={setActivatorNodeRef}
+        {...attributes}
+        {...listeners}
+        aria-label={t("guideEditor.drag", { name: title })}
+        className="flex h-8 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+      >
+        <GripVerticalIcon className="size-3.5" />
+      </button>
+      <button
+        type="button"
+        aria-current={selected ? "step" : undefined}
+        onClick={() => onSelect(id)}
+        className="col-span-2 grid min-h-9 grid-cols-subgrid items-center py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+      >
+        <span className={cn("tabular-nums", selected ? "text-primary" : "text-muted-foreground")}>{number}</span>
+        <span className="min-w-0 break-words">{title || t("guideEditor.untitled")}</span>
+      </button>
+      {warned && <TriangleAlertIcon className="size-3.5 text-amber-500" aria-label={t("guideEditor.toCheck")} />}
     </li>
   );
-});
+}

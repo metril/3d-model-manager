@@ -16,13 +16,17 @@ function Row() {
 
 it("renders content only in view and keeps the last height", () => {
   let report: (entry: object) => void = () => {};
+  let target: Element | undefined;
   vi.stubGlobal(
     "IntersectionObserver",
     class {
       constructor(callback: (entries: object[]) => void) {
-        report = (entry) => callback([entry]);
+        report = (entry) => callback([{ target, ...entry }]);
       }
-      observe() {}
+      observe(node: Element) {
+        target = node;
+      }
+      unobserve() {}
       disconnect() {}
     },
   );

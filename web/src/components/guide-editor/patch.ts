@@ -163,6 +163,13 @@ export function applied(outline: GuideOutline | null, draft: Draft, out: GuidePa
   };
 }
 
+/** A saved guide and its draft, unchanged. */
+export interface Base {
+  /** `null`: nothing written yet. */
+  outline: GuideOutline | null;
+  draft: Draft;
+}
+
 export type Choice = "mine" | "theirs";
 export interface Conflict {
   id: string;
@@ -207,9 +214,10 @@ export function rebase(
   draft: Draft,
   theirs: GuideOutline | null,
   choices: Record<string, Choice> = {},
+  // The drafts of the two, to share their lists.
+  base: Draft = fromOutline(baseOutline),
+  next: Draft = fromOutline(theirs),
 ): { base: Draft; draft: Draft } {
-  const base = fromOutline(baseOutline);
-  const next = fromOutline(theirs);
   const { added, deleted, moved } = stepChanges(base.sections, draft.sections);
   const out: Draft = { ...next, accept_changed: draft.accept_changed };
   for (const key of LISTS) {
@@ -272,4 +280,57 @@ export function rebase(
   const unchanged =
     !Object.keys(steps).length && !out.accept_changed && out.sections === next.sections && LISTS.every((k) => out[k] === next[k]);
   return { base: next, draft: unchanged ? next : out };
+}
+
+/**
+ * A draft of the undo history, after `sent` was saved as `saved`: the same
+ * guide, now told against the saved one. `before` is what the save replaced or
+ * deleted, `written` the content it left.
+ */
+export function carrySaved(
+  draft: Draft,
+  sent: Draft,
+  saved: Draft,
+  before: ReadonlyMap<string, GuideStep>,
+  written: ReadonlyMap<string, GuideStep>,
+): Draft {
+  if (draft === sent) return saved;
+  const out: Draft = { ...draft, reserved: saved.reserved, steps: {} };
+  // Changed files are accepted for good.
+  delete out.accept_changed;
+  for (const key of LISTS) {
+    if (draft[key] === sent[key] || same(draft[key], saved[key])) Object.assign(out, { [key]: saved[key] });
+  }
+  if (draft.sections === sent.sections || same(draft.sections, saved.sections)) out.sections = saved.sections;
+  const unsaved = (step: GuideStep) => {
+    const now = written.get(step.id);
+    return !now || !same(stepIn(draft, step), now);
+  };
+  for (const step of Object.values(draft.steps)) if (unsaved(step)) out.steps[step.id] = step;
+  const listed = new Set(draft.sections.flatMap((s) => s.steps));
+  for (const step of before.values()) {
+    if (listed.has(step.id) && !draft.steps[step.id] && unsaved(step)) out.steps[step.id] = step;
+  }
+  const unchanged =
+    !Object.keys(out.steps).length && out.sections === saved.sections && LISTS.every((k) => out[k] === saved[k]);
+  return unchanged ? saved : out;
+}
+
+/** A draft of the undo history, after someone else's version was taken. Only
+ * what can no longer apply is dropped: changes to steps they changed, unless
+ * they are kept as `mine`. */
+export function carryOver(draft: Draft, from: Base, to: Base, choices: Record<string, Choice> = {}): Draft {
+  if (draft === from.draft) return to.draft;
+  const was = summaries(from.outline);
+  const now = summaries(to.outline);
+  const { deleted } = stepChanges(from.draft.sections, draft.sections);
+  const steps = { ...draft.steps };
+  const picked = { ...choices };
+  for (const [id, step] of was) {
+    if (choices[id] === "mine" || now.get(id)?.version === step.version) continue;
+    delete steps[id];
+    if (deleted.has(id)) picked[id] = "theirs";
+  }
+  const carried = rebase(from.outline, { ...draft, steps }, to.outline, picked, from.draft, to.draft);
+  return carried.draft === carried.base ? to.draft : carried.draft;
 }

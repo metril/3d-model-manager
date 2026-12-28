@@ -1,6 +1,6 @@
 /** The assembly guide editor: the guide's outline, the steps being looked at,
  * and a draft of what was changed, saved as operations. */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { Link, getRouteApi, useBlocker } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2Icon, PlayIcon, TriangleAlertIcon } from "lucide-react";
@@ -25,6 +25,7 @@ import { useModel } from "@/api/library";
 import type {
   GuideMotionAction,
   GuideOutline,
+  GuideStep,
   GuideStepFull,
   GuideStepsPage,
   GuideWarning,
@@ -50,9 +51,12 @@ import { PartsTab } from "@/components/guide-editor/PartsTab";
 import {
   applied,
   buildOps,
+  carryOver,
+  carrySaved,
   conflicts,
-  rebase,
+  stepChanges,
   stepsToRewrite,
+  type Base,
   type Choice,
   type Conflict,
 } from "@/components/guide-editor/patch";
@@ -117,14 +121,19 @@ export function GuideEditorPage() {
   );
 }
 
-interface Base {
-  /** `null`: nothing written yet. */
-  outline: GuideOutline | null;
-  /** The draft of that outline, unchanged. */
-  draft: Draft;
+const baseOf = (outline: GuideOutline | null): Base => ({ outline, draft: fromOutline(outline) });
+
+/** Each draft is carried over once, so the same one stays the same. */
+function memo(map: (draft: Draft) => Draft) {
+  const done = new Map<Draft, Draft>();
+  return (draft: Draft) => {
+    let out = done.get(draft);
+    if (!out) done.set(draft, (out = map(draft)));
+    return out;
+  };
 }
 
-const baseOf = (outline: GuideOutline | null): Base => ({ outline, draft: fromOutline(outline) });
+const contentOf = ({ section: _section, version: _version, ...step }: GuideStepFull): GuideStep => step;
 
 interface Clash {
   from: Base;
@@ -170,7 +179,7 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
   if (!dirty && !saving && outline && outline.version > (base.outline?.version ?? 0)) {
     const next = baseOf(outline);
     setBase(next);
-    dispatch({ type: "reset", draft: next.draft });
+    dispatch({ type: "carry", map: memo((d) => carryOver(d, base, next)) });
   }
   /** The same version as the draft's, with its latest statuses and count. */
   const live = outline && outline.version === base.outline?.version ? outline : base.outline;
@@ -180,9 +189,23 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
   const motion = useGuideMotion(revisionId);
   const [moves, setMoves] = useState(() => ({ from: motion.actions, all: motion.actions }));
   if (moves.from !== motion.actions) setMoves({ from: motion.actions, all: new Map([...moves.all, ...motion.actions]) });
-  // As text: typing elsewhere in a changed step leaves the preview alone.
+  // As text: only a change to what moves draws the preview again.
   const edits = JSON.stringify(
-    Object.values(draft.steps).map((s) => [s.id, s.actions.map(({ id, adds, moves, camera }) => ({ id, adds, moves, camera }))]),
+    Object.values(draft.steps).flatMap((s) => {
+      const actions = s.actions.map(({ id, adds, moves, camera }) => ({ id, adds, moves, camera }));
+      const was = known.get(s.id)?.actions;
+      const same =
+        was?.length === actions.length &&
+        actions.every((a, i) => {
+          const old = moves.all.get(a.id);
+          return (
+            a.id === was[i] &&
+            old &&
+            JSON.stringify([a.adds, a.moves, a.camera]) === JSON.stringify([old.adds, old.moves, old.camera])
+          );
+        });
+      return same ? [] : [[s.id, actions]];
+    }),
   );
   const preview = useMemo(() => {
     const changed = new Map(JSON.parse(edits) as [string, Omit<GuideMotionAction, "step">[]][]);
@@ -215,7 +238,8 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
   // The step being looked at and its neighbours.
   const around = [at, at + 1, at - 1]
     .flatMap((i) => view.steps[i]?.id ?? [])
-    .filter((id) => !draft.steps[id])
+    // Also when the draft holds it: the request stays put at its first edit.
+    .filter((id) => known.has(id))
     .join();
   const wanted = useMemo(() => (around ? around.split(",") : []), [around]);
   const loaded = useGuideSteps(revisionId, wanted);
@@ -226,6 +250,14 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
     setStepId(id);
     setOpenId(actionId ?? null);
   }, []);
+
+  const pickStep = useCallback(
+    (id: string) => {
+      selectStep(id);
+      setPane("actions");
+    },
+    [selectStep],
+  );
 
   // The stage holds the open action at its start.
   const hasStage = assembly !== null;
@@ -289,7 +321,12 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
       if (s.hardware.some((u) => items.has(u.item)) || s.parts.some((u) => parts.has(u.part))) out.add(s.id);
     return out;
   }, [counts, listed, view]);
-  const warned = problems.length ? new Set([...warnedSteps, ...problems.flatMap((p) => p.where.step ?? [])]) : warnedSteps;
+  // As text, so that the list is only drawn again when a mark changes.
+  const troubled = problems.flatMap((p) => p.where.step ?? []).join();
+  const warned = useMemo(
+    () => (troubled ? new Set([...warnedSteps, ...troubled.split(",")]) : warnedSteps),
+    [warnedSteps, troubled],
+  );
 
   function jump(where: Where) {
     setFocus(where.part ?? where.item ?? where.tool ?? null);
@@ -301,18 +338,13 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
     setPane(where.action ? "actions" : where.step ? "extras" : "list");
   }
 
-  const latest = useRef(draft);
-  useLayoutEffect(() => {
-    latest.current = draft;
-  });
-
-  function adopt(next: Base, carried: Draft) {
+  function adopt(next: Base, map: (draft: Draft) => Draft) {
     setBase(next);
-    dispatch({ type: "reset", draft: carried });
+    dispatch({ type: "carry", map });
     queryClient.setQueryData(outlineKey(revisionId), next.outline);
   }
 
-  /** The content of steps the draft never opened that have to be written. */
+  /** The content of steps the draft never opened. */
   async function readSteps(from: Base, ids: string[]) {
     const out: GuideStepFull[] = [];
     for (let i = 0; i < ids.length; i += STEPS_PER_REQUEST) {
@@ -325,22 +357,36 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
   }
 
   async function write(from: Base, sent: Draft) {
-    const others = await readSteps(from, stepsToRewrite(from.draft, sent, from.outline));
+    const old = summaries(from.outline);
+    const cached = (id: string) => queryClient.getQueryData<GuideStepFull>(stepKey(revisionId, id, old.get(id)?.version));
+    const rewrite = stepsToRewrite(from.draft, sent, from.outline);
+    // What the save replaces or deletes, so that it can still be undone.
+    const replaced = [
+      ...new Set([
+        ...Object.keys(sent.steps).filter((id) => old.has(id)),
+        ...rewrite,
+        ...stepChanges(from.draft.sections, sent.sections).deleted,
+      ]),
+    ];
+    const read = await readSteps(from, replaced.filter((id) => !cached(id)));
+    const before = new Map([...replaced.flatMap((id) => cached(id) ?? []), ...read].map((s) => [s.id, contentOf(s)]));
+    const others = rewrite.map((id) => before.get(id)!);
     const operations = buildOps(from.draft, sent, others);
-    if (!operations.length) return adopt(from, from.draft);
+    if (!operations.length) return adopt(from, (d) => (d === sent ? from.draft : d));
     const out = await patch.mutateAsync({
       patch: { operations, accept_changed: sent.accept_changed },
       version: from.outline?.version ?? emptiedGuideVersion(revisionId) ?? 0,
     });
     const next = baseOf(applied(from.outline, sent, out, true));
     // What was written is what the server holds: nothing to read again.
-    const before = summaries(from.outline);
+    const written = new Map<string, GuideStep>();
     for (const { id, section, version } of out.steps) {
-      const content =
-        (sent.steps[id] && stepIn(sent, sent.steps[id])) ??
-        others.find((s) => s.id === id) ??
-        queryClient.getQueryData<GuideStepFull>(stepKey(revisionId, id, before.get(id)?.version));
-      if (content) queryClient.setQueryData(stepKey(revisionId, id, version), { ...content, section, version });
+      const step = sent.steps[id] ?? others.find((s) => s.id === id);
+      const moved = step ? undefined : cached(id);
+      const content = step ? stepIn(sent, step) : moved && contentOf(moved);
+      if (!content) continue;
+      written.set(id, content);
+      queryClient.setQueryData(stepKey(revisionId, id, version), { ...content, section, version });
     }
     setMoves((m) => {
       const all = new Map(m.all);
@@ -348,8 +394,8 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
         for (const { id, adds, moves, camera } of step.actions) all.set(id, { id, step: step.id, adds, moves, camera });
       return { from: m.from, all };
     });
-    // Anything done while the request was out is carried over.
-    adopt(next, latest.current === sent ? next.draft : rebase(from.outline, latest.current, next.outline).draft);
+    // Also carries over anything done while the request was out.
+    adopt(next, memo((d) => carrySaved(d, sent, next.draft, before, written)));
     toast.success(t("guideEditor.saved"));
   }
 
@@ -373,11 +419,12 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
           const list = conflicts(from.outline, sent, theirs);
           if (list.length) return setClash({ from, theirs, list, choices: {} });
           // None of my steps changed there: theirs is taken and mine saved again.
-          const carried = rebase(from.outline, sent, theirs);
-          from = { outline: theirs, draft: carried.base };
-          sent = carried.draft;
-          latest.current = sent;
-          adopt(from, sent);
+          const next = baseOf(theirs);
+          const before = from;
+          const map = memo((d) => carryOver(d, before, next));
+          sent = map(sent);
+          from = next;
+          adopt(from, map);
         }
       }
     } catch (error) {
@@ -388,12 +435,12 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
   }
 
   function resolve({ from, theirs, choices }: Clash) {
-    const carried = rebase(from.outline, draft, theirs, choices);
-    const next = { outline: theirs, draft: carried.base };
+    const next = baseOf(theirs);
+    const map = memo((d) => carryOver(d, from, next, choices));
+    const carried = map(draft);
     setClash(null);
-    latest.current = carried.draft;
-    adopt(next, carried.draft);
-    void submit(next, carried.draft);
+    adopt(next, map);
+    void submit(next, carried);
   }
 
   useEffect(() => {
@@ -508,10 +555,7 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
               <StepList
                 stepId={current?.id ?? null}
                 warned={warned}
-                onSelect={(id) => {
-                  selectStep(id);
-                  setPane("actions");
-                }}
+                onSelect={pickStep}
               />
             </nav>
             <div className={cn("@container min-h-0 overflow-y-auto border-border max-lg:flex-1 lg:col-start-2 lg:row-start-2 lg:border-t", pane !== "extras" && "max-lg:hidden")}>

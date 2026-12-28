@@ -119,6 +119,14 @@ export function summaries(outline: Pick<GuideOutline, "sections"> | null | undef
   return new Map(outline?.sections.flatMap((s) => s.steps.map((x) => [x.id, x] as const)));
 }
 
+// The same object for an unchanged step, so its rows are left alone.
+const summed = new WeakMap<GuideStep, GuideStepSummary>();
+function cachedSummary(step: GuideStep): GuideStepSummary {
+  let summary = summed.get(step);
+  if (!summary) summed.set(step, (summary = summaryOf(step)));
+  return summary;
+}
+
 /** What every step amounts to now: the outline's summaries and the changed ones. */
 export function viewOf(draft: Draft, base: ReadonlyMap<string, GuideStepSummary>): View {
   const parts = new Set(draft.parts.map((p) => p.id));
@@ -128,7 +136,7 @@ export function viewOf(draft: Draft, base: ReadonlyMap<string, GuideStepSummary>
     ...section,
     steps: section.steps.flatMap((id) => {
       const edited = draft.steps[id];
-      let summary = edited ? summaryOf(edited) : base.get(id);
+      let summary = edited ? cachedSummary(edited) : base.get(id);
       if (!summary) return [];
       if (summary.parts.some((u) => !parts.has(u.part)) || summary.hardware.some((u) => !items.has(u.item))) {
         summary = {
@@ -336,6 +344,15 @@ export function fillFromAssembly(draft: Draft, components: FillComponent[]): { d
 
 const LIMIT = 200;
 
+function sameDraft(a: Draft, b: Draft): boolean {
+  const same = (x: unknown, y: unknown) => x === y || JSON.stringify(x) === JSON.stringify(y);
+  return (
+    a === b ||
+    (a.accept_changed === b.accept_changed &&
+      (["notes", "parts", "items", "tools", "sections", "steps"] as const).every((k) => same(a[k], b[k])))
+  );
+}
+
 export interface History {
   past: Draft[];
   present: Draft;
@@ -349,7 +366,8 @@ export type HistoryAction =
   | { type: "commit" }
   | { type: "undo" }
   | { type: "redo" }
-  | { type: "reset"; draft: Draft };
+  /** The saved guide changed under the history: every draft is told again. */
+  | { type: "carry"; map: (draft: Draft) => Draft };
 
 export const newHistory = (draft: Draft): History => ({ past: [], present: draft, future: [], merge: null });
 
@@ -375,8 +393,18 @@ export function historyReducer(state: History, action: HistoryAction): History {
       if (!next) return state;
       return { past: [...state.past, state.present], present: next, future, merge: null };
     }
-    case "reset":
-      return newHistory(action.draft);
+    case "carry": {
+      const present = action.map(state.present);
+      // Drafts that now say the same would be undo steps that do nothing.
+      const distinct = (drafts: Draft[], after: Draft) =>
+        drafts.map(action.map).filter((d, i, all) => !sameDraft(d, i ? all[i - 1] : after));
+      return {
+        past: distinct([...state.past].reverse(), present).reverse(),
+        present,
+        future: distinct(state.future, present),
+        merge: null,
+      };
+    }
   }
 }
 
