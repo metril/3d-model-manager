@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import type { GuideOut, HardwareOut } from "@/api/types";
-import { action, guide } from "@/components/viewer/guide/fixtures.test-util";
-import { applyCount, draftProblems, draftWarnings } from "./checks";
+import type { GuideOperation, GuideOutline, GuideStep, HardwareOut } from "@/api/types";
+import { action } from "@/components/viewer/guide/fixtures.test-util";
+import { applyCount, countWarnings, draftProblems } from "./checks";
 import {
+  EMPTY_DRAFT,
   addStep,
   duplicateStep,
   emptyStep,
   fillFromAssembly,
-  fromGuide,
+  fromOutline,
   historyReducer,
   moveAction,
   moveSection,
@@ -16,110 +17,231 @@ import {
   newHistory,
   newId,
   removeEntry,
+  removeSection,
   removeStep,
-  stepsOf,
-  toGuideIn,
+  summaries,
+  summaryOf,
   updateAction,
+  updateStep,
+  viewOf,
   type Draft,
   type HistoryAction,
 } from "./draft";
+import { applied, buildOps, conflicts, rebase, stepsToRewrite } from "./patch";
 import { defaultPath, moveStart, readSimple, setSimple, startAxis } from "./paths";
 
 const hardware = { id: 7, name: "Screw, socket head, M3 x 8" } as HardwareOut;
+const step = (id: string, over: Partial<GuideStep> = {}): GuideStep => ({ ...emptyStep(id, id), ...over });
 
-function saved(): GuideOut {
-  const out = guide([action("a1", { camera: { direction: [0, 0, 1] } })], [action("a2")]);
-  out.sections.push({ id: "t", title: "T", steps: [] });
-  out.sections[0].steps[0].hardware = [{ item: "i1", quantity: 4, where: "rails" }];
-  out.sections[0].steps[0].parts = [{ part: "p1", quantity: 1 }];
-  out.sections[0].steps[0].text = "Hi";
-  out.notes = [{ id: "n", title: "N", text: "" }];
-  out.tools = [{ id: "t1", name: "Driver", used_for: null }];
-  out.parts = [{ id: "p1", name: "rail", ref: { path: "rail.stl", part: null }, quantity: 1, status: "changed", file_id: 3 }];
-  out.items = [
-    { id: "i1", hardware_id: 7, name: hardware.name, quantity: 3, hardware, unit_cost: 0.1 },
-    { id: "i2", name: "Pi", quantity: 1, hardware: null },
-  ];
-  return out;
+const first = step("s0", { actions: [action("a1")], hardware: [{ item: "i1", quantity: 4 }], parts: [{ part: "p1", quantity: 1 }] });
+
+function saved(sections: Record<string, string[]> = { s: ["s0", "s1", "s2"], t: [] }): GuideOutline {
+  return {
+    version: 1,
+    revision_id: 1,
+    can_edit: true,
+    warning_count: 0,
+    notes: [{ id: "n", title: "N", text: "" }],
+    tools: [],
+    parts: [{ id: "p1", name: "rail", ref: { path: "rail.stl", part: null }, quantity: 1, status: "ok", file_id: 3 }],
+    items: [
+      { id: "i1", hardware_id: 7, name: hardware.name, quantity: 3, hardware },
+      { id: "i2", name: "Pi", quantity: 1, hardware: null },
+    ],
+    sections: Object.entries(sections).map(([id, steps]) => ({
+      id,
+      title: id,
+      steps: steps.map((x) => ({ ...summaryOf(x === "s0" ? first : step(x)), version: 1 })),
+    })),
+  };
 }
 
-const ids = (draft: Draft) => draft.sections.map((s) => s.steps.map((x) => x.id));
+const ids = (draft: Draft) => draft.sections.map((s) => s.steps);
 const components = [
   { id: "c1", name: "rail", ref: { path: "rail.stl", part: null }, placements: [{}, {}] },
   { id: "c2", name: "cover", ref: { path: "cover.stl", part: null } },
 ];
 
-describe("conversion", () => {
-  it("loses nothing on the way to GuideIn", () => {
-    const out = saved();
-    const body = toGuideIn(fromGuide(out));
-    expect(body).toEqual({
-      notes: out.notes,
-      parts: [{ id: "p1", name: "rail", ref: { path: "rail.stl", part: null }, quantity: 1 }],
-      items: [
-        { id: "i1", hardware_id: 7, name: null, quantity: 3, unit_cost: 0.1 },
-        { id: "i2", name: "Pi", quantity: 1 },
-      ],
-      tools: out.tools,
-      sections: out.sections,
-    });
+/** The server's side of the operations on order. */
+function order(start: Draft, ops: GuideOperation[]) {
+  let sections = start.sections.map((s) => ({ ...s, steps: [...s.steps] }));
+  const find = (id: string) => sections.find((s) => s.id === id)!;
+  const drop = (step: string) => sections.forEach((s) => (s.steps = s.steps.filter((x) => x !== step)));
+  const place = <T,>(list: T[], value: T, position?: number | null) => {
+    expect(position ?? list.length).toBeLessThanOrEqual(list.length);
+    list.splice(position ?? list.length, 0, value);
+  };
+  for (const op of ops) {
+    if (op.op === "put_section") {
+      const found = sections.find((s) => s.id === op.section.id);
+      if (found) found.title = op.section.title;
+      else place(sections, { ...op.section, steps: [] }, op.position);
+    } else if (op.op === "move_section") {
+      const moving = find(op.section);
+      sections = sections.filter((s) => s !== moving);
+      place(sections, moving, op.position);
+    } else if (op.op === "delete_section") {
+      expect(find(op.section).steps).toEqual([]);
+      sections = sections.filter((s) => s.id !== op.section);
+    } else if (op.op === "delete_step") drop(op.step);
+    else if (op.op === "move_step") {
+      drop(op.step);
+      place(find(op.section).steps, op.step, op.position);
+    } else if (op.op === "put_step") {
+      const home = sections.find((s) => s.steps.includes(op.step.id));
+      if (home) expect(home.id).toBe(op.section);
+      else place(find(op.section).steps, op.step.id, op.position);
+    }
+  }
+  return sections;
+}
+
+describe("draft", () => {
+  it("holds no content until a step is changed, and sends only that", () => {
+    const base = fromOutline(saved());
+    expect(base.steps).toEqual({});
+    expect(base.items[0].name).toBeNull();
+    expect(buildOps(base, base)).toEqual([]);
+    const draft = updateStep(base, step("s1"), (s) => ({ ...s, title: "x", warnings: ["", "w"] }));
+    expect(buildOps(base, draft)).toEqual([{ op: "put_step", section: "s", step: { ...step("s1"), title: "x", warnings: ["w"] } }]);
   });
 
-  it("keeps a name of one's own, and drops empty warnings", () => {
-    const out = saved();
-    out.items[0].name = "Rail screw";
-    out.sections[0].steps[0].warnings = ["Careful", "  "];
-    const body = toGuideIn(fromGuide(out));
-    expect(body.items[0].name).toBe("Rail screw");
-    expect(body.sections[0].steps[0].warnings).toEqual(["Careful"]);
-  });
-});
-
-describe("edits", () => {
-  it("moves steps within and across sections", () => {
-    let draft = fromGuide(saved());
-    draft = moveStep(draft, "step1", "s", 0);
-    expect(ids(draft)).toEqual([["step1", "step0"], []]);
-    draft = moveStep(draft, "step0", "t", 5);
-    expect(ids(draft)).toEqual([["step1"], ["step0"]]);
-    expect(moveStep(draft, "gone", "t", 0)).toBe(draft);
-    expect(moveSection(draft, "t", -1).sections[0].id).toBe("t");
-    expect(moveSection(draft, "s", -1).sections[0].id).toBe("s");
+  it("moves and deletes unopened steps by id", () => {
+    const base = fromOutline(saved());
+    expect(buildOps(base, moveStep(base, "s2", "t", 0))).toEqual([{ op: "move_step", step: "s2", section: "t", position: 0 }]);
+    expect(buildOps(base, moveStep(base, "s0", "s", 2))).toEqual([{ op: "move_step", step: "s0", section: "s", position: 2 }]);
+    expect(buildOps(base, removeStep(base, "s1"))).toEqual([{ op: "delete_step", step: "s1" }]);
+    expect(buildOps(base, removeSection(base, "s")).map((o) => o.op)).toEqual([
+      "delete_step",
+      "delete_step",
+      "delete_step",
+      "delete_section",
+    ]);
   });
 
-  it("adds, duplicates and removes with ids that fit and never collide", () => {
-    let draft = fromGuide(saved());
+  it("leaves the server with the draft's order after any edits", () => {
+    let seed = 7;
+    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const base = fromOutline(saved({ a: ["1", "2", "3", "4"], b: ["5", "6"], c: [], d: ["7", "8", "9"] }));
+    for (let run = 0; run < 400; run++) {
+      let draft = base;
+      for (let n = 0; n < 1 + random(8); n++) {
+        const all = ids(draft).flat();
+        const section = draft.sections[random(draft.sections.length)]?.id;
+        const one = all[random(all.length)];
+        const kind = random(7);
+        if (kind < 3 && one && section) draft = moveStep(draft, one, section, random(5));
+        else if (kind === 3 && one) draft = removeStep(draft, one);
+        else if (kind === 4 && section) draft = addStep(draft, section, step(newId(draft, "step")));
+        else if (kind === 5 && section) draft = moveSection(draft, section, random(2) ? 1 : -1);
+        else if (kind === 6 && section && random(2)) draft = removeSection(draft, section);
+      }
+      expect(order(base, buildOps(base, draft))).toEqual(draft.sections);
+    }
+  });
+
+  it("removes a part or item from unopened steps at the save", () => {
+    const base = fromOutline(saved());
+    const draft = removeEntry(removeEntry(base, "items", "i1"), "parts", "p1");
+    expect(stepsToRewrite(base, draft, saved())).toEqual(["s0"]);
+    expect(viewOf(draft, summaries(saved())).byId.get("s0")).toMatchObject({ hardware: [], parts: [] });
+    const put = buildOps(base, draft, [first]).find((o) => o.op === "put_step");
+    expect(put).toMatchObject({ step: { id: "s0", hardware: [], parts: [] } });
+  });
+
+  it("keeps ids apart from those of unopened steps", () => {
+    let draft = fromOutline(saved());
+    expect(draft.reserved.has("a1")).toBe(true);
     const made = new Set<string>();
     for (let i = 0; i < 200; i++) made.add(newId(draft, "action"));
     expect(made.size).toBe(200);
     for (const id of made) expect(id).toMatch(/^[a-z0-9][a-z0-9_-]{0,63}$/);
-    draft = addStep(draft, "t", emptyStep("new", "New"));
-    draft = duplicateStep(draft, "step0", "copy");
-    const actions = stepsOf(draft).flatMap((s) => s.actions.map((a) => a.id));
-    expect(new Set(actions).size).toBe(actions.length);
-    expect(ids(removeStep(draft, "copy"))).toEqual([["step0", "step1"], ["new"]]);
-  });
-
-  it("removes a part or item from the steps too", () => {
-    let draft = removeEntry(fromGuide(saved()), "items", "i1");
-    draft = removeEntry(draft, "parts", "p1");
-    expect(stepsOf(draft)[0]).toMatchObject({ hardware: [], parts: [] });
-    expect(draft.items.map((i) => i.id)).toEqual(["i2"]);
+    draft = duplicateStep(draft, first, "copy");
+    expect(ids(draft)[0]).toEqual(["s0", "copy", "s1", "s2"]);
+    expect(draft.steps.copy.actions[0].id).not.toBe("a1");
   });
 
   it("edits and reorders actions", () => {
-    let draft = fromGuide(guide([action("a1"), action("a2")]));
-    draft = moveAction(draft, "step0", "a2", 0);
-    draft = updateAction(draft, "a1", (a) => ({ ...a, text: "x" }));
-    expect(stepsOf(draft)[0].actions.map((a) => a.text)).toEqual(["a2", "x"]);
+    const two = step("s1", { actions: [action("a1"), action("a2")] });
+    let draft = moveAction(fromOutline(saved()), two, "a2", 0);
+    draft = updateAction(draft, two, "a1", (a) => ({ ...a, text: "x" }));
+    expect(draft.steps.s1.actions.map((a) => a.text)).toEqual(["x", "a2"].reverse());
   });
 
   it("fills the missing printed parts and leaves quantities", () => {
-    const draft = fromGuide(saved());
+    const draft = fromOutline(saved());
     const filled = fillFromAssembly(draft, components);
     expect(filled.added).toBe(1);
     expect(filled.draft.parts.map((p) => [p.name, p.quantity])).toEqual([["rail", 1], ["cover", 1]]);
     expect(fillFromAssembly(filled.draft, components).draft).toBe(filled.draft);
+  });
+
+  it("gives the outline a save leaves", () => {
+    const base = fromOutline(saved());
+    const draft = moveStep(updateStep(base, step("s1"), (s) => ({ ...s, title: "x" })), "s1", "t", 0);
+    const out = applied(saved(), draft, {
+      version: 2,
+      revision_id: 1,
+      removed: [],
+      warnings: [],
+      steps: [{ ...summaryOf(draft.steps.s1), version: 2, section: "t" }],
+    }, true);
+    expect(out.sections[1].steps).toEqual([{ ...summaryOf(draft.steps.s1), version: 2 }]);
+    expect(out.sections[0].steps.map((s) => s.id)).toEqual(["s0", "s2"]);
+  });
+});
+
+describe("another's save", () => {
+  const theirs = (change: (o: GuideOutline) => void) => {
+    const out = saved();
+    out.version = 2;
+    change(out);
+    return out;
+  };
+
+  it("is taken silently when it touched none of my steps", () => {
+    const draft = updateStep(fromOutline(saved()), step("s1"), (s) => ({ ...s, title: "mine" }));
+    const other = theirs((o) => {
+      o.sections[0].steps[2].version = 2;
+      o.tools = [{ id: "t", name: "Driver" }];
+    });
+    expect(conflicts(saved(), draft, other)).toEqual([]);
+    const out = rebase(saved(), draft, other);
+    expect(out.draft.tools).toBe(out.base.tools);
+    expect(buildOps(out.base, out.draft).map((o) => o.op)).toEqual(["put_step"]);
+  });
+
+  it("merges the lists by entry", () => {
+    const draft = removeEntry(fromOutline(saved()), "items", "i2");
+    const other = theirs((o) => (o.items = [...o.items, { id: "i3", name: "Fan", quantity: 1, hardware: null }]));
+    expect(rebase(saved(), draft, other).draft.items.map((i) => i.id)).toEqual(["i1", "i3"]);
+  });
+
+  it("asks about steps changed on both sides, each way round", () => {
+    let draft = updateStep(fromOutline(saved()), step("s1"), (s) => ({ ...s, title: "mine" }));
+    draft = updateStep(draft, step("s2"), (s) => ({ ...s, title: "kept" }));
+    draft = removeStep(draft, "s0");
+    const other = theirs((o) => {
+      o.sections[0].steps[0].version = 2;
+      o.sections[0].steps[1].version = 2;
+      o.sections[0].steps.splice(2, 1);
+    });
+    expect(conflicts(saved(), draft, other).map((c) => [c.id, c.mine, c.theirs])).toEqual([
+      ["s0", "deleted", "edited"],
+      ["s1", "edited", "edited"],
+      ["s2", "edited", "deleted"],
+    ]);
+    const mine = rebase(saved(), draft, other, { s0: "mine", s1: "mine", s2: "mine" });
+    expect(order(mine.base, buildOps(mine.base, mine.draft))[0].steps).toEqual(["s1", "s2"]);
+    const given = rebase(saved(), draft, other, { s0: "theirs", s1: "theirs", s2: "theirs" });
+    expect(given.draft).toBe(given.base);
+  });
+
+  it("brings back a section of mine they deleted", () => {
+    const draft = addStep(fromOutline(saved()), "t", step("new"));
+    const other = theirs((o) => o.sections.pop());
+    const out = rebase(saved(), draft, other);
+    expect(order(out.base, buildOps(out.base, out.draft)).map((s) => s.steps)).toEqual([["s0", "s1", "s2"], ["new"]]);
   });
 });
 
@@ -129,7 +251,7 @@ describe("history", () => {
     merge,
     change: (d) => ({ ...d, notes: [{ id: "n", title, text: "" }] }),
   });
-  const run = (...actions: HistoryAction[]) => actions.reduce(historyReducer, newHistory(fromGuide(null)));
+  const run = (...actions: HistoryAction[]) => actions.reduce(historyReducer, newHistory(EMPTY_DRAFT));
 
   it("undoes and redoes", () => {
     const state = run(rename("a"), rename("b"), { type: "undo" });
@@ -169,18 +291,16 @@ describe("paths", () => {
 });
 
 describe("checks", () => {
-  it("counts for the draft, with the number to use", () => {
-    const out = saved();
-    const draft = fromGuide(out);
-    const warnings = draftWarnings(draft, components, new Set(), out);
-    expect(warnings.map((w) => w.code)).toEqual(["file_changed", "part_count", "item_count", "item_unused", "component_unused", "component_unused"]);
-    const fixed = warnings.reduce(applyCount, draft);
-    expect(fixed.parts[0].quantity).toBe(2);
-    expect(fixed.items[0].quantity).toBe(4);
+  it("counts from the summaries and the draft, with the number to use", () => {
+    const base = fromOutline(saved());
+    const counts = countWarnings(base, viewOf(base, summaries(saved())), components);
+    expect(counts.map((w) => [w.code, w.used])).toEqual([["part_count", 2], ["item_count", 4]]);
+    const fixed = counts.reduce(applyCount, base);
+    expect([fixed.parts[0].quantity, fixed.items[0].quantity]).toEqual([2, 4]);
   });
 
   it("names what a save would refuse", () => {
-    const draft = fromGuide(guide([action("a1", { text: " " })]));
-    expect(draftProblems(draft)).toEqual([{ code: "actionText", where: { section: "s", step: "step0", action: "a1" } }]);
+    const draft = updateStep(fromOutline(saved()), step("s1"), (s) => ({ ...s, actions: [action("a9", { text: " " })] }));
+    expect(draftProblems(draft)).toEqual([{ code: "actionText", where: { section: "s", step: "s1", action: "a9" } }]);
   });
 });

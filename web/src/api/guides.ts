@@ -11,10 +11,8 @@ import {
 
 import { api, ApiError } from "@/api/client";
 import type {
-  GuideIn,
   GuideMotionAction,
   GuideMotionPage,
-  GuideOut,
   GuideOutline,
   GuidePatchIn,
   GuidePatchOut,
@@ -27,7 +25,6 @@ import type {
 
 // Under "models", like the assembly: what refreshes a model refreshes this.
 export const guideKey = (revisionId: number | undefined) => ["models", "guide", revisionId] as const;
-const queryKey = guideKey;
 
 /** Versions whose guide was emptied: it reads as none, yet saving over it
  * takes its version. */
@@ -49,38 +46,8 @@ async function fetchOrNone<T>(revisionId: number, path: string, signal?: AbortSi
   }
 }
 
-export const fetchGuide = (revisionId: number, signal?: AbortSignal) => fetchOrNone<GuideOut>(revisionId, "", signal);
 export const fetchGuideOutline = (revisionId: number, signal?: AbortSignal) =>
   fetchOrNone<GuideOutline>(revisionId, "/outline", signal);
-
-export function useGuide(revisionId: number | undefined) {
-  return useQuery({
-    queryKey: queryKey(revisionId),
-    queryFn: ({ signal }) => fetchGuide(revisionId!, signal),
-    enabled: revisionId !== undefined,
-    retry: false,
-  });
-}
-
-/** Writes the whole document. `version` is what was loaded, `null` to create. */
-export function useSaveGuide(revisionId: number) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    // The editor shows its own errors, and words a conflict itself.
-    meta: { silentError: true },
-    mutationFn: ({ guide, version }: { guide: GuideIn; version: number | null }) => {
-      const current = version ?? emptiedGuideVersion(revisionId);
-      return api.put<GuideOut>(`/revisions/${revisionId}/guide`, guide, {
-        headers: current === null ? { "If-None-Match": "*" } : { "If-Match": `"v${current}"` },
-      });
-    },
-    onSuccess: (saved) => {
-      emptied.delete(revisionId);
-      queryClient.setQueryData(queryKey(revisionId), saved);
-      void queryClient.invalidateQueries({ queryKey: outlineKey(revisionId) });
-    },
-  });
-}
 
 export const progressKey = (revisionId: number | undefined) => ["guide-progress", revisionId] as const;
 /** One guide's ticks reach the server in the order they were made. */
@@ -156,7 +123,7 @@ export function useResetGuideProgress(revisionId: number) {
 
 export const outlineKey = (revisionId: number | undefined) => [...guideKey(revisionId), "outline"] as const;
 export const warningsKey = (revisionId: number | undefined) => ["guide-warnings", revisionId] as const;
-const stepKey = (revisionId: number, id: string, version: number | undefined) =>
+export const stepKey = (revisionId: number, id: string, version: number | undefined) =>
   ["guide-step", revisionId, id, version] as const;
 
 /** `null`: the version has no guide. */
@@ -325,6 +292,7 @@ export function usePatchGuide(revisionId: number) {
     mutationFn: ({ patch, version }: { patch: GuidePatchIn; version: number }) =>
       api.patch<GuidePatchOut>(`/revisions/${revisionId}/guide`, patch, { headers: { "If-Match": `"v${version}"` } }),
     onSuccess: () => {
+      emptied.delete(revisionId);
       void queryClient.invalidateQueries({ queryKey: guideKey(revisionId) });
       void queryClient.invalidateQueries({ queryKey: warningsKey(revisionId) });
     },

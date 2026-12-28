@@ -4,7 +4,7 @@ import { PencilIcon, PlusIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { useAuth } from "@/api/auth";
-import { useGuide } from "@/api/guides";
+import { useGuideOutline } from "@/api/guides";
 import type { ModelDetail } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { can, isOwnerOrAdmin } from "@/lib/permissions";
@@ -12,7 +12,7 @@ import { can, isOwnerOrAdmin } from "@/lib/permissions";
 export function EditGuideButton({ model, create = false, large = false }: { model: ModelDetail; create?: boolean; large?: boolean }) {
   const { t } = useTranslation();
   const me = useAuth().data;
-  const guide = useGuide(model.current_revision?.id).data;
+  const guide = useGuideOutline(model.current_revision?.id).data;
   const allowed =
     guide?.can_edit ??
     (model.current_revision != null && can(me, "library:write") && isOwnerOrAdmin(me, model.created_by_user_id));

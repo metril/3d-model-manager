@@ -1,5 +1,5 @@
 /** Left pane: sections and their numbered steps; drag to reorder and across. */
-import { useState } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   DndContext,
   KeyboardSensor,
@@ -15,14 +15,17 @@ import { CSS } from "@dnd-kit/utilities";
 import { ArrowDownIcon, ArrowUpIcon, GripVerticalIcon, PlusIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import type { GuideSection, GuideStep } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { useEditor } from "./context";
 import { useInView } from "./useInView";
-import { addSection, addStep, emptyStep, moveSection, moveStep, newId, removeSection, stepsOf, updateSection } from "./draft";
+import { addSection, addStep, emptyStep, moveSection, moveStep, newId, removeSection, updateSection, type ViewSection } from "./draft";
+
+// Constant: new options would give every row a new drag context on each edit.
+const POINTER = { activationConstraint: { distance: 4 } };
+const KEYBOARD = { coordinateGetter: sortableKeyboardCoordinates };
 
 export function StepList({
   stepId,
@@ -35,45 +38,52 @@ export function StepList({
   onSelect: (stepId: string) => void;
 }) {
   const { t } = useTranslation();
-  const { draft, edit } = useEditor();
+  const { draft, view, edit } = useEditor();
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+    useSensor(PointerSensor, POINTER),
+    useSensor(KeyboardSensor, KEYBOARD),
   );
-  const numbers = new Map(stepsOf(draft).map((s, i) => [s.id, i + 1]));
+  const numbers = new Map(view.steps.map((s, i) => [s.id, i + 1]));
+  // One function for every row, so an unchanged row isn't drawn again.
+  const select = useRef(onSelect);
+  useLayoutEffect(() => {
+    select.current = onSelect;
+  });
+  const pick = useCallback((id: string) => select.current(id), []);
 
   function drop({ active, over }: DragEndEvent) {
     if (!over || over.id === active.id) return;
-    const target = draft.sections.find((s) => s.id === over.id || s.steps.some((x) => x.id === over.id));
+    const target = draft.sections.find((s) => s.id === over.id || s.steps.includes(String(over.id)));
     if (!target) return;
-    const at = target.steps.findIndex((s) => s.id === over.id);
+    const at = target.steps.indexOf(String(over.id));
     edit((d) => moveStep(d, String(active.id), target.id, at < 0 ? target.steps.length : at));
   }
 
   return (
     <div className="space-y-3 p-3">
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={drop}>
-        {draft.sections.map((section, i) => (
+        {view.sections.map((section, i) => (
           <Section
             key={section.id}
             section={section}
             first={i === 0}
-            last={i === draft.sections.length - 1}
+            last={i === view.sections.length - 1}
             onAdd={() => {
               const id = newId(draft, "step");
               edit((d) => addStep(d, section.id, emptyStep(id, t("guideEditor.newStep"))));
               onSelect(id);
             }}
           >
-            <SortableContext items={section.steps.map((s) => s.id)} strategy={verticalListSortingStrategy}>
+            <SortableContext items={draft.sections[i].steps} strategy={verticalListSortingStrategy}>
               {section.steps.map((step) => (
                 <StepRow
                   key={step.id}
-                  step={step}
+                  id={step.id}
+                  title={step.title}
                   number={numbers.get(step.id)!}
                   selected={step.id === stepId}
                   warned={warned.has(step.id)}
-                  onSelect={() => onSelect(step.id)}
+                  onSelect={pick}
                 />
               ))}
             </SortableContext>
@@ -99,7 +109,7 @@ function Section({
   onAdd,
   children,
 }: {
-  section: GuideSection;
+  section: ViewSection;
   first: boolean;
   last: boolean;
   onAdd: () => void;
@@ -161,32 +171,39 @@ function Section({
   );
 }
 
-function StepRow({
-  step,
+const StepRow = memo(function StepRow({
+  id,
+  title,
   number,
   selected,
   warned,
   onSelect,
 }: {
-  step: GuideStep;
+  id: string;
+  title: string;
   number: number;
   selected: boolean;
   warned: boolean;
-  onSelect: () => void;
+  onSelect: (stepId: string) => void;
 }) {
   const { t } = useTranslation();
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
-    id: step.id,
+    id,
   });
-  const view = useInView();
+  const { ref: watch, ...view } = useInView();
+  // Stable, so a row drawn again keeps its observers.
+  const ref = useCallback(
+    (node: HTMLLIElement | null) => {
+      setNodeRef(node);
+      return watch(node);
+    },
+    [setNodeRef, watch],
+  );
   // Out of view a row is only its height; it stays a drag target.
   const shown = view.inView || selected || isDragging;
   return (
     <li
-      ref={(node) => {
-        setNodeRef(node);
-        view.ref(node);
-      }}
+      ref={ref}
       style={{ transform: CSS.Translate.toString(transform), transition, height: shown ? undefined : view.height }}
       className={cn(
         "grid grid-cols-[1.25rem_1.5rem_minmax(0,1fr)_1rem] items-center gap-1 rounded-lg px-1.5",
@@ -201,7 +218,7 @@ function StepRow({
             ref={setActivatorNodeRef}
             {...attributes}
             {...listeners}
-            aria-label={t("guideEditor.drag", { name: step.title })}
+            aria-label={t("guideEditor.drag", { name: title })}
             className="flex h-8 cursor-grab touch-none items-center justify-center rounded-sm text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
           >
             <GripVerticalIcon className="size-3.5" />
@@ -209,15 +226,15 @@ function StepRow({
           <button
             type="button"
             aria-current={selected ? "step" : undefined}
-            onClick={onSelect}
+            onClick={() => onSelect(id)}
             className="col-span-2 grid min-h-9 grid-cols-subgrid items-center py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
           >
             <span className={cn("tabular-nums", selected ? "text-primary" : "text-muted-foreground")}>{number}</span>
-            <span className="min-w-0 break-words">{step.title || t("guideEditor.untitled")}</span>
+            <span className="min-w-0 break-words">{title || t("guideEditor.untitled")}</span>
           </button>
           {warned && <TriangleAlertIcon className="size-3.5 text-amber-500" aria-label={t("guideEditor.toCheck")} />}
         </>
       )}
     </li>
   );
-}
+});

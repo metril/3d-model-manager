@@ -90,13 +90,13 @@ export function ActionCard({
                   id: "up",
                   label: t("guideEditor.moveUp"),
                   disabled: index === 0,
-                  onSelect: () => edit((d) => moveAction(d, step.id, action.id, index - 1)),
+                  onSelect: () => edit((d) => moveAction(d, step, action.id, index - 1)),
                 },
                 {
                   id: "down",
                   label: t("guideEditor.moveDown"),
                   disabled: index === step.actions.length - 1,
-                  onSelect: () => edit((d) => moveAction(d, step.id, action.id, index + 1)),
+                  onSelect: () => edit((d) => moveAction(d, step, action.id, index + 1)),
                 },
                 {
                   id: "copy",
@@ -104,7 +104,7 @@ export function ActionCard({
                   onSelect: () => {
                     const id = newId(draft, "action");
                     edit((d) =>
-                      updateStep(d, step.id, (s) => ({
+                      updateStep(d, step, (s) => ({
                         ...s,
                         actions: [...s.actions.slice(0, index + 1), { ...action, id }, ...s.actions.slice(index + 1)],
                       })),
@@ -120,25 +120,25 @@ export function ActionCard({
                   id: "delete",
                   label: t("common.delete"),
                   destructive: true,
-                  onSelect: () => edit((d) => removeAction(d, action.id)),
+                  onSelect: () => edit((d) => removeAction(d, step, action.id)),
                 },
               ],
             },
           ]}
         />
       </div>
-      <Body action={action} />
+      <Body step={step} action={action} />
     </li>
   );
 }
 
-function Body({ action }: { action: GuideAction }) {
+function Body({ step, action }: { step: GuideStep; action: GuideAction }) {
   const { t } = useTranslation();
   const { edit, components } = useEditor();
   const { playback } = useViewerState();
   const { selected } = useSyncExternalStore(playback.subscribe, playback.getSnapshot);
   const change = (next: Partial<GuideAction>, merge?: string) =>
-    edit((d) => updateAction(d, action.id, (a) => ({ ...a, ...next })), merge && `${merge}:${action.id}`);
+    edit((d) => updateAction(d, step, action.id, (a) => ({ ...a, ...next })), merge && `${merge}:${action.id}`);
 
   // The picked part, else all: what the direction row edits.
   const picked = action.moves.filter((m) => selected.includes(m.component));

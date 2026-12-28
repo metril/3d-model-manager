@@ -6301,10 +6301,8 @@
     "markdown": "Markdown",
     "newNote": "New note",
     "addNote": "Add note",
-    "conflictTitle": "Someone else saved this guide",
-    "conflictBody": "The saved guide is version {{saved}}; your changes started from {{yours}}. Reload drops your changes, Overwrite drops theirs.",
-    "reload": "Reload",
-    "overwrite": "Overwrite",
+    "conflictTitle": "Someone else changed these steps",
+    "conflictBody": "Choose which to keep for each, then save.",
     "problem": {
       "sectionTitle": "A section has no title.",
       "stepTitle": "A step has no title.",
@@ -6315,15 +6313,19 @@
       "noteTitle": "A note has no title."
     },
     "warning": {
-      "part_unused": "No step uses {{name}}.",
       "part_count": "{{name}}: {{listed}} listed, the assembly places {{used}}.",
-      "item_unused": "No step uses {{name}}.",
-      "item_count": "{{name}}: {{listed}} listed, the steps use {{used}}.",
-      "file_missing": "The file of {{name}} is missing.",
-      "file_changed": "The file of {{name}} has changed.",
-      "photo_missing": "Photo {{name}} is not in this version.",
-      "component_missing": "{{name}} is not in the assembly.",
-      "component_unused": "No action adds or moves {{name}}."
-    }
+      "item_count": "{{name}}: {{listed}} listed, the steps use {{used}}."
+    },
+    "conflict": {
+      "theyChanged": "Changed by someone else",
+      "theyDeleted": "Deleted by someone else",
+      "youDeleted": "You deleted it, someone else changed it",
+      "keepMine": "Keep mine",
+      "takeTheirs": "Take theirs",
+      "addBack": "Add it back",
+      "leaveDeleted": "Leave deleted",
+      "deleteIt": "Delete it"
+    },
+    "more": "More"
   }
 }

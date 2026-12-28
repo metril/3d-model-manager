@@ -24,7 +24,7 @@ export function StepExtras({ step }: { step: GuideStep }) {
   const { t } = useTranslation();
   const { draft, edit } = useEditor();
   const set = (change: (s: GuideStep) => Partial<GuideStep>, merge?: string) =>
-    edit((d) => updateStep(d, step.id, (s) => ({ ...s, ...change(s) })), merge && `${merge}:${step.id}`);
+    edit((d) => updateStep(d, step, (s) => ({ ...s, ...change(s) })), merge && `${merge}:${step.id}`);
   const [custom, setCustom] = useState(false);
 
   const without = <T,>(list: T[], at: number) => list.filter((_, i) => i !== at);
@@ -38,7 +38,7 @@ export function StepExtras({ step }: { step: GuideStep }) {
         id: i.id,
         name: itemName(i),
         detail: t("guideEditor.inGuide"),
-        onPick: () => edit((d) => itemIntoStep(d, step.id, i)),
+        onPick: () => edit((d) => itemIntoStep(d, step, i)),
       })),
     ...draft.parts
       .filter((p) => !step.parts.some((u) => u.part === p.id))
@@ -60,9 +60,8 @@ export function StepExtras({ step }: { step: GuideStep }) {
             onPick={(hw) =>
               edit((d) => {
                 const item = itemFor(d, hw);
-                return d.sections.some((s) => s.steps.some((x) => x.id === step.id && x.hardware.some((u) => u.item === item.id)))
-                  ? d
-                  : itemIntoStep(d, step.id, item);
+                const uses = (d.steps[step.id] ?? step).hardware;
+                return uses.some((u) => u.item === item.id) ? d : itemIntoStep(d, step, item);
               })
             }
             onCustom={() => setCustom(true)}
@@ -124,7 +123,7 @@ export function StepExtras({ step }: { step: GuideStep }) {
             onClose={() => setCustom(false)}
             onSubmit={({ name }) => {
               if (!name.trim()) return t("guideEditor.nameNeeded");
-              edit((d) => itemIntoStep(d, step.id, { id: newId(d, "item"), name: name.trim(), quantity: 1 }));
+              edit((d) => itemIntoStep(d, step, { id: newId(d, "item"), name: name.trim(), quantity: 1 }));
             }}
           />
         )}
@@ -202,7 +201,7 @@ function Photos({ step }: { step: GuideStep }) {
 
   const attach = (path: string) =>
     edit((d) =>
-      updateStep(d, step.id, (s) =>
+      updateStep(d, step, (s) =>
         s.photos.length >= 20 || s.photos.some((p) => p.path === path) ? s : { ...s, photos: [...s.photos, { path }] },
       ),
     );
@@ -315,7 +314,7 @@ function Photos({ step }: { step: GuideStep }) {
                   onChange={(e) =>
                     edit(
                       (d) =>
-                        updateStep(d, step.id, (s) => ({
+                        updateStep(d, step, (s) => ({
                           ...s,
                           photos: s.photos.map((p, k) => (k === i ? { ...p, caption: e.target.value || null } : p)),
                         })),
@@ -328,7 +327,7 @@ function Photos({ step }: { step: GuideStep }) {
                   variant="ghost"
                   size="icon-sm"
                   aria-label={t("guideEditor.removeNamed", { name: photo.path })}
-                  onClick={() => edit((d) => updateStep(d, step.id, (s) => ({ ...s, photos: s.photos.filter((_, k) => k !== i) })))}
+                  onClick={() => edit((d) => updateStep(d, step, (s) => ({ ...s, photos: s.photos.filter((_, k) => k !== i) })))}
                 >
                   <XIcon />
                 </Button>

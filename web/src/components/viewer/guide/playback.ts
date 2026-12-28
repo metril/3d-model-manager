@@ -3,7 +3,7 @@
  * straight off the store (scene, scrubber); everything else is a snapshot for
  * `useSyncExternalStore`. Nothing here is saved.
  */
-import type { GuideCamera, GuideOut, GuideVector } from "@/api/types";
+import type { GuideCamera, GuideVector } from "@/api/types";
 import type { FlatAction } from "@/components/viewer/guide/guideMath";
 
 export interface FullCameraPose {
@@ -40,7 +40,7 @@ export interface PlaybackSnapshot {
   /** Bumped each time an action is (re)started: the camera goes to its pose. */
   run: number;
   /** Shown instead of the saved guide (editor preview). */
-  draft: GuideOut | null;
+  draft: FlatAction[] | null;
   /** The movements of the guide failed to load. */
   loadFailed: boolean;
 }
@@ -199,7 +199,7 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
       if (selected.length) onShow?.();
       update({ selected });
     },
-    setDraft: (draft: GuideOut | null) => update({ draft }),
+    setDraft: (draft: FlatAction[] | null) => update({ draft }),
     /** Leaves guide playback. */
     stop() {
       move(0);

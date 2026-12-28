@@ -9,8 +9,7 @@ import { stepsUsing } from "@/components/guide/guideParts";
 import { Button } from "@/components/ui/button";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
 import { cn } from "@/lib/utils";
-import type { Warning } from "./checks";
-import { applyCount } from "./checks";
+import { applyCount, type Count } from "./checks";
 import { useEditor } from "./context";
 import {
   fillFromAssembly,
@@ -18,8 +17,6 @@ import {
   newId,
   refKey,
   removeEntry,
-  stepsOf,
-  toPreview,
   upsert,
   type DraftItem,
 } from "./draft";
@@ -37,13 +34,12 @@ interface Dialog {
   id: string | null;
 }
 
-export function PartsTab({ warnings, focus }: { warnings: Warning[]; focus: string | null }) {
+export function PartsTab({ warnings, focus }: { warnings: Count[]; focus: string | null }) {
   const { t } = useTranslation();
-  const { draft, edit, components, files, revisionId } = useEditor();
+  const { draft, edit, components, files, view } = useEditor();
   const [dialog, setDialog] = useState<Dialog | null>(null);
-  const guide = toPreview(draft, null, revisionId);
-  const order = stepsOf(draft).map((s) => s.id);
-  const numbers = (ids: string[]) => ids.map((id) => order.indexOf(id) + 1).join(", ");
+  const order = new Map(view.steps.map((s, i) => [s.id, i + 1]));
+  const numbers = (ids: string[]) => ids.map((id) => order.get(id)).join(", ");
 
   const screws = draft.items.filter((i) => i.hardware_id != null);
   const others = draft.items.filter((i) => i.hardware_id == null);
@@ -85,7 +81,7 @@ export function PartsTab({ warnings, focus }: { warnings: Warning[]; focus: stri
   const itemRow = (item: DraftItem) => {
     const name = itemName(item);
     const details = item.details || item.hardware?.standard || item.notes || item.url;
-    const used = stepsOf(draft).filter((s) => s.hardware.some((u) => u.item === item.id));
+    const used = view.steps.filter((s) => s.hardware.some((u) => u.item === item.id));
     const set = (patch: Partial<DraftItem>, key: string) =>
       edit((d) => upsert(d, "items", { ...item, ...patch }), `${key}:${item.id}`);
     return (
@@ -176,7 +172,7 @@ export function PartsTab({ warnings, focus }: { warnings: Warning[]; focus: stri
                 {countFix(part.id)}
               </span>
               <span className={cn(WIDE, "text-muted-foreground tabular-nums")}>
-                {numbers(stepsUsing(guide, part, components).map((s) => s.id))}
+                {numbers(stepsUsing(view, part, components).map((s) => s.id))}
               </span>
               <NumberInput
                 aria-label={t("guideEditor.quantityOf", { name: part.name })}

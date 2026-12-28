@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useAssembly } from "@/api/assemblies";
 import { useGuideMotion, useGuideOutline } from "@/api/guides";
 import { useAssemblyView } from "@/components/viewer/assembly/useAssemblyView";
-import { flattenGuide, flattenOutline } from "@/components/viewer/guide/guideMath";
+import { flattenOutline } from "@/components/viewer/guide/guideMath";
 import type { FileOut, ModelDetail } from "@/api/types";
 import { createGuidePlayback } from "@/components/viewer/guide/playback";
 import { useGuideScene } from "@/components/viewer/guide/useGuideScene";
@@ -41,7 +41,7 @@ export function ViewerStateProvider({
   const motion = useGuideMotion(revisionId, saving);
   const { draft } = snapshot;
   const actions = useMemo(
-    () => (draft ? flattenGuide(draft) : flattenOutline(outline, motion.actions)),
+    () => draft ?? flattenOutline(outline, motion.actions),
     [draft, outline, motion.actions],
   );
   useEffect(() => playback.setRetry(motion.retry), [playback, motion.retry]);

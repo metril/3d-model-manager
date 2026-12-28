@@ -1,92 +1,158 @@
 /**
- * The editor's draft of a guide: pure edits and undo history. The draft is a
- * `GuideIn` whose bought items also carry their catalogue entry, for display.
+ * The editor's draft of a guide: pure edits and undo history, laid over the
+ * guide's outline. Lists and the order of steps are held whole (they are in the
+ * outline); a step's content is held only once it has been changed.
  */
 import type {
   GuideAction,
   GuideIn,
   GuideItem,
-  GuideOut,
+  GuideNote,
+  GuideOutline,
   GuidePart,
-  GuideSection,
   GuideStep,
+  GuideStepSummary,
+  GuideTool,
   HardwareOut,
 } from "@/api/types";
 import { randomId } from "@/lib/randomId";
 
 export type DraftItem = GuideItem & { hardware?: HardwareOut | null };
-export interface Draft extends Omit<GuideIn, "items"> {
+export interface DraftSection {
+  id: string;
+  title: string;
+  /** Step ids, in order. */
+  steps: string[];
+}
+export interface Draft {
+  notes: GuideNote[];
+  parts: GuidePart[];
   items: DraftItem[];
+  tools: GuideTool[];
+  sections: DraftSection[];
+  /** Changed and new steps, whole. */
+  steps: Record<string, GuideStep>;
+  /** Ids the saved guide already uses, also in steps never opened. */
+  reserved: ReadonlySet<string>;
   /** Accept referenced files that changed, at the next save. */
   accept_changed?: boolean;
 }
+export type ListKey = "notes" | "parts" | "items" | "tools";
 
-export const EMPTY_DRAFT: Draft = { notes: [], parts: [], items: [], tools: [], sections: [] };
+export const EMPTY_DRAFT: Draft = { notes: [], parts: [], items: [], tools: [], sections: [], steps: {}, reserved: new Set() };
 
-export function fromGuide(guide: GuideOut | null | undefined): Draft {
-  if (!guide) return EMPTY_DRAFT;
+export function fromOutline(outline: GuideOutline | null | undefined): Draft {
+  if (!outline) return EMPTY_DRAFT;
+  const steps = outline.sections.flatMap((s) => s.steps);
   return {
-    notes: guide.notes,
-    parts: guide.parts.map(({ status: _status, file_id: _file, ...part }) => part),
+    notes: outline.notes,
+    parts: outline.parts.map(({ status: _status, file_id: _file, ...part }) => part),
     // A name read back from the catalogue is not a custom one.
-    items: guide.items.map((item) => ({
+    items: outline.items.map((item) => ({
       ...item,
       name: item.hardware && item.name === item.hardware.name ? null : item.name,
     })),
-    tools: guide.tools,
-    sections: guide.sections,
+    tools: outline.tools,
+    sections: outline.sections.map((s) => ({ id: s.id, title: s.title, steps: s.steps.map((x) => x.id) })),
+    steps: {},
+    reserved: new Set([...outline.sections.map((s) => s.id), ...steps.flatMap((s) => [s.id, ...s.actions])]),
   };
 }
 
-export function toGuideIn(draft: Draft): GuideIn & { accept_changed?: boolean } {
+export type ItemsIn = GuideIn["items"];
+export const itemsIn = (items: DraftItem[]): ItemsIn => items.map(({ hardware: _hardware, ...item }) => item);
+
+/** A step's content, without what a removed entry left behind. */
+export function liveStep(draft: Draft, step: GuideStep & { section?: string; version?: number }): GuideStep {
+  const { section: _section, version: _version, ...content } = step;
+  const parts = new Set(draft.parts.map((p) => p.id));
+  const items = new Set(draft.items.map((i) => i.id));
   return {
-    ...draft,
-    items: draft.items.map(({ hardware: _hardware, ...item }) => item),
-    sections: draft.sections.map((section) => ({
-      ...section,
-      steps: section.steps.map((step) =>
-        step.warnings.every((w) => w.trim()) ? step : { ...step, warnings: step.warnings.filter((w) => w.trim()) },
-      ),
-    })),
+    ...content,
+    parts: content.parts.filter((u) => parts.has(u.part)),
+    hardware: content.hardware.filter((u) => items.has(u.item)),
   };
+}
+
+/** A step as the server takes it. */
+export function stepIn(draft: Draft, step: GuideStep): GuideStep {
+  const live = liveStep(draft, step);
+  return { ...live, warnings: live.warnings.filter((w) => w.trim()) };
+}
+
+export function summaryOf(step: GuideStep): GuideStepSummary {
+  const components: GuideStepSummary["components"] = {};
+  for (const action of step.actions) {
+    for (const { component, placements } of [...action.adds, ...action.moves]) {
+      const old = components[component];
+      // `null` is all of them.
+      components[component] =
+        !placements || old === null ? null : [...new Set([...(old ?? []), ...placements])].sort((a, b) => a - b);
+    }
+  }
+  return {
+    id: step.id,
+    title: step.title,
+    version: 0,
+    minutes: step.minutes,
+    difficulty: step.difficulty,
+    action_count: step.actions.length,
+    actions: step.actions.map((a) => a.id),
+    parts: step.parts,
+    hardware: step.hardware.map(({ item, quantity }) => ({ item, quantity })),
+    photos: step.photos.map((p) => p.path),
+    components,
+  };
+}
+
+export interface ViewSection extends Omit<DraftSection, "steps"> {
+  steps: GuideStepSummary[];
+}
+export interface View {
+  sections: ViewSection[];
+  /** All steps, in order. */
+  steps: GuideStepSummary[];
+  byId: ReadonlyMap<string, GuideStepSummary>;
+}
+
+export function summaries(outline: Pick<GuideOutline, "sections"> | null | undefined): Map<string, GuideStepSummary> {
+  return new Map(outline?.sections.flatMap((s) => s.steps.map((x) => [x.id, x] as const)));
+}
+
+/** What every step amounts to now: the outline's summaries and the changed ones. */
+export function viewOf(draft: Draft, base: ReadonlyMap<string, GuideStepSummary>): View {
+  const parts = new Set(draft.parts.map((p) => p.id));
+  const items = new Set(draft.items.map((i) => i.id));
+  const byId = new Map<string, GuideStepSummary>();
+  const sections = draft.sections.map((section) => ({
+    ...section,
+    steps: section.steps.flatMap((id) => {
+      const edited = draft.steps[id];
+      let summary = edited ? summaryOf(edited) : base.get(id);
+      if (!summary) return [];
+      if (summary.parts.some((u) => !parts.has(u.part)) || summary.hardware.some((u) => !items.has(u.item))) {
+        summary = {
+          ...summary,
+          parts: summary.parts.filter((u) => parts.has(u.part)),
+          hardware: summary.hardware.filter((u) => items.has(u.item)),
+        };
+      }
+      byId.set(id, summary);
+      return [summary];
+    }),
+  }));
+  return { sections, steps: sections.flatMap((s) => s.steps), byId };
 }
 
 export const itemName = (item: DraftItem): string => item.name || item.hardware?.name || item.id;
 
-/** What the 3D playback and the shared guide components read. */
-export function toPreview(draft: Draft, saved: GuideOut | null | undefined, revisionId: number): GuideOut {
-  return {
-    version: saved?.version ?? 0,
-    revision_id: revisionId,
-    notes: draft.notes,
-    parts: draft.parts.map((part) => {
-      const old = saved?.parts.find((p) => p.id === part.id);
-      return { ...part, status: old?.status ?? "ok", file_id: old?.file_id ?? null };
-    }),
-    items: draft.items.map((item) => ({ ...item, name: itemName(item), hardware: item.hardware ?? null })),
-    tools: draft.tools,
-    sections: draft.sections,
-    warnings: [],
-    can_edit: true,
-  };
-}
-
-export const stepsOf = (draft: Draft): GuideStep[] => draft.sections.flatMap((s) => s.steps);
-
 /** Every id in use, of any kind. */
 function usedIds(draft: Draft): Set<string> {
-  const steps = stepsOf(draft);
-  return new Set(
-    [
-      ...draft.notes,
-      ...draft.parts,
-      ...draft.items,
-      ...draft.tools,
-      ...draft.sections,
-      ...steps,
-      ...steps.flatMap((s) => s.actions),
-    ].map((x) => x.id),
-  );
+  const out = new Set(draft.reserved);
+  for (const x of [...draft.notes, ...draft.parts, ...draft.items, ...draft.tools, ...draft.sections]) out.add(x.id);
+  for (const id of draft.sections.flatMap((s) => s.steps)) out.add(id);
+  for (const step of Object.values(draft.steps)) for (const a of step.actions) out.add(a.id);
+  return out;
 }
 
 /** A fresh `ItemId`. Random, so that a deleted one's ticks never pass to a new item. */
@@ -113,12 +179,18 @@ export function addSection(draft: Draft, id: string, title: string): Draft {
   return { ...draft, sections: [...draft.sections, { id, title, steps: [] }] };
 }
 
-export function updateSection(draft: Draft, id: string, patch: Partial<GuideSection>): Draft {
+export function updateSection(draft: Draft, id: string, patch: { title: string }): Draft {
   return { ...draft, sections: patched(draft.sections, id, patch) };
 }
 
+const forget = (steps: Draft["steps"], ids: string[]): Draft["steps"] =>
+  ids.some((id) => id in steps)
+    ? Object.fromEntries(Object.entries(steps).filter(([id]) => !ids.includes(id)))
+    : steps;
+
 export function removeSection(draft: Draft, id: string): Draft {
-  return { ...draft, sections: draft.sections.filter((s) => s.id !== id) };
+  const gone = draft.sections.find((s) => s.id === id)?.steps ?? [];
+  return { ...draft, sections: draft.sections.filter((s) => s.id !== id), steps: forget(draft.steps, gone) };
 }
 
 export function moveSection(draft: Draft, id: string, by: number): Draft {
@@ -136,82 +208,92 @@ export const emptyStep = (id: string, title: string): GuideStep => ({
   actions: [],
 });
 
-function mapSteps(draft: Draft, fn: (steps: GuideStep[], section: GuideSection) => GuideStep[]): Draft {
+const has = (draft: Draft, id: string) => draft.sections.some((s) => s.steps.includes(id));
+
+function mapOrder(draft: Draft, fn: (ids: string[], section: DraftSection) => string[]): Draft {
   return { ...draft, sections: draft.sections.map((s) => ({ ...s, steps: fn(s.steps, s) })) };
 }
 
 export function addStep(draft: Draft, sectionId: string, step: GuideStep): Draft {
-  return mapSteps(draft, (steps, s) => (s.id === sectionId ? [...steps, step] : steps));
+  const next = mapOrder(draft, (ids, s) => (s.id === sectionId ? [...ids, step.id] : ids));
+  return { ...next, steps: { ...next.steps, [step.id]: step } };
 }
 
-export function updateStep(draft: Draft, id: string, change: (step: GuideStep) => GuideStep): Draft {
-  return mapSteps(draft, (steps) => steps.map((s) => (s.id === id ? change(s) : s)));
+/** `step` is its content as loaded; the draft's own wins. */
+export function updateStep(draft: Draft, step: GuideStep, change: (step: GuideStep) => GuideStep): Draft {
+  if (!has(draft, step.id)) return draft;
+  const old = draft.steps[step.id] ?? step;
+  const next = change(old);
+  return next === old ? draft : { ...draft, steps: { ...draft.steps, [step.id]: next } };
 }
 
 export function removeStep(draft: Draft, id: string): Draft {
-  return mapSteps(draft, (steps) => steps.filter((s) => s.id !== id));
+  if (!has(draft, id)) return draft;
+  const next = mapOrder(draft, (ids, s) => (s.steps.includes(id) ? ids.filter((x) => x !== id) : ids));
+  return { ...next, steps: forget(next.steps, [id]) };
 }
 
 /** To `index` of a section (its own or another); past the end appends. */
 export function moveStep(draft: Draft, id: string, sectionId: string, index: number): Draft {
-  const step = stepsOf(draft).find((s) => s.id === id);
-  if (!step || !draft.sections.some((s) => s.id === sectionId)) return draft;
-  return mapSteps(removeStep(draft, id), (steps, s) =>
-    s.id === sectionId ? [...steps.slice(0, index), step, ...steps.slice(index)] : steps,
-  );
+  if (!has(draft, id) || !draft.sections.some((s) => s.id === sectionId)) return draft;
+  return mapOrder(draft, (ids, s) => {
+    const rest = ids.includes(id) ? ids.filter((x) => x !== id) : ids;
+    if (s.id !== sectionId) return rest;
+    return [...rest.slice(0, index), id, ...rest.slice(index)];
+  });
 }
 
-export function duplicateStep(draft: Draft, id: string, newStepId: string): Draft {
+export function duplicateStep(draft: Draft, step: GuideStep, newStepId: string): Draft {
+  if (!has(draft, step.id)) return draft;
+  const source = draft.steps[step.id] ?? step;
   const taken = usedIds(draft).add(newStepId);
-  return mapSteps(draft, (steps) => {
-    const at = steps.findIndex((s) => s.id === id);
-    if (at < 0) return steps;
-    const actions = steps[at].actions.map((a) => {
-      const actionId = newId(draft, "action", taken);
-      taken.add(actionId);
-      return { ...a, id: actionId };
-    });
-    return [...steps.slice(0, at + 1), { ...steps[at], id: newStepId, actions }, ...steps.slice(at + 1)];
+  const actions = source.actions.map((a) => {
+    const actionId = newId(draft, "action", taken);
+    taken.add(actionId);
+    return { ...a, id: actionId };
   });
+  const next = mapOrder(draft, (ids) => {
+    const at = ids.indexOf(step.id);
+    return at < 0 ? ids : [...ids.slice(0, at + 1), newStepId, ...ids.slice(at + 1)];
+  });
+  return { ...next, steps: { ...next.steps, [newStepId]: { ...source, id: newStepId, actions } } };
 }
 
 export const emptyAction = (id: string): GuideAction => ({ id, text: "", adds: [], moves: [] });
 
-export function updateAction(draft: Draft, id: string, change: (action: GuideAction) => GuideAction): Draft {
-  return mapSteps(draft, (steps) =>
-    steps.map((step) =>
-      step.actions.some((a) => a.id === id)
-        ? { ...step, actions: step.actions.map((a) => (a.id === id ? change(a) : a)) }
-        : step,
-    ),
-  );
+export function updateAction(draft: Draft, step: GuideStep, id: string, change: (action: GuideAction) => GuideAction): Draft {
+  return updateStep(draft, step, (s) => ({ ...s, actions: s.actions.map((a) => (a.id === id ? change(a) : a)) }));
 }
 
-export function removeAction(draft: Draft, id: string): Draft {
-  return mapSteps(draft, (steps) => steps.map((s) => ({ ...s, actions: s.actions.filter((a) => a.id !== id) })));
+export function removeAction(draft: Draft, step: GuideStep, id: string): Draft {
+  return updateStep(draft, step, (s) => ({ ...s, actions: s.actions.filter((a) => a.id !== id) }));
 }
 
-export function moveAction(draft: Draft, stepId: string, id: string, to: number): Draft {
-  return updateStep(draft, stepId, (step) => ({
-    ...step,
-    actions: moved(step.actions, step.actions.findIndex((a) => a.id === id), to),
-  }));
+export function moveAction(draft: Draft, step: GuideStep, id: string, to: number): Draft {
+  return updateStep(draft, step, (s) => ({ ...s, actions: moved(s.actions, s.actions.findIndex((a) => a.id === id), to) }));
 }
 
 /** Adds the entry, or replaces the one with its id. */
-export function upsert<K extends "notes" | "parts" | "items" | "tools">(draft: Draft, key: K, entry: Draft[K][number]): Draft {
+export function upsert<K extends ListKey>(draft: Draft, key: K, entry: Draft[K][number]): Draft {
   const list = draft[key] as { id: string }[];
   const next = list.some((x) => x.id === entry.id) ? list.map((x) => (x.id === entry.id ? entry : x)) : [...list, entry];
   return { ...draft, [key]: next };
 }
 
-/** Removes the entry and every step's use of it. */
-export function removeEntry(draft: Draft, key: "notes" | "parts" | "items" | "tools", id: string): Draft {
+/** Removes the entry, and its use by the changed steps; the others are
+ * rewritten when saving. */
+export function removeEntry(draft: Draft, key: ListKey, id: string): Draft {
   const out = { ...draft, [key]: (draft[key] as { id: string }[]).filter((x) => x.id !== id) } as Draft;
-  if (key === "parts") return mapSteps(out, (steps) => steps.map((s) => ({ ...s, parts: s.parts.filter((u) => u.part !== id) })));
-  if (key === "items")
-    return mapSteps(out, (steps) => steps.map((s) => ({ ...s, hardware: s.hardware.filter((u) => u.item !== id) })));
-  return out;
+  if (key !== "parts" && key !== "items") return out;
+  const steps = Object.fromEntries(
+    Object.entries(out.steps).map(([stepId, s]) => [
+      stepId,
+      key === "parts"
+        ? { ...s, parts: s.parts.filter((u) => u.part !== id) }
+        : { ...s, hardware: s.hardware.filter((u) => u.item !== id) },
+    ]),
+  );
+  return { ...out, steps };
 }
 
 export interface FillComponent {
@@ -298,6 +380,6 @@ export function historyReducer(state: History, action: HistoryAction): History {
   }
 }
 
-export function addAction(draft: Draft, stepId: string, action: GuideAction): Draft {
-  return updateStep(draft, stepId, (step) => ({ ...step, actions: [...step.actions, action] }));
+export function addAction(draft: Draft, step: GuideStep, action: GuideAction): Draft {
+  return updateStep(draft, step, (s) => ({ ...s, actions: [...s.actions, action] }));
 }

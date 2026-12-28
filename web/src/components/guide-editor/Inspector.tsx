@@ -14,16 +14,20 @@ import { cn } from "@/lib/utils";
 import { ActionCard } from "./ActionCard";
 import { useEditor } from "./context";
 import { addAction, duplicateStep, emptyAction, moveAction, newId, removeStep, updateStep } from "./draft";
+import { Skeleton } from "@/components/ui/skeleton";
 import { COMPACT, NumberInput, Row } from "./fields";
 
 export function Inspector({
+  id,
   step,
   number,
   openId,
   onOpen,
   onStep,
 }: {
-  step: GuideStep;
+  id: string;
+  /** `undefined` while it loads. */
+  step: GuideStep | undefined;
   number: number;
   openId: string | null;
   onOpen: (actionId: string) => void;
@@ -36,7 +40,7 @@ export function Inspector({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
   const set = (patch: Partial<GuideStep>, key: string) =>
-    edit((d) => updateStep(d, step.id, (s) => ({ ...s, ...patch })), `${key}:${step.id}`);
+    edit((d) => (step ? updateStep(d, step, (s) => ({ ...s, ...patch })) : d), `${key}:${id}`);
 
   return (
     <div className="space-y-2.5 p-4">
@@ -50,10 +54,11 @@ export function Inspector({
                 {
                   id: "copy",
                   label: t("guideEditor.duplicate"),
+                  disabled: !step,
                   onSelect: () => {
-                    const id = newId(draft, "step");
-                    edit((d) => duplicateStep(d, step.id, id));
-                    onStep(id);
+                    const copy = newId(draft, "step");
+                    edit((d) => duplicateStep(d, step!, copy));
+                    onStep(copy);
                   },
                 },
                 {
@@ -61,7 +66,7 @@ export function Inspector({
                   label: t("guideEditor.deleteStep"),
                   destructive: true,
                   onSelect: () => {
-                    edit((d) => removeStep(d, step.id));
+                    edit((d) => removeStep(d, id));
                     onStep(null);
                   },
                 },
@@ -70,6 +75,10 @@ export function Inspector({
           ]}
         />
       </div>
+      {!step ? (
+        <Skeleton className="h-64" />
+      ) : (
+        <>
       <Row label={t("guideEditor.title")} htmlFor="step-title">
         <Input id="step-title" value={step.title} maxLength={200} onChange={(e) => set({ title: e.target.value }, "title")} />
       </Row>
@@ -117,9 +126,9 @@ export function Inspector({
           type="button"
           variant="outline"
           onClick={() => {
-            const id = newId(draft, "action");
-            edit((d) => addAction(d, step.id, emptyAction(id)));
-            onOpen(id);
+            const actionId = newId(draft, "action");
+            edit((d) => addAction(d, step, emptyAction(actionId)));
+            onOpen(actionId);
           }}
         >
           <PlusIcon />
@@ -132,7 +141,7 @@ export function Inspector({
         onDragEnd={({ active, over }) => {
           if (!over || over.id === active.id) return;
           const to = step.actions.findIndex((a) => a.id === over.id);
-          edit((d) => moveAction(d, step.id, String(active.id), to));
+          edit((d) => moveAction(d, step, String(active.id), to));
         }}
       >
         <SortableContext items={step.actions.map((a) => a.id)} strategy={verticalListSortingStrategy}>
@@ -143,6 +152,8 @@ export function Inspector({
           </ol>
         </SortableContext>
       </DndContext>
+        </>
+      )}
     </div>
   );
 }

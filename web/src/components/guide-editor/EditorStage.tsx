@@ -11,29 +11,26 @@ import { PlaybackBar } from "@/components/viewer/guide/PlaybackBar";
 import { useViewerScene } from "@/components/viewer/useViewerScene";
 import { glbFiles } from "@/components/viewer/viewable";
 import { useEditor } from "./context";
-import { stepsOf, updateAction, type Draft } from "./draft";
+import { updateAction } from "./draft";
 import { moveStart, samePath, startAxis } from "./paths";
 import type { GuideDrag } from "@/components/viewer/guide/playback";
-import type { GuideVector } from "@/api/types";
-
-const actionOf = (draft: Draft, id: string | null) =>
-  stepsOf(draft)
-    .flatMap((s) => s.actions)
-    .find((a) => a.id === id);
+import type { GuideStep, GuideVector } from "@/api/types";
 
 /** Drags the moves of the playing action that share the grabbed part's path. */
-function useDrag(onDrag: (actionId: string) => void) {
-  const { draft, edit } = useEditor();
+function useDrag(step: GuideStep | undefined, onDrag: (actionId: string) => void) {
+  const { edit } = useEditor();
   const { playback } = useViewerState();
-  const latest = useRef(draft);
+  const latest = useRef(step);
   useLayoutEffect(() => {
-    latest.current = draft;
+    latest.current = step;
   });
   const count = useRef(0);
   useEffect(() => {
     playback.setDragger((componentId): GuideDrag | null => {
-      const action = actionOf(latest.current, playback.getSnapshot().actionId);
-      if (!action) return null;
+      const step = latest.current;
+      const { actionId } = playback.getSnapshot();
+      const action = step?.actions.find((a) => a.id === actionId);
+      if (!step || !action) return null;
       const move = action.moves.find((m) => m.component === componentId);
       const added = action.adds.find((a) => a.component === componentId);
       if (!move && !added) return null;
@@ -47,7 +44,7 @@ function useDrag(onDrag: (actionId: string) => void) {
           const next = moveStart(path, delta);
           edit(
             (d) =>
-              updateAction(d, action.id, (a) => ({
+              updateAction(d, step, action.id, (a) => ({
                 ...a,
                 moves: moves.map((m) => (m.component === componentId || (move && samePath(m.path, path)) ? { ...m, path: next } : m)),
               })),
@@ -61,9 +58,9 @@ function useDrag(onDrag: (actionId: string) => void) {
   }, [playback, edit, onDrag]);
 }
 
-export function EditorStage({ onDrag }: { onDrag: (actionId: string) => void }) {
+export function EditorStage({ step, onDrag }: { step: GuideStep | undefined; onDrag: (actionId: string) => void }) {
   const { t } = useTranslation();
-  const { model, draft } = useEditor();
+  const { model, view } = useEditor();
   const { assembly, assemblyLoading, playback, actions } = useViewerState();
   const glbable = useMemo(() => glbFiles(model), [model]);
   const { stageProps: stage } = useViewerScene({
@@ -73,8 +70,8 @@ export function EditorStage({ onDrag }: { onDrag: (actionId: string) => void }) 
     defaultAllChecked: true,
     profilesHidden: true,
   });
-  useDrag(onDrag);
-  const movable = stepsOf(draft).some((s) => s.actions.some((a) => a.adds.length + a.moves.length > 0));
+  useDrag(step, onDrag);
+  const movable = view.steps.some((s) => Object.keys(s.components).length > 0);
 
   if (!assembly) {
     return assemblyLoading ? (
@@ -100,6 +97,7 @@ export function EditorStage({ onDrag }: { onDrag: (actionId: string) => void }) 
         onPartLoaded={noop}
         onExplodeModeChange={noop}
         onCameraPresetClear={noop}
+        viewCube
         hasCoverThumbnail={false}
       />
       <div className="pointer-events-none absolute inset-x-3 top-3 flex items-start justify-between gap-2">

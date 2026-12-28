@@ -1,5 +1,6 @@
-/** The assembly guide editor: a draft of the whole document, saved at once. */
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+/** The assembly guide editor: the guide's outline, the steps being looked at,
+ * and a draft of what was changed, saved as operations. */
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { Link, getRouteApi, useBlocker } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2Icon, PlayIcon, TriangleAlertIcon } from "lucide-react";
@@ -8,18 +9,53 @@ import { toast } from "sonner";
 
 import { useAssembly } from "@/api/assemblies";
 import { useAuth } from "@/api/auth";
-import { ApiError } from "@/api/client";
-import { fetchGuide, useGuide, useSaveGuide } from "@/api/guides";
+import { api, ApiError } from "@/api/client";
+import {
+  emptiedGuideVersion,
+  fetchGuideOutline,
+  outlineKey,
+  stepKey,
+  useGuideMotion,
+  useGuideOutline,
+  useGuideSteps,
+  useGuideWarnings,
+  usePatchGuide,
+} from "@/api/guides";
 import { useModel } from "@/api/library";
-import type { GuideOut, ModelDetail } from "@/api/types";
+import type {
+  GuideMotionAction,
+  GuideOutline,
+  GuideStepFull,
+  GuideStepsPage,
+  GuideWarning,
+  ModelDetail,
+} from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { applyCount, draftProblems, draftWarnings, type Warning, type Where } from "@/components/guide-editor/checks";
+import { applyCount, countWarnings, draftProblems, type Count, type Where } from "@/components/guide-editor/checks";
 import { EditorContext, type EditorValue } from "@/components/guide-editor/context";
-import { fromGuide, historyReducer, newHistory, stepsOf, toGuideIn, toPreview, type Draft } from "@/components/guide-editor/draft";
+import {
+  fromOutline,
+  historyReducer,
+  liveStep,
+  newHistory,
+  stepIn,
+  summaries,
+  viewOf,
+  type Draft,
+} from "@/components/guide-editor/draft";
 import { EditorStage } from "@/components/guide-editor/EditorStage";
 import { Inspector } from "@/components/guide-editor/Inspector";
 import { NotesTab } from "@/components/guide-editor/NotesTab";
 import { PartsTab } from "@/components/guide-editor/PartsTab";
+import {
+  applied,
+  buildOps,
+  conflicts,
+  rebase,
+  stepsToRewrite,
+  type Choice,
+  type Conflict,
+} from "@/components/guide-editor/patch";
 import { StepExtras } from "@/components/guide-editor/StepExtras";
 import { StepList } from "@/components/guide-editor/StepList";
 import { ViewerStateProvider } from "@/components/model-detail/dock/ViewerStateContext";
@@ -30,6 +66,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { flattenOutline } from "@/components/viewer/guide/guideMath";
 import { glbFiles } from "@/components/viewer/viewable";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { can, isOwnerOrAdmin } from "@/lib/permissions";
@@ -48,17 +85,17 @@ export function GuideEditorPage() {
   const current = model?.current_revision?.id;
   if (model && current !== undefined && held?.model !== model.id) setHeld({ model: model.id, revision: current });
   const revisionId = held && held.model === model?.id ? held.revision : current;
-  const guideQuery = useGuide(revisionId);
+  const guideQuery = useGuideOutline(revisionId);
   const glbable = useMemo(() => (model ? glbFiles(model) : []), [model]);
 
   if (modelQuery.isLoading || guideQuery.isLoading || auth.isLoading) {
     return <Skeleton className="m-4 h-64" />;
   }
-  const guide = guideQuery.data;
+  const outline = guideQuery.data;
   const allowed =
-    guide?.can_edit ?? (can(auth.data, "library:write") && isOwnerOrAdmin(auth.data, model?.created_by_user_id));
+    outline?.can_edit ?? (can(auth.data, "library:write") && isOwnerOrAdmin(auth.data, model?.created_by_user_id));
   // A failed refetch keeps the editor and its draft.
-  if (!model || revisionId === undefined || guide === undefined || !allowed) {
+  if (!model || revisionId === undefined || outline === undefined || !allowed) {
     return (
       <div className="flex flex-col items-start gap-3 p-4 text-sm">
         <p className="text-muted-foreground">
@@ -75,41 +112,48 @@ export function GuideEditorPage() {
 
   return (
     <ViewerStateProvider key={model.id} model={model} glbable={glbable}>
-      <Editor key={model.id} model={model} revision={revisionId} guide={guide} />
+      <Editor key={model.id} model={model} revision={revisionId} outline={outline} />
     </ViewerStateProvider>
   );
 }
 
 interface Base {
-  revisionId: number;
   /** `null`: nothing written yet. */
-  version: number | null;
-  guide: GuideOut | null;
-  /** The draft as last saved or loaded. */
+  outline: GuideOutline | null;
+  /** The draft of that outline, unchanged. */
   draft: Draft;
 }
 
-function baseOf(revisionId: number, guide: GuideOut | null): Base {
-  return { revisionId, guide, version: guide?.version ?? null, draft: fromGuide(guide) };
+const baseOf = (outline: GuideOutline | null): Base => ({ outline, draft: fromOutline(outline) });
+
+interface Clash {
+  from: Base;
+  theirs: GuideOutline | null;
+  list: Conflict[];
+  choices: Record<string, Choice>;
 }
+
+/** Steps read before a save, in the server's largest batches. */
+const STEPS_PER_REQUEST = 20;
 
 type Tab = "steps" | "parts" | "notes";
 type Pane = "list" | "actions" | "extras";
 
-function Editor({ model, revision: initialRevision, guide }: { model: ModelDetail; revision: number; guide: GuideOut | null }) {
+function Editor({ model, revision, outline }: { model: ModelDetail; revision: number; outline: GuideOutline | null }) {
   const { t } = useTranslation();
   useDocumentTitle(`${model.name} · ${t("guideEditor.chip")}`);
   const navigate = routeApi.useNavigate();
   const queryClient = useQueryClient();
   const { assembly, playback } = useViewerState();
   // The draft belongs to the version it was opened on.
-  const [base, setBase] = useState(() => baseOf(initialRevision, guide));
-  const { revisionId } = base;
+  const [revisionId] = useState(revision);
+  const [base, setBase] = useState(() => baseOf(outline));
   const [history, dispatch] = useReducer(historyReducer, base.draft, newHistory);
   const draft = history.present;
   const dirty = draft !== base.draft;
-  const save = useSaveGuide(revisionId);
-  const [conflict, setConflict] = useState<GuideOut | null | undefined>(undefined);
+  const patch = usePatchGuide(revisionId);
+  const [saving, setSaving] = useState(false);
+  const [clash, setClash] = useState<Clash | null>(null);
 
   const saved = useAssembly(revisionId);
   const components = useMemo(() => saved.data?.components ?? [], [saved.data]);
@@ -118,28 +162,65 @@ function Editor({ model, revision: initialRevision, guide }: { model: ModelDetai
     (change: (draft: Draft) => Draft, merge?: string) => dispatch({ type: "edit", change, merge }),
     [],
   );
-  const value: EditorValue = { model, revisionId, files, components, draft, edit };
-
-  // Live preview.
-  const preview = useMemo(() => toPreview(draft, base.guide, revisionId), [draft, base.guide, revisionId]);
-  useEffect(() => playback.setDraft(preview), [playback, preview]);
+  const known = useMemo(() => summaries(base.outline), [base]);
+  const view = useMemo(() => viewOf(draft, known), [draft, known]);
+  const value: EditorValue = { model, revisionId, files, components, draft, view, edit };
 
   // Someone else's save replaces an untouched draft.
-  if (!dirty && !save.isPending && guide && guide.version > (base.version ?? 0)) {
-    const next = baseOf(revisionId, guide);
+  if (!dirty && !saving && outline && outline.version > (base.outline?.version ?? 0)) {
+    const next = baseOf(outline);
     setBase(next);
     dispatch({ type: "reset", draft: next.draft });
   }
+  /** The same version as the draft's, with its latest statuses and count. */
+  const live = outline && outline.version === base.outline?.version ? outline : base.outline;
+
+  // Live preview, across steps never opened: the movements, and the draft's.
+  // Kept across versions, so the stage isn't emptied while pages load again.
+  const motion = useGuideMotion(revisionId);
+  const [moves, setMoves] = useState(() => ({ from: motion.actions, all: motion.actions }));
+  if (moves.from !== motion.actions) setMoves({ from: motion.actions, all: new Map([...moves.all, ...motion.actions]) });
+  // As text: typing elsewhere in a changed step leaves the preview alone.
+  const edits = JSON.stringify(
+    Object.values(draft.steps).map((s) => [s.id, s.actions.map(({ id, adds, moves, camera }) => ({ id, adds, moves, camera }))]),
+  );
+  const preview = useMemo(() => {
+    const changed = new Map(JSON.parse(edits) as [string, Omit<GuideMotionAction, "step">[]][]);
+    const all = new Map(moves.all);
+    for (const [step, actions] of changed) for (const action of actions) all.set(action.id, { ...action, step });
+    const sections = draft.sections.map((section) => ({
+      id: section.id,
+      title: section.title,
+      steps: section.steps.flatMap((id) => {
+        const actions = changed.get(id);
+        if (!actions) return known.get(id) ?? [];
+        return { id, title: "", version: 0, action_count: actions.length, actions: actions.map((a) => a.id), parts: [], hardware: [], photos: [], components: {} };
+      }),
+    }));
+    return flattenOutline({ sections }, all);
+  }, [draft.sections, edits, known, moves.all]);
+  useEffect(() => playback.setDraft(preview), [playback, preview]);
+  useEffect(() => playback.setRetry(motion.retry), [playback, motion.retry]);
 
   const [tab, setTab] = useState<Tab>("steps");
   const [pane, setPane] = useState<Pane>("actions");
   const [focus, setFocus] = useState<string | null>(null);
-  const steps = stepsOf(draft);
-  const [stepId, setStepId] = useState<string | null>(() => steps[0]?.id ?? null);
-  const [openId, setOpenId] = useState<string | null>(() => steps[0]?.actions[0]?.id ?? null);
-  const step = steps.find((s) => s.id === stepId) ?? steps[0];
-  const open = step?.actions.find((a) => a.id === openId) ?? step?.actions[0];
-  const shownId = open?.id;
+  const [stepId, setStepId] = useState<string | null>(() => view.steps[0]?.id ?? null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const numbers = useMemo(() => new Map(view.steps.map((s, i) => [s.id, i + 1])), [view]);
+  const current = view.byId.get(stepId ?? "") ?? view.steps[0];
+  const at = current ? numbers.get(current.id)! - 1 : -1;
+  const shownId = openId && current?.actions.includes(openId) ? openId : current?.actions[0];
+
+  // The step being looked at and its neighbours.
+  const around = [at, at + 1, at - 1]
+    .flatMap((i) => view.steps[i]?.id ?? [])
+    .filter((id) => !draft.steps[id])
+    .join();
+  const wanted = useMemo(() => (around ? around.split(",") : []), [around]);
+  const loaded = useGuideSteps(revisionId, wanted);
+  const content = current && (draft.steps[current.id] ?? loaded.steps.get(current.id));
+  const step = useMemo(() => content && liveStep(draft, content), [draft, content]);
 
   const selectStep = useCallback((id: string | null, actionId?: string) => {
     setStepId(id);
@@ -158,7 +239,7 @@ function Editor({ model, revision: initialRevision, guide }: { model: ModelDetai
   const [seen, setSeen] = useState(actionId);
   if (seen !== actionId) {
     setSeen(actionId);
-    if (actionId && step?.actions.some((a) => a.id === actionId)) setOpenId(actionId);
+    if (actionId && current?.actions.includes(actionId)) setOpenId(actionId);
   }
 
   const openAction = useCallback(
@@ -171,71 +252,148 @@ function Editor({ model, revision: initialRevision, guide }: { model: ModelDetai
     [playback],
   );
 
-  const paths = useMemo(() => new Set(files.map((f) => f.rel_path)), [files]);
-  const warnings = useMemo(() => draftWarnings(draft, components, paths, base.guide), [draft, components, paths, base.guide]);
-  const problems = draftProblems(draft);
-  const warnedSteps = new Set(
-    steps
-      .filter((s) =>
-        [...warnings, ...problems].some(
-          (w) =>
-            w.where.step === s.id ||
-            s.hardware.some((u) => u.item === w.where.item) ||
-            s.parts.some((u) => u.part === w.where.part),
-        ),
-      )
-      .map((s) => s.id),
+  const counts = useMemo(() => countWarnings(draft, view, components), [draft, view, components]);
+  const savedCounts = useMemo(
+    () => countWarnings(base.draft, viewOf(base.draft, known), components),
+    [base, known, components],
   );
+  const problems = draftProblems(draft);
+  // The server's warnings are read once the list is opened.
+  const [checking, setChecking] = useState(false);
+  const pages = useGuideWarnings(revisionId, checking && base.outline !== null);
+  const listed = useMemo(() => {
+    const has = { part: new Set(draft.parts.map((p) => p.id)), item: new Set(draft.items.map((i) => i.id)) };
+    return (pages.data?.pages.flatMap((p) => p.warnings) ?? []).filter(
+      (w) =>
+        w.code !== "part_count" &&
+        w.code !== "item_count" &&
+        !(w.code === "file_changed" && draft.accept_changed) &&
+        (!w.where.part || has.part.has(w.where.part)) &&
+        (!w.where.item || has.item.has(w.where.item)) &&
+        (!w.where.step || view.byId.has(w.where.step)),
+    );
+  }, [pages.data, draft, view]);
+  // Until every page is in, the outline's total less what was counted from it.
+  const total = live?.warning_count;
+  const others =
+    pages.data && !pages.hasNextPage
+      ? listed.length
+      : Math.max(listed.length, total == null ? 0 : total - savedCounts.length);
+  const toCheck = counts.length + problems.length + others;
+
+  const warnedSteps = useMemo(() => {
+    const items = new Set(counts.map((w) => w.where.item));
+    const parts = new Set(counts.map((w) => w.where.part));
+    const out = new Set<string>(listed.flatMap((w) => w.where.step ?? []));
+    for (const s of view.steps)
+      if (s.hardware.some((u) => items.has(u.item)) || s.parts.some((u) => parts.has(u.part))) out.add(s.id);
+    return out;
+  }, [counts, listed, view]);
+  const warned = problems.length ? new Set([...warnedSteps, ...problems.flatMap((p) => p.where.step ?? [])]) : warnedSteps;
 
   function jump(where: Where) {
     setFocus(where.part ?? where.item ?? where.tool ?? null);
     if (where.part || where.item || where.tool) return setTab("parts");
     if (where.note) return setTab("notes");
     setTab("steps");
-    const id = where.step ?? draft.sections.find((s) => s.id === where.section)?.steps[0]?.id;
+    const id = where.step ?? draft.sections.find((s) => s.id === where.section)?.steps[0];
     if (id) selectStep(id, where.action);
     setPane(where.action ? "actions" : where.step ? "extras" : "list");
   }
 
-  function submit(version = base.version) {
-    if (problems.length) {
-      toast.error(t(`guideEditor.problem.${problems[0].code}`));
-      jump(problems[0].where);
-      return;
-    }
-    const sent = draft;
-    save.mutate(
-      { guide: toGuideIn(sent), version },
-      {
-        onSuccess: (out) => {
-          setConflict(undefined);
-          if (sent.accept_changed) {
-            // The flag is spent: start again from what was saved.
-            const next = baseOf(revisionId, out);
-            setBase(next);
-            dispatch({ type: "reset", draft: next.draft });
-          } else setBase({ revisionId, guide: out, version: out.version, draft: sent });
-          toast.success(t("guideEditor.saved"));
-        },
-        onError: async (error) => {
-          if (error instanceof ApiError && error.status === 412) {
-            try {
-              setConflict(await fetchGuide(revisionId));
-            } catch {
-              toast.error(t("guideEditor.saveFailed"));
-            }
-          } else toast.error(error instanceof ApiError ? error.detail : t("guideEditor.saveFailed"));
-        },
-      },
-    );
+  const latest = useRef(draft);
+  useLayoutEffect(() => {
+    latest.current = draft;
+  });
+
+  function adopt(next: Base, carried: Draft) {
+    setBase(next);
+    dispatch({ type: "reset", draft: carried });
+    queryClient.setQueryData(outlineKey(revisionId), next.outline);
   }
 
-  function reload(latest: GuideOut | null) {
-    const next = baseOf(revisionId, latest);
-    queryClient.setQueryData(["models", "guide", revisionId], latest);
-    setBase(next);
-    dispatch({ type: "reset", draft: next.draft });
-    setConflict(undefined);
+  /** The content of steps the draft never opened that have to be written. */
+  async function readSteps(from: Base, ids: string[]) {
+    const out: GuideStepFull[] = [];
+    for (let i = 0; i < ids.length; i += STEPS_PER_REQUEST) {
+      const some = ids.slice(i, i + STEPS_PER_REQUEST).map(encodeURIComponent).join(",");
+      const page = await api.get<GuideStepsPage>(`/revisions/${revisionId}/guide/steps?ids=${some}`);
+      if (page.version !== from.outline?.version) throw new ApiError(412, "stale");
+      out.push(...page.steps);
+    }
+    return out;
+  }
+
+  async function write(from: Base, sent: Draft) {
+    const others = await readSteps(from, stepsToRewrite(from.draft, sent, from.outline));
+    const operations = buildOps(from.draft, sent, others);
+    if (!operations.length) return adopt(from, from.draft);
+    const out = await patch.mutateAsync({
+      patch: { operations, accept_changed: sent.accept_changed },
+      version: from.outline?.version ?? emptiedGuideVersion(revisionId) ?? 0,
+    });
+    const next = baseOf(applied(from.outline, sent, out, true));
+    // What was written is what the server holds: nothing to read again.
+    const before = summaries(from.outline);
+    for (const { id, section, version } of out.steps) {
+      const content =
+        (sent.steps[id] && stepIn(sent, sent.steps[id])) ??
+        others.find((s) => s.id === id) ??
+        queryClient.getQueryData<GuideStepFull>(stepKey(revisionId, id, before.get(id)?.version));
+      if (content) queryClient.setQueryData(stepKey(revisionId, id, version), { ...content, section, version });
+    }
+    setMoves((m) => {
+      const all = new Map(m.all);
+      for (const step of Object.values(sent.steps))
+        for (const { id, adds, moves, camera } of step.actions) all.set(id, { id, step: step.id, adds, moves, camera });
+      return { from: m.from, all };
+    });
+    // Anything done while the request was out is carried over.
+    adopt(next, latest.current === sent ? next.draft : rebase(from.outline, latest.current, next.outline).draft);
+    toast.success(t("guideEditor.saved"));
+  }
+
+  async function submit(start = base, sending = draft) {
+    const bad = draftProblems(sending)[0];
+    if (bad) {
+      toast.error(t(`guideEditor.problem.${bad.code}`));
+      jump(bad.where);
+      return;
+    }
+    setSaving(true);
+    let from = start;
+    let sent = sending;
+    try {
+      for (let tries = 0; ; tries++) {
+        try {
+          return await write(from, sent);
+        } catch (error) {
+          if (!(error instanceof ApiError && error.status === 412) || tries >= 2) throw error;
+          const theirs = await fetchGuideOutline(revisionId);
+          const list = conflicts(from.outline, sent, theirs);
+          if (list.length) return setClash({ from, theirs, list, choices: {} });
+          // None of my steps changed there: theirs is taken and mine saved again.
+          const carried = rebase(from.outline, sent, theirs);
+          from = { outline: theirs, draft: carried.base };
+          sent = carried.draft;
+          latest.current = sent;
+          adopt(from, sent);
+        }
+      }
+    } catch (error) {
+      toast.error(error instanceof ApiError ? error.detail : t("guideEditor.saveFailed"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function resolve({ from, theirs, choices }: Clash) {
+    const carried = rebase(from.outline, draft, theirs, choices);
+    const next = { outline: theirs, draft: carried.base };
+    setClash(null);
+    latest.current = carried.draft;
+    adopt(next, carried.draft);
+    void submit(next, carried.draft);
   }
 
   useEffect(() => {
@@ -262,14 +420,12 @@ function Editor({ model, revision: initialRevision, guide }: { model: ModelDetai
   });
 
   function previewStep() {
-    const first = step?.actions[0]?.id;
+    const first = current?.actions[0];
     setTab("steps");
     if (!first) return;
     setOpenId(first);
     playback.show(first);
   }
-
-  const toCheck = warnings.length + problems.length;
 
   return (
     <EditorContext.Provider value={value}>
@@ -296,15 +452,15 @@ function Editor({ model, revision: initialRevision, guide }: { model: ModelDetai
               </span>
             </span>
             <div className="ml-auto flex shrink-0 gap-2">
-              <Button type="button" variant="outline" aria-label={t("guideEditor.preview")} disabled={!step?.actions.length || !assembly} onClick={previewStep}>
+              <Button type="button" variant="outline" aria-label={t("guideEditor.preview")} disabled={!current?.actions.length || !assembly} onClick={previewStep}>
                 <PlayIcon />
                 <span className="max-sm:hidden">{t("guideEditor.preview")}</span>
               </Button>
               <Button type="button" variant="ghost" onClick={() => void navigate({ to: "/models/$slug", params: { slug: model.slug } })}>
                 {t("saveBar.discard")}
               </Button>
-              <Button type="button" disabled={save.isPending || (!dirty && base.version !== null)} onClick={() => submit()}>
-                {save.isPending && <Loader2Icon className="animate-spin" />}
+              <Button type="button" disabled={saving || !dirty} onClick={() => void submit()}>
+                {saving && <Loader2Icon className="animate-spin" />}
                 {t("common.save")}
               </Button>
             </div>
@@ -316,13 +472,19 @@ function Editor({ model, revision: initialRevision, guide }: { model: ModelDetai
               <TabsTrigger value="notes">{t("guidePage.notes")}</TabsTrigger>
             </TabsList>
             <ToCheck
+              open={checking}
+              onOpenChange={setChecking}
               count={toCheck}
-              warnings={warnings}
+              counts={counts}
               problems={problems}
+              listed={listed}
+              loading={pages.isFetching}
+              failed={pages.isError}
+              more={pages.hasNextPage ? () => void pages.fetchNextPage() : null}
               onJump={jump}
               onFix={(w) => edit((d) => applyCount(d, w))}
               onAccept={() => edit((d) => ({ ...d, accept_changed: true }))}
-              stepNumber={(id) => steps.findIndex((s) => s.id === id) + 1}
+              stepNumber={(id) => numbers.get(id) ?? 0}
             />
           </div>
         </header>
@@ -330,7 +492,7 @@ function Editor({ model, revision: initialRevision, guide }: { model: ModelDetai
         <TabsContent value="steps" forceMount className="min-h-0 data-[state=inactive]:hidden">
           <div className="flex h-full min-h-0 flex-col lg:grid lg:grid-cols-[220px_minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)_minmax(0,310px)] xl:grid-cols-[260px_minmax(0,1fr)_400px]">
             <div className="h-[40svh] min-h-60 shrink-0 lg:col-start-2 lg:row-start-1 lg:h-auto lg:min-h-0">
-              {tab === "steps" && <EditorStage onDrag={setOpenId} />}
+              {tab === "steps" && <EditorStage step={step} onDrag={setOpenId} />}
             </div>
             <div role="tablist" aria-label={t("guideEditor.panes")} className="grid shrink-0 grid-cols-3 gap-1 border-y border-border p-1 lg:hidden">
               {(["list", "actions", "extras"] as const).map((p) => (
@@ -344,8 +506,8 @@ function Editor({ model, revision: initialRevision, guide }: { model: ModelDetai
               className={cn("min-h-0 overflow-y-auto border-border max-lg:flex-1 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:border-r", pane !== "list" && "max-lg:hidden")}
             >
               <StepList
-                stepId={step?.id ?? null}
-                warned={warnedSteps}
+                stepId={current?.id ?? null}
+                warned={warned}
                 onSelect={(id) => {
                   selectStep(id);
                   setPane("actions");
@@ -353,14 +515,26 @@ function Editor({ model, revision: initialRevision, guide }: { model: ModelDetai
               />
             </nav>
             <div className={cn("@container min-h-0 overflow-y-auto border-border max-lg:flex-1 lg:col-start-2 lg:row-start-2 lg:border-t", pane !== "extras" && "max-lg:hidden")}>
-              {step && <StepExtras key={step.id} step={step} />}
+              {step ? (
+                <StepExtras key={step.id} step={step} />
+              ) : loaded.isError ? (
+                <div className="flex items-center gap-3 p-4 text-muted-foreground">
+                  {t("guidePage.loadError")}
+                  <Button type="button" variant="outline" onClick={loaded.retry}>
+                    {t("common.retry")}
+                  </Button>
+                </div>
+              ) : (
+                current && <Skeleton className="m-4 h-32" />
+              )}
             </div>
             <div className={cn("min-h-0 overflow-y-auto border-border max-lg:flex-1 lg:col-start-3 lg:row-span-2 lg:row-start-1 lg:border-l", pane !== "actions" && "max-lg:hidden")}>
-              {step ? (
+              {current ? (
                 <Inspector
-                  key={step.id}
+                  key={current.id}
+                  id={current.id}
                   step={step}
-                  number={steps.indexOf(step) + 1}
+                  number={at + 1}
                   openId={shownId ?? null}
                   onOpen={openAction}
                   onStep={selectStep}
@@ -372,7 +546,7 @@ function Editor({ model, revision: initialRevision, guide }: { model: ModelDetai
           </div>
         </TabsContent>
         <TabsContent value="parts" className="min-h-0 overflow-y-auto">
-          <PartsTab warnings={warnings} focus={focus} />
+          <PartsTab warnings={counts} focus={focus} />
         </TabsContent>
         <TabsContent value="notes" className="min-h-0 overflow-y-auto">
           <NotesTab />
@@ -389,64 +563,134 @@ function Editor({ model, revision: initialRevision, guide }: { model: ModelDetai
         destructive
         onConfirm={() => blocker.proceed?.()}
       />
-      <Dialog open={conflict !== undefined} onOpenChange={(o) => !o && setConflict(undefined)}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t("guideEditor.conflictTitle")}</DialogTitle>
-            <DialogDescription>
-              {t("guideEditor.conflictBody", { saved: conflict?.version ?? 0, yours: base.version ?? 0 })}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => setConflict(undefined)}>
-              {t("formDialog.keepEditing")}
-            </Button>
-            <Button type="button" variant="outline" onClick={() => reload(conflict ?? null)}>
-              {t("guideEditor.reload")}
-            </Button>
-            <Button type="button" variant="destructive" disabled={save.isPending} onClick={() => submit(conflict?.version ?? null)}>
-              {t("guideEditor.overwrite")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {clash && (
+        <ConflictDialog
+          clash={clash}
+          onChoose={(id, choice) => setClash({ ...clash, choices: { ...clash.choices, [id]: choice } })}
+          onClose={() => setClash(null)}
+          onSave={() => resolve(clash)}
+        />
+      )}
     </EditorContext.Provider>
   );
 }
 
+function ConflictDialog({
+  clash,
+  onChoose,
+  onClose,
+  onSave,
+}: {
+  clash: Clash;
+  onChoose: (id: string, choice: Choice) => void;
+  onClose: () => void;
+  onSave: () => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t("guideEditor.conflictTitle")}</DialogTitle>
+          <DialogDescription>{t("guideEditor.conflictBody")}</DialogDescription>
+        </DialogHeader>
+        <ul className="max-h-[50svh] divide-y divide-border overflow-y-auto">
+          {clash.list.map((c) => {
+            const what = c.theirs === "deleted" ? "theyDeleted" : c.mine === "deleted" ? "youDeleted" : "theyChanged";
+            const mine = c.theirs === "deleted" ? "addBack" : c.mine === "deleted" ? "deleteIt" : "keepMine";
+            const theirs = c.theirs === "deleted" ? "leaveDeleted" : "takeTheirs";
+            return (
+              <li key={c.id} aria-label={c.title} className="space-y-2 py-2.5">
+                <p className="break-words">
+                  {c.title || t("guideEditor.untitled")}
+                  <span className="block text-xs text-muted-foreground">{t(`guideEditor.conflict.${what}`)}</span>
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      ["mine", mine],
+                      ["theirs", theirs],
+                    ] as const
+                  ).map(([choice, label]) => (
+                    <Button
+                      key={choice}
+                      type="button"
+                      variant={clash.choices[c.id] === choice ? "default" : "outline"}
+                      aria-pressed={clash.choices[c.id] === choice}
+                      onClick={() => onChoose(c.id, choice)}
+                    >
+                      {t(`guideEditor.conflict.${label}`)}
+                    </Button>
+                  ))}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <DialogFooter>
+          <Button type="button" variant="ghost" onClick={onClose}>
+            {t("formDialog.keepEditing")}
+          </Button>
+          <Button type="button" disabled={clash.list.some((c) => !clash.choices[c.id])} onClick={onSave}>
+            {t("common.save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 function ToCheck({
+  open,
+  onOpenChange,
   count,
-  warnings,
+  counts,
   problems,
+  listed,
+  loading,
+  failed,
+  more,
   stepNumber,
   onJump,
   onFix,
   onAccept,
 }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
   count: number;
-  warnings: Warning[];
+  counts: Count[];
   problems: ReturnType<typeof draftProblems>;
+  listed: GuideWarning[];
+  loading: boolean;
+  failed: boolean;
+  more: (() => void) | null;
   stepNumber: (id: string) => number;
   onJump: (where: Where) => void;
-  onFix: (warning: Warning) => void;
+  onFix: (warning: Count) => void;
   onAccept: () => void;
 }) {
   const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
   const go = (where: Where) => {
-    setOpen(false);
+    onOpenChange(false);
     onJump(where);
   };
   const rows = [
-    ...problems.map((p) => ({ where: p.where, text: t(`guideEditor.problem.${p.code}`), warning: null as Warning | null })),
-    ...warnings.map((w) => ({
+    ...problems.map((p) => ({ where: p.where, text: t(`guideEditor.problem.${p.code}`), fix: null as Count | null, accept: false })),
+    ...counts.map((w) => ({
       where: w.where,
       text: t(`guideEditor.warning.${w.code}`, { name: w.name, listed: w.listed, used: w.used }),
-      warning: w,
+      fix: w,
+      accept: false,
+    })),
+    ...listed.map((w) => ({
+      where: Object.fromEntries(Object.entries(w.where).filter(([, id]) => id)) as Where,
+      text: w.message,
+      fix: null,
+      accept: w.code === "file_changed",
     })),
   ];
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
         <Button type="button" variant="ghost" size="sm" className={cn("text-amber-500 hover:text-amber-500", !count && "invisible")}>
           <TriangleAlertIcon />
@@ -468,18 +712,25 @@ function ToCheck({
                 </span>
               )}
             </button>
-            {row.warning?.used !== undefined && row.warning.used > 0 && (
-              <Button type="button" variant="outline" size="xs" onClick={() => onFix(row.warning!)}>
-                {t("guideEditor.use", { n: row.warning.used })}
+            {row.fix && row.fix.used > 0 && (
+              <Button type="button" variant="outline" size="xs" onClick={() => onFix(row.fix!)}>
+                {t("guideEditor.use", { n: row.fix.used })}
               </Button>
             )}
-            {row.warning?.code === "file_changed" && (
+            {row.accept && (
               <Button type="button" variant="outline" size="xs" onClick={onAccept}>
                 {t("guideEditor.accept")}
               </Button>
             )}
           </div>
         ))}
+        {loading && <Loader2Icon className="m-2 size-4 animate-spin self-center text-muted-foreground" />}
+        {failed && <p className="p-2 text-muted-foreground">{t("guidePage.loadError")}</p>}
+        {more && !loading && (
+          <Button type="button" variant="ghost" onClick={more}>
+            {t("guideEditor.more")}
+          </Button>
+        )}
       </PopoverContent>
     </Popover>
   );
