@@ -34,7 +34,7 @@
  * sliced file -- collapse to "Mapped after slicing" instead of calling
  * `/print/plan`.
  */
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState, useRef } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
@@ -206,6 +206,7 @@ function PrintDialogBody({
   initialPlate,
   initialFileId,
   initialAllPlates = false,
+  initialCopies,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -221,6 +222,8 @@ function PrintDialogBody({
   initialFileId?: number | null;
   /** Start with "All plates" selected (e.g. the viewer's all-plates view). */
   initialAllPlates?: boolean;
+  /** Seeds the number of copies, which is then offered for a sliced file too. */
+  initialCopies?: number;
 }) {
   // A file source's format: passed by the caller, else fetched.
   const passedFormat = source.kind === "file" ? source.format : undefined;
@@ -253,7 +256,7 @@ function PrintDialogBody({
   const [settingOverrides, setSettingOverrides] = useState<SettingOverrides>({});
   const [recipeSearch, setRecipeSearch] = useState("");
   const debouncedRecipeSearch = useDebouncedValue(recipeSearch, 250);
-  const [copies, setCopies] = useState(1);
+  const [copies, setCopies] = useState(initialCopies ?? 1);
   const [costCenterId, setCostCenterId] = useState<number | null>(null);
   const [costCenterSeeded, setCostCenterSeeded] = useState(false);
   // T4: collapsed-by-default scheduling section; untouched = payload unchanged.
@@ -355,7 +358,7 @@ function PrintDialogBody({
   // (or reopened) -- a stale plate/printer/override set from a previous
   // launch must not leak into this one.
   const [resetNow] = useChanged(
-    JSON.stringify([open, printerIdProp, sliceOnlyProp, initialPlate, initialFileId, initialAllPlates, source.kind, fileSrcId, modelSrcId, archiveSrcId]),
+    JSON.stringify([open, printerIdProp, sliceOnlyProp, initialPlate, initialFileId, initialAllPlates, initialCopies, source.kind, fileSrcId, modelSrcId, archiveSrcId]),
   );
   if (resetNow && open) {
     setStep(source.kind === "pick" ? SOURCE : source.kind === "model" ? SOURCE : PLATE);
@@ -374,7 +377,7 @@ function PrintDialogBody({
     setSelectedRecipeId(null);
     setBaseChoice(null);
     setSettingOverrides({});
-    setCopies(1);
+    setCopies(initialCopies ?? 1);
     setCostCenterId(null);
     setCostCenterSeeded(false);
     setSchedOpen(false);
@@ -476,6 +479,9 @@ function PrintDialogBody({
   const [draftResetNow] = useChanged(JSON.stringify([baseChoice, settingOverrides]));
   if (draftResetNow) setDraftBatchId(null);
 
+  // A repeated click is dropped: the buttons hear of the request a tick later.
+  const queuing = useRef(false);
+  const sending = useRef(false);
   const enqueueRaw = useEnqueue();
   const enqueuePlates = useEnqueuePlates();
   const createBatch = useCreateBatch();
@@ -488,6 +494,11 @@ function PrintDialogBody({
   /** Every queue submit goes through here so the T4 scheduling fields (and the
    * "new batch" path: create + dispatch instead of a bare enqueue) apply. */
   function submitQueue(body: QueueEnqueueBody, onSuccess: () => void) {
+    if (queuing.current) return;
+    queuing.current = true;
+    const settled = () => {
+      queuing.current = false;
+    };
     const fields = draftToFields(sched);
     if (batchChoice.mode === "new") {
       const dispatchDraft = (batchId: number) =>
@@ -496,7 +507,7 @@ function PrintDialogBody({
           toast.error(t("queueSched.batchDraftOnly"));
         });
       if (draftBatchId != null) {
-        void dispatchDraft(draftBatchId);
+        void dispatchDraft(draftBatchId).finally(settled);
         return;
       }
       const name =
@@ -522,7 +533,8 @@ function PrintDialogBody({
           setDraftBatchId(b.id);
           return dispatchDraft(b.id);
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(settled);
       return;
     }
     const withBatch = typeof batchChoice.mode === "number" ? { ...fields, batch_id: batchChoice.mode } : fields;
@@ -530,6 +542,7 @@ function PrintDialogBody({
       { ...body, ...withBatch },
       {
         onSuccess,
+        onSettled: settled,
         onError: (e) => {
           if (e instanceof ApiError && e.code === "does_not_fit") setRefusedFor(body.recipe_id ?? null);
         },
@@ -538,7 +551,8 @@ function PrintDialogBody({
   }
   /** All-plates queue submit: one batch entry per plate, any printer allowed. */
   function submitPlates(extra: Partial<QueueEnqueuePlatesBody>, onSuccess: () => void) {
-    if (effectiveFileId == null) return;
+    if (effectiveFileId == null || queuing.current) return;
+    queuing.current = true;
     const { batch_id: _batch, ...fields } = draftToFields(sched);
     const batchFields =
       typeof batchChoice.mode === "number"
@@ -566,6 +580,9 @@ function PrintDialogBody({
       },
       {
         onSuccess,
+        onSettled: () => {
+          queuing.current = false;
+        },
         onError: (e) => {
           if (e instanceof ApiError && e.code === "does_not_fit") setRefusedFor(extra.recipe_id ?? null);
         },
@@ -693,11 +710,13 @@ function PrintDialogBody({
 
   const dirty =
     touched ||
-    copies !== 1 ||
+    copies !== (initialCopies ?? 1) ||
     modelQuery !== "" ||
     selectedRecipeId != null ||
     batchChoice !== NO_BATCH ||
     JSON.stringify(sched) !== JSON.stringify(EMPTY_SCHEDULE);
+  // A direct send prints once: more copies go through the queue.
+  const viaQueue = sendNext || schedActive || copies > 1;
   const submitting = sendPrint.isPending || enqueue.isPending;
   // A direct send is refused while the plate/failed hold applies: either the
   // plan already says so, or the send came back 409 with the hold's code.
@@ -713,7 +732,7 @@ function PrintDialogBody({
   const sendDisabled =
     effectivePrinterId == null ||
     hasRed ||
-    (!(sendNext || schedActive) && printerNotReady) ||
+    (!viaQueue && printerNotReady) ||
     sendPrint.isPending ||
     enqueue.isPending;
 
@@ -732,6 +751,7 @@ function PrintDialogBody({
         options: { bed_levelling: bedLevelling, flow_cali: flowCali, timelapse },
         front: true,
         cost_center_id: billingOn ? costCenterId : undefined,
+        ...(copies > 1 ? { copies } : {}),
       },
       () => {
         close();
@@ -749,10 +769,12 @@ function PrintDialogBody({
 
   function handleSend(plateCleared = false) {
     if (!plan || effectivePrinterId == null || effectiveFileId == null) return;
-    if (sendNext || schedActive) {
+    if (viaQueue) {
       handleSendNext();
       return;
     }
+    if (sending.current) return;
+    sending.current = true;
     sendPrint.mutate(
       {
         file_id: effectiveFileId,
@@ -770,6 +792,9 @@ function PrintDialogBody({
           close();
           toast.success(t("printDialog.sentToPrinter"));
           onSent?.();
+        },
+        onSettled: () => {
+          sending.current = false;
         },
         onError: (e) => {
           // The client's `sendNext` guess can be wrong (e.g. a group's
@@ -792,7 +817,7 @@ function PrintDialogBody({
   function handleAddToQueue() {
     if (effectiveFileId == null) return;
     if (allMode) {
-      submitPlates({ options: { bed_levelling: bedLevelling, flow_cali: flowCali, timelapse } }, queuedPlatesDone);
+      submitPlates({ options: { bed_levelling: bedLevelling, flow_cali: flowCali, timelapse }, ...(copies > 1 ? { copies } : {}) }, queuedPlatesDone);
       return;
     }
     submitQueue(
@@ -802,6 +827,7 @@ function PrintDialogBody({
         printer_id: effectivePrinterId ?? undefined,
         ams_mapping: anyPrinter ? undefined : plan?.ams_mapping ?? undefined,
         options: { bed_levelling: bedLevelling, flow_cali: flowCali, timelapse },
+        ...(copies > 1 ? { copies } : {}),
       },
       () => {
         close();
@@ -1237,7 +1263,7 @@ function PrintDialogBody({
                     ))}
                   </ul>
                 ) : null}
-                {printHold && !(sendNext || schedActive) && !queueOnly && profileMode !== "recipe" ? (
+                {printHold && !viaQueue && !queueOnly && profileMode !== "recipe" ? (
                   <div role="alert" className="space-y-2 rounded-md border border-warning/50 p-3 text-sm">
                     <p>{t(`printHold.${printHold}`)}</p>
                     {mayConfirmHold ? (
@@ -1270,7 +1296,7 @@ function PrintDialogBody({
                       : t("printDialog.couldNotSend")}
                   </p>
                 ) : null}
-                {profileMode === "recipe" ? (
+                {profileMode === "recipe" || initialCopies != null ? (
                   <div className="flex items-center gap-2">
                     <Label htmlFor="print-dialog-copies" className="font-normal">
                       {t("printDialog.copies")}
@@ -1332,7 +1358,7 @@ function PrintDialogBody({
                         >
                           {sendPrint.isPending || enqueue.isPending
                             ? t("printDialog.sending")
-                            : sendNext || schedActive
+                            : viaQueue
                               ? mayJumpQueue(auth.data)
                                 ? t("printDialog.sendNext")
                                 : t("ownership.queueBeforeMine")

@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Loader2Icon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -59,6 +59,11 @@ export function ConfirmDialog({
   // Set when Confirm closes the dialog so the close-focus hook doesn't also
   // report a cancel.
   const confirmed = useRef(false);
+  // A closing dialog still takes clicks: one confirm per opening.
+  const fired = useRef(false);
+  useEffect(() => {
+    if (open) fired.current = false;
+  }, [open]);
   const setOpen = (next: boolean) => {
     if (pending && !next) return;
     if (next) confirmed.current = false;
@@ -92,6 +97,8 @@ export function ConfirmDialog({
               // Passing `pending` (even false) opts into async mode: the dialog
               // stays open and the caller closes it when the action ends.
               if (pendingProp === undefined) {
+                if (fired.current) return;
+                fired.current = true;
                 confirmed.current = true;
                 rawSetOpen(false);
               }

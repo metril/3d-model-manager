@@ -14,6 +14,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from app.pipeline import slicedmeta
+from app.pipeline.sanitize3mf import MAX_ENTRIES, MAX_SETTINGS
 from app.services.slicer_naming import strip_known_ext
 
 SUFFIX = ".gcode.3mf"
@@ -66,38 +67,51 @@ def part_counts(objects: Iterable[str], limit: int = 100) -> list[tuple[str, int
     return list(counts.items())[:limit]
 
 
+def read_plates(path: Path) -> tuple[list[tuple[int, list[str]]], list[str]]:
+    """``((plate, its objects) for every plate, every object name in the project)``
+    of a sliced 3MF, skipped objects ignored; the file is parsed once. Raises when it
+    cannot be read, or holds more than is accepted."""
+    with zipfile.ZipFile(path) as zf:
+        infos = zf.infolist()
+        read = (slicedmeta.SLICE_INFO_PATH, slicedmeta.MODEL_SETTINGS_PATH)
+        if len(infos) > MAX_ENTRIES or any(
+            i.file_size > MAX_SETTINGS for i in infos if i.filename in read
+        ):
+            raise ValueError("the sliced file holds more than is accepted")
+        info, settings = (slicedmeta.read_zip_member(zf, name) for name in read)
+    if info is None:
+        return [], []
+    root = ET.fromstring(info)  # noqa: S314 - same trust level as slicedmeta
+    known = [
+        m.get("value") or ""
+        for obj in (ET.fromstring(settings).iter("object") if settings else [])  # noqa: S314
+        for m in obj.findall("metadata")
+        if m.get("key") == "name"
+    ]
+    plates, every = [], []
+    for position, plate in enumerate(root.findall("plate"), start=1):
+        index = slicedmeta._parse_int(slicedmeta._plate_metadata(plate).get("index"))
+        objects = plate.findall("object")
+        every += [o.get("name") or "" for o in objects]
+        live = [o.get("name") or "" for o in objects if (o.get("skipped") or "").lower() != "true"]
+        plates.append((position if index is None else index, live))
+    return plates, every + known
+
+
+def pick_plate(plates: list[tuple[int, list[str]]], plate: int | None) -> list[str] | None:
+    """The objects of ``plate``; of the only or first one when none is named."""
+    for index, live in plates:
+        if index == plate:
+            return live
+    return plates[0][1] if plates and (plate is None or len(plates) == 1) else None
+
+
 def plate_objects(path: Path, plate: int | None) -> tuple[list[str], list[str]] | None:
-    """``(objects on the printed plate, every object name in the project)`` of a sliced
-    3MF, skipped objects ignored; ``None`` when the file cannot be read."""
+    """``(objects on the printed plate, every object name in the project)``; ``None``
+    when the file cannot be read."""
     try:
-        with zipfile.ZipFile(path) as zf:
-            info = slicedmeta.read_zip_member(zf, slicedmeta.SLICE_INFO_PATH)
-            settings = slicedmeta.read_zip_member(zf, slicedmeta.MODEL_SETTINGS_PATH)
-        root = ET.fromstring(info or b"")  # noqa: S314 - same trust level as slicedmeta
-        known = [
-            m.get("value") or ""
-            for obj in (ET.fromstring(settings).iter("object") if settings else [])  # noqa: S314
-            for m in obj.findall("metadata")
-            if m.get("key") == "name"
-        ]
-    except (zipfile.BadZipFile, OSError, ET.ParseError):
+        plates, every = read_plates(path)
+    except (zipfile.BadZipFile, OSError, ValueError, ET.ParseError):
         return None
-    plates = root.findall("plate")
-    if not plates:
-        return None
-    chosen = [
-        p
-        for p in plates
-        if slicedmeta._parse_int(slicedmeta._plate_metadata(p).get("index")) == plate
-    ]
-    if not chosen:
-        chosen = plates[:1] if plate is None or len(plates) == 1 else []
-    if not chosen:
-        return None
-    live = [
-        o.get("name") or ""
-        for o in chosen[0].findall("object")
-        if (o.get("skipped") or "").lower() != "true"
-    ]
-    every = [o.get("name") or "" for p in plates for o in p.findall("object")]
-    return live, every + known
+    live = pick_plate(plates, plate)
+    return None if live is None else (live, every)

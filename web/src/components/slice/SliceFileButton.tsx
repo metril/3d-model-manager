@@ -22,6 +22,7 @@ export function SliceFileButton({
   modelSlug,
   initialPlate,
   queueOnly = false,
+  className,
 }: {
   file: Pick<FileOut, "id" | "rel_path" | "format" | "verified_at">;
   size?: "icon-sm" | "default";
@@ -29,6 +30,8 @@ export function SliceFileButton({
   initialPlate?: number | null;
   /** For someone who can't slice this model: run a queue pipeline instead. */
   queueOnly?: boolean;
+  /** Of the labelled button. */
+  className?: string;
 }) {
   const { t } = useTranslation();
   const features = useFeatures();
@@ -40,7 +43,7 @@ export function SliceFileButton({
   return (
     <>
       {size === "default" ? (
-        <Button type="button" variant="outline" onClick={() => setOpen(true)}>
+        <Button type="button" variant="outline" className={className} onClick={() => setOpen(true)}>
           <ScissorsIcon className="size-4" />
           {t(queueOnly ? "sliceFile.queuePipeline" : "sliceFile.slice")}
         </Button>

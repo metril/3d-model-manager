@@ -49,6 +49,23 @@ function DialogOverlay({
   )
 }
 
+/** Radix traps focus by the main window's `document`, so not in a pop-out. */
+function keepTabInside(event: React.KeyboardEvent<HTMLDivElement>) {
+  const box = event.currentTarget
+  const doc = box.ownerDocument
+  // Keys of a dialog opened from this one bubble here too.
+  if (event.key !== "Tab" || doc === document || !box.contains(event.target as Node)) return
+  const stops = [
+    ...box.querySelectorAll<HTMLElement>(
+      "a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]"
+    ),
+  ].filter((el) => el.tabIndex >= 0)
+  const at = stops.indexOf(doc.activeElement as HTMLElement)
+  if (!stops.length || (event.shiftKey ? at > 0 : at < stops.length - 1)) return
+  event.preventDefault()
+  stops.at(event.shiftKey ? -1 : 0)!.focus()
+}
+
 function DialogContent({
   className,
   children,
@@ -58,6 +75,9 @@ function DialogContent({
   onPointerDownOutside,
   onInteractOutside,
   onEscapeKeyDown,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
+  onKeyDown,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
@@ -68,6 +88,7 @@ function DialogContent({
 }) {
   const panelContainer = usePortalContainer()
   const { t } = useTranslation()
+  const opener = React.useRef<HTMLElement | null>(null)
   return (
     <DialogPortal container={container ?? panelContainer}>
       <DialogOverlay />
@@ -77,6 +98,22 @@ function DialogContent({
           "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] grid-cols-1 -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
           className
         )}
+        // Radix only returns focus to its own trigger.
+        onOpenAutoFocus={(e) => {
+          opener.current = (e.target as HTMLElement).ownerDocument.activeElement as HTMLElement | null
+          onOpenAutoFocus?.(e)
+        }}
+        onCloseAutoFocus={(e) => {
+          onCloseAutoFocus?.(e)
+          const back = opener.current
+          if (e.defaultPrevented || !back?.isConnected || back === back.ownerDocument.body) return
+          e.preventDefault()
+          back.focus()
+        }}
+        onKeyDown={(e) => {
+          onKeyDown?.(e)
+          keepTabInside(e)
+        }}
         onPointerDownOutside={(e) => {
           if (!dismissable) e.preventDefault()
           onPointerDownOutside?.(e)

@@ -125,6 +125,15 @@ class ItemOut(BaseModel):
     notes: str | None = None
 
 
+class UnpricedOut(BaseModel):
+    """A line a total leaves out, for want of a price."""
+
+    kind: Literal["part", "item"]
+    id: int
+    name: str
+    reason: Literal["not_sliced", "no_cost", "no_price"]
+
+
 class CostRollup(BaseModel):
     filament_g: float = 0.0
     print_time_s: int = 0
@@ -133,6 +142,8 @@ class CostRollup(BaseModel):
     total_cost: float = 0.0
     # Average cost of finished prints x outstanding copies.
     estimated_remaining_cost: float = 0.0
+    complete: bool = True
+    unpriced: list[UnpricedOut] = Field(default_factory=list)
 
 
 class ProgressOut(BaseModel):

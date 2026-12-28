@@ -316,7 +316,8 @@ export function PrintCostCard() {
           {update.isSuccess && <p className="text-sm text-success">{t("settingsPrintCost.saved")}</p>}
         </div>
       ) : null}
-      <div className="col-span-2 flex flex-wrap items-center gap-3 border-t py-3">
+      {/* No line of its own right under a row, which has one. */}
+      <div className="col-span-2 flex flex-wrap items-center gap-3 border-t py-3 [[data-slot=settings-row]+&]:border-t-0">
         <Button
           type="button"
           variant="outline"

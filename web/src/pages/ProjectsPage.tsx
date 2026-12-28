@@ -28,7 +28,7 @@ import { Input } from "@/components/ui/input";
 import { PageContainer } from "@/components/ui/page-container";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatCost, formatDate, useDebouncedValue } from "@/lib/format";
+import { formatDate, knownCost, useDebouncedValue } from "@/lib/format";
 import { nativeSelectClass } from "@/components/ui/native-select";
 
 export function ProjectCover({ slug }: { slug: string | null }) {
@@ -65,7 +65,10 @@ function ProjectCard({ project, onUse }: { project: ProjectSummary; onUse?: () =
               <span>
                 {t("projectsPage.parts", { done: p.parts_done, count: p.parts_total, percent: p.percent })}
               </span>
-              <span>{formatCost(project.cost.total_cost)}</span>
+              <span>
+                {knownCost(project.cost, project.cost.total_cost)}
+                {!project.cost.complete && ` · ${t("guideBuild.cost.unpriced", { count: project.cost.unpriced.length })}`}
+              </span>
             </div>
           </>
         )}

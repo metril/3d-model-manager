@@ -1,3 +1,4 @@
+import { ROW_LINE } from "@/components/ui/row-line";
 import type { HTMLAttributes, ReactNode, Ref } from "react";
 
 import { cn } from "@/lib/utils";
@@ -109,7 +110,7 @@ export function DenseHeader({
     <div
       data-testid="dense-header"
       className={cn(
-        "flex h-7 min-w-0 items-center gap-2 border-b border-border/50 px-2 text-xs font-medium text-muted-foreground",
+        "flex h-7 min-w-0 items-center gap-2 border-b border-border px-2 text-xs font-medium text-muted-foreground",
         className,
       )}
     >
@@ -198,7 +199,8 @@ export function DenseRow({
       ref={liRef}
       data-selected={selected ? "true" : undefined}
       className={cn(
-        "group/row relative border-b border-border/50 last:border-b-0 data-[drop-over=true]:bg-primary/10 data-[drop-over=true]:ring-1 data-[drop-over=true]:ring-primary/50",
+        ROW_LINE,
+        "group/row relative data-[drop-over=true]:bg-primary/10 data-[drop-over=true]:ring-1 data-[drop-over=true]:ring-primary/50",
         selected ? "bg-primary/10" : "hover:bg-muted/60",
         nested && "bg-muted/30 shadow-[inset_3px_0_0_0_color-mix(in_oklab,var(--color-primary)_40%,transparent)]",
         liProps?.className,

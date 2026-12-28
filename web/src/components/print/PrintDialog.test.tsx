@@ -1199,3 +1199,17 @@ describe("PrintDialog mount-on-open", () => {
     expect(await screen.findByPlaceholderText(/search models/i)).toHaveValue("");
   });
 });
+
+describe("PrintDialog repeats", () => {
+  it("queues once, however often Add to queue is clicked", async () => {
+    renderDialog({ kind: "file", fileId: 10 });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Filament" })).toHaveAttribute("aria-current", "step"));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    const add = await screen.findByRole("button", { name: "Add to queue" });
+    fireEvent.click(add);
+    fireEvent.click(add);
+    await waitFor(() => expect(postMock.mock.calls.filter((c) => c[0] === "/queue").length).toBeGreaterThan(0));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(postMock.mock.calls.filter((c) => c[0] === "/queue")).toHaveLength(1);
+  });
+});

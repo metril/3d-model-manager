@@ -86,6 +86,8 @@ class Actor:
     model_id: int | None = None
     # Re-checks the caller's right to write after a long wait.
     revalidate: Callable[[AsyncSession], Awaitable[None]] | None = None
+    # What the person may see of printers and jobs.
+    view: AuthContext | None = None
 
 
 def key_actor(auth: KeyAuth) -> Actor:
@@ -133,6 +135,7 @@ def key_actor(auth: KeyAuth) -> Actor:
         user_id=user_id,
         can_edit=lambda m: m.created_by_user_id is not None and m.created_by_user_id == user_id,
         can_write="library:write" in auth.ctx.perms,
+        view=auth.ctx,
     )
 
 
@@ -145,6 +148,7 @@ def session_actor(ctx: AuthContext) -> Actor:
             admin or (m.created_by_user_id is not None and m.created_by_user_id == user_id)
         ),
         can_write=ctx.can("library:write"),
+        view=ctx,
     )
 
 

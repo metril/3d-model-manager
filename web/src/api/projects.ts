@@ -3,7 +3,7 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/r
 
 import { api } from "@/api/client";
 import { appendTagParams, type TagMode } from "@/api/tags";
-import type { GuideProjectCounts, TagRef } from "@/api/types";
+import type { GuideProjectCounts, TagRef, Unpriced } from "@/api/types";
 
 export type ProjectStatus = "planning" | "active" | "on_hold" | "completed" | "archived";
 export const PROJECT_STATUSES: ProjectStatus[] = ["planning", "active", "on_hold", "completed", "archived"];
@@ -37,6 +37,10 @@ export interface CostRollup {
   purchased_cost: number;
   total_cost: number;
   estimated_remaining_cost: number;
+  /** Nothing is `unpriced`. */
+  complete: boolean;
+  /** `id` is the project item's. */
+  unpriced: Unpriced<number>[];
 }
 
 export interface ProjectProgress {

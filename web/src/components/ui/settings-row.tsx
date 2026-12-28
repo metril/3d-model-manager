@@ -2,6 +2,7 @@ import { useId, type ReactNode } from "react";
 import { RotateCcwIcon } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { ROW_LINE } from "@/components/ui/row-line";
 import { cn } from "@/lib/utils";
 
 /** Control widths: only two. `compact` (110px) for every number field (including its unit) and
@@ -57,7 +58,8 @@ export function SettingsRow({
       data-changed={changed ? "true" : undefined}
       data-testid={testId}
       className={cn(
-        "col-span-2 grid min-h-11 grid-cols-subgrid items-center gap-x-3 border-b border-border/50 py-1.5 last:border-b-0 hover:bg-muted/40",
+        "col-span-2 grid min-h-11 grid-cols-subgrid items-center gap-x-3 py-1.5 hover:bg-muted/40",
+        ROW_LINE,
         className,
       )}
     >
