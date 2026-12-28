@@ -776,6 +776,8 @@ def _add_file(session, settings, who, job, item, holder, f, spooled, made) -> No
         blob_hash=f["hash"],
         size=f["size"],
         kind=f["kind"],
+        source_url=f.get("source_url"),
+        license=f.get("license"),
         added_by_user_id=who.user_id,
     )
     session.add(file)

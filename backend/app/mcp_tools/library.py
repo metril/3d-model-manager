@@ -8,7 +8,7 @@ import io
 import json
 import time
 from collections.abc import Callable
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 import anyio
@@ -456,6 +456,10 @@ def register(tool: Callable, app: FastAPI) -> None:
         ] = False,
         cursor: Annotated[str | None, Field(description="next_cursor of an earlier answer")] = None,
         page_size: Annotated[int, Field(description="Per search, up to 200")] = 20,
+        cad: Annotated[
+            Literal["missing"] | None,
+            Field(description="missing: only entries with no CAD file, their makers' included"),
+        ] = None,
     ) -> str:
         auth = request_state(ctx)["mcp_auth"]
 
@@ -469,6 +473,7 @@ def register(tool: Callable, app: FastAPI) -> None:
                 length_to=length_to,
                 max_outside_diameter=max_outside_diameter,
                 in_stock_of=actor.user_id if own else None,
+                cad_missing=cad == "missing",
             )
             found = await hardware.search_many(
                 db,

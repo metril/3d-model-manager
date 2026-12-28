@@ -3847,6 +3847,10 @@ export interface HardwareFile {
   source_id: number | null;
   /** Of the pack it came from. */
   licenses?: HardwarePackRef["licenses"];
+  /** Where this file came from (http/https). */
+  source_url?: string | null;
+  /** Of this file. */
+  license?: string | null;
   /** The one guides draw. */
   drawn?: boolean;
   /** Chosen to be drawn and not converted: the one drawn before stays. */

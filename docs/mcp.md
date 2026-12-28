@@ -333,7 +333,7 @@ Read:
 | `get_design_source` | The CAD details recorded for a file |
 | `get_assembly_guide` | A version's assembly guide: whole when short, else its outline, chosen steps or warnings in pages |
 | `get_guide_step_image` | A picture of one action of a guide: what it adds or moves, with arrows |
-| `find_hardware` | Search the shared hardware catalogue, also by thread, head, length and what you have in stock |
+| `find_hardware` | Search the shared hardware catalogue, also by thread, head, length and what you have in stock, or only the parts with no CAD file |
 | `get_hardware` | What it takes to design with a part: dimensions, holes to model, and its CAD as STEP or STL |
 | `get_download_url` | How to download a file |
 

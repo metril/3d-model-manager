@@ -317,6 +317,8 @@ class HardwareFileOut(BaseModel):
     cad_state: Literal["pending", "failed"] | None = None
     cad_error: str | None = None
     licenses: list | None = None  # of the pack it came from
+    source_url: str | None = None  # where this file came from
+    license: str | None = None  # of this file
 
 
 class CadOut(BaseModel):
@@ -401,6 +403,25 @@ class Shape(BaseModel):
 
 
 Url = Annotated[_text(2000), AfterValidator(_check_url)]
+
+
+def _check_web_url(value: str) -> str:
+    """As ``_check_url``, but http too: it is only shown as a link."""
+    if not value.lower().startswith(("http://", "https://")):
+        raise ValueError("url must be an http:// or https:// address")
+    _check_url("https://" + value.split("://", 1)[1])
+    return value
+
+
+WebUrl = Annotated[_text(2000), AfterValidator(_check_web_url)]
+License = _text(200, 1, strip=True)
+
+
+class FileCreditIn(_In):
+    """Where an uploaded file came from and under what licence."""
+
+    source_url: WebUrl | None = None
+    license: License | None = None
 
 
 class HardwareSourceIn(_In):

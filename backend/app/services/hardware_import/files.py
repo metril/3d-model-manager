@@ -107,6 +107,8 @@ class Cache:
                     "kind": kind,
                     "draw": False,
                     "licenses": licenses if isinstance(licenses, list) else None,
+                    "license": _license(licenses),
+                    "source_url": _source_url(declared.get("sources")),
                     "pose": _pose(declared.get("part:pose")),
                 }
             )
@@ -116,6 +118,30 @@ class Cache:
             if mine:
                 mine[0]["draw"] = True
         return out, notes
+
+
+def _license(value) -> str | None:
+    """The one licence a file names, if it names one."""
+    from app.schemas.hardware import FileCreditIn
+    from app.services.hardware_export import UNSTATED
+
+    if value == UNSTATED or not (isinstance(value, list) and len(value) == 1):
+        return None
+    name = value[0].get("name") if isinstance(value[0], dict) else None
+    with contextlib.suppress(ValueError):
+        return FileCreditIn.model_validate({"license": name}).license
+    return None
+
+
+def _source_url(value) -> str | None:
+    from app.schemas.hardware import FileCreditIn
+
+    for one in value if isinstance(value, list) else []:
+        path = one.get("path") if isinstance(one, dict) else None
+        with contextlib.suppress(ValueError):
+            if found := FileCreditIn.model_validate({"source_url": path}).source_url:
+                return found
+    return None
 
 
 def _pose(value) -> dict | None:

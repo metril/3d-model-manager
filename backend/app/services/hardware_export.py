@@ -13,8 +13,9 @@ import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -48,6 +49,8 @@ _TARGETS = {
 }
 _FREE_OWN = ("label", "size", "material", "finish")
 _FORMULA = ("=", "+", "-", "@")
+# Written where a file has no licence of its own, so that it is not read as under the pack's.
+UNSTATED = [{"name": "unstated", "title": "Licence not stated"}]
 
 
 def _cell(value: Any) -> str:
@@ -208,6 +211,26 @@ class _Export:
                 group = self.groups[key] = _Group(self.folder, number, licenses, sources, free)
             group.add(row)
 
+    def licences(self, item, holder, file, packed) -> list:
+        """The file's own; else, for a pack's file, what that pack said of it."""
+        if packed and packed.licenses:
+            return packed.licenses
+        if file.license:
+            return [{"name": file.license}]
+        if packed:
+            source_id = None if holder is item else holder.id
+            stmt = select(HardwarePackEntry.licenses).where(
+                HardwarePackEntry.hardware_id == item.id,
+                HardwarePackEntry.pack == packed.pack,
+                HardwarePackEntry.source_id.is_not_distinct_from(source_id),
+            )
+            pack = select(HardwarePack.descriptor).where(HardwarePack.name == packed.pack)
+            found = self.session.scalar(stmt.limit(1))
+            found = found or (self.session.scalar(pack) or {}).get("licenses")
+            if found:
+                return found
+        return UNSTATED
+
     def named(self, prefix: str, item: HardwareItem, holder, found: list | None) -> dict:
         drawn, others = None, []
         for file, fmt, packed in found or []:
@@ -227,8 +250,10 @@ class _Export:
                 "bytes": file.size,
                 "hash": f"sha256:{sha.hexdigest()}",
             }
-            if packed and packed.licenses:
-                resource["licenses"] = packed.licenses
+            resource["licenses"] = self.licences(item, holder, file, packed)
+            if file.source_url:
+                host = urlsplit(file.source_url).hostname
+                resource["sources"] = [{"title": host, "path": file.source_url}]
             pose = holder.cad_pose if holder.cad_file_id == file.id else None
             if pose and pose.get("by") in ("person", "pack"):
                 resource["part:pose"] = {k: pose[k] for k in ("unit", "rotation", "seat")}
@@ -334,6 +359,15 @@ class _Export:
 def _order(column: str) -> int:
     first = ("kind", "brand", "part_number")
     return first.index(column) if column in first else len(first)
+
+
+def from_elsewhere(session: Session, ids: list[int] | None) -> int:
+    """How many files of these entries (none: all) came from another site."""
+    stmt = select(func.count()).select_from(HardwareFile)
+    stmt = stmt.where(HardwareFile.source_url.is_not(None))
+    if ids is not None:
+        stmt = stmt.where(any_of(HardwareFile.hardware_id, ids))
+    return session.scalar(stmt)
 
 
 def build(settings: Settings, ids: list[int] | None, with_files: bool = True) -> Path:

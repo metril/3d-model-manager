@@ -4,7 +4,7 @@ HTTP; the rules are in ``services.guides`` and ``services.hardware``."""
 from __future__ import annotations
 
 import gzip
-from typing import Annotated
+from typing import Annotated, Literal
 
 import anyio
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
@@ -391,6 +391,10 @@ async def list_hardware(
     mine: Annotated[
         bool, Query(description="Only what you have in stock; needs the inventory scope.")
     ] = False,
+    cad: Annotated[
+        Literal["missing"] | None,
+        Query(description="missing: no CAD file on the entry or any of its makers."),
+    ] = None,
     auth: KeyAuth = Depends(require_key),
 ):
     left_out = mine and not auth.has_scope("inventory")
@@ -411,6 +415,7 @@ async def list_hardware(
             length_to=length_to,
             max_outside_diameter=max_outside_diameter,
             in_stock_of=actor.user_id if mine else None,
+            cad_missing=cad == "missing",
         ),
     )
     for item in found.items:
@@ -576,7 +581,8 @@ async def list_hardware_files(hardware_id: HardwareId, db: DB, actor: Key):
     summary="Give an entry a file",
     description="Send the file as the raw body; the same name replaces. The first STL, 3MF, "
     "OBJ, STEP or IGES file is converted and drawn in guides. Only files you have the right "
-    "to use.",
+    "to use. source_url and license say where this file came from; left out they are kept "
+    "when the bytes are the same and cleared when they differ.",
     response_description="The entry.",
     responses=_CAD_ERRORS,
     openapi_extra={
@@ -594,11 +600,18 @@ async def put_hardware_file(
     settings: Config,
     key: TransferInventoryKey,
     source_id: SourceId = None,
+    source_url: Annotated[
+        str | None,
+        Query(description="Where this file came from, an http or https address."),
+    ] = None,
+    license: Annotated[str | None, Query(description="Its licence, such as CC-BY-4.0.")] = None,
 ):
     actor, auth = key
     viewer = _inventory(actor, auth)
     await db.commit()
-    out = await hardware_cad.upload(db, settings, viewer, hardware_id, name, request, source_id)
+    out = await hardware_cad.upload(
+        db, settings, viewer, hardware_id, name, request, source_id, source_url, license
+    )
     return _library_urls(out)
 
 

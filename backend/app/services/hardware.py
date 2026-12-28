@@ -544,6 +544,7 @@ class Filters:
     length_to: float | None = None
     max_outside_diameter: float | None = None
     in_stock_of: int | None = None  # a user id
+    cad_missing: bool = False  # no CAD file on the entry or a maker
 
     def where(self) -> list:
         spec = HardwareItem.spec
@@ -569,6 +570,11 @@ class Filters:
                 HardwareStock.user_id == self.in_stock_of, HardwareStock.quantity > 0
             )
             out.append(HardwareItem.id.in_(mine))
+        if self.cad_missing:
+            cad = select(HardwareFile.id).where(
+                HardwareFile.hardware_id == HardwareItem.id, HardwareFile.kind == "cad"
+            )
+            out.append(~cad.exists())
         return out
 
 
@@ -613,10 +619,11 @@ async def _page(
     )
     if start + len(rows) < total:
         page.next_cursor = str(start + len(rows))
-    if q and start == 0 and filters.in_stock_of is None:
+    held_only = filters.in_stock_of is not None or filters.cad_missing
+    if q and start == 0 and not held_only:
         page.suggested = await _unheld(db, found)
         page.understood = None if found else understood or None
-    elif not (q or total or filters.in_stock_of) and category == "insert" and filters.thread:
+    elif not (q or total or held_only) and category == "insert" and filters.thread:
         page.suggested, _ = await suggestions(db, f"insert {filters.thread}")
     if not total and not page.suggested:
         narrowed = filters.where() or category or kind

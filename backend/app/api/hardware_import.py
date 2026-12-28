@@ -95,6 +95,18 @@ async def export_ticked(
     return await export_response(settings, wanted.ids, wanted.files)
 
 
+@router.post("/hardware/export/sourced")
+async def count_sourced_files(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+):
+    """How many files of an export came from another site."""
+    wanted = parse_body(ExportIn, await read_body(request))
+    count = await db.run_sync(hardware_export.from_elsewhere, wanted.ids)
+    return {"files": count}
+
+
 @router.get("/hardware/export")
 async def export_hardware(
     ids: Annotated[list[Annotated[int, Field(ge=1, lt=2**63)]] | None, Query()] = None,

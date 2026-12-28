@@ -25,6 +25,8 @@ A **Data Package v2** (datapackage.org): a zip or folder with `datapackage.json`
 - `kinds`: definitions of kinds (section 4), as a file or in `data`.
 - `file`: optional, more about one file that rows name: `bytes`, `hash`, own `licenses`, `part:pose` `{unit: mm|inch, rotation: [x, y, z, w], seat: [x, y, z]}`:
   a point p is at `rotation * (unit * p) + seat`, seat at 0, z out of the hole. Without a pose the app works it out.
+  It may also have its own `sources` (`[{title, path}]`): the first `http` or `https` `path` is shown as where the file came from. A single name in `licenses` is that file's licence.
+  The app's export writes both for each file; a file with no licence of its own gets `{"name": "unstated"}`, so that the pack's licence is not read as covering it.
 - Any other word: kept, not read.
 
 On a table: `part:set` gives values that are the same in every row (`{"kind": "screw"}`); a filled cell wins. On a column:

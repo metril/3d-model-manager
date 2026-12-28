@@ -117,6 +117,8 @@ def _replace(session, settings, who, pack, item, source, name, candidate, spoole
         blob_hash=old.blob_hash,
         size=old.size,
         kind=old.kind,
+        source_url=old.source_url,
+        license=old.license,
         added_by_user_id=old.added_by_user_id,
     )
     session.add(spare)
@@ -125,6 +127,7 @@ def _replace(session, settings, who, pack, item, source, name, candidate, spoole
     drawn = {k: getattr(holder, k) for k in _CAD}
     old.blob_hash, old.size, old.added_by_user_id = f["hash"], f["size"], who.user_id
     old.kind, old.cad_error = f["kind"], None
+    old.source_url, old.license = f.get("source_url"), f.get("license")
     if credit is None:
         credit = HardwarePackFile(file_id=old.id)
         session.add(credit)
@@ -195,6 +198,7 @@ def _put_back(session, file_id, spare_id, new_hash, credit_was, kind, holder_id,
     holder = session.get(_MODELS[kind], holder_id, with_for_update=True, populate_existing=True)
     file.blob_hash, file.size, file.kind = spare.blob_hash, spare.size, spare.kind
     file.added_by_user_id, file.cad_state = spare.added_by_user_id, None
+    file.source_url, file.license = spare.source_url, spare.license
     session.delete(spare)
     credit = session.get(HardwarePackFile, file_id)
     if credit is not None and credit_was is None:

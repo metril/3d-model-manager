@@ -1,8 +1,9 @@
 /** Export all of the catalogue, or what is ticked, as a pack. */
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import { ApiError } from "@/api/client";
+import { api, ApiError } from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -38,6 +39,11 @@ export function ExportDialog({ ticked, onClose }: { ticked: number[]; onClose: (
   const [files, setFiles] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const ids = what === "ticked" ? ticked : undefined;
+  const { data: sourced } = useQuery({
+    queryKey: ["hardware", "export-sourced", ids ?? "all"],
+    queryFn: () => api.post<{ files: number }>("/hardware/export/sourced", ids ? { ids } : {}),
+  });
   const run = async () => {
     setError(null);
     // All of it streams to disk as it comes.
@@ -75,6 +81,9 @@ export function ExportDialog({ ticked, onClose }: { ticked: number[]; onClose: (
           <Label htmlFor="export-files" className="w-24 shrink-0">{t("hardwareImport.export.files")}</Label>
           <Checkbox id="export-files" checked={files} onCheckedChange={(v) => setFiles(v === true)} />
         </div>
+        <p className="min-h-5 text-muted-foreground">
+          {files && sourced?.files ? t("hardwareImport.export.sourced", { count: sourced.files }) : ""}
+        </p>
         <p role="alert" className="min-h-5 text-destructive">{error ? failure(error, t("hardwareImport.export.failed")) : ""}</p>
         <DialogFooter>
           <DialogClose asChild>

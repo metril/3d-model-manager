@@ -317,6 +317,11 @@ async def _export_ticked(w, gcode):
     return "/api/hardware/export", {"json": {"ids": [(await _hardware(w)).id]}}
 
 
+@case("POST", "/api/hardware/export/sourced")
+async def _count_sourced(w, gcode):
+    return "/api/hardware/export/sourced", (await _export_ticked(w, gcode))[1]
+
+
 @case("POST", "/api/ext/v2/library/hardware/export")
 async def _lib_export_ticked(w, gcode):
     url, kw = await _export_ticked(w, gcode)
