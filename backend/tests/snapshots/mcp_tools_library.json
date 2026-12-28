@@ -662,7 +662,7 @@
    "openWorldHint": false,
    "readOnlyHint": false
   },
-  "description": "Start a new version of your own model, to change or remove files without touching what is there: the old version stays, the new one becomes current. It starts as a copy (files, assembly, guide, design sources) without replace_paths; upload those to the new version. Do this before uploading over an existing path. Returns the new id and awaiting_paths.",
+  "description": "Start a new version of your own model, to change or remove files without touching what is there: the old version stays, the new one becomes current. It starts as a copy (files, assembly, guide, design sources) without replace_paths; upload those to the new version. Do this before uploading over an existing path. Returns the new id and awaiting_paths (when too long, the first of them and awaiting_paths_total: the rest are your other replace_paths).",
   "inputSchema": {
    "properties": {
     "model_id": {
@@ -739,7 +739,7 @@
    "openWorldHint": false,
    "readOnlyHint": false
   },
-  "description": "Change your own model's name, description, category, tags or metadata. Fields you leave out stay; a field you send replaces the old value, so tags and metadata are whole sets: read them with get_model and send what you keep too. null clears description, category_id or metadata. Returns the model. Files are changed with create_version and uploads, not here.",
+  "description": "Change your own model's name, description, category, tags or metadata. Fields you leave out stay; a field you send replaces the old value, so tags and metadata are whole sets: read them with get_model and send what you keep too. null clears description, category_id or metadata. The replaced values are not kept: no undo. Returns the model. Files are changed with create_version and uploads, not here.",
   "inputSchema": {
    "properties": {
     "changes": {
@@ -848,7 +848,7 @@
    "openWorldHint": false,
    "readOnlyHint": false
   },
-  "description": "Replace the whole assembly of the current version of your own model: what you leave out is gone. Read it with get_assembly first and send what you keep, without the fields a read adds (version, revision_id, status, file_id, blob_hash, format, node, bbox), which are refused. Units are mm, Z up, as the files have them; a placement with zero position and rotation [0,0,0,1] puts a part where its file has it. Returns the saved assembly (read the rest of a long one with get_assembly). Check it with get_assembly_image.",
+  "description": "Replace the whole assembly of the current version of your own model: what you leave out is gone, with no undo. Read it with get_assembly first and send what you keep, without the fields a read adds (version, revision_id, status, file_id, blob_hash, format, node, bbox), which are refused. Units are mm, Z up, as the files have them; a placement with zero position and rotation [0,0,0,1] puts a part where its file has it. Returns the saved assembly (read the rest of a long one with get_assembly). Check it with get_assembly_image.",
   "inputSchema": {
    "properties": {
     "assembly": {
@@ -2241,7 +2241,7 @@
    "openWorldHint": false,
    "readOnlyHint": false
   },
-  "description": "Mark a file of your own model's current version as the CAD source of a design, or update the mark. It replaces the whole record: read it with get_design_source first and send what you keep, without file_id, path, version, label and updated_at, which are refused. {\"marked\": false} alone removes the record. The file is never changed and url is never fetched.",
+  "description": "Mark a file of your own model's current version as the CAD source of a design, or update the mark. It replaces the whole record, with no undo: read it with get_design_source first and send what you keep, without file_id, path, version, label and updated_at, which are refused. {\"marked\": false} alone removes the record. The file is never changed and url is never fetched.",
   "inputSchema": {
    "properties": {
     "design_source": {

@@ -44,6 +44,20 @@ def shape(value: Any, keep: Sequence[str] = ()) -> dict:
     return out
 
 
+def first_of(value: Any, key: str) -> str:
+    """``value`` with as much of its list ``key`` as fits, and ``<key>_total``
+    when that is not all of it."""
+    data = to_jsonable_python(value)
+    items = data[key]
+    used, n = len(dumps(data | {key: []})) + 100, 0
+    while n < len(items) and used + len(dumps(items[n])) < BUDGET:
+        used += len(dumps(items[n])) + 1
+        n += 1
+    if n < len(items):
+        data |= {key: items[:n], f"{key}_total": len(items)}
+    return dumps(data)
+
+
 def paged(value: Any, keys: Sequence[str], cursor: str | None) -> str:
     """``value`` as text. When too long for one answer, the entries of the lists
     (or objects) in ``keys`` come in pages: ``next_cursor`` is

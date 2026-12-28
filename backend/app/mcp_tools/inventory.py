@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings
 from app.mcp_tools import answers
 from app.mcp_tools.common import body_param, read, write
-from app.models.inventory import Spool, SpoolSlot
+from app.models.inventory import Spool, SpoolSlot, StorageLocation
 from app.models.library import Material
 from app.schemas.hardware import HardwareAddIn
 from app.schemas.inventory import MAX_GRAMS, SpoolCreate
@@ -81,7 +81,7 @@ class SpoolFields(BaseModel):
         None,
         gt=0,
         lt=2**63,
-        description="Storage place, an id that list_spools shows; no tool lists places",
+        description="Storage place, an id from the locations of list_spools",
     )
 
 
@@ -164,9 +164,10 @@ async def _save(
 def register(tool: Callable, app: FastAPI) -> None:
     @tool(
         f"Filament spools, everyone's, {_PAGE} per page, by id. Each has material, brand, "
-        "color, weights in grams with remaining_g, low_stock, location, loaded_in_printer "
-        "and editable (true: yours, so save_spool can change it). Returns total and items. A "
-        "long page ends with next_cursor: pass it back as cursor.",
+        "color, weights in grams with remaining_g, low_stock, location, loaded_in_printer and "
+        "editable (true: yours, so save_spool can change it). Returns total, items and locations:"
+        " every storage place (id, name), for location_id. A long page ends with next_cursor: "
+        "pass it back as cursor.",
         title="List filament spools",
         read_only=True,
     )
@@ -210,16 +211,21 @@ def register(tool: Callable, app: FastAPI) -> None:
                     select(SpoolSlot.spool_id).where(SpoolSlot.spool_id.in_([s.id for s in rows]))
                 )
             )
+            places = await db.execute(
+                select(StorageLocation.id, StorageLocation.name).order_by(StorageLocation.name_key)
+            )
             return {
                 "items": [_row(s, s.id in loaded, actor.user_id) for s in rows],
                 "total": total or 0,
+                "locations": [{"id": i, "name": name} for i, name in places],
             }
 
-        return answers.paged(await read(app, ctx, op), ("items",), cursor)
+        return answers.paged(await read(app, ctx, op), ("items", "locations"), cursor)
 
     @tool(
         "Add a filament spool of your own (leave spool_id out; material_type is needed), or "
-        "change one you added: only the fields given change. To record filament used, set "
+        "change one you added: only the fields given change, and their old values are not "
+        "kept (no undo). To record filament used, set "
         "weight_used_g to the new total. Refused: others' spools, tray and slicer preset "
         "fields, nozzle temperatures, loading into a printer, changing a loaded spool's "
         "material_type, and used weight that Spoolman owns. Returns the spool.",

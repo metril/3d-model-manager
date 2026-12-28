@@ -35,7 +35,6 @@ from app.schemas.ext_library import (
     LibraryModelCreate,
     LibraryModelPatch,
     VersionCreate,
-    VersionCreated,
 )
 from app.schemas.guides import GuidePatchIn
 from app.schemas.hardware import Category
@@ -427,7 +426,8 @@ def register(tool: Callable, app: FastAPI) -> None:
         "what is there: the old version stays, the new one becomes current. It starts as a "
         "copy (files, assembly, guide, design sources) without replace_paths; upload those "
         "to the new version. Do this before uploading over an existing path. Returns the new "
-        "id and awaiting_paths.",
+        "id and awaiting_paths (when too long, the first of them and awaiting_paths_total: "
+        "the rest are your other replace_paths).",
         title="Create a version",
         idempotent=False,
     )
@@ -435,8 +435,8 @@ def register(tool: Callable, app: FastAPI) -> None:
         ctx: Context,
         model_id: ModelId,
         new_version: body_param(VersionCreate, "What to start from"),
-    ) -> VersionCreated:
-        return await write(
+    ) -> str:
+        out = await write(
             app,
             ctx,
             "create_version",
@@ -444,13 +444,14 @@ def register(tool: Callable, app: FastAPI) -> None:
                 db, s, a, model_id, assemblies.parse_body(VersionCreate, new_version)
             ),
         )
+        return answers.first_of(out, "awaiting_paths")
 
     @tool(
         "Change your own model's name, description, category, tags or metadata. Fields you "
         "leave out stay; a field you send replaces the old value, so tags and metadata are "
         "whole sets: read them with get_model and send what you keep too. null clears "
-        "description, category_id or metadata. Returns the model. Files are changed with "
-        "create_version and uploads, not here.",
+        "description, category_id or metadata. The replaced values are not kept: no undo. "
+        "Returns the model. Files are changed with create_version and uploads, not here.",
         title="Update a model",
         destructive=True,
         idempotent=True,
@@ -471,12 +472,12 @@ def register(tool: Callable, app: FastAPI) -> None:
         return answers.paged(out, ("metadata",), None)
 
     @tool(
-        "Replace the whole assembly of the current version of your own model: what you leave "
-        "out is gone. Read it with get_assembly first and send what you keep, without the "
-        "fields a read adds (version, revision_id, status, file_id, blob_hash, format, node, "
-        "bbox), which are refused. Units are mm, Z up, as the files have them; a placement "
-        "with zero position and rotation [0,0,0,1] puts a part where its file has it. Returns "
-        "the saved assembly (read the rest of a long one with get_assembly). Check it with "
+        "Replace the whole assembly of the current version of your own model: what you leave out "
+        "is gone, with no undo. Read it with get_assembly first and send what you keep, without "
+        "the fields a read adds (version, revision_id, status, file_id, blob_hash, format, node, "
+        "bbox), which are refused. Units are mm, Z up, as the files have them; a placement with "
+        "zero position and rotation [0,0,0,1] puts a part where its file has it. Returns the "
+        "saved assembly (read the rest of a long one with get_assembly). Check it with "
         "get_assembly_image.",
         title="Set an assembly",
         destructive=True,
@@ -525,7 +526,8 @@ def register(tool: Callable, app: FastAPI) -> None:
 
     @tool(
         "Mark a file of your own model's current version as the CAD source of a design, or "
-        "update the mark. It replaces the whole record: read it with get_design_source first "
+        "update the mark. It replaces the whole record, with no undo: read it with "
+        "get_design_source first "
         "and send what you keep, without file_id, path, version, label and updated_at, which "
         'are refused. {"marked": false} alone removes the record. The file is never changed '
         "and url is never fetched.",

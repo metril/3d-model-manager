@@ -376,6 +376,8 @@ Every tool answers once, as compact JSON text. Empty fields are left out of mode
 
 A long answer stays under 50,000 characters and ends with `next_cursor`. The AI calls the same tool again with it as `cursor`. If an assembly changed in between, it has to start over.
 
+The AI gets the ids it needs from the answers: your recipe list also names the printers you can see (name and model only) and the recent changes of your own recipes, and your spool list also names the storage places.
+
 ## How uploads and downloads work
 
 File contents do not pass through MCP. The AI asks for instructions, gets back an HTTP request, and sends the file itself. With a key, the request uses your key. With sign-in, the instructions include a header that works for that one kind of request and expires after 10 minutes.

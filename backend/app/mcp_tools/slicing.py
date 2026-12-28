@@ -120,8 +120,8 @@ def register(tool: Callable, app: FastAPI) -> None:
         printer_id: Annotated[
             int | None,
             Field(
-                description="Printer the slice is for, one you may print on; a recipe shows "
-                "it as target_printer_id. Usually left out"
+                description="Printer the slice is for: an id from the printers of "
+                "list_recipes, with can_print. Usually left out"
             ),
         ] = None,
     ) -> dict[str, Any]:
@@ -187,9 +187,10 @@ def register(tool: Callable, app: FastAPI) -> None:
         return out
 
     @tool(
-        "Stop a queued or running slice that you started over MCP; the work done so far is "
-        "lost. A finished job is returned unchanged, and its file is kept. Slices started in "
-        "the app are refused: cancel those there. Returns id and state.",
+        "Stop a queued or running slice that you started over MCP; the work done so far is lost "
+        "and it cannot be resumed (no undo: start_slice again). A finished job is returned "
+        "unchanged, and its file is kept. Slices started in the app are refused: cancel those "
+        "there. Returns id and state.",
         title="Cancel a slice",
         destructive=True,
         idempotent=True,

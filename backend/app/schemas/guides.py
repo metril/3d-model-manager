@@ -214,8 +214,8 @@ class GuideStep(_In):
 
 
 class GuideSection(_In):
-    id: ItemId
-    title: ItemName
+    id: ItemId = Field(description="Your own id, unique among sections")
+    title: ItemName = Field(description="Section heading")
     steps: list[GuideStep] = Field(default_factory=list)
 
 

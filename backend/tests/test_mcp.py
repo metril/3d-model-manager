@@ -610,3 +610,24 @@ async def test_lifespan_can_run_twice():
     for _ in range(2):
         async with endpoint.run():
             pass
+
+
+def test_a_long_list_of_an_answer_is_cut_with_its_total():
+    paths = [f"{i}" + "x" * 1000 for i in range(100)]
+    out = json.loads(answers.first_of({"id": 1, "awaiting_paths": paths}, "awaiting_paths"))
+    kept = out["awaiting_paths"]
+    assert kept == paths[: len(kept)] and 0 < len(kept) < 100
+    assert out["awaiting_paths_total"] == 100 and len(json.dumps(out)) <= 50_000
+
+
+async def test_guide_errors_say_what_to_do(app, rest, make_key):
+    _, h = await make_key()
+    _, vid = await make_model(rest, h)
+    async with connect(app, h) as client:
+        _, error = await call(client, "get_assembly_guide", version_id=vid)
+        assert "update_assembly_guide" in error["next"]
+        bad = {"operations": [{"op": "nope"}]}
+        _, error = await call(
+            client, "update_assembly_guide", version_id=vid, changes=bad, expected_version=0
+        )
+        assert error["next"].startswith("nothing was saved")

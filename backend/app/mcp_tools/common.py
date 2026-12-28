@@ -28,13 +28,20 @@ tool_scope: ContextVar[str] = ContextVar("mcp_tool_scope")
 # Its name, set by the server.
 tool_name: ContextVar[str] = ContextVar("mcp_tool_name", default="")
 
-# Their errors are worded for the guide and hardware tools already.
-_OWN_WORDS = {
-    "get_assembly_guide",
-    "update_assembly_guide",
-    "get_guide_step_image",
-    "find_hardware",
-    "add_hardware",
+# Their errors are worded for the hardware tools already.
+_OWN_WORDS = {"find_hardware", "add_hardware"}
+_GUIDE_TOOLS = {"get_assembly_guide", "update_assembly_guide", "get_guide_step_image"}
+# What differs for those.
+_GUIDE_NEXT = {
+    "no_guide": "write one with update_assembly_guide and expected_version 0",
+    "version_mismatch": "nothing was saved: read what changed with get_assembly_guide "
+    "(step_ids for changed_steps), then send its version as expected_version",
+    "invalid": "nothing was saved: fix what detail points at and send again",
+    "unknown_ref": "nothing was saved: component ids come from get_assembly, paths from "
+    "get_version, part keys from get_parts, step and section ids from get_assembly_guide",
+    "no_action": "action ids are in the steps that get_assembly_guide returns",
+    "guide_changed": "call get_assembly_guide again without cursor",
+    "render_failed": "call again later; the guide itself is unaffected",
 }
 # What to do about an error, by its code, where the detail does not say.
 _NEXT = {
@@ -68,14 +75,19 @@ _FIND = {
 
 
 def _next(code: str, detail: str) -> str | None:
+    tool = tool_name.get()
+    # A read's "invalid" is about its arguments, not about something to save.
+    ours = code != "invalid" or tool == "update_assembly_guide"
+    if tool in _GUIDE_TOOLS and code in _GUIDE_NEXT and ours:
+        return _GUIDE_NEXT[code]
     if code == "conflict" and detail == "slicer_disabled":
         code = detail
     if code == "not_found":
         words = detail.split()
         if words[0] == "printer":
-            return "leave printer_id out, or use a recipe's target_printer_id"
+            return "leave printer_id out, or take an id from the printers of list_recipes"
         if detail == "version not found":  # of a profile's history
-            return "take version from get_profile with history"
+            return "take version from the history of get_profile or list_recipes"
         if words[1:3] == ["not", "found"] or words[2:] == ["not", "found"]:
             find = _FIND.get(words[0])
             return find and f"ids come from {find}"

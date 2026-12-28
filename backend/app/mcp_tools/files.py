@@ -31,11 +31,11 @@ class Move(BaseModel):
 
 def register(tool: Callable, app: FastAPI) -> None:
     @tool(
-        "Rename or move up to 50 files within the current version of one of your own models, "
-        "all or nothing. No content changes. Refused: a path any file already has in any "
-        "letter case, a changed extension, files still being stored and files a queued print "
-        "uses. Assemblies and guides refer to files by path, so check them afterwards. Runs "
-        "in the background: returns job_id; check with get_version.",
+        "Rename or move up to 50 files within the current version of one of your own models, all "
+        "or nothing. The old paths are replaced; move back to undo. No content changes. Refused: "
+        "a path any file already has in any letter case, a changed extension, files still being "
+        "stored and files a queued print uses. Assemblies and guides refer to files by path, so "
+        "check them afterwards. Runs in the background: returns job_id; check with get_version.",
         title="Move files",
         destructive=True,
         idempotent=False,
@@ -71,7 +71,8 @@ def register(tool: Callable, app: FastAPI) -> None:
 
     @tool(
         "Choose which image of your own model is shown as its cover. The image must already "
-        "be one of the model's files; to add one, upload it first. No file is changed. "
+        "be one of the model's files; to add one, upload it first. It replaces the choice of "
+        "cover: no file is changed, and setting the old picture again undoes it. "
         "Refused if the present cover is not a file of any model, as it would be lost.",
         title="Set a cover picture",
         destructive=True,
