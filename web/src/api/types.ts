@@ -3689,6 +3689,8 @@ export interface HardwareDeleteOut {
   /** A preview's page: what goes, then what stays. */
   items: { id: number; name: string; why: HardwareKeptWhy | null }[];
   next: number | null;
+  /** Of a preview: parts to go that a project's parts list names. */
+  on_parts_lists: number;
 }
 
 export interface HardwareExportCount {

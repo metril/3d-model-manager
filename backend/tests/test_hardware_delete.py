@@ -8,6 +8,7 @@ import json
 import asyncpg
 import pytest
 
+from app.models import Project, ProjectItem
 from app.services import hardware
 from tests.assembly_helpers import BASE, NEW, make_model
 from tests.test_hardware import add, entry, mint, screw
@@ -126,6 +127,37 @@ async def test_a_delete_is_of_what_was_previewed(member):  # noqa: F811
     assert (await delete(member, body))["deleted"] == 3
 
 
+async def test_a_part_edited_after_the_preview_is_not_deleted(member):  # noqa: F811
+    (item,) = await add(member, screw(8))
+    body = {"ids": [item["item"]["id"]]}
+    seen = await preview(member, body)
+    url = f"/api/hardware/{body['ids'][0]}"
+    r = await member.patch(url, json={"spec": screw(10)["spec"]})
+    assert r.status_code == 200, r.text
+    r = await member.post(URL, json=body | {"digest": seen["digest"]})
+    assert (r.status_code, r.json()["code"]) == (409, "changed"), r.text
+    assert await names(member) == {"Screw, socket head, M3 x 10"}
+
+
+async def test_the_preview_counts_parts_on_parts_lists(member, db_session):  # noqa: F811
+    items = await add(member, screw(8), screw(10), screw(12))
+    a, b, kept = (i["item"]["id"] for i in items)
+    r = await member.post(
+        "/api/hardware-stock", json={"entries": [{"hardware_id": kept, "quantity": 1}]}
+    )
+    assert r.status_code == 200, r.text
+    lists = [Project(name="P"), Project(name="Q")]
+    db_session.add_all(lists)
+    await db_session.flush()
+    for project, part in ((0, a), (1, a), (0, kept)):
+        line = ProjectItem(project_id=lists[project].id, kind="purchased", hardware_id=part)
+        db_session.add(line)
+    await db_session.commit()
+    body = {"ids": [a, b, kept]}
+    assert (await preview(member, body))["on_parts_lists"] == 1  # parts that go, once each
+    assert (await delete(member, body))["deleted"] == 2
+
+
 async def test_the_preview_lists_every_part_in_pages(client, member, make_user, login_as):  # noqa: F811
     other = await login_as(await make_user("member"))
     await add(other, screw(6))
@@ -154,6 +186,15 @@ async def test_many_groups_fit_in_one_request(member):  # noqa: F811
     assert len(json.dumps(body)) > 1024 * 1024
     assert (await preview(member, body))["deleted"] == 0
     r = await member.post("/api/hardware/export", json=body | {"count": True})
+    assert r.status_code == 200, r.text
+
+
+async def test_a_key_export_takes_as_large_a_choice(client, member):  # noqa: F811
+    groups = [{"category": "screw", "key": f"socket|M{n}", "q": "x" * 60} for n in range(12_000)]
+    body = {"groups": groups, "count": True}
+    assert len(json.dumps(body)) > 1024 * 1024
+    key = await mint(member, "library")
+    r = await client.post("/api/ext/v2/library/hardware/export", json=body, headers=key)
     assert r.status_code == 200, r.text
 
 

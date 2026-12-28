@@ -6611,6 +6611,9 @@
       "in_stock": "{{count, number}} in stock",
       "failed": "Could not count the parts.",
       "changed": "The list has changed.",
+      "review": "Review the new list",
+      "onLists_one": "{{count, number}} is on a parts list. Its lines stay but lose their link to the catalogue.",
+      "onLists_other": "{{count, number}} are on parts lists. Those lines stay but lose their link to the catalogue.",
       "list": "Parts chosen",
       "keptColumn": "Kept",
       "why": {

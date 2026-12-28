@@ -8,6 +8,7 @@ import { ApiError } from "@/api/client";
 import { useDeleteMany, useDeletePreview } from "@/api/hardware";
 import type { HardwareDeleteIn, HardwareDeleteOut } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { Button } from "@/components/ui/button";
 import { ROW_LINE } from "@/components/ui/row-line";
 import { failure } from "@/lib/hardware";
 import { cn } from "@/lib/utils";
@@ -61,7 +62,7 @@ export function BulkDeleteDialog({
       className="sm:max-w-md"
       title={t("hardwarePage.bulkDelete.title")}
       confirmLabel={t("common.delete")}
-      confirmDisabled={!found?.deleted}
+      confirmDisabled={!found?.deleted || changed}
       pending={remove.isPending}
       onCloseAutoFocus={(event) => {
         if (!done.current) return;
@@ -89,21 +90,29 @@ export function BulkDeleteDialog({
         )
       }
     >
-      {/* Every part of this has its room from the start: nothing moves as it loads. */}
-      <div className="flex min-w-0 flex-col gap-2">
-        <div className="h-20 overflow-y-auto sm:h-15">
-          <p role="alert" className="text-destructive">
-            {preview.isError && !items.length ? failure(preview.error, t("hardwarePage.bulkDelete.failed")) : changed ? t("hardwarePage.bulkDelete.changed") : ""}
-          </p>
-          <p role="status">
-            {!found ? t("hardwarePage.bulkDelete.counting") : (found.deleted ? t("hardwarePage.bulkDelete.will", { count: found.deleted }) : t("hardwarePage.bulkDelete.none")) + kept(found)}
-          </p>
+      {/* One height throughout: the list takes what the lines above leave, so nothing else moves. */}
+      <div className="flex h-[min(24rem,50dvh)] min-w-0 flex-col gap-2">
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 empty:hidden">
+          {preview.isError && !items.length ? (
+            <span className="text-destructive">{failure(preview.error, t("hardwarePage.bulkDelete.failed"))}</span>
+          ) : changed ? (
+            <>
+              <span className="text-destructive">{t("hardwarePage.bulkDelete.changed")}</span>
+              <Button type="button" variant="outline" size="sm" disabled={!found} onClick={() => setChanged(false)}>
+                {t("hardwarePage.bulkDelete.review")}
+              </Button>
+            </>
+          ) : null}
         </div>
+        <p role="status">
+          {!found ? t("hardwarePage.bulkDelete.counting") : (found.deleted ? t("hardwarePage.bulkDelete.will", { count: found.deleted }) : t("hardwarePage.bulkDelete.none")) + kept(found)}
+        </p>
+        {!!found?.on_parts_lists && <p>{t("hardwarePage.bulkDelete.onLists", { count: found.on_parts_lists })}</p>}
         <div
           role="table"
           aria-label={t("hardwarePage.bulkDelete.list")}
           tabIndex={0}
-          className="h-[min(16rem,35dvh)] overflow-y-auto [scrollbar-gutter:stable] rounded-lg border border-border focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
+          className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] rounded-lg border border-border focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none"
         >
           <Heading className={cn(COLUMNS, "sticky top-0 bg-popover py-1")}>
             <span role="columnheader">{t("hardwarePage.field.part")}</span>

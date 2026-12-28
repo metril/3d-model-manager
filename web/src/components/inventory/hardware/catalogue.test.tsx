@@ -14,7 +14,7 @@ import { CatalogueList } from "./CatalogueList";
 import { HardwareFiles } from "./HardwareFiles";
 import { useUploads } from "./uploads";
 
-const server = vi.hoisted(() => ({ groups: [] as unknown[], parts: [] as unknown[], got: [] as string[], suggested: [] as unknown[], posted: [] as unknown[], uploads: [] as string[], refuse: "", deletes: [] as unknown[], doomed: 1, stale: false }));
+const server = vi.hoisted(() => ({ groups: [] as unknown[], parts: [] as unknown[], got: [] as string[], suggested: [] as unknown[], posted: [] as unknown[], uploads: [] as string[], refuse: "", deletes: [] as unknown[], doomed: 1, stale: false, listed: 0 }));
 
 vi.mock("@/api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/client")>()),
@@ -37,7 +37,7 @@ vi.mock("@/api/client", async (importOriginal) => ({
           throw new ApiError(409, "changed");
         }
         const items = [{ id: 7, name: "Doomed part", why: null }, { id: 8, name: "Held part", why: "in_stock" }];
-        return { deleted: server.doomed, kept: { not_yours: 2, in_guide: 0, in_stock: 1 }, digest: `d${server.doomed}`, items: sent.count ? items : [], next: null };
+        return { deleted: server.doomed, kept: { not_yours: 2, in_guide: 0, in_stock: 1 }, digest: `d${server.doomed}`, items: sent.count ? items : [], next: null, on_parts_lists: server.listed };
       }
       server.posted.push(body);
       return { results: [{ index: 0, status: "added", item: { id: 4, name: "Bearing 608", files: [], sources: [] }, error: null }] };
@@ -72,7 +72,7 @@ function Files({ hardware }: { hardware: HardwareOut }) {
 
 describe("catalogue", () => {
   beforeEach(() => {
-    Object.assign(server, { groups: [], parts: [], got: [], suggested: [], posted: [], uploads: [], refuse: "", deletes: [], doomed: 1, stale: false });
+    Object.assign(server, { groups: [], parts: [], got: [], suggested: [], posted: [], uploads: [], refuse: "", deletes: [], doomed: 1, stale: false, listed: 0 });
   });
 
   const M3 = { category: "screw", kind: null, key: "socket|M3", variant: "socket", size: "M3", count: 1 };
@@ -165,7 +165,7 @@ describe("catalogue", () => {
   });
 
   it("lists again and says so when what would go has changed", async () => {
-    Object.assign(server, { groups: [M3], parts: [bolt], stale: true });
+    Object.assign(server, { groups: [M3], parts: [bolt], stale: true, listed: 12 });
     wrap(<Catalogue />);
     fireEvent.click(await screen.findByRole("checkbox", { name: "Tick all of Screw · Socket · M3" }));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
@@ -173,10 +173,33 @@ describe("catalogue", () => {
     await dialog.findByText(/1 part will be deleted/);
     fireEvent.click(dialog.getByRole("button", { name: "Delete" }));
     expect(await dialog.findByText(/2 parts will be deleted/)).toBeTruthy();
-    expect(dialog.getByRole("alert").textContent).toBe("The list has changed.");
-    fireEvent.click(dialog.getByRole("button", { name: "Delete" }));
+    expect(dialog.getByRole("alert").textContent).toContain("The list has changed.");
+    expect(dialog.getByText("12 are on parts lists. Those lines stay but lose their link to the catalogue.")).toBeTruthy();
+    const confirm = dialog.getByRole("button", { name: "Delete" });
+    expect(confirm).toHaveProperty("disabled", true);
+    fireEvent.click(dialog.getByRole("button", { name: "Review the new list" }));
+    expect(confirm).toHaveProperty("disabled", false);
+    fireEvent.click(confirm);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(server.deletes.at(-1)).toMatchObject({ digest: "d2" });
+  });
+
+  it("asks for no second look when a list is read again unchanged", async () => {
+    Object.assign(server, { groups: [M3], parts: [bolt] });
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <Catalogue />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Tick all of Screw · Socket · M3" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await dialog.findByText(/1 part will be deleted/);
+    await client.invalidateQueries({ queryKey: ["hardware"] });
+    expect(server.deletes).toHaveLength(2);
+    expect(dialog.queryByRole("button", { name: "Review the new list" })).toBeNull();
+    await waitFor(() => expect(dialog.getByRole("button", { name: "Delete" })).toHaveProperty("disabled", false));
   });
 
   it("cannot confirm a delete of nothing", async () => {

@@ -46,6 +46,7 @@ from app.models import (
     HardwareSource,
     HardwareStock,
     Model,
+    ProjectItem,
     Revision,
     RevisionGuide,
     User,
@@ -1271,8 +1272,10 @@ async def delete_many(
     deny_over_mcp()
     if not preview and digest is None:
         raise OpError(422, "invalid", "digest: preview with count first and send its digest")
-    stmt = select(HardwareItem.id, HardwareItem.created_by_user_id).where(*where)
-    stmt = stmt.order_by(HardwareItem.id)
+    stmt = select(
+        HardwareItem.id, HardwareItem.created_by_user_id, HardwareItem.key, HardwareItem.name
+    )
+    stmt = stmt.where(*where).order_by(HardwareItem.id)
     if not preview:
         # An import's undo locks entries in its own order: wait for its batch first.
         await db.execute(select(func.pg_advisory_xact_lock(BATCH_LOCK)))
@@ -1280,9 +1283,13 @@ async def delete_many(
     rows = (await db.execute(stmt)).all()
     kept = await _kept(db, rows, viewer)
     gone = [row.id for row in rows if row.id not in kept]
-    seen = hashlib.sha256(",".join(map(str, gone)).encode()).hexdigest()
+    # What each is, too: an entry edited since is not the one that was confirmed.
+    shown = json.dumps([(row.id, row.key, row.name) for row in rows if row.id not in kept])
+    seen = hashlib.sha256(shown.encode()).hexdigest()
     out = DeleteOut(deleted=len(gone), kept=DeleteKept(**Counter(kept.values())), digest=seen)
     if preview:
+        listed = select(func.count(ProjectItem.hardware_id.distinct()))
+        out.on_parts_lists = await db.scalar(listed.where(_in(ProjectItem.hardware_id, gone)))
         # What goes first, then what stays; each as the catalogue lists them.
         stmt = select(HardwareItem.id, HardwareItem.name)
         stmt = stmt.where(_in(HardwareItem.id, [row.id for row in rows])).order_by(

@@ -131,6 +131,9 @@ class DeleteOut(BaseModel):
     digest: str | None = Field(None, description="Of the ids that would be deleted")
     items: list[DeleteItem] = Field(default_factory=list, description="A page, of a preview")
     next: int | None = None
+    on_parts_lists: int = Field(
+        0, description="Of a preview: parts to be deleted that a project's parts list names"
+    )
 
 
 # A choice of many thousand groups is more than the usual request.
