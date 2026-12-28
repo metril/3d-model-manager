@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request, Response
-from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, require_perm, require_session
+from app.api.ext_library import LibraryRoute
 from app.api.ext_library_assemblies import expected, picture_response, read_body
 from app.api.ext_library_guides import csv_response, ready, whole_guide
 from app.config import Settings, get_settings
@@ -23,16 +23,10 @@ from app.schemas.guides import (
     GuideWarningsOut,
 )
 from app.services import guide_progress, guides, step_views
-from app.services.library import OpError
 from app.services.library_ops import session_actor
 
-router = APIRouter(tags=["guides"])
-
-
-def _refused(exc: OpError) -> JSONResponse:
-    """With the code, and what an editor needs after a 412."""
-    body = {"detail": str(exc.detail), "code": exc.code} | getattr(exc, "extra", {})
-    return JSONResponse(body, exc.status_code, exc.headers)
+# Errors carry their ``code``, extras and headers, as the library API's do.
+router = APIRouter(tags=["guides"], route_class=LibraryRoute)
 
 
 @router.get("/revisions/{revision_id}/guide", response_model=GuideOut)
@@ -75,10 +69,7 @@ async def get_steps(
 ):
     since = request.headers.get("if-none-match")
     actor = session_actor(ctx)
-    try:
-        answer = await guides.read_steps(db, actor, revision_id, ids, cursor, limit, since)
-    except OpError as exc:
-        return _refused(exc)
+    answer = await guides.read_steps(db, actor, revision_id, ids, cursor, limit, since)
     return await ready(request, *answer)
 
 
@@ -93,10 +84,7 @@ async def get_motion(
 ):
     since = request.headers.get("if-none-match")
     actor = session_actor(ctx)
-    try:
-        answer = await guides.read_motion(db, actor, revision_id, cursor, limit, since)
-    except OpError as exc:
-        return _refused(exc)
+    answer = await guides.read_motion(db, actor, revision_id, cursor, limit, since)
     return await ready(request, *answer)
 
 
@@ -111,10 +99,7 @@ async def get_warnings(
 ):
     since = request.headers.get("if-none-match")
     actor = session_actor(ctx)
-    try:
-        answer = await guides.read_warnings(db, actor, revision_id, cursor, limit, since)
-    except OpError as exc:
-        return _refused(exc)
+    answer = await guides.read_warnings(db, actor, revision_id, cursor, limit, since)
     return await ready(request, *answer)
 
 
@@ -133,10 +118,7 @@ async def put_guide(
     actor = session_actor(ctx)  # read before the commit
     await db.commit()
     body = await read_body(request, GUIDE_MAX_BODY)
-    try:
-        await guides.replace_guide(db, actor, revision_id, body, version)
-    except OpError as exc:
-        return _refused(exc)
+    await guides.replace_guide(db, actor, revision_id, body, version)
     return await whole_guide(request, db, actor, revision_id)
 
 
@@ -155,10 +137,7 @@ async def patch_guide(
     actor = session_actor(ctx)
     await db.commit()
     body = await read_body(request, GUIDE_MAX_BODY)
-    try:
-        saved = await guides.change_guide(db, actor, revision_id, body, version)
-    except OpError as exc:
-        return _refused(exc)
+    saved = await guides.change_guide(db, actor, revision_id, body, version)
     return await ready(request, f'"v{saved.version}"', guides.saved_json(saved))
 
 

@@ -12,9 +12,11 @@ import numpy as np
 import trimesh
 from PIL import Image, ImageDraw
 
-VIEW_ANGLE = 30.0  # degrees; the picture is square
+VIEW_ANGLE = 30.0  # degrees, of a fitted picture; the picture is square
+# Of a picture with a given distance: the 3D view's own, for which it was set.
+GIVEN_VIEW_ANGLE = 75.0
 LIGHT_INTENSITY = 1.7  # f3d's own light leaves the highlight brown
-_MARGIN = 1.08
+_MARGIN = 1.15  # what is fitted fills up to 87% of the frame
 _NEW = (1.0, 0.33, 0.02, 1.0)  # linear RGB
 _FITTED = (0.33, 0.34, 0.36, 1.0)
 _ARROW = (40, 170, 255)
@@ -67,6 +69,7 @@ def fit(points, direction, up=None, target=None, distance: float | None = None) 
     right, top, back = _basis(direction, up)
     if target is None:
         target = (points.min(axis=0) + points.max(axis=0)) / 2
+    angle = VIEW_ANGLE if distance is None else GIVEN_VIEW_ANGLE
     if distance is None:
         rel = points - target
         half = math.tan(math.radians(VIEW_ANGLE) / 2)
@@ -76,6 +79,7 @@ def fit(points, direction, up=None, target=None, distance: float | None = None) 
         tuple(float(v) for v in target + back * distance),
         tuple(float(v) for v in target),
         tuple(float(v) for v in top),
+        angle,
     )
 
 

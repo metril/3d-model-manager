@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings
 from app.models import GuideProgress, GuideStep
 from app.schemas.guides import GuideProgressOut, GuideTickIn
-from app.services import events, guides
+from app.services import events, guide_store, guides
 from app.services.library_ops import Actor, readable_version
 
 EVENT = "guide_progress.updated"
@@ -29,7 +29,7 @@ async def _known(db: AsyncSession, revision_id: int, head: dict, steps: list[str
     """Ids of the guide; of the steps, those among ``steps``."""
     found = await db.scalars(
         select(GuideStep.step_id).where(
-            GuideStep.revision_id == revision_id, GuideStep.step_id.in_(steps)
+            GuideStep.revision_id == revision_id, guide_store.among(GuideStep.step_id, steps)
         )
     )
     return {

@@ -29,7 +29,7 @@ from app.services import guide_store as store
 from app.services.library import OpError
 from app.services.library_ops import Actor, readable_version
 
-STEP_VERSION = 1  # of the colours, arrows, camera and key
+STEP_VERSION = 2  # of the colours, arrows, camera and key
 _HOME = (0.0, 0.0, 0.0)
 _CACHED = 8  # indexes per process
 
@@ -203,14 +203,16 @@ async def _index(db: AsyncSession, revision_id: int, head, assembly: RevisionAss
     if found := _indexes.get(key):
         _indexes.move_to_end(key)
         return found
+    await db.commit()  # wait for another request or a slot holding no connection
     loop = asyncio.get_running_loop()
     if (waiting := _building.get(key)) and waiting.get_loop() is loop:
         return await asyncio.shield(waiting)
     future = _building[key] = loop.create_future()
     try:
-        rows = await _motion(db, revision_id)
         components = assembly.doc["components"]
         async with guides.large(head.size):
+            rows = await _motion(db, revision_id)
+            await db.commit()
             found = await anyio.to_thread.run_sync(lambda: build_index(_decode(rows), components))
         _indexes[key] = found
         while len(_indexes) > _CACHED:

@@ -219,7 +219,10 @@ async def search(
 def short(item: HardwareOut) -> dict[str, Any]:
     """What tells an entry apart; the name already carries the spec."""
     keys = ("id", "name", "brand", "part_number", "hole_mm", "notes")
-    return {k: v for k in keys if (v := getattr(item, k)) is not None}
+    out = {k: v for k in keys if (v := getattr(item, k)) is not None}
+    if len(out.get("notes", "")) > 300:
+        out["notes"] = out["notes"][:300] + "..."
+    return out
 
 
 # -- write ----------------------------------------------------------------

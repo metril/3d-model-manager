@@ -6,13 +6,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
+import gc
 import json
 
 import pytest
-from sqlalchemy import event
+from sqlalchemy import event, text
 
 from app.db import get_engine
-from tests.assembly_helpers import NEW, match
+from tests.assembly_helpers import NEW, match, set_parts
 from tests.test_guides import ASSEMBLY, env, guide, ops, rds, step  # noqa: F401
 from tests.test_mcp import app, call, connect  # noqa: F401  (fixtures)
 
@@ -334,7 +336,7 @@ async def test_mcp_answers_stay_small(app, env):
             args = {"cursor": out["next_cursor"], "limit": 200}
         assert ids == seen
 
-        # one step that is too long on its own comes in slices of its actions
+        # one step that is too long on its own comes in pieces of its JSON
         actions = [{"id": f"x{i}", "text": "z" * 900} for i in range(120)]
         change = {"op": "put_step", "section": "a", "step": plain(0, actions=actions)}
         saved, error = await call(
@@ -345,14 +347,14 @@ async def test_mcp_answers_stay_small(app, env):
             expected_version=1,
         )
         assert error is None and saved["steps"] == ["s0"], error
-        got, args = [], {"step_ids": ["s0"]}
+        text, args = "", {"step_ids": ["s0"]}
         while True:
             out = await ask(**args)
-            got += [a["id"] for s in out["steps"] if s["id"] == "s0" for a in s["actions"]]
-            if len(got) == 120:
+            text += out["steps"][0]["json"]
+            if "next_cursor" not in out:
                 break
-            args = {"cursor": out["next_cursor"], "limit": 1}
-        assert got == [a["id"] for a in actions]
+            args = {"cursor": out["next_cursor"]}
+        assert [a["id"] for a in json.loads(text)["actions"]] == [a["id"] for a in actions]
         assert [w["code"] for w in (await ask(warnings=True))["warnings"]] == ["item_count"]
 
 
@@ -382,3 +384,337 @@ async def test_guide_route_is_compressed(env):
     await env.put(long_guide(50))
     r = await env.client.get(env.url(), headers={**env.h, "Accept-Encoding": "gzip"})
     assert r.headers["content-encoding"] == "gzip" and r.json()["version"] == 1
+
+
+def positions(seen) -> list[str]:
+    return [s for s, _ in seen if s.startswith("UPDATE guide_steps")]
+
+
+async def test_removing_and_inserting_move_no_other_step(env):
+    async def cost(n: int, operations, version: int) -> int:
+        headers = NEW if version == 0 else match(version)
+        assert (await env.put(long_guide(n), headers)).status_code == 200
+        with statements() as seen:
+            r = await patch(env, operations, match(version + 1))
+        assert r.status_code == 200, r.text
+        return len(seen)
+
+    version = 0
+    for operations in (
+        [{"op": "clear"}],
+        [{"op": "delete_section", "section": "a"}],
+        [{"op": "put_step", "section": "a", "step": plain(999), "position": 0}],
+        [{"op": "move_step", "step": "s3", "section": "a", "position": 0}],
+    ):
+        short = await cost(5, operations, version)
+        long = await cost(400, operations, version + 2)
+        assert short == long, operations
+        version += 4
+
+
+async def test_many_inserts_at_one_place_keep_their_order(env):
+    await env.put(long_guide(3))
+    # each halves the gap between two neighbours, until they are spread again
+    changes = [
+        {"op": "put_step", "section": "a", "step": plain(100 + i), "position": 1} for i in range(30)
+    ]
+    r = await patch(env, changes, match(1))
+    assert r.status_code == 200, r.text
+    ids = [f"s{i}" for i in [0, *range(129, 99, -1), 1, 2]]
+    assert order((await env.get()).json()) == [("a", ids)]
+    assert [s["id"] for s in await pages(env, "steps", "steps", limit=4)] == ids
+
+
+@contextlib.contextmanager
+def small_pool(monkeypatch):
+    """Two connections, and every guide counts as large."""
+    from app import db
+    from app.services import guides
+
+    make = db.create_async_engine
+    monkeypatch.setattr(
+        db,
+        "create_async_engine",
+        functools.partial(make, pool_size=2, max_overflow=0, pool_timeout=5),
+    )
+    monkeypatch.setattr(guides, "_LARGE", 0)
+    monkeypatch.setattr(guides, "_LARGE_AT_ONCE", 1)
+    guides._slots.clear()
+    cached = (db.get_engine, db.get_sessionmaker)
+    for fn in cached:
+        fn.cache_clear()
+    try:
+        yield
+    finally:
+        monkeypatch.undo()
+        guides._slots.clear()
+        for fn in cached:
+            fn.cache_clear()
+
+
+async def test_large_guides_do_not_exhaust_the_pool(env, monkeypatch):
+    await env.put(long_guide(20))
+    await env.db.commit()
+    with small_pool(monkeypatch):
+        saves = [env.put(long_guide(20), match(1)) for _ in range(3)]
+        reads = [env.get() for _ in range(10)]
+        done = await asyncio.wait_for(asyncio.gather(*saves, *reads), 30)
+        await get_engine().dispose()
+    codes = sorted(r.status_code for r in done)
+    assert codes == [200] * 11 + [412] * 2
+
+
+async def test_etags_follow_everything_the_answer_is_built_from(env, make_user, login_as):
+    r = await env.session.post(
+        "/api/hardware",
+        json={
+            "items": [
+                {"spec": {"category": "screw", "head": "socket", "thread": "M3", "length": 8}}
+            ]
+        },
+    )
+    hid = r.json()["results"][0]["item"]["id"]
+    doc = guide()
+    doc["items"] = [{"id": "s", "hardware_id": hid, "quantity": 4}]
+    await env.put(ASSEMBLY, kind="assembly")
+    r = await env.put(doc)
+    assert r.status_code == 200, r.text
+    url = f"/api/revisions/{env.vid}/guide"
+
+    async def tag(kind: str, client=env.session) -> str:
+        r = await client.get(f"{url}/{kind}")
+        assert r.status_code == 200, r.text
+        return r.headers["ETag"]
+
+    before = await tag("outline")
+    other = await login_as(await make_user("member"))
+    assert await tag("outline", other) != before  # can_edit
+    admin = await login_as(await make_user("admin"))
+    r = await admin.patch(f"/api/hardware/{hid}", json={"notes": "black oxide"})
+    assert r.status_code == 200, r.text
+    after = await tag("outline")
+    assert after != before
+
+    warnings = await tag("warnings")
+    await set_parts(env.db, env.blob, "lid")  # "frame" is gone: the part's status
+    await env.db.commit()
+    assert await tag("outline") != after
+    assert await tag("warnings") != warnings
+
+
+async def test_more_than_32767_ids(env):
+    actions = [{"id": f"x{i}", "text": "t"} for i in range(33_000)]
+    r = await env.put(
+        {"sections": [{"id": "a", "title": "t", "steps": [plain(0, actions=actions)]}]}
+    )
+    assert r.status_code == 200, r.text[:300]
+    change = {"op": "put_step", "section": "a", "step": plain(0, actions=actions)}
+    r = await patch(env, [change], match(1))
+    assert r.status_code == 200, r.text[:300]
+    await env.db.execute(
+        text(
+            "insert into guide_steps (revision_id, step_id, section_id, position, content, "
+            "summary, motion, size, version) select revision_id, 'n' || n, section_id, "
+            "position + n, content, summary, motion, 1, 2 from guide_steps, "
+            "generate_series(1, 33000) n where step_id = 's0'"
+        )
+    )
+    await env.db.commit()
+    r = await env.put({"sections": []}, match(2))
+    assert r.status_code == 200, r.text[:300]
+
+
+SAME = {
+    "sixty sections": (200, {"sections": [{"id": f"x{i}", "title": "t"} for i in range(60)]}),
+    "read-only fields": (
+        200,
+        {"sections": [{"id": "x", "title": "t", "steps": [plain(1, section="x", version=7)]}]},
+    ),
+    "a long title": (422, {"sections": [{"id": "x", "title": "t" * 500}]}),
+    "an unknown part": (
+        422,
+        {
+            "sections": [
+                {
+                    "id": "x",
+                    "title": "t",
+                    "steps": [plain(1, parts=[{"part": "no", "quantity": 1}])],
+                }
+            ]
+        },
+    ),
+    "an unknown field": (422, {"sections": [{"id": "x", "title": "t", "nope": 1}]}),
+    "an action twice": (
+        422,
+        {
+            "sections": [
+                {
+                    "id": "x",
+                    "title": "t",
+                    "steps": [plain(n, actions=[{"id": "g", "text": "t"}]) for n in (1, 2)],
+                }
+            ]
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize("name", SAME)
+async def test_put_and_patch_accept_the_same(env, name):
+    status, doc = SAME[name]
+    put = await env.put({"sections": [{"steps": [], **s} for s in doc["sections"]]})
+    changes = []
+    for s in doc["sections"]:
+        steps = s.get("steps", [])
+        section = {k: v for k, v in s.items() if k != "steps"}
+        changes.append({"op": "put_section", "section": section})
+        changes += [{"op": "put_step", "section": s["id"], "step": x} for x in steps]
+    await env.db.execute(text("delete from guide_steps"))
+    await env.db.execute(text("delete from guide_uses"))
+    await env.db.execute(text("delete from revision_guides"))
+    await env.db.commit()
+    patched = await patch(env, changes, NEW)
+    assert (put.status_code, patched.status_code) == (status, status), (put.text, patched.text)
+
+
+async def test_an_emptied_guide_is_none_to_every_read(env):
+    await env.put(long_guide(2))
+    assert (await patch(env, [{"op": "clear"}], match(1))).status_code == 200
+    for kind in ("", "/outline", "/steps", "/motion", "/warnings"):
+        r = await env.session.get(f"/api/revisions/{env.vid}/guide{kind}")
+        assert (r.status_code, r.json()["code"], r.headers["ETag"]) == (404, "no_guide", '"v2"'), (
+            kind
+        )
+
+
+async def test_session_errors_carry_their_code(env, make_user, login_as):
+    base = "/api/revisions/{}/guide"
+    reads = ("", "/outline", "/steps", "/motion", "/warnings", "/parts.csv", "/actions/go/image")
+    other = await login_as(await make_user("member"))
+
+    async def check(r, status: int, code: str, etag=None):
+        assert (r.status_code, r.json()["code"]) == (status, code), (r.url, r.text)
+        assert r.json()["detail"] and r.headers.get("ETag") == etag
+
+    async def every(vid: int, status: int, code: str, etag=None, paths=reads):
+        for path in paths:
+            await check(await env.session.get(base.format(vid) + path), status, code, etag)
+
+    async def progress(vid: int, status: int, code: str):
+        url = base.format(vid) + "/progress"
+        await check(await env.session.get(url), status, code)
+        tick = {"kind": "step", "id": "s0", "done": True}
+        await check(await env.session.put(url, json=tick), status, code)
+
+    await every(env.vid, 404, "no_guide")
+    await progress(env.vid, 404, "no_guide")
+    await every(999999, 404, "not_found")
+    await progress(999999, 404, "not_found")
+    url = base.format(999999) + "/progress"
+    await check(await env.session.delete(url), 404, "not_found")
+    await env.put(long_guide(1))
+    await patch(env, [{"op": "clear"}], match(1))
+    await every(env.vid, 404, "no_guide", '"v2"', reads[:5])
+    for send, body in ((other.put, {}), (other.patch, {"operations": [{"op": "clear"}]})):
+        r = await send(base.format(env.vid), json=body, headers=match(2))
+        await check(r, 403, "not_owner")
+    await check(await other.patch("/api/hardware/1", json={}), 403, "no_permission")
+    await check(await other.delete("/api/hardware/1"), 403, "no_permission")
+    admin = await login_as(await make_user("admin"))
+    await check(await admin.delete("/api/hardware/999999"), 404, "not_found")
+    r = await env.session.post("/api/hardware", json={"items": 1})
+    await check(r, 422, "invalid")
+
+
+async def test_a_number_too_long_for_a_cursor(env):
+    await env.put(long_guide(2))
+    for kind in ("steps", "motion", "warnings"):
+        r = await part(env, kind, cursor="1.1." + "9" * 30)
+        assert r.status_code == 422, (kind, r.text)
+
+
+async def test_mcp_cursors_work_as_given_and_every_answer_is_bounded(app, env):
+    doc = long_guide(300, text="y" * 300)
+    doc["sections"][0]["steps"][0] |= {
+        "text": "a" * 10_000,
+        "warnings": ["b" * 1000] * 20,
+        "photos": [{"path": "photo.jpg", "caption": "c" * 500}] * 20,
+        "parts": [],
+    }
+    doc["sections"][0]["steps"][0]["actions"] = [
+        {"id": f"x{i}", "text": "z" * 2000} for i in range(40)
+    ]
+    big = plain(1, text="t" * 10_000, warnings=['"' * 1000] * 20)
+    doc["sections"][0]["steps"][1] = big | {"hardware": [{"item": "s", "quantity": 1}]}
+    r = await env.put(doc)
+    assert r.status_code == 200, r.text
+    async with connect(app, env.h) as client:
+
+        async def ask(**args) -> dict:
+            result = await client.call_tool("get_assembly_guide", {"version_id": env.vid, **args})
+            answer = result.content[0].text
+            assert not result.is_error and len(answer) <= 50_000, (len(answer), answer[:300])
+            return json.loads(answer)
+
+        out = await ask()
+        assert "note" in out
+        while "next_cursor" in out:
+            out = await ask(cursor=out["next_cursor"])  # as given, no other options
+        for step_id in ("s0", "s1"):
+            whole, out = "", await ask(step_ids=[step_id])
+            while "json" in out["steps"][0]:
+                whole += out["steps"][0]["json"]
+                if "next_cursor" not in out:
+                    break
+                out = await ask(cursor=out["next_cursor"])
+            assert (whole and json.loads(whole)["id"] == step_id) or out["steps"][0][
+                "id"
+            ] == step_id
+
+        change = [
+            {"op": "put_step", "section": "a", "step": plain(i, title="new")} for i in range(300)
+        ]
+        saved, error = await call(
+            client,
+            "update_assembly_guide",
+            version_id=env.vid,
+            changes={"operations": change},
+            expected_version=1,
+        )
+        assert error is None and len(saved["steps"]) == 200 and saved["steps_total"] == 300
+        _, error = await call(
+            client,
+            "update_assembly_guide",
+            version_id=env.vid,
+            changes={"operations": change[:1]},
+            expected_version=1,
+        )
+        assert error["code"] == "version_mismatch", error
+        assert len(error["changed_steps"]) == 200 and error["changed_steps_total"] == 300
+
+
+async def test_a_large_save_is_written_in_batches_of_bounded_size(env):
+    with statements() as seen:
+        assert (await env.put(long_guide(500, text="x" * 9000))).status_code == 200
+    written = [s for s, _ in seen if s.startswith("INSERT INTO guide_steps")]
+    assert len(written) >= 4
+
+
+async def test_pages_decode_the_head_once(env):
+    await env.put(long_guide(3, photos=[{"path": "photo.jpg"}]))
+    with statements() as seen:
+        assert (await part(env, "warnings")).status_code == 200
+        assert (await part(env, "steps")).status_code == 200
+    joined = [s for s, _ in seen if "jsonb_array_elements" in s]
+    assert joined and all("materialized" in s for s in joined), joined
+
+
+async def test_no_full_collection_while_a_large_guide_is_held(env, monkeypatch):
+    from app.services import guides
+
+    before = gc.get_threshold()
+    async with guides.large(guides._LARGE + 1):
+        async with guides.large(guides._LARGE + 1):
+            assert gc.get_threshold()[2] == 1 << 30
+        assert gc.get_threshold()[2] == 1 << 30
+    assert gc.get_threshold() == before

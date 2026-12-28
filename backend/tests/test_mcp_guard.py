@@ -188,10 +188,9 @@ _EXEMPT: dict[str, str] = {
     "rows of an assembly guide, which update_assembly_guide is for": """
         services.guide_store:drop_steps
         services.guide_store:drop_uses
-        services.guides:_Change._shift
-        services.guides:_Change.delete_step
+        services.guides:_Change.delete_steps
+        services.guides:_Change.forget
         services.guides:_Change.move_step
-        services.guides:_Change.put_step
         services.guides:replace_guide
     """,
     "the caller's own progress ticks on a guide; session only": """

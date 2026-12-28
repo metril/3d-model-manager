@@ -63,7 +63,7 @@ class GuideStep(Base):
     )
     step_id: Mapped[str] = mapped_column(Text, primary_key=True)
     section_id: Mapped[str] = mapped_column(Text, nullable=False)
-    position: Mapped[int] = mapped_column(Integer, nullable=False)  # within the section
+    position: Mapped[int] = mapped_column(BigInteger, nullable=False)  # within the section
     content: Mapped[dict] = mapped_column(JSONB, nullable=False)
     summary: Mapped[dict] = mapped_column(JSONB, nullable=False)
     motion: Mapped[list] = mapped_column(JSONB, nullable=False)  # actions without texts

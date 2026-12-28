@@ -263,7 +263,7 @@ def register(tool: Callable, app: FastAPI) -> None:
                 if r.item:
                     entry |= {"id": r.item.id, "name": r.item.name}
                 if r.error:
-                    entry["error"] = r.error
+                    entry["error"] = r.error[:200]
                 results.append(entry)
             return json.dumps({"results": results}, ensure_ascii=False, separators=(",", ":"))
 

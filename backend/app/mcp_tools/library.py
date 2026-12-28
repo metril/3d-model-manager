@@ -236,7 +236,8 @@ def register(tool: Callable, app: FastAPI) -> None:
         "Read a version's assembly guide: parts, tools, steps and warnings, with the version "
         "number that update_assembly_guide needs. With no options a short guide comes whole, a "
         "long one as its outline. Cheapest: outline for step ids, then step_ids for the steps "
-        "to change. Empty fields are left out. Error no_guide: none yet.",
+        "to change. Pass any next_cursor back as cursor. A step too long for one answer comes "
+        "as pieces of its JSON. Empty fields are left out. Error no_guide: none yet.",
         title="Read an assembly guide",
         read_only=True,
         structured=False,
@@ -275,7 +276,7 @@ def register(tool: Callable, app: FastAPI) -> None:
     @tool(
         "Search the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, "
         "magnets, bearings), several searches in one call. An entry's id is the hardware_id of "
-        "a guide item.",
+        "a guide item. Adding one (add_hardware) needs a key with the inventory scope.",
         title="Search hardware",
         read_only=True,
         structured=False,
@@ -292,15 +293,24 @@ def register(tool: Callable, app: FastAPI) -> None:
     ) -> str:
         async def op(db: AsyncSession, settings: Settings, actor: Actor) -> str:
             queries = q if isinstance(q, list) else [q]
-            found = await hardware.search_many(
-                db, queries, category=category, page=page, page_size=page_size
-            )
-            out = [{"total": p.total, "items": [hardware.short(i) for i in p.items]} for p in found]
-            if isinstance(q, list):
-                return guide_answers.dumps(
-                    {"results": [{"q": t} | r for t, r in zip(q, out, strict=True)]}
+            size = page_size
+            while True:
+                found = await hardware.search_many(
+                    db, queries, category=category, page=page, page_size=size
                 )
-            return guide_answers.dumps(out[0])
+                out = [
+                    {"total": p.total, "items": [hardware.short(i) for i in p.items]} for p in found
+                ]
+                if isinstance(q, list):
+                    answer = {"results": [{"q": t} | r for t, r in zip(q, out, strict=True)]}
+                else:
+                    answer = out[0]
+                if size != page_size:
+                    answer["page_size"] = size  # cut to fit
+                text = guide_answers.dumps(answer)
+                if len(text) <= guide_answers.BUDGET or size == 1:
+                    return text
+                size //= 2
 
         return await read(app, ctx, op)
 
@@ -393,8 +403,9 @@ def register(tool: Callable, app: FastAPI) -> None:
         "Write the current version's assembly guide: operations applied in order, all or "
         "nothing. Add or replace one step or section, replace a whole list (notes, parts, "
         "items, tools), move, delete or clear. expected_version is the version you read, 0 for "
-        "a new guide. One call holds 2 MiB: write a long guide section by section. Returns the "
-        "new version, the ids written and their warnings.",
+        "a new guide. One call holds 2 MiB: write a long guide section by section. Read-only "
+        "fields (section, version, status, file_id, hardware) are ignored. Returns the new "
+        "version, the ids written and their warnings.",
         title="Edit an assembly guide",
         destructive=True,
         idempotent=False,

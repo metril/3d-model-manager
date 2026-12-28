@@ -18,6 +18,7 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 _BATCH = 20  # guides
+_GAP, _FIRST = 1 << 20, 1 << 40  # step positions
 
 # Frozen copies of ``services.guide_store``: nothing here may import the app.
 
@@ -71,7 +72,7 @@ steps = sa.table(
     sa.column("revision_id", sa.BigInteger),
     sa.column("step_id", sa.Text),
     sa.column("section_id", sa.Text),
-    sa.column("position", sa.Integer),
+    sa.column("position", sa.BigInteger),
     sa.column("content", postgresql.JSONB),
     sa.column("summary", postgresql.JSONB),
     sa.column("motion", postgresql.JSONB),
@@ -130,7 +131,7 @@ def upgrade() -> None:
         ),
         sa.Column("step_id", sa.Text, primary_key=True),
         sa.Column("section_id", sa.Text, nullable=False),
-        sa.Column("position", sa.Integer, nullable=False),
+        sa.Column("position", sa.BigInteger, nullable=False),
         sa.Column("content", postgresql.JSONB, nullable=False),
         sa.Column("summary", postgresql.JSONB, nullable=False),
         sa.Column("motion", postgresql.JSONB, nullable=False),
@@ -176,7 +177,7 @@ def upgrade() -> None:
                     {
                         **key,
                         "section_id": section["id"],
-                        "position": position,
+                        "position": _FIRST + position * _GAP,
                         "content": step,
                         "summary": _summary(step),
                         "motion": [

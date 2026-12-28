@@ -99,6 +99,14 @@ def test_camera_frames_everything(direction):
 def test_camera_keeps_what_is_given():
     pose = step_picture.fit([[0, 0, 0]], (0, 0, 2), target=np.array([1.0, 2, 3]), distance=40)
     assert pose.focal_point == (1, 2, 3) and pose.position == (1, 2, 43)
+    assert pose.view_angle == 75  # the 3D view's lens, for which the distance was set
+
+
+def test_a_fitted_picture_fills_the_frame():
+    points = [[x, y, z] for x in (-20, 20) for y in (-20, 20) for z in (-2, 2)]
+    pose = step_picture.fit(points, (0, 0, 1))
+    across = [p[0] for p in step_picture.project(points, pose, 1000)]
+    assert 750 <= max(across) - min(across) <= 900
 
 
 def test_arrows_are_drawn(tmp_path):

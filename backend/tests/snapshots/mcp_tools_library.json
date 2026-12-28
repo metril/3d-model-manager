@@ -1202,7 +1202,7 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "Read a version's assembly guide: parts, tools, steps and warnings, with the version number that update_assembly_guide needs. With no options a short guide comes whole, a long one as its outline. Cheapest: outline for step ids, then step_ids for the steps to change. Empty fields are left out. Error no_guide: none yet.",
+  "description": "Read a version's assembly guide: parts, tools, steps and warnings, with the version number that update_assembly_guide needs. With no options a short guide comes whole, a long one as its outline. Cheapest: outline for step ids, then step_ids for the steps to change. Pass any next_cursor back as cursor. A step too long for one answer comes as pieces of its JSON. Empty fields are left out. Error no_guide: none yet.",
   "inputSchema": {
    "properties": {
     "cursor": {
@@ -1274,7 +1274,7 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "Search the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, magnets, bearings), several searches in one call. An entry's id is the hardware_id of a guide item.",
+  "description": "Search the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, magnets, bearings), several searches in one call. An entry's id is the hardware_id of a guide item. Adding one (add_hardware) needs a key with the inventory scope.",
   "inputSchema": {
    "properties": {
     "category": {
@@ -2694,7 +2694,7 @@
    "openWorldHint": false,
    "readOnlyHint": false
   },
-  "description": "Write the current version's assembly guide: operations applied in order, all or nothing. Add or replace one step or section, replace a whole list (notes, parts, items, tools), move, delete or clear. expected_version is the version you read, 0 for a new guide. One call holds 2 MiB: write a long guide section by section. Returns the new version, the ids written and their warnings.",
+  "description": "Write the current version's assembly guide: operations applied in order, all or nothing. Add or replace one step or section, replace a whole list (notes, parts, items, tools), move, delete or clear. expected_version is the version you read, 0 for a new guide. One call holds 2 MiB: write a long guide section by section. Read-only fields (section, version, status, file_id, hardware) are ignored. Returns the new version, the ids written and their warnings.",
   "inputSchema": {
    "properties": {
     "changes": {
@@ -3321,7 +3321,7 @@
                       }
                      ],
                      "default": null,
-                     "description": "From the target, mm; absent: fit",
+                     "description": "mm from target to camera, for a square frame with a 75 degree field of view. Leave out to fit everything the action shows",
                      "title": "Distance"
                     },
                     "target": {

@@ -26,6 +26,13 @@ from app.schemas.hardware import HardwareOut
 GUIDE_MAX_BODY = 16 * 1024 * 1024
 
 
+def _without(data, *names: str):
+    """Fields a read adds, ignored when sent back."""
+    if not isinstance(data, dict):
+        return data
+    return {k: v for k, v in data.items() if k not in names}
+
+
 class GuideNote(_In):
     id: ItemId = Field(description="Your own short id, unique among notes")
     title: ItemName = Field(description="Heading")
@@ -42,6 +49,11 @@ class GuidePart(_In):
     material: _text(100) | None = Field(None, description="Such as PETG")
     color: _text(100) | None = Field(None, description="Color to print in")
     print_notes: _text(2000) | None = Field(None, description="Orientation, supports, settings")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_only(cls, data):
+        return _without(data, "status", "file_id")
 
 
 class GuideItem(_In):
@@ -70,6 +82,11 @@ class GuideItem(_In):
         if self.hardware_id is None and self.name is None:
             raise ValueError("needs hardware_id or name")
         return self
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_only(cls, data):
+        return _without(data, "hardware")
 
 
 class GuideTool(_In):
@@ -136,7 +153,9 @@ class GuideCamera(_In):
     up: Vector | None = Field(None, description="Up vector")
     target: Vector | None = Field(None, description="Point looked at, mm")
     distance: Annotated[float, Field(gt=0, le=1e7, allow_inf_nan=False)] | None = Field(
-        None, description="From the target, mm; absent: fit"
+        None,
+        description="mm from target to camera, for a square frame with a 75 degree field of "
+        "view. Leave out to fit everything the action shows",
     )
 
     @field_validator("direction", "up")
@@ -157,6 +176,11 @@ class GuideAction(_In):
     camera: GuideCamera | None = Field(
         None, description="View for this action; absent: three-quarter view"
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _between(cls, data):
+        return data  # Python code: a long save lets other threads run
 
 
 class GuideStep(_In):
@@ -183,6 +207,11 @@ class GuideStep(_In):
         default_factory=list, description="Animated sub-steps, in order"
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def _read_only(cls, data):
+        return _without(data, "section", "version")
+
 
 class GuideSection(_In):
     id: ItemId
@@ -203,7 +232,7 @@ class GuideIn(_In):
     parts: list[GuidePart] = Field(default_factory=list, max_length=500)
     items: list[GuideItem] = Field(default_factory=list, max_length=500)
     tools: list[GuideTool] = Field(default_factory=list, max_length=100)
-    sections: list[GuideSection] = Field(default_factory=list, max_length=50)
+    sections: list[GuideSection] = Field(default_factory=list)
     accept_changed: bool = False
 
 
@@ -216,9 +245,19 @@ class GuidePartOut(GuidePart):
     status: Literal["ok", "changed", "missing", "pending"]
     file_id: int | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _read_only(cls, data):
+        return data  # a read carries them
+
 
 class GuideItemOut(GuideItem):
     hardware: HardwareOut | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_only(cls, data):
+        return data  # a read carries them
 
 
 class WarningWhere(BaseModel):
@@ -317,6 +356,11 @@ class GuideStepOut(GuideStep):
     section: str
     version: int
 
+    @model_validator(mode="before")
+    @classmethod
+    def _read_only(cls, data):
+        return data  # a read carries them
+
 
 class GuideStepsOut(BaseModel):
     version: int
@@ -401,6 +445,16 @@ class PutStep(_In):
     section: SectionId
     step: GuideStep = Field(description="The whole step: fields left out are cleared")
     position: Position | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _same_section(cls, data):
+        step = data.get("step") if isinstance(data, dict) else None
+        if isinstance(step, dict) and step.get("section", data.get("section")) != data.get(
+            "section"
+        ):
+            raise ValueError("the step says another section: use move_step")
+        return data
 
 
 class MoveStep(_In):

@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import csv
 import functools
+import gc
 import hashlib
 import io
 import json
@@ -22,12 +23,24 @@ from decimal import Decimal
 
 import anyio
 from fastapi import status
-from sqlalchemy import func, insert, select, text, update
+from sqlalchemy import (
+    Integer,
+    Text,
+    any_,
+    bindparam,
+    cast,
+    delete,
+    func,
+    insert,
+    select,
+    text,
+    update,
+)
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.models import (
-    File,
     GuideStep,
     GuideUse,
     HardwareItem,
@@ -77,7 +90,29 @@ async def large(size: int) -> AsyncIterator[None]:
     if slots is None:
         slots = _slots[loop] = asyncio.Semaphore(_LARGE_AT_ONCE)
     async with slots:
+        with _no_full_gc():
+            yield
+
+
+_deferred = [0]  # large documents in memory
+_thresholds: list[tuple[int, int, int]] = []
+
+
+@contextlib.contextmanager
+def _no_full_gc():
+    """A big document is millions of objects. A full collection walks them all
+    holding the GIL, so that the event loop stops for half a second, and finds
+    nothing: they hold no cycles. Young generations are collected as ever."""
+    if not _deferred[0]:
+        _thresholds[:] = [gc.get_threshold()]
+        gc.set_threshold(*_thresholds[0][:2], 1 << 30)
+    _deferred[0] += 1
+    try:
         yield
+    finally:
+        _deferred[0] -= 1
+        if not _deferred[0]:
+            gc.set_threshold(*_thresholds[0])
 
 
 def _steps(doc: dict) -> Iterable[tuple[tuple, dict, dict]]:
@@ -168,7 +203,7 @@ async def _catalogue(db: AsyncSession, items: list[dict], *, lock: bool) -> dict
         return {}
     stmt = (
         select(HardwareItem)
-        .where(HardwareItem.id.in_(ids))
+        .where(HardwareItem.id == any_(bindparam(None, list(ids), type_=ARRAY(Integer))))
         .order_by(HardwareItem.id)
         .execution_options(populate_existing=True)
     )
@@ -259,12 +294,14 @@ class Scope:
 
 _STEP_WARNINGS = (
     "from guide_uses u join guide_steps s using (revision_id, step_id) "
-    f"join {store.SECTIONS} on sec.id = s.section_id "
-    "where u.revision_id = :revision and ("
-    "(u.kind = 'photo' and not (u.ref = any(cast(:files as text[])))) or "
-    "(u.kind = 'component' and cardinality(cast(:cids as text[])) > 0 and not exists ("
-    "select 1 from unnest(cast(:cids as text[]), cast(:counts as int[])) c(id, n) "
-    "where c.id = u.ref and u.quantity < c.n)))"
+    "join sec on sec.id = s.section_id "
+    "left join unnest(cast(:files as text[])) f(path) on u.kind = 'photo' and f.path = u.ref "
+    "left join unnest(cast(:cids as text[]), cast(:counts as int[])) c(id, n) "
+    "on u.kind = 'component' and c.id = u.ref "
+    "where u.revision_id = :revision and u.kind in ('photo', 'component') and ("
+    "(u.kind = 'photo' and f.path is null) or "
+    "(u.kind = 'component' and cardinality(cast(:cids as text[])) > 0 "
+    "and (c.id is null or u.quantity >= c.n)))"
 )
 
 
@@ -287,13 +324,17 @@ async def _step_warnings(
     """Missing photos and components, in document order, with their keys."""
     where, params = "", _step_params(ctx) | {"limit": limit}
     if after is not None:
-        where += " and (sec.ord, s.position, u.seq) > (:ord, :position, :seq)"
+        where += (
+            " and (sec.ord, s.position, u.seq) > "
+            "(cast(:ord as bigint), cast(:position as bigint), cast(:seq as bigint))"
+        )
         params |= dict(zip(("ord", "position", "seq"), after, strict=True))
     if steps is not None:
         where += " and u.step_id = any(:ids)"
         params["ids"] = steps
     sql = (
-        "select sec.ord, s.position, u.seq, sec.id, u.step_id, u.kind, u.ref, u.action_id "
+        f"{store.WITH_SECTIONS}select sec.ord, s.position, u.seq, sec.id, u.step_id, "
+        "u.kind, u.ref, u.action_id "
         f"{_STEP_WARNINGS}{where} order by sec.ord, s.position, u.seq limit :limit"
     )
     out = []
@@ -326,7 +367,7 @@ async def _list_warnings(db: AsyncSession, ctx: Context, scope: Scope | None) ->
             .group_by(GuideUse.ref)
         )
         if refs is not None:
-            stmt = stmt.where(GuideUse.ref.in_(refs))
+            stmt = stmt.where(store.among(GuideUse.ref, refs))
         return dict((await db.execute(stmt)).all())
 
     has_steps = await db.scalar(
@@ -378,7 +419,9 @@ async def _list_warnings(db: AsyncSession, ctx: Context, scope: Scope | None) ->
 
 
 async def _count_step_warnings(db: AsyncSession, ctx: Context) -> int:
-    return await db.scalar(text(f"select count(*) {_STEP_WARNINGS}"), _step_params(ctx))
+    return await db.scalar(
+        text(f"{store.WITH_SECTIONS}select count(*) {_STEP_WARNINGS}"), _step_params(ctx)
+    )
 
 
 async def capped_warnings(
@@ -404,7 +447,7 @@ def _cursor(cursor: str | None, version: int, fields: int) -> list[int] | None:
     if cursor is None:
         return None
     found = cursor.split(".")
-    if len(found) != fields + 1 or len(cursor) > 60 or not all(v.isdecimal() for v in found):
+    if len(found) != fields + 1 or not all(v.isdecimal() and len(v) <= 18 for v in found):
         raise _invalid("cursor", "not a cursor from this list; omit it to start again")
     if int(found[0]) != version:
         raise OpError(
@@ -448,21 +491,18 @@ async def warnings_page(
     return [w for _, w in out[:limit]], next_
 
 
-async def warning_inputs(db: AsyncSession, revision_id: int, version: int) -> str:
+async def warning_inputs(db: AsyncSession, ctx: Context) -> str:
     """Changes whenever something a warning depends on does."""
     assembly = (
         await db.execute(
             select(RevisionAssembly.version, RevisionAssembly.updated_at).where(
-                RevisionAssembly.revision_id == revision_id
+                RevisionAssembly.revision_id == ctx.revision_id
             )
         )
     ).first()
-    files = await db.execute(
-        select(File.rel_path, File.blob_hash)
-        .where(File.revision_id == revision_id)
-        .order_by(File.rel_path)
-    )
-    data = repr((version, tuple(assembly or ()), [tuple(f) for f in files]))
+    files = sorted((path, f.blob_hash) for path, f in ctx.targets.files.items())
+    statuses = [(p.id, p.status) for p in ctx.parts]
+    data = repr((ctx.version, tuple(assembly or ()), files, statuses))
     return hashlib.sha256(data.encode()).hexdigest()[:16]
 
 
@@ -471,7 +511,6 @@ async def count_warnings(db: AsyncSession, revision_id: int) -> bool:
     row = await head_row(db, revision_id)
     if row is None:
         return False
-    inputs = await warning_inputs(db, revision_id, row.version)
     targets = await assemblies.version_targets(db, revision_id)
     parts = []
     for p in row.doc["parts"]:
@@ -480,6 +519,7 @@ async def count_warnings(db: AsyncSession, revision_id: int) -> bool:
         parts.append(GuidePartOut(**data, status=found["status"]))
     components = await _components(db, revision_id)
     ctx = Context(revision_id, row.version, row.doc, targets, parts, components, [], False)
+    inputs = await warning_inputs(db, ctx)
     count = await _count_step_warnings(db, ctx) + len(await _list_warnings(db, ctx, None))
     stored = await db.execute(
         update(RevisionGuide)
@@ -538,6 +578,7 @@ async def full_guide(db: AsyncSession, actor: Actor, version_id: int) -> Body:
     """The whole guide, shaped as ``GuideOut``. An emptied one is returned, so
     that its version can be updated (see ``has_guide``)."""
     model, revision_id, row = await open_guide(db, actor, version_id)
+    await db.commit()  # never wait for a slot holding a connection
     async with large(row.size):
         ctx = await _context(db, actor, model, revision_id, row.version, row.doc)
         warnings = await capped_warnings(db, ctx)
@@ -635,35 +676,45 @@ async def _count_later(settings: Settings, revision_id: int, inputs: str) -> Non
         await client.aclose()
 
 
-async def _read_tag(db: AsyncSession, revision_id: int, row) -> tuple[str, str, int | None]:
-    """``(ETag, inputs, warning count)`` of an answer that shows warnings or
-    statuses: the version and everything else they depend on."""
-    inputs = await warning_inputs(db, revision_id, row.version)
-    count = row.warning_count if row.warning_inputs == inputs else None
-    names = sorted(
-        (i, h.name) for i, h in (await _catalogue(db, row.doc["items"], lock=False)).items()
-    )
-    other = hashlib.sha256(repr((inputs, count, names)).encode()).hexdigest()[:16]
-    return f'"v{row.version}.{other}"', inputs, count
+def _tag(version: int, *built_from: str) -> str:
+    digest = hashlib.sha256("\0".join(built_from).encode()).hexdigest()[:16]
+    return f'"v{version}.{digest}"'
+
+
+async def _open_written(db: AsyncSession, actor: Actor, version_id: int):
+    """``open_guide``; an emptied guide is none, its ETag still given."""
+    model, revision_id, row = await open_guide(db, actor, version_id)
+    if is_blank(row.doc):
+        raise no_guide(version_id, {"ETag": f'"v{row.version}"'})
+    return model, revision_id, row
+
+
+async def stored_count(db: AsyncSession, settings: Settings, ctx: Context, row) -> int | None:
+    """The warning count if it still holds; else it is asked for."""
+    inputs = await warning_inputs(db, ctx)
+    if row.warning_inputs == inputs:
+        return row.warning_count
+    await _count_later(settings, ctx.revision_id, inputs)
+    return None
 
 
 async def read_outline(
     db: AsyncSession, settings: Settings, actor: Actor, version_id: int, if_none_match: str | None
 ) -> tuple[str, bytes | None]:
-    model, revision_id, row = await open_guide(db, actor, version_id)
-    tag, inputs, count = await _read_tag(db, revision_id, row)
-    if count is None:
-        await _count_later(settings, revision_id, inputs)
+    model, revision_id, row = await _open_written(db, actor, version_id)
+    # Everything the answer is built from but the steps, which the version covers.
+    ctx = await _context(db, actor, model, revision_id, row.version, row.doc)
+    count = await stored_count(db, settings, ctx, row)
+    start = _head_json(ctx, warning_count=count)
+    tag = _tag(row.version, start)
     if fresh(if_none_match, tag):
         return tag, None
-    ctx = await _context(db, actor, model, revision_id, row.version, row.doc)
     steps = await _by_section(
         db, revision_id, "(s.summary || jsonb_build_object('version', s.version))::text"
     )
     await db.commit()
 
     def build() -> bytes:
-        start = _head_json(ctx, warning_count=count)
         return f'{start},"sections":{_sections_json(ctx.head, steps)}}}'.encode()
 
     return tag, await anyio.to_thread.run_sync(build)
@@ -685,7 +736,7 @@ async def read_steps(
     limit: int | None,
     if_none_match: str | None,
 ) -> tuple[str, bytes | None]:
-    _, revision_id, row = await open_guide(db, actor, version_id)
+    _, revision_id, row = await _open_written(db, actor, version_id)
     tag = f'"v{row.version}"'
     if fresh(if_none_match, tag):
         return tag, None
@@ -704,7 +755,7 @@ async def read_motion(
     limit: int | None,
     if_none_match: str | None,
 ) -> tuple[str, bytes | None]:
-    _, revision_id, row = await open_guide(db, actor, version_id)
+    _, revision_id, row = await _open_written(db, actor, version_id)
     tag = f'"v{row.version}"'
     if fresh(if_none_match, tag):
         return tag, None
@@ -722,11 +773,11 @@ async def read_warnings(
     limit: int | None,
     if_none_match: str | None,
 ) -> tuple[str, bytes | None]:
-    model, revision_id, row = await open_guide(db, actor, version_id)
-    tag, _, _ = await _read_tag(db, revision_id, row)
+    model, revision_id, row = await _open_written(db, actor, version_id)
+    ctx = await _context(db, actor, model, revision_id, row.version, row.doc)
+    tag = _tag(row.version, await warning_inputs(db, ctx))
     if fresh(if_none_match, tag):
         return tag, None
-    ctx = await _context(db, actor, model, revision_id, row.version, row.doc)
     found, next_ = await warnings_page(db, ctx, cursor, limit)
     await db.commit()
     items = dumps([w.model_dump(mode="json") for w in found])
@@ -791,8 +842,10 @@ async def _stored_refs(
         .distinct()
     )
     if steps is not None:
-        refs = {ref for step in steps for _, ref, _, _ in store.uses(step)}
-        stmt = stmt.where(GuideUse.ref.in_(refs))
+        refs = await anyio.to_thread.run_sync(
+            lambda: {ref for step in steps for _, ref, _, _ in store.uses(step)}
+        )
+        stmt = stmt.where(store.among(GuideUse.ref, refs))
     found: dict[str, set[str]] = {"component": set(), "placement": set(), "photo": set()}
     if steps is None or steps:
         for kind, ref in await db.execute(stmt):
@@ -955,9 +1008,14 @@ def _removed(old: dict, gone: Iterable[str], present: Iterable[str], version: in
 
 
 def _prepare(body: bytes | dict) -> tuple[GuideIn, dict]:
-    """A whole document, parsed and checked against itself."""
+    """A whole document, parsed and checked against itself. Dumped step by
+    step, so that other threads run in between."""
     doc = parse_body(GuideIn, body, GUIDE_MAX_BODY)
-    data = doc.model_dump(mode="json", exclude={"accept_changed"})
+    data = doc.model_dump(mode="json", exclude={"accept_changed", "sections"})
+    data["sections"] = [
+        {"id": s.id, "title": s.title, "steps": [t.model_dump(mode="json") for t in s.steps]}
+        for s in doc.sections
+    ]
     _check_document(doc, data)
     return doc, data
 
@@ -967,6 +1025,7 @@ async def replace_guide(
 ) -> int:
     """Create (``expected_version`` 0) or replace the current version's guide;
     returns the new version. Steps are written in batches."""
+    await db.commit()  # never wait for a slot holding a connection
     async with large(len(body) if isinstance(body, bytes) else 0):
         doc, data = await anyio.to_thread.run_sync(_prepare, body)
         _, revision_id, row = await _write_target(db, actor, version_id, expected_version)
@@ -975,7 +1034,8 @@ async def replace_guide(
         await _check_parts(targets, old, data["parts"])
         # The old entries too: their names may be what was read back.
         catalogue = await _catalogue(db, [*data["items"], *old["items"]], lock=True)
-        _check_new_uses(
+        await anyio.to_thread.run_sync(
+            _check_new_uses,
             ((loc, step) for loc, _, step in _steps(data)),
             data["items"],
             await _stored_refs(db, revision_id, old),
@@ -989,46 +1049,76 @@ async def replace_guide(
 
         version = row.version + 1 if row else 1
         rows = [
-            (s["id"], position, step) for s in sections for position, step in enumerate(s["steps"])
+            (s["id"], store.FIRST + n * store.GAP, step)
+            for s in sections
+            for n, step in enumerate(s["steps"])
         ]
         was = set(
             await db.scalars(select(GuideStep.step_id).where(GuideStep.revision_id == revision_id))
         )
         await store.drop_uses(db, revision_id)
-        size = 0
-        for i in range(0, len(rows), BATCH):
-            size += await _write_batch(db, revision_id, rows[i : i + BATCH], version)
+        size = done = 0
+        while done < len(rows):
+            written, count = await _write_batch(db, revision_id, rows, done, version)
+            size, done = size + written, done + count
         gone = was - {step["id"] for _, _, step in rows}
         if gone:
             await store.drop_steps(db, revision_id, list(gone))
         head["removed"] = _removed(old, gone, (s["id"] for _, _, s in rows), version)
         await _save_head(db, actor, revision_id, row, head, size)
         await db.commit()
+        await anyio.to_thread.run_sync(_free_step_by_step, doc, sections, rows)
         return version
 
 
-async def _write_batch(db: AsyncSession, revision_id: int, batch: list, version: int) -> int:
-    """Upsert the steps; an unchanged one keeps its version. Returns their size."""
-    ids = [step["id"] for _, _, step in batch]
+def _free_step_by_step(doc: GuideIn, sections: list[dict], rows: list) -> None:
+    """Frees a big document a step at a time: all at once, it holds the GIL."""
+    del rows[:]
+    for section in (*sections, *doc.sections):
+        steps = section["steps"] if isinstance(section, dict) else section.steps
+        while steps:
+            del steps[-1]
+
+
+async def _write_batch(
+    db: AsyncSession, revision_id: int, rows: list, start: int, version: int
+) -> tuple[int, int]:
+    """Upsert the next steps of ``rows``; an unchanged one keeps its version.
+    Returns their size and number."""
+    ids = [step["id"] for _, _, step in rows[start : start + BATCH]]
     old = {
         r.step_id: r
         for r in await db.execute(
             select(
-                GuideStep.step_id, GuideStep.section_id, GuideStep.content, GuideStep.version
-            ).where(GuideStep.revision_id == revision_id, GuideStep.step_id.in_(ids))
+                GuideStep.step_id,
+                GuideStep.section_id,
+                cast(GuideStep.content, Text).label("content"),
+                GuideStep.version,
+            ).where(GuideStep.revision_id == revision_id, store.among(GuideStep.step_id, ids))
         )
     }
-    new = []
-    for section, position, step in batch:
-        was = old.get(step["id"])
-        same = was is not None and was.section_id == section and was.content == step
-        new.append(
-            store.step_row(revision_id, section, position, step, was.version if same else version)
-        )
-    await store.drop_steps(db, revision_id, ids)
-    await db.execute(insert(GuideStep), new)
-    await store.add_uses(db, revision_id, [step for _, _, step in batch])
-    return sum(r["size"] for r in new)
+
+    def build() -> tuple[list[dict], list[dict]]:
+        new, size = [], 0
+        for section, position, step in rows[start : start + BATCH]:
+            was = old.get(step["id"])
+            same = was is not None and was.section_id == section
+            same = same and json.loads(was.content) == step
+            row = store.step_row(
+                revision_id, section, position, step, was.version if same else version
+            )
+            new.append(row)
+            size += row["size"]
+            if size >= store.BATCH_BYTES:
+                break
+        steps = [step for _, _, step in rows[start : start + len(new)]]
+        return new, store.use_rows(revision_id, steps)
+
+    new, uses = await anyio.to_thread.run_sync(build)
+    await store.drop_steps(db, revision_id, [r["step_id"] for r in new])
+    await db.execute(store.insert_steps(), new)
+    await store.add_uses(db, uses)
+    return sum(r["size"] for r in new), len(new)
 
 
 # -- write: part of a guide -----------------------------------------------
@@ -1050,6 +1140,7 @@ class _Change:
         self.db, self.revision_id, self.size = db, revision_id, size
         self.head = {k: old[k] for k in _EMPTY}
         self.head["sections"] = list(self.head["sections"])
+        self.by_id = {s["id"]: s for s in self.head["sections"]}
         self.written: dict[str, tuple[int, dict]] = {}  # step id: operation, content
         self.moved: set[str] = set()
         self.removed: set[str] = set()
@@ -1068,44 +1159,61 @@ class _Change:
         return (await self.db.execute(stmt)).first()
 
     def section(self, sid: str) -> dict:
-        found = next((s for s in self.head["sections"] if s["id"] == sid), None)
-        return found or self.fail(f"no section {sid!r}", "section")
+        return self.by_id.get(sid) or self.fail(f"no section {sid!r}", "section")
 
     def place(self, into: list, value: dict, position: int | None) -> None:
         if position is not None and position > len(into):
             self.fail(f"position {position} is past the end ({len(into)})", "position")
         into.insert(len(into) if position is None else position, value)
 
-    async def _count(self, section: str) -> int:
-        stmt = select(func.count()).where(self._mine(), GuideStep.section_id == section)
-        return await self.db.scalar(stmt)
-
-    async def _shift(self, section: str, start: int, by: int) -> None:
-        await self.db.execute(
-            update(GuideStep)
-            .where(self._mine(), GuideStep.section_id == section, GuideStep.position >= start)
-            .values(position=GuideStep.position + by)
-        )
-
-    async def _room(self, section: str, position: int | None) -> int:
-        count = await self._count(section)
+    async def _room(self, section: str, position: int | None, moving: str) -> int:
+        """A stored position for the ``position``-th step of ``section``. No
+        other step moves, unless two neighbours have no number left between."""
+        there = (self._mine(), GuideStep.section_id == section, GuideStep.step_id != moving)
+        if position is not None:
+            count = await self.db.scalar(select(func.count()).where(*there))
+            if position > count:
+                self.fail(f"position {position} is past the end ({count})", "position")
+            if position == count:
+                position = None
         if position is None:
-            return count
-        if position > count:
-            self.fail(f"position {position} is past the end ({count})", "position")
-        await self._shift(section, position, 1)
-        return position
+            last = await self.db.scalar(select(func.max(GuideStep.position)).where(*there))
+            return store.FIRST if last is None else last + store.GAP
+        at = select(GuideStep.position).where(*there).order_by(GuideStep.position)
+        if position == 0:
+            return (await self.db.scalar(at.limit(1))) - store.GAP
+        below, above = await self.db.scalars(at.offset(position - 1).limit(2))
+        if above - below > 1:
+            return (below + above) // 2
+        await self._spread(section)
+        return await self._room(section, position, moving)
 
-    async def forget(self, sid: str) -> None:
-        """Drop what a step refers to, noting it: its totals change."""
-        stmt = (
-            select(GuideUse.kind, GuideUse.ref)
-            .where(GuideUse.revision_id == self.revision_id, GuideUse.step_id == sid)
-            .where(GuideUse.kind.in_(tuple(self.gained)))
+    async def _spread(self, section: str) -> None:
+        await self.db.execute(
+            text(
+                "update guide_steps s set position = :first + n.n * :gap from ("
+                "select step_id, row_number() over (order by position) as n from guide_steps "
+                "where revision_id = :revision and section_id = :section) n "
+                "where s.revision_id = :revision and s.step_id = n.step_id"
+            ),
+            {
+                "first": store.FIRST,
+                "gap": store.GAP,
+                "revision": self.revision_id,
+                "section": section,
+            },
         )
+
+    async def forget(self, *steps) -> None:
+        """Drop what the steps matching ``steps`` refer to, noting it: its
+        totals change."""
+        ids = select(GuideStep.step_id).where(self._mine(), *steps)
+        mine = (GuideUse.revision_id == self.revision_id, GuideUse.step_id.in_(ids))
+        stmt = select(GuideUse.kind, GuideUse.ref).distinct()
+        stmt = stmt.where(*mine, GuideUse.kind.in_(tuple(self.gained)))
         for kind, ref in await self.db.execute(stmt):
             self.gained[kind].add(ref)
-        await store.drop_uses(self.db, self.revision_id, [sid])
+        await self.db.execute(delete(GuideUse).where(*mine))
 
     async def put_step(self, section: str, step: dict, position: int | None) -> None:
         self.section(section)
@@ -1115,60 +1223,44 @@ class _Change:
             if was.section_id != section:
                 self.fail(f"step {sid!r} is in another section: move it first", "step")
             if sid not in self.written:
-                await self.forget(sid)
-        row = store.step_row(self.revision_id, section, 0, step, 0)
+                await self.forget(GuideStep.step_id == sid)
+        row = await anyio.to_thread.run_sync(store.step_row, self.revision_id, section, 0, step, 0)
         self.size += row["size"] - (was.size if was else 0)
-        if was is None:
-            row["position"] = await self._room(section, position)
-            await self.db.execute(insert(GuideStep).values(**row))
+        if was is not None and position is None:
+            row["position"] = was.position
         else:
-            if position is None or position == was.position:
-                row["position"] = was.position
-            else:
-                # Out of the section, then back in at its new place.
-                await self.db.execute(
-                    update(GuideStep)
-                    .where(self._mine(), GuideStep.step_id == sid)
-                    .values(section_id="", position=0)
-                )
-                await self._shift(section, was.position + 1, -1)
-                row["position"] = await self._room(section, position)
-            where = (self._mine(), GuideStep.step_id == sid)
-            await self.db.execute(update(GuideStep).where(*where).values(**row))
+            row["position"] = await self._room(section, position, sid)
+        if was is not None:
+            await store.drop_steps(self.db, self.revision_id, [sid])
+        await self.db.execute(store.insert_steps(), [row])
         self.written[sid] = (self.n, step)
         self.removed.discard(sid)
 
     async def move_step(self, sid: str, section: str, position: int | None) -> None:
         self.section(section)
-        was = await self._step(sid, GuideStep.section_id, GuideStep.position)
-        if was is None:
+        if await self._step(sid, GuideStep.step_id) is None:
             self.fail(f"no step {sid!r}", "step")
-        where = (self._mine(), GuideStep.step_id == sid)
-        await self.db.execute(update(GuideStep).where(*where).values(section_id="", position=0))
-        await self._shift(was.section_id, was.position + 1, -1)
-        at = await self._room(section, position)
+        at = await self._room(section, position, sid)
         await self.db.execute(
-            update(GuideStep).where(*where).values(section_id=section, position=at)
+            update(GuideStep)
+            .where(self._mine(), GuideStep.step_id == sid)
+            .values(section_id=section, position=at)
         )
         self.moved.add(sid)
 
-    async def delete_step(self, sid: str) -> None:
-        was = await self._step(sid, GuideStep.section_id, GuideStep.position, GuideStep.size)
-        if was is None:
-            self.fail(f"no step {sid!r}", "step")
-        await self.forget(sid)
-        await store.drop_steps(self.db, self.revision_id, [sid])
-        await self._shift(was.section_id, was.position + 1, -1)
-        self.size -= was.size
-        self.written.pop(sid, None)
-        self.moved.discard(sid)
-        self.removed.add(sid)
-
-    async def _step_ids(self, section: str | None = None) -> list[str]:
-        stmt = select(GuideStep.step_id).where(self._mine())
-        if section is not None:
-            stmt = stmt.where(GuideStep.section_id == section)
-        return list(await self.db.scalars(stmt.order_by(GuideStep.position)))
+    async def delete_steps(self, *steps) -> None:
+        """All the steps matching ``steps``, in one statement."""
+        await self.forget(*steps)
+        gone = await self.db.execute(
+            delete(GuideStep)
+            .where(self._mine(), *steps)
+            .returning(GuideStep.step_id, GuideStep.size)
+        )
+        for sid, size in gone.all():
+            self.size -= size
+            self.written.pop(sid, None)
+            self.moved.discard(sid)
+            self.removed.add(sid)
 
     async def apply(self, op) -> None:
         kind, head = op.op, self.head
@@ -1181,33 +1273,37 @@ class _Change:
             head[name] = [v.model_dump(mode="json") for v in values]
             self.replaced.add(name)
         elif kind == "put_section":
-            found = next((s for s in sections if s["id"] == op.section.id), None)
+            found = self.by_id.get(op.section.id)
+            new = self.by_id[op.section.id] = op.section.model_dump()
             if found is None:
-                self.place(sections, op.section.model_dump(), op.position)
+                self.place(sections, new, op.position)
             else:
                 at = sections.index(found)
                 sections.remove(found)
-                position = at if op.position is None else op.position
-                self.place(sections, op.section.model_dump(), position)
+                self.place(sections, new, at if op.position is None else op.position)
         elif kind == "move_section":
             found = self.section(op.section)
             sections.remove(found)
             self.place(sections, found, op.position)
         elif kind == "delete_section":
             found = self.section(op.section)
-            for sid in await self._step_ids(op.section):
-                await self.delete_step(sid)
+            await self.delete_steps(GuideStep.section_id == op.section)
             sections.remove(found)
+            del self.by_id[op.section]
         elif kind == "put_step":
-            await self.put_step(op.section, op.step.model_dump(mode="json"), op.position)
+            dump = functools.partial(op.step.model_dump, mode="json")
+            step = await anyio.to_thread.run_sync(dump)
+            await self.put_step(op.section, step, op.position)
         elif kind == "move_step":
             await self.move_step(op.step, op.section, op.position)
         elif kind == "delete_step":
-            await self.delete_step(op.step)
+            if await self._step(op.step, GuideStep.step_id) is None:
+                self.fail(f"no step {op.step!r}", "step")
+            await self.delete_steps(GuideStep.step_id == op.step)
         else:  # clear
-            for sid in await self._step_ids():
-                await self.delete_step(sid)
+            await self.delete_steps()
             self.head = {k: [] for k in _EMPTY}
+            self.by_id = {}
             self.replaced.update(_LISTS)
 
     async def check(self, old: dict, old_refs: Stored, components: dict, files: dict, catalogue):
@@ -1226,7 +1322,8 @@ class _Change:
             stmt = (
                 select(GuideUse.step_id, GuideUse.ref)
                 .where(GuideUse.revision_id == self.revision_id, GuideUse.kind == key)
-                .where(GuideUse.ref.in_(gone), GuideUse.step_id.not_in(list(self.written)))
+                .where(store.among(GuideUse.ref, gone))
+                .where(~store.among(GuideUse.step_id, self.written))
                 .limit(_MAX_ERRORS)
             )
             errors += [
@@ -1237,7 +1334,9 @@ class _Change:
         if errors:
             raise ValidationOpError("invalid", errors[:_MAX_ERRORS])
         items = self.head["items"] if "items" in self.replaced else []
-        _check_new_uses(steps, items, old_refs, components, files, catalogue)
+        await anyio.to_thread.run_sync(
+            _check_new_uses, steps, items, old_refs, components, files, catalogue
+        )
 
     async def _action_ids(self) -> list[tuple[tuple, str]]:
         """Unique among the touched steps, then against the others' rows."""
@@ -1252,21 +1351,21 @@ class _Change:
             stmt = select(GuideUse.ref).where(
                 GuideUse.revision_id == self.revision_id,
                 GuideUse.kind == "action",
-                GuideUse.ref.in_(mine),
+                store.among(GuideUse.ref, mine),
             )
             errors += [(mine[r], f"duplicate id {r!r}") for r in await self.db.scalars(stmt)]
         return errors
 
     async def finish(self, version: int) -> None:
         written = [step for _, step in self.written.values()]
-        await store.add_uses(self.db, self.revision_id, written)
-        for step in written:
-            for kind, ref, _, _ in store.uses(step):
-                if kind in self.gained:
-                    self.gained[kind].add(ref)
+        rows = await anyio.to_thread.run_sync(store.use_rows, self.revision_id, written)
+        await store.add_uses(self.db, rows)
+        for row in rows:
+            if row["kind"] in self.gained:
+                self.gained[row["kind"]].add(row["ref"])
         touched = [*self.written, *self.moved]
         if touched:
-            where = (self._mine(), GuideStep.step_id.in_(touched))
+            where = (self._mine(), store.among(GuideStep.step_id, touched))
             await self.db.execute(update(GuideStep).where(*where).values(version=version))
 
 
@@ -1274,15 +1373,18 @@ async def change_guide(
     db: AsyncSession, actor: Actor, version_id: int, body: bytes | dict, expected_version: int
 ) -> Saved:
     """Apply operations to the guide, all or nothing, under the rules of a save."""
+    await db.commit()
     async with large(len(body) if isinstance(body, bytes) else 0):
         patch = await anyio.to_thread.run_sync(parse_body, GuidePatchIn, body, GUIDE_MAX_BODY)
         model, revision_id, row = await _write_target(db, actor, version_id, expected_version)
         old = row.doc if row else _EMPTY
         version = row.version + 1 if row else 1
         # Asked before anything is changed: what the new steps name already.
-        incoming = [
-            op.step.model_dump(mode="json") for op in patch.operations if op.op == "put_step"
-        ]
+        incoming = await anyio.to_thread.run_sync(
+            lambda: [
+                op.step.model_dump(mode="json") for op in patch.operations if op.op == "put_step"
+            ]
+        )
         old_refs = await _stored_refs(db, revision_id, old, incoming)
 
         change = _Change(db, revision_id, old, row.size if row else 0)

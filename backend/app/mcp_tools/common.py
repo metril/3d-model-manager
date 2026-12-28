@@ -74,6 +74,9 @@ def tool_error(exc: HTTPException) -> ToolError:
         "code": getattr(exc, "code", None) or _CODES.get(exc.status_code, "error"),
         "detail": str(exc.detail),
     } | getattr(exc, "extra", {})
+    # A long list of changed steps is cut: an answer stays readable.
+    if len(ids := error.get("changed_steps", [])) > 200:
+        error |= {"changed_steps": ids[:200], "changed_steps_total": len(ids)}
     if retry := (exc.headers or {}).get("Retry-After"):
         error["retry_after"] = int(retry)
     return ToolError(json.dumps(error))

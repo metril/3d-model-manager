@@ -6,18 +6,24 @@ from __future__ import annotations
 import json
 from collections.abc import Sequence
 
-from sqlalchemy import delete, insert, text
+from sqlalchemy import ColumnElement, Text, any_, bindparam, cast, delete, insert, text
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import GuideStep, GuideUse
 
 BATCH = 200
+BATCH_BYTES = 1024 * 1024  # of steps written at a time
+# Positions are apart, so that a step goes between two without moving others.
+GAP = 1 << 20
+FIRST = 1 << 40
 
-# Sections in document order, as the table ``sec(id, ord)``.
-SECTIONS = (
-    "(select value->>'id' as id, ordinality as ord from revision_guides, "
-    "jsonb_array_elements(doc->'sections') with ordinality "
-    "where revision_id = :revision) sec"
+# Sections in document order, as the table ``sec(id, ord)``. Materialized:
+# joined directly, the head would be decoded again for every row.
+WITH_SECTIONS = (
+    "with sec as materialized (select value->>'id' as id, ordinality as ord "
+    "from revision_guides, jsonb_array_elements(doc->'sections') with ordinality "
+    "where revision_id = :revision) "
 )
 
 
@@ -72,23 +78,39 @@ def uses(step: dict) -> list[tuple[str, str, object, str | None]]:
     return out + [("placement", ref, None, None) for ref in sorted(placements)]
 
 
+def among(column, values) -> ColumnElement[bool]:
+    """``column in values`` as one parameter, however many there are."""
+    return column == any_(bindparam(None, list(values), type_=ARRAY(Text), unique=True))
+
+
+_JSON = ("content", "summary", "motion")
+
+
+def insert_steps():
+    """For rows of ``step_row``: their JSON is already text."""
+    return insert(GuideStep.__table__).values(
+        {name: cast(bindparam(f"json_{name}", type_=Text), JSONB) for name in _JSON}
+    )
+
+
 def step_row(revision_id: int, section_id: str, position: int, step: dict, version: int) -> dict:
+    """Encodes the step: call it off the event loop."""
     content = dumps(step)
     return {
         "revision_id": revision_id,
         "step_id": step["id"],
         "section_id": section_id,
         "position": position,
-        "content": step,
-        "summary": summarise(step),
-        "motion": motion(step),
+        "json_content": content,
+        "json_summary": dumps(summarise(step)),
+        "json_motion": dumps(motion(step)),
         "size": len(content.encode()),
         "version": version,
     }
 
 
-async def add_uses(db: AsyncSession, revision_id: int, steps: Sequence[dict]) -> None:
-    rows = [
+def use_rows(revision_id: int, steps: Sequence[dict]) -> list[dict]:
+    return [
         {
             "revision_id": revision_id,
             "step_id": step["id"],
@@ -101,6 +123,9 @@ async def add_uses(db: AsyncSession, revision_id: int, steps: Sequence[dict]) ->
         for step in steps
         for seq, (kind, ref, quantity, action) in enumerate(uses(step))
     ]
+
+
+async def add_uses(db: AsyncSession, rows: list[dict]) -> None:
     for i in range(0, len(rows), BATCH * 5):
         await db.execute(insert(GuideUse), rows[i : i + BATCH * 5])
 
@@ -108,14 +133,14 @@ async def add_uses(db: AsyncSession, revision_id: int, steps: Sequence[dict]) ->
 async def drop_uses(db: AsyncSession, revision_id: int, step_ids: list[str] | None = None) -> None:
     stmt = delete(GuideUse).where(GuideUse.revision_id == revision_id)
     if step_ids is not None:
-        stmt = stmt.where(GuideUse.step_id.in_(step_ids))
+        stmt = stmt.where(among(GuideUse.step_id, step_ids))
     await db.execute(stmt)
 
 
 async def drop_steps(db: AsyncSession, revision_id: int, step_ids: list[str]) -> None:
     await db.execute(
         delete(GuideStep).where(
-            GuideStep.revision_id == revision_id, GuideStep.step_id.in_(step_ids)
+            GuideStep.revision_id == revision_id, among(GuideStep.step_id, step_ids)
         )
     )
 
@@ -133,7 +158,7 @@ async def ordered(
     where = ["s.revision_id = :revision"]
     params: dict = {"revision": revision_id}
     if after is not None:
-        where.append("(sec.ord, s.position) > (:ord, :position)")
+        where.append("(sec.ord, s.position) > (cast(:ord as bigint), cast(:position as bigint))")
         params |= {"ord": after[0], "position": after[1]}
     if ids is not None:
         where.append("s.step_id = any(:ids)")
@@ -142,8 +167,8 @@ async def ordered(
     if limit is not None:
         tail, params["limit"] = " limit :limit", limit
     sql = (
-        f"select sec.ord, s.position, {columns} from guide_steps s "
-        f"join {SECTIONS} on sec.id = s.section_id where {' and '.join(where)} "
+        f"{WITH_SECTIONS}select sec.ord, s.position, {columns} from guide_steps s "
+        f"join sec on sec.id = s.section_id where {' and '.join(where)} "
         f"order by sec.ord, s.position{tail}"
     )
     return (await db.execute(text(sql), params)).all()

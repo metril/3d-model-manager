@@ -65,7 +65,11 @@ async def test_guides_move_to_rows_and_back(scratch_db) -> None:
         rows = await conn.fetch(
             "select step_id, section_id, position, version from guide_steps order by position"
         )
-        assert [tuple(r) for r in rows] == [("one", "a", 0, 7), ("two", "a", 1, 7)]
+        first = 1 << 40  # positions are apart
+        assert [tuple(r) for r in rows] == [
+            ("one", "a", first, 7),
+            ("two", "a", first + (1 << 20), 7),
+        ]
         uses = await conn.fetch("select kind, ref from guide_uses where step_id = 'one'")
         assert {tuple(r) for r in uses} == {
             ("photo", "p.jpg"),

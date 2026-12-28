@@ -17,6 +17,8 @@ from app.services.library_ops import Actor
 # Clients cut off or set aside answers above 50,000 characters.
 BUDGET = 45_000
 _CHUNK = 20  # steps read at a time
+_PIECE = 20_000  # characters of a step too long for one answer; escaping doubles
+_IDS = 200  # ids listed in an answer
 
 
 def compact(value):
@@ -68,7 +70,7 @@ async def _outline(db, ctx, count: int | None, cursor: str | None, note: str | N
         parent = entry.pop("_in", None)
         size = len(dumps(entry)) + 1
         if used + size > BUDGET and n > start:
-            out["next_cursor"] = f"{ctx.version}.{n}"
+            out["next_cursor"] = f"o.{ctx.version}.{n}"
             break
         used += size
         if kind == "section":
@@ -83,65 +85,59 @@ async def _outline(db, ctx, count: int | None, cursor: str | None, note: str | N
     return dumps(out)
 
 
-def _cut(step: dict, first: int) -> tuple[dict, int | None]:
-    """A step that alone is too long: as many actions from ``first`` as fit."""
-    actions = step.get("actions", [])
-    out = {k: v for k, v in step.items() if k != "actions"}
-    if first:  # the rest was in the answer before
-        out = {k: out[k] for k in ("id", "section", "version")}
-    used, taken = len(dumps(out)) + 200, []
-    for action in actions[first:]:
-        size = len(dumps(action)) + 1
-        if used + size > BUDGET and taken:
-            break
-        used += size
-        taken.append(action)
-    end = first + len(taken)
-    out |= {"actions": taken, "actions_from": first, "action_count": len(actions)}
-    return out, end if end < len(actions) else None
-
-
 async def _steps(db, ctx, ids: list[str] | None, cursor: str | None, limit: int | None) -> str:
+    """Whole steps while they fit. One that alone is too long comes as pieces of
+    its JSON text, one per answer: cursor ``v.ord.pos.piece.only``."""
     version, revision_id = ctx.version, ctx.revision_id
     out: dict = {"version": version}
     if ids is not None:
         if cursor is not None or limit is not None:
             raise guides._invalid("step_ids", "send step_ids, or cursor and limit, not both")
-        if len(ids) > 200:
-            raise guides._invalid("step_ids", "at most 200 step_ids")
+        if len(ids) > _IDS:
+            raise guides._invalid("step_ids", f"at most {_IDS} step_ids")
     limit = guides._limit(limit, 50, 200)
-    first = 0
-    after = None
+    piece, only, after = None, False, None
     if cursor is not None:
-        fields = 3 if cursor.count(".") == 3 else 2
+        fields = 4 if cursor.count(".") == 4 else 2
         key = guides._cursor(cursor, version, fields)
-        first = key[2] if fields == 3 else 0
-        after = (key[0], key[1] - 1) if fields == 3 else (key[0], key[1])
+        after = (key[0], key[1])
+        if fields == 4:  # the step itself again
+            piece, only, after = key[2], bool(key[3]), (key[0], key[1] - 1)
     steps: list[dict] = []
-    used, full = 100, False
+    # What else the answer may hold: the ids left over.
+    used = 100 + (len(dumps(ids)) if ids is not None else 0)
+    full = False
     while not full:
         rows = await store.ordered(
             db, revision_id, guides._STEP_OUT, after=after, ids=ids, limit=_CHUNK
         )
         for ord_, position, raw in rows:
             step = compact(json.loads(raw))
-            size = len(dumps(step)) + 1
-            if first or (not steps and used + size > BUDGET):
-                step, more = _cut(step, first)
-                steps.append(step)
-                if more is not None:
-                    out["next_cursor"] = f"{version}.{ord_}.{position}.{more}"
-                    full = True
-                    break
-                first, used = 0, used + len(dumps(step))
-                after = (ord_, position)
-                continue
-            if used + size > BUDGET or (ids is None and len(steps) == limit):
+            text = dumps(step)
+            if piece is not None or (not steps and used + len(text) > BUDGET):
+                k = piece or 0
+                pieces = -(-len(text) // _PIECE)
+                steps.append(
+                    {
+                        "id": step["id"],
+                        "piece": k + 1,
+                        "pieces": pieces,
+                        "json": text[k * _PIECE : (k + 1) * _PIECE],
+                    }
+                )
+                alone = only or ids is not None
+                if k + 1 < pieces:
+                    out["next_cursor"] = f"{version}.{ord_}.{position}.{k + 1}.{int(alone)}"
+                elif not alone:
+                    out["next_cursor"] = f"{version}.{ord_}.{position}"
+                full = True
+                break
+            if used + len(text) > BUDGET or (ids is None and len(steps) == limit):
                 if ids is None:
                     out["next_cursor"] = f"{version}.{after[0]}.{after[1]}"
                 full = True
                 break
-            used += size
+            used += len(text) + 1
             steps.append(step)
             after = (ord_, position)
         if len(rows) < _CHUNK:
@@ -149,12 +145,11 @@ async def _steps(db, ctx, ids: list[str] | None, cursor: str | None, limit: int 
     out["steps"] = steps
     if ids is not None:
         got = {s["id"] for s in steps}
-        stmt_ids = [i for i in ids if i not in got]
-        if stmt_ids:
-            known = {r[2] for r in await store.ordered(db, revision_id, "s.step_id", ids=stmt_ids)}
-            if left := [i for i in stmt_ids if i in known]:
+        if missing := [i for i in ids if i not in got]:
+            known = {r[2] for r in await store.ordered(db, revision_id, "s.step_id", ids=missing)}
+            if left := [i for i in missing if i in known]:
                 out["remaining"] = left
-            if unknown := [i for i in stmt_ids if i not in known]:
+            if unknown := [i[:100] for i in missing if i not in known]:
                 out["unknown"] = unknown
     return dumps(out)
 
@@ -164,7 +159,8 @@ async def _warnings(db, ctx, cursor: str | None, limit: int | None) -> str:
     while True:
         found, next_ = await guides.warnings_page(db, ctx, cursor, limit)
         values = [compact(w.model_dump(mode="json")) for w in found]
-        out = dumps(compact({"version": ctx.version, "next_cursor": next_}) | {"warnings": values})
+        head = compact({"version": ctx.version, "next_cursor": next_ and f"w.{next_}"})
+        out = dumps(head | {"warnings": values})
         if len(out) <= BUDGET or limit == 1:
             return out
         limit //= 2
@@ -207,30 +203,36 @@ async def get(
 ) -> str:
     model, revision_id, row = await guides.open_guide(db, actor, version_id)
     ctx = await guides._context(db, actor, model, revision_id, row.version, row.doc)
-    if warnings:
-        return await _warnings(db, ctx, cursor, limit)
+    # A cursor says by its start which list it is of, whatever else is asked.
+    kind, _, rest = (cursor or "").partition(".")
+    if kind == "w" or warnings:
+        return await _warnings(db, ctx, rest if kind == "w" else cursor, limit)
+    if kind == "o":
+        outline, cursor = True, rest
     if not outline and (step_ids is not None or cursor is not None or limit is not None):
         return await _steps(db, ctx, step_ids, cursor, limit)
     note = None
     if not outline:
+        await db.commit()  # never wait for a slot holding a connection
         async with guides.large(row.size):
             if whole := await _full(db, ctx, row.size):
                 return whole
         note = "Too long to send whole: this is the outline. Read steps with step_ids or limit."
-    _, inputs, count = await guides._read_tag(db, revision_id, row)
-    if count is None:
-        await guides._count_later(settings, revision_id, inputs)
+    count = await guides.stored_count(db, settings, ctx, row)
     return await _outline(db, ctx, count, cursor, note)
 
 
 def saved(result: guides.Saved) -> str:
     """The ids, not the steps that the caller has just sent."""
-    out = {"version": result.version}
-    out |= compact(
-        {"steps": [json.loads(s)["id"] for s in result.steps], "removed": result.removed}
-    )
+    out: dict = {"version": result.version}
+    lists = {"steps": [json.loads(s)["id"] for s in result.steps], "removed": result.removed}
+    for name, ids in lists.items():
+        if ids:
+            out[name] = ids[:_IDS]
+        if len(ids) > _IDS:
+            out[f"{name}_total"] = len(ids)
     warnings = [compact(w.model_dump(mode="json")) for w in result.warnings]
-    while len(dumps(warnings)) > BUDGET // 2:
+    while len(dumps(warnings)) > BUDGET // 3:
         warnings = warnings[: len(warnings) // 2]
     if warnings:
         out["warnings"] = warnings

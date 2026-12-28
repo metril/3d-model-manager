@@ -11,6 +11,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
+import anyio
 from fastapi import status
 from pydantic import BaseModel, ValidationError
 from sqlalchemy import func, select
@@ -18,7 +19,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import Settings
-from app.models import File, Revision, RevisionAssembly
+from app.models import (
+    Derivative,
+    File,
+    Revision,
+    RevisionAssembly,
+)
+from app.models.enums import DerivativeKind, DerivativeStatus
+from app.pipeline import glb_bounds
 from app.schemas.assemblies import (
     MAX_BODY,
     MAX_GROUP_DEPTH,
@@ -29,7 +37,7 @@ from app.schemas.assemblies import (
     FilePartsOut,
     PartOut,
 )
-from app.services import blob_parts, layout, library
+from app.services import blob_parts, derivatives, layout, library
 from app.services.library import OpError
 from app.services.library_ops import Actor, readable_version, writable_version
 
@@ -62,7 +70,10 @@ def parse_body[T: BaseModel](schema: type[T], body: bytes | dict, limit: int = M
     try:
         if isinstance(body, bytes):
             size = len(body)
-            data = json.loads(body) if size <= limit else None
+            # A large body is decoded with a callback, which lets other
+            # threads (the event loop) run in between.
+            hook = (lambda o: o) if size > MAX_BODY else None
+            data = json.loads(body, object_hook=hook) if size <= limit else None
         else:
             data = body
             size = len(json.dumps(body, ensure_ascii=False).encode("utf-8", "surrogatepass"))
@@ -286,13 +297,39 @@ def is_empty(out: AssemblyOut) -> bool:
     return not out.components and not out.views
 
 
-async def _out(targets: Targets, row: RevisionAssembly) -> AssemblyOut:
+async def _whole_boxes(db: AsyncSession, settings: Settings, hashes: set[str]) -> dict:
+    """The box of each converted whole file, by blob."""
+    if not hashes:
+        return {}
+    ready = await db.scalars(
+        select(Derivative.blob_hash).where(
+            Derivative.blob_hash.in_(hashes),
+            Derivative.kind == DerivativeKind.GLB,
+            Derivative.status == DerivativeStatus.OK,
+        )
+    )
+    paths = {h: derivatives.derivative_path(settings, h, DerivativeKind.GLB) for h in ready}
+    return await anyio.to_thread.run_sync(
+        lambda: {h: glb_bounds.print_space_bbox(path) for h, path in paths.items()}
+    )
+
+
+async def _out(targets: Targets, settings: Settings, row: RevisionAssembly) -> AssemblyOut:
+    resolved = [
+        (c, await _resolve(targets, c["ref"], c.get("seen"))) for c in row.doc["components"]
+    ]
+    boxes = await _whole_boxes(
+        targets.db,
+        settings,
+        {r["blob_hash"] for c, r in resolved if c["ref"]["part"] is None and "blob_hash" in r},
+    )
     components = [
         ComponentOut(
             **{k: v for k, v in c.items() if k != "seen"},
-            **await _resolve(targets, c["ref"], c.get("seen")),
+            **({"bbox": boxes.get(r.get("blob_hash"))} if c["ref"]["part"] is None else {}),
+            **r,
         )
-        for c in row.doc["components"]
+        for c, r in resolved
     ]
     return AssemblyOut(
         version=row.version,
@@ -314,7 +351,7 @@ async def get_assembly(
         raise OpError(
             status.HTTP_404_NOT_FOUND, "no_assembly", f"version {version_id} has no assembly"
         )
-    return await _out(await version_targets(db, revision.id), row)
+    return await _out(await version_targets(db, revision.id), settings, row)
 
 
 async def put_assembly(
@@ -374,7 +411,7 @@ async def put_assembly(
         row.updated_at = func.now()
     row.updated_by_user_id = actor.user_id
     await db.flush()
-    out = await _out(targets, row)
+    out = await _out(targets, settings, row)
     await db.commit()
     return out
 
