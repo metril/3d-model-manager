@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from app.models import ApiToken, User
-from app.services import transfer_tickets
+from app.services import api_tokens, transfer_tickets
 from tests.test_mcp import app, connect, rest  # noqa: F401  (fixtures)
 
 pytestmark = pytest.mark.usefixtures("library_root", "data_dir")
@@ -128,3 +128,26 @@ async def test_a_ticket_never_outdoes_the_key(app, rest, keyed):  # noqa: F811
     ):
         r = await rest.request(method, url, content=b"x", headers=up["headers"])
         assert r.status_code == 401, (method, url, r.text)
+
+
+async def test_a_ticket_carries_only_the_library_and_the_areas(
+    app,  # noqa: F811
+    rest,  # noqa: F811
+    keyed,
+    monkeypatch,
+):
+    _, _, _, h = await keyed(scopes=list(api_tokens.SCOPES))
+    async with connect(app, h) as client:
+        _, up = await _transfers(client)
+    seen = []
+    real = transfer_tickets.authenticate
+
+    async def authenticate(*args):
+        auth = await real(*args)
+        seen.append(auth.ctx.perms)
+        return auth
+
+    monkeypatch.setattr(transfer_tickets, "authenticate", authenticate)
+    r = await _status(rest, up)
+    assert r.status_code == 201, r.text
+    assert seen == [{"inventory:write", "library:write"}]

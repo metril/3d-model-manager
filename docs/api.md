@@ -8,7 +8,7 @@ To connect an AI tool instead, see [MCP](mcp.md). Those tools can sign in withou
 
 Open **Settings > API** and create a key. Give it a label, choose its scopes, and optionally set:
 
-- The printers it may use, for a key with `read`, `control` or `queue`. With all printers, it reaches every printer you can.
+- The printers it may use, for a key with `read`, `control` or `queue`. With all printers, it reaches every printer you can. A key made in the app without one of those three has no printer limit. A key made through the API (`printer_ids`) can still have one, and it also applies to slicing and recipes over [MCP](mcp.md).
 - An expiry: never, 30 days, 90 days or 1 year.
 - A rate limit. The default is 120 requests a minute, and the maximum is 6000.
 
@@ -25,7 +25,7 @@ A key acts as you. It never gets more rights than you have, and never gets admin
 | `files` | **File changes** | AI tools only: rename, move and copy files in your own models |
 | `read` | **Printer status** | Printers, live status, queue, job history, slice jobs, camera |
 | `control` | **Printer control** | Pause, resume, stop, temperature, fan, light, speed, home, air duct, clear errors |
-| `queue` | **Queue** | Add, reorder and cancel queue entries, start prints, start slice jobs |
+| `queue` | **Queue** | Start prints, add, reorder and cancel queue entries, start slice jobs |
 | `upload` | **Uploads** | Create models and revisions, upload files, import from a URL |
 
 Scopes combine in any mix, except that `inventory`, `profiles`, `slice` and `files` need `library`. Over MCP a key has only `library` and those four: `read`, `control`, `queue` and `upload` work on this REST API only, so a tool connected over MCP never prints, queues or controls a printer. Existing keys don't change: make a new key to allow more. See [what you can allow](mcp.md#what-you-can-allow).

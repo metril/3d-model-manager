@@ -4,7 +4,6 @@ import { useTranslation } from "react-i18next";
 
 import { useHardwareKinds } from "@/api/hardware";
 import type { HardwareCategory, HardwareKindCount } from "@/api/types";
-import { COMPACT } from "@/components/guide-editor/fields";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { nativeSelectClass } from "@/components/ui/native-select";
@@ -63,7 +62,7 @@ export function CatalogueFilters({
   const select = (id: string, label: string, value: string | undefined, options: string[], name: (o: string) => string, change: (v?: string) => void, any = t("hardwarePage.anyOption")) => (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={id}>{label}</Label>
-      <select id={id} className={cn(nativeSelectClass, COMPACT)} value={value ?? ""} disabled={!options.length} onChange={(e) => change(e.target.value || undefined)}>
+      <select id={id} className={cn(nativeSelectClass, "w-full")} value={value ?? ""} disabled={!options.length} onChange={(e) => change(e.target.value || undefined)}>
         <option value="">{any}</option>
         {options.map((o) => (
           <option key={o} value={o}>
@@ -76,7 +75,7 @@ export function CatalogueFilters({
   const length = (id: string, label: string, value: string, change: (v: string) => void) => (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={id}>{label}</Label>
-      <Input id={id} inputMode="decimal" className={cn(COMPACT, "tabular-nums")} maxLength={12} placeholder="mm" aria-invalid={parseLength(value) === null || undefined} value={value} onChange={(e) => change(e.target.value.replace(",", "."))} />
+      <Input id={id} inputMode="decimal" className="tabular-nums" maxLength={12} placeholder="mm" aria-invalid={parseLength(value) === null || undefined} value={value} onChange={(e) => change(e.target.value.replace(",", "."))} />
     </div>
   );
   return (
@@ -85,8 +84,8 @@ export function CatalogueFilters({
       <div className="hw-search">
         <SearchFilter value={q} onChange={setQ} />
       </div>
-      <div className="hw-rest flex flex-wrap items-end gap-x-3 gap-y-2">
-        <div className="flex w-full flex-col gap-1.5 @2xl:hidden">
+      <div className="hw-rest">
+        <div className="flex flex-col gap-1.5 @2xl:hidden">
           <Label htmlFor="hardware-category">{t("guideEditor.spec.category")}</Label>
           <KindSelect id="hardware-category" counted={kinds} value={kind} onChange={(v) => onSearch({ kind: v && kindKey(v), head: undefined })} />
       </div>

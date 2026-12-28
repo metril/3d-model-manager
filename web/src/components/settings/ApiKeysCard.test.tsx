@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
@@ -21,8 +21,11 @@ vi.mock("@/api/auth", () => ({ useAuth: () => ({ data: { id: 1 } }) }));
 
 const writeText = vi.fn().mockResolvedValue(undefined);
 
+let client: QueryClient;
+
 function renderCard() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = queryClient;
   return render(
     <QueryClientProvider client={queryClient}>
       <ApiKeysCard />
@@ -131,9 +134,9 @@ describe("ApiKeysCard", () => {
     const says = (text: string) => expect(within(dialog).getByRole("status")).toHaveTextContent(text);
     says("Can't control printers or print.");
     fireEvent.click(box("Queue"));
-    says("Can add to the queue.");
+    says("Can start prints.");
     fireEvent.click(box("Printer control"));
-    says("Can control printers and add to the queue.");
+    says("Can control printers and start prints.");
     fireEvent.click(box("Queue"));
     says("Can control printers.");
   });
@@ -152,6 +155,28 @@ describe("ApiKeysCard", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Create key" }));
     await waitFor(() => expect(postMock).toHaveBeenCalled());
     expect(postMock.mock.calls[0][1]).toMatchObject({ scopes: ["library"], printer_ids: null });
+  });
+
+  it("brings the earlier printers back, and never sends one that has gone", async () => {
+    postMock.mockResolvedValue({ ...KEY, key: "tdmm_BACK" });
+    getMock.mockImplementation((path: string) =>
+      Promise.resolve(path === "/printers" ? [{ id: 7, name: "A1 mini" }, { id: 8, name: "X1C" }] : [KEY]),
+    );
+    const { dialog, box } = await openCreate();
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Printers: On all printers" }));
+    for (const name of ["A1 mini", "X1C"]) fireEvent.click(await screen.findByRole("checkbox", { name }));
+    fireEvent.keyDown(screen.getByRole("checkbox", { name: "X1C" }), { key: "Escape" });
+    fireEvent.click(box("Printer status"));
+    fireEvent.click(box("Printer status"));
+    expect(within(dialog).getByRole("button", { name: "Printers: Only on 2 printers" })).not.toHaveClass("invisible");
+    act(() => {
+      client.setQueryData(["printers"], [{ id: 8, name: "X1C" }]);
+    });
+    expect(await within(dialog).findByRole("button", { name: "Printers: Only on X1C" })).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("Key label"), { target: { value: "p" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create key" }));
+    await waitFor(() => expect(postMock).toHaveBeenCalled());
+    expect(postMock.mock.calls[0][1]).toMatchObject({ printer_ids: [8] });
   });
 
   it("shows the server's refusal", async () => {

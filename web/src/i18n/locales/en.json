@@ -2381,7 +2381,7 @@
       },
       "queue": {
         "label": "Queue",
-        "hint": "Add, reorder and cancel entries, slice-only jobs"
+        "hint": "Start prints, add, reorder and cancel entries"
       },
       "upload": {
         "label": "Uploads",
@@ -2453,8 +2453,8 @@
       "onSome_other": "Only on {{count}} printers"
     },
     "can": {
-      "both": "Can control printers and add to the queue.",
-      "queue": "Can add to the queue.",
+      "both": "Can control printers and start prints.",
+      "queue": "Can start prints.",
       "control": "Can control printers.",
       "none": "Can't control printers or print."
     }

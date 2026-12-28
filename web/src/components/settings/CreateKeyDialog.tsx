@@ -121,11 +121,13 @@ function CreateForm({
   const can = has("control") ? (has("queue") ? "both" : "control") : has("queue") ? "queue" : "none";
 
   function submit() {
+    // As the picker shows it: a printer that has gone since it was ticked is left out.
+    const limit = printerScoped ? printerIds.filter((id) => printers.data?.some((p) => p.id === id)) : [];
     create.mutate(
       {
         label: label.trim(),
         scopes,
-        printer_ids: printerScoped && printerIds.length ? printerIds : null,
+        printer_ids: limit.length ? limit : null,
         expires_in_days: expiry ? Number(expiry) : null,
         rate_limit_per_min: rate ? Number(rate) : null,
       },

@@ -45,7 +45,7 @@ export function ScopeRow({
       </span>
       <span
         id={`${id}-hint`}
-        className="col-span-2 col-start-2 row-start-2 text-[13px] leading-5 text-muted-foreground sm:col-span-1 sm:col-start-3 sm:row-start-1"
+        className="col-span-2 col-start-2 row-start-2 text-[13px] leading-5 text-muted-foreground sm:relative sm:top-px sm:col-span-1 sm:col-start-3 sm:row-start-1"
       >
         {[note, hint && t(scopeHintKey(scope))].filter(Boolean).join(" ")}
       </span>

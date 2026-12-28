@@ -65,7 +65,7 @@ A connection never gains anything on its own. To allow more, connect the tool ag
 
 Use a key for tools that cannot sign in, such as Gemini CLI, and for scripts.
 
-Open **Settings > API** and create a key. Tick **Models** (`library`). You can also tick [areas](#what-you-can-allow). A key may hold the printer scopes too, such as **Printer control** or **Queue**: they work on the [REST API](api.md) only, never over MCP. An existing key never gains an area: to allow more, make a new key.
+Open **Settings > API** and create a key. Tick **Models** (`library`). You can also tick [areas](#what-you-can-allow). A key may hold the printer scopes too, such as **Printer control** or **Queue**: they work on the [REST API](api.md) only. The **Printer control**, **Queue** and **Uploads** permissions never work over `/mcp`. A key made in the app without **Printer status**, **Printer control** or **Queue** has no printer limit; one set through the API still applies to slicing and recipes here. An existing key never gains an area: to allow more, make a new key.
 
 Copy the key right away. It is shown only once. Then put it in an environment variable:
 

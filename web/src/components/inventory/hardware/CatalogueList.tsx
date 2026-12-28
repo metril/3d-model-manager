@@ -138,7 +138,7 @@ export function CatalogueList({
       <div ref={filtersRef} className="hw-filters">
         <CatalogueFilters search={search} onSearch={onSearch} threads={page?.threads ?? []} kinds={page?.kinds} />
         {/* One line of fixed height: what comes and goes moves nothing. */}
-        <div className="flex h-5 w-full items-center justify-between gap-3 text-sm text-muted-foreground">
+        <div className="col-span-full flex h-5 w-full items-center justify-between gap-3 text-sm text-muted-foreground">
           <p role="status" className="shrink-0">
             {total === undefined ? "" : t("hardwarePage.parts", { count: total })}
             {chosen && ticked !== undefined && (

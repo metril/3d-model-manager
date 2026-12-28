@@ -45,9 +45,9 @@ export function ScopeChip({
         className,
       )}
     >
+      {children}
       {/* Its room is kept, so what follows never moves. */}
       {check && <CheckIcon className={cn("size-3.5 shrink-0", state !== "held" && "invisible")} aria-hidden />}
-      {children}
       {state !== "plain" && (
         <span className="sr-only"> ({state === "held" ? t("apiDocs.chipHeld") : t("apiDocs.chipLacking")})</span>
       )}
