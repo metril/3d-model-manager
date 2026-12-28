@@ -64,18 +64,18 @@ def _put_errors(missing: str, *, conflict: str | None = None) -> dict:
     return errors(described)
 
 
-async def read_body(request: Request) -> bytes:
+async def read_body(request: Request, limit: int = MAX_BODY) -> bytes:
     """At most one byte over the limit, which the service then refuses."""
     body = bytearray()
     try:
         with anyio.fail_after(_BODY_TIMEOUT_S):
             async for chunk in request.stream():
                 body += chunk
-                if len(body) > MAX_BODY:
+                if len(body) > limit:
                     break
     except TimeoutError:
         raise OpError(status.HTTP_408_REQUEST_TIMEOUT, "timeout", "the body stalled") from None
-    return bytes(body[: MAX_BODY + 1])
+    return bytes(body[: limit + 1])
 
 
 def expected(request: Request) -> int:
@@ -189,7 +189,7 @@ put_design_source.body_model = DesignSourceIn  # read by services.ext_openapi
 put_assembly.body_model = AssemblyIn
 
 
-_IMAGE_RESPONSES = {
+IMAGE_RESPONSES = {
     200: {"description": "The picture.", "content": {"image/png": {}}},
     **errors(
         {
@@ -209,7 +209,7 @@ _IMAGE_RESPONSES = {
     summary="Get an assembly picture",
     description="A 1024 px PNG, assembled, or fully exploded with `view`. Answers 202 while "
     "it is being drawn.",
-    responses=_IMAGE_RESPONSES,
+    responses=IMAGE_RESPONSES,
 )
 async def get_assembly_image(
     version_id: VersionId,
@@ -221,6 +221,11 @@ async def get_assembly_image(
 ):
     """1024 px PNG: assembled, or with ``view`` fully exploded."""
     image = await assembly_views.lookup(db, settings, actor, version_id, view)
+    return await picture_response(request, image)
+
+
+async def picture_response(request: Request, image: assembly_views.Image) -> Response:
+    """200 with ETag, 304, or 202 while the picture is being drawn."""
     headers = {"Cache-Control": "private, no-cache"}
     if image.missing:
         headers["X-Assembly-Missing"] = _listed(image.missing)

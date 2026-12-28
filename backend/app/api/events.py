@@ -86,6 +86,7 @@ async def _event_stream(
     key_stream: bool = False,
     recheck: Callable[[], Awaitable[set[int] | None]] | None = None,
     visible_ids: set[int] | None = None,
+    user_id: int | None = None,
 ) -> AsyncIterator[bytes]:
     """``printer_ids`` (already ACL-intersected) enables ``printer.*`` events;
     ``key_stream`` restricts the stream to ``print_job.updated`` + ``printer.*``
@@ -127,7 +128,7 @@ async def _event_stream(
                 data = message["data"]
                 if isinstance(data, bytes):
                     data = data.decode()
-                if _forward(data, scope, key_stream, filter_ids, want_printer):
+                if _forward(data, scope, key_stream, filter_ids, want_printer, user_id):
                     last_out = time.monotonic()
                     yield f"data: {data}\n\n".encode()
             if recheck and time.monotonic() >= next_recheck:
@@ -155,12 +156,18 @@ async def _event_stream(
 
 
 def _forward(
-    data: str, ids: set[int], key_stream: bool, filter_ids: bool, want_printer: bool = True
+    data: str,
+    ids: set[int],
+    key_stream: bool,
+    filter_ids: bool,
+    want_printer: bool = True,
+    user_id: int | None = None,
 ) -> bool:
     """Whether a pub/sub payload goes out on this stream. Streams with a
     printer set (always for keys) get only allowed printers' print/printer
     events; others are unfiltered. ``printer.state_changed`` is an internal
-    wake-up and never leaves; ``printer.*`` needs ``want_printer``."""
+    wake-up and never leaves; ``printer.*`` needs ``want_printer``.
+    ``guide_progress.*`` reaches only its own user's sessions."""
     try:
         ev = json.loads(data)
     except ValueError:
@@ -168,6 +175,8 @@ def _forward(
     typ = ev.get("type", "") if isinstance(ev, dict) else ""
     if typ == STATE_CHANGED:
         return False
+    if typ.startswith("guide_progress."):
+        return user_id is not None and ev.get("user_id") == user_id
     if typ.startswith("printer."):
         return want_printer and ev.get("printer_id") in ids
     if typ.startswith("print_job."):
@@ -209,6 +218,7 @@ class StreamAuth:
     allowed: set[int] | None  # None = unrestricted (admin session)
     token: str | None = None
     headers: dict[str, str] | None = None
+    user_id: int | None = None  # web sessions only
 
 
 async def stream_auth(
@@ -236,7 +246,7 @@ async def stream_auth(
             hdrs,
         )
     ctx = await require_session(request, tdmm_session, db)
-    return StreamAuth(False, visible_printer_ids(ctx))
+    return StreamAuth(False, visible_printer_ids(ctx), user_id=ctx.user.id)
 
 
 def _parse_ids(raw: str | None) -> set[int] | None:
@@ -279,6 +289,7 @@ async def sse_events(
             key_stream=auth.is_key,
             visible_ids=None if auth.is_key else auth.allowed,
             recheck=_key_recheck(auth.token) if auth.is_key and auth.token else None,
+            user_id=auth.user_id,
         ),
         media_type="text/event-stream",
         headers={

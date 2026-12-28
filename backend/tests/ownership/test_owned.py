@@ -1087,6 +1087,24 @@ async def _guide(w):
     return "PUT", url, {"json": {}, "headers": {"If-None-Match": "*"}}
 
 
+_OPS = {"operations": [{"op": "clear"}]}
+
+
+@case("PATCH /api/revisions/{revision_id}/guide")
+async def _guide_patch(w):
+    m = await w.model()
+    url = f"/api/revisions/{m['rid']}/guide"
+    return "PATCH", url, {"json": _OPS, "headers": {"If-None-Match": "*"}}
+
+
+@case("PATCH /api/ext/v2/library/versions/{version_id}/guide", **_STRICT)
+async def _lib_guide_patch(w):
+    m = await w.model()
+    h = {**await w.key("library"), "If-None-Match": "*"}
+    url = f"/api/ext/v2/library/versions/{m['rid']}/guide"
+    return "PATCH", url, {"json": _OPS, "headers": h}
+
+
 @case("PUT /api/ext/v2/library/versions/{version_id}/guide", **_STRICT)
 async def _lib_guide(w):
     m = await w.model()
@@ -1241,7 +1259,11 @@ async def test_mcp_write_tools_refuse_others(people, db_session, app, tool):  # 
             "assembly": {"components": []},
             "expected_version": 1,
         },
-        "set_assembly_guide": {"version_id": m["rid"], "guide": {}, "expected_version": 0},
+        "update_assembly_guide": {
+            "version_id": m["rid"],
+            "changes": _OPS,
+            "expected_version": 0,
+        },
         "set_design_source": {
             "file_id": fid,
             "design_source": {"tool": "cad"},

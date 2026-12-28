@@ -7,15 +7,18 @@ import contextlib
 import io
 import time
 from collections.abc import Callable
+from typing import Annotated
 from urllib.parse import quote
 
 import anyio
 from fastapi import FastAPI
 from mcp.server.mcpserver import Context, Image
 from PIL import Image as PILImage
+from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
+from app.mcp_tools import guide_answers
 from app.mcp_tools.common import (
     Transfer,
     UploadTransfer,
@@ -42,8 +45,8 @@ from app.schemas.ext_library import (
     VersionDetail,
     VersionOut,
 )
-from app.schemas.guides import GuideIn, GuideOut
-from app.schemas.hardware import Category, HardwarePage
+from app.schemas.guides import GuidePatchIn
+from app.schemas.hardware import Category
 from app.services import (
     assemblies,
     assembly_views,
@@ -51,14 +54,16 @@ from app.services import (
     guides,
     hardware,
     library_ops,
+    step_views,
     transfer_tickets,
 )
 from app.services.key_auth import KeyAuth
+from app.services.library import OpError
 from app.services.library_ops import Actor
 from app.services.transfer_tickets import download_target, upload_target
 
 SCOPE = "library"
-# How long get_assembly_image waits for a picture that is being drawn.
+# How long a picture tool waits for a picture that is being drawn.
 _IMAGE_WAIT_S = 20.0
 # A larger PNG is scaled down, so that base64 keeps the answer under MAX_BODY.
 _MAX_IMAGE = 1_400_000
@@ -83,8 +88,35 @@ def _authorization(auth: KeyAuth, settings: Settings, target: list) -> str:
     return f"Bearer {transfer_tickets.mint(settings, auth.key.id, target)}"
 
 
+async def _picture(app: FastAPI, ctx: Context, lookup: Callable, caption: str) -> list:
+    deadline = time.monotonic() + _IMAGE_WAIT_S
+    while True:
+        # A session per look: none is held while waiting.
+        image = await read(app, ctx, lookup)
+        left_out = ""
+        if image.missing:
+            left_out = f" Left out (missing): {', '.join(image.missing)}."
+        retry = assembly_views.Pending.retry_after
+        if not isinstance(image.result, assembly_views.Pending):
+            # Pruned just now? Then look again, which redraws it.
+            with contextlib.suppress(FileNotFoundError):
+                data = await anyio.Path(image.result).read_bytes()
+                data = await anyio.to_thread.run_sync(_fit, data)
+                return [Image(data=data, format="png"), f"{caption}{left_out}"]
+        if time.monotonic() + retry > deadline:
+            return [f"The picture is being drawn: ask again in {retry} s.{left_out}"]
+        await anyio.sleep(retry)
+
+
+VersionNo = Annotated[int, Field(description="Version id, from get_model")]
+
+
 def register(tool: Callable, app: FastAPI) -> None:
-    @tool("Find models, newest change first. page_size is at most 100.", read_only=True)
+    @tool(
+        "Find models, newest change first. page_size is at most 100.",
+        title="Search models",
+        read_only=True,
+    )
     async def search_models(
         ctx: Context,
         q: str | None = None,
@@ -112,34 +144,41 @@ def register(tool: Callable, app: FastAPI) -> None:
 
     @tool(
         "One model, with current_version_id. You can change it only if editable is true.",
+        title="Get a model",
         read_only=True,
     )
     async def get_model(ctx: Context, model_id: int) -> LibraryModelDetail:
         return await read(app, ctx, lambda db, s, a: library_ops.get_model(db, s, a, model_id))
 
-    @tool("A model's versions; is_current marks the only writable one.", read_only=True)
+    @tool(
+        "A model's versions; is_current marks the only writable one.",
+        title="List versions",
+        read_only=True,
+    )
     async def list_versions(ctx: Context, model_id: int) -> list[VersionOut]:
         return await read(app, ctx, lambda db, s, a: library_ops.list_versions(db, s, a, model_id))
 
     @tool(
         "A version's files (id, path, size, hash, design_source) and their conversion state. "
         "Poll this after uploading.",
+        title="Get a version",
         read_only=True,
     )
     async def get_version(ctx: Context, version_id: int) -> VersionDetail:
         return await read(app, ctx, lambda db, s, a: library_ops.get_version(db, s, a, version_id))
 
-    @tool("Category ids and names.", read_only=True)
+    @tool("Category ids and names.", title="List categories", read_only=True)
     async def list_categories(ctx: Context) -> list[NamedOut]:
         return await read(app, ctx, library_ops.list_categories)
 
-    @tool("Existing tags.", read_only=True)
+    @tool("Existing tags.", title="List tags", read_only=True)
     async def list_tags(ctx: Context) -> list[NamedOut]:
         return await read(app, ctx, library_ops.list_tags)
 
     @tool(
         "The parts inside a file. Use a part's key as ref.part in an assembly. "
         "If status is pending, try again shortly.",
+        title="List the parts of a file",
         read_only=True,
     )
     async def get_parts(ctx: Context, file_id: int) -> FilePartsOut:
@@ -148,6 +187,7 @@ def register(tool: Callable, app: FastAPI) -> None:
     @tool(
         "A version's assembly: components, placements, saved exploded views, and its version "
         "number for set_assembly. Error code no_assembly means there is none yet.",
+        title="Get an assembly",
         read_only=True,
     )
     async def get_assembly(ctx: Context, version_id: int) -> AssemblyOut:
@@ -158,57 +198,134 @@ def register(tool: Callable, app: FastAPI) -> None:
         "or with view (a view id from get_assembly) fully exploded. Use it to check an "
         "assembly. Components it had to leave out are named. If it is still being drawn, "
         "call again after the time given.",
+        title="Picture of an assembly",
         read_only=True,
         structured=False,
     )
     async def get_assembly_image(ctx: Context, version_id: int, view: str | None = None) -> list:
-        deadline = time.monotonic() + _IMAGE_WAIT_S
-        while True:
-            # A session per look: none is held while waiting.
-            image = await read(
-                app,
-                ctx,
-                lambda db, s, a: assembly_views.lookup(db, s, a, version_id, view),
-            )
-            left_out = ""
-            if image.missing:
-                left_out = f" Left out (missing): {', '.join(image.missing)}."
-            retry = assembly_views.Pending.retry_after
-            if not isinstance(image.result, assembly_views.Pending):
-                # Pruned just now? Then look again, which redraws it.
-                with contextlib.suppress(FileNotFoundError):
-                    data = await anyio.Path(image.result).read_bytes()
-                    data = await anyio.to_thread.run_sync(_fit, data)
-                    state = f"view {view}, exploded" if view else "assembled"
-                    return [Image(data=data, format="png"), f"Assembly {state}.{left_out}"]
-            if time.monotonic() + retry > deadline:
-                return [f"The picture is being drawn: ask again in {retry} s.{left_out}"]
-            await anyio.sleep(retry)
-
-    @tool(
-        "A version's assembly guide: notes, printed and bought parts, tools, steps, warnings, "
-        "and its version number for set_assembly_guide. Error code no_guide means there is "
-        "none yet.",
-        read_only=True,
-    )
-    async def get_assembly_guide(ctx: Context, version_id: int) -> GuideOut:
-        return await read(app, ctx, lambda db, s, a: guides.get_guide(db, s, a, version_id))
-
-    @tool(
-        "Search the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, "
-        "magnets, bearings), such as q='m3 8' or q='608'. Use an entry's id as hardware_id in "
-        "a guide.",
-        read_only=True,
-    )
-    async def find_hardware(
-        ctx: Context, q: str | None = None, category: Category | None = None, page: int = 1
-    ) -> HardwarePage:
-        return await read(
-            app, ctx, lambda db, s, a: hardware.search(db, q=q, category=category, page=page)
+        state = f"view {view}, exploded" if view else "assembled"
+        return await _picture(
+            app,
+            ctx,
+            lambda db, s, a: assembly_views.lookup(db, s, a, version_id, view),
+            f"Assembly {state}.",
         )
 
     @tool(
+        "The picture of one action of an assembly guide (an action id from get_assembly_guide): "
+        "what it adds or moves is highlighted where it starts, with arrows to where it goes; "
+        "with end, the state after it. Use it to check a guide. Components it had to leave "
+        "out are named. If it is still being drawn, call again after the time given.",
+        title="Picture of a guide step",
+        read_only=True,
+        structured=False,
+    )
+    async def get_guide_step_image(
+        ctx: Context,
+        version_id: VersionNo,
+        action_id: Annotated[str, Field(description="Id of an action in a step")],
+        end: Annotated[bool, Field(description="The state after the action")] = False,
+    ) -> list:
+        return await _picture(
+            app,
+            ctx,
+            lambda db, s, a: step_views.lookup(db, s, a, version_id, action_id, end),
+            f"Action {action_id}, {'after' if end else 'at the start'}.",
+        )
+
+    @tool(
+        "Read a version's assembly guide: parts, tools, steps and warnings, with the version "
+        "number that update_assembly_guide needs. With no options a short guide comes whole, a "
+        "long one as its outline. Cheapest: outline for step ids, then step_ids for the steps "
+        "to change. Pass any next_cursor back as cursor. A step too long for one answer comes "
+        "as pieces of its JSON. Empty fields are left out. Error no_guide: none yet.",
+        title="Read an assembly guide",
+        read_only=True,
+        structured=False,
+    )
+    async def get_assembly_guide(
+        ctx: Context,
+        version_id: VersionNo,
+        outline: Annotated[
+            bool, Field(description="Lists, sections and step titles; no step content")
+        ] = False,
+        step_ids: Annotated[
+            list[str] | None, Field(description="Full steps with these ids, up to 200")
+        ] = None,
+        cursor: Annotated[str | None, Field(description="next_cursor of the last answer")] = None,
+        limit: Annotated[
+            int | None, Field(description="Full steps (or warnings) per page, up to 200")
+        ] = None,
+        warnings: Annotated[bool, Field(description="All warnings, in pages")] = False,
+    ) -> str:
+        return await read(
+            app,
+            ctx,
+            lambda db, s, a: guide_answers.get(
+                db,
+                s,
+                a,
+                version_id,
+                outline=outline,
+                step_ids=step_ids,
+                cursor=cursor,
+                limit=limit,
+                warnings=warnings,
+            ),
+        )
+
+    @tool(
+        "Search the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, "
+        "magnets, bearings), several searches in one call. An entry's id is the hardware_id of "
+        "a guide item. Adding one (add_hardware) needs a key with the inventory scope. With more "
+        "to come, an answer has next_cursor: pass it back as cursor, with that one q.",
+        title="Search hardware",
+        read_only=True,
+        structured=False,
+    )
+    async def find_hardware(
+        ctx: Context,
+        q: Annotated[
+            str | list[str] | None,
+            Field(description="Such as 'm3 8' or '608'; a list searches each, up to 20"),
+        ] = None,
+        category: Annotated[Category | None, Field(description="Only this kind")] = None,
+        cursor: Annotated[str | None, Field(description="next_cursor of an earlier answer")] = None,
+        page_size: Annotated[int, Field(description="Per search, up to 200")] = 20,
+    ) -> str:
+        async def op(db: AsyncSession, settings: Settings, actor: Actor) -> str:
+            queries = q if isinstance(q, list) else [q]
+            start = 0
+            if cursor is not None:
+                if len(queries) != 1 or not (cursor.isdecimal() and len(cursor) <= 9):
+                    raise OpError(422, "invalid", "cursor: a next_cursor, with its one q")
+                start = int(cursor)
+            found = await hardware.search_many(
+                db, queries, category=category, start=start, page_size=page_size
+            )
+            size = page_size
+            while True:
+                out = []
+                for p in found:
+                    items = [hardware.short(i) for i in p.items[:size]]
+                    entry: dict = {"total": p.total, "items": items}
+                    if start + len(items) < p.total:
+                        entry["next_cursor"] = str(start + len(items))
+                    out.append(entry)
+                if isinstance(q, list):
+                    answer = {"results": [{"q": t} | r for t, r in zip(q, out, strict=True)]}
+                else:
+                    answer = out[0]
+                text = guide_answers.dumps(answer)
+                if len(text) <= guide_answers.BUDGET or size == 1:
+                    return text
+                size //= 2
+
+        return await read(app, ctx, op)
+
+    @tool(
         "The CAD design details of a file, with the version number for set_design_source.",
+        title="Get a design source",
         read_only=True,
     )
     async def get_design_source(ctx: Context, file_id: int) -> DesignSourceOut:
@@ -219,6 +336,7 @@ def register(tool: Callable, app: FastAPI) -> None:
     @tool(
         "Create an empty model that you own. Search first to avoid a duplicate. Returns "
         "current_version_id to upload to.",
+        title="Create a model",
         idempotent=False,
     )
     async def create_model(
@@ -237,6 +355,7 @@ def register(tool: Callable, app: FastAPI) -> None:
         "Make a new version before uploading changed files: list them in replace_paths (they "
         "are left out of the new version; upload them to it). base_version_id is the current "
         "version. The old version stays as it is.",
+        title="Create a version",
         idempotent=False,
     )
     async def create_version(
@@ -254,6 +373,7 @@ def register(tool: Callable, app: FastAPI) -> None:
     @tool(
         "Change a model's name, description, category, tags or metadata. Only the fields sent "
         "change; tags replaces the whole set. Call get_model first.",
+        title="Update a model",
         idempotent=True,
     )
     async def update_model(
@@ -273,6 +393,7 @@ def register(tool: Callable, app: FastAPI) -> None:
         "everything you want to keep. expected_version is the version you read, 0 to create. "
         "Millimetres, Z up. accept_changed clears 'changed' warnings; use it only after "
         "checking those parts.",
+        title="Set an assembly",
         idempotent=True,
     )
     async def set_assembly(
@@ -288,26 +409,34 @@ def register(tool: Callable, app: FastAPI) -> None:
         )
 
     @tool(
-        "Save an assembly guide with its parts list, replacing the whole guide of the current "
-        "version: call get_assembly_guide first. expected_version is the version you read, 0 "
-        "to create. Parts point at files; actions name components of the assembly. Fix the "
-        "returned warnings.",
-        idempotent=True,
+        "Write the current version's assembly guide: operations applied in order, all or "
+        "nothing. Add or replace one step or section, replace a whole list (notes, parts, "
+        "items, tools), move, delete or clear. expected_version is the version you read, 0 for "
+        "a new guide. One call holds 2 MiB: write a long guide section by section. Read-only "
+        "fields (section, version, status, file_id, hardware) are ignored. Returns the new "
+        "version, the ids written and their warnings.",
+        title="Edit an assembly guide",
+        destructive=True,
+        idempotent=False,
+        structured=False,
     )
-    async def set_assembly_guide(
-        ctx: Context, version_id: int, guide: body_param(GuideIn), expected_version: int
-    ) -> GuideOut:
-        return await write(
-            app,
-            ctx,
-            "set_assembly_guide",
-            lambda db, s, a: guides.put_guide(db, s, a, version_id, guide, expected_version),
-        )
+    async def update_assembly_guide(
+        ctx: Context,
+        version_id: VersionNo,
+        changes: body_param(GuidePatchIn, "What to change"),
+        expected_version: Annotated[int, Field(description="Guide version read; 0: new")],
+    ) -> str:
+        async def op(db: AsyncSession, settings: Settings, actor: Actor) -> str:
+            saved = await guides.change_guide(db, actor, version_id, changes, expected_version)
+            return guide_answers.saved(saved)
+
+        return await write(app, ctx, "update_assembly_guide", op)
 
     @tool(
         "Mark a file as the CAD source of a design, replacing the whole record: call "
         "get_design_source first. expected_version is the version you read, 0 to create. "
         '{"marked": false} unmarks. The file is never touched and url is never fetched.',
+        title="Set a design source",
         idempotent=True,
     )
     async def set_design_source(
@@ -328,6 +457,7 @@ def register(tool: Callable, app: FastAPI) -> None:
         "An existing path is refused: call "
         "create_version with replace_paths first. If the upload answers 409 'duplicate' "
         "(another model has the same bytes) and that is intended, add &allow_duplicate=true.",
+        title="Get upload instructions",
         read_only=True,
     )
     async def get_upload_instructions(ctx: Context, version_id: int, path: str) -> UploadTransfer:
@@ -353,6 +483,7 @@ def register(tool: Callable, app: FastAPI) -> None:
     @tool(
         "How to download a file: send the returned request. Where Authorization says "
         "<your key>, put your API key there.",
+        title="Get a download link",
         read_only=True,
     )
     async def get_download_url(ctx: Context, file_id: int) -> Transfer:

@@ -40,7 +40,8 @@ def rds(redis_url):
 @pytest.fixture
 def queued(monkeypatch) -> list[list]:
     calls: list[list] = []
-    monkeypatch.setattr(task.render, "apply_async", lambda args, **_: calls.append(args))
+    for job in (task.render, task.render_step):
+        monkeypatch.setattr(job, "apply_async", lambda args, **_: calls.append(args))
     return calls
 
 

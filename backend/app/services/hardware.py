@@ -173,6 +173,38 @@ def out(row: HardwareItem) -> HardwareOut:
     return HardwareOut.model_validate(row, from_attributes=True)
 
 
+async def search_many(
+    db: AsyncSession,
+    queries: list[str | None],
+    *,
+    category: str | None = None,
+    page: int = 1,
+    page_size: int = 100,
+    start: int | None = None,
+) -> list[HardwarePage]:
+    """One page per query, from one reading of the catalogue."""
+    if not (1 <= page <= 1_000_000 and 1 <= page_size <= 200):
+        raise OpError(422, "invalid", "page must be 1-1000000 and page_size 1-200")
+    if not 1 <= len(queries) <= 20:
+        raise OpError(422, "invalid", "q takes 1 to 20 searches")
+    if any("\x00" in v or len(v) > 200 for v in (*queries, category) if v is not None):
+        raise OpError(422, "invalid", "q and category must be plain text, q at most 200")
+    stmt = select(HardwareItem)
+    if category:
+        stmt = stmt.where(HardwareItem.category == category)
+    # A home catalogue is small: matched and sorted here.
+    found = list(await db.scalars(stmt))
+    found.sort(key=lambda r: (r.category, _natural(r.name), r.id))
+    start = (page - 1) * page_size if start is None else start
+    out_pages = []
+    for q in queries:
+        query = _words(q or "")
+        rows = [r for r in found if _matches(r, query)]
+        items = [out(r) for r in rows[start : start + page_size]]
+        out_pages.append(HardwarePage(items=items, total=len(rows)))
+    return out_pages
+
+
 async def search(
     db: AsyncSession,
     *,
@@ -181,19 +213,17 @@ async def search(
     page: int = 1,
     page_size: int = 100,
 ) -> HardwarePage:
-    if not (1 <= page <= 1_000_000 and 1 <= page_size <= 200):
-        raise OpError(422, "invalid", "page must be 1-1000000 and page_size 1-200")
-    if any("\x00" in v for v in (q, category) if v is not None) or len(q or "") > 200:
-        raise OpError(422, "invalid", "q and category must be plain text, q at most 200")
-    stmt = select(HardwareItem)
-    if category:
-        stmt = stmt.where(HardwareItem.category == category)
-    # A home catalogue is small: matched and sorted here.
-    query = _words(q or "")
-    rows = [r for r in await db.scalars(stmt) if _matches(r, query)]
-    rows.sort(key=lambda r: (r.category, _natural(r.name), r.id))
-    start = (page - 1) * page_size
-    return HardwarePage(items=[out(r) for r in rows[start : start + page_size]], total=len(rows))
+    pages = await search_many(db, [q], category=category, page=page, page_size=page_size)
+    return pages[0]
+
+
+def short(item: HardwareOut) -> dict[str, Any]:
+    """What tells an entry apart; the name already carries the spec."""
+    keys = ("id", "name", "brand", "part_number", "hole_mm", "notes")
+    out = {k: v for k in keys if (v := getattr(item, k)) is not None}
+    if len(out.get("notes", "")) > 300:
+        out["notes"] = out["notes"][:300] + "..."
+    return out
 
 
 # -- write ----------------------------------------------------------------
@@ -211,42 +241,64 @@ async def add(
     *,
     added_by_ai: bool = False,
 ) -> HardwareAddOut:
-    """One result per entry; a bad one never blocks the others. Each new entry
-    is committed by itself, so concurrent batches cannot deadlock."""
-    results = []
-    for index, raw in enumerate(parse_body(HardwareBatch, body).items):
+    """One result per entry; a bad one never blocks the others. The new ones are
+    inserted in one statement in key order, so concurrent batches cannot deadlock."""
+    raws = parse_body(HardwareBatch, body).items
+    results: dict[int, HardwareResult] = {}
+    good: dict[int, tuple[dict, HardwareEntryIn]] = {}
+    for index, raw in enumerate(raws):
         try:
             entry = parse_body(HardwareEntryIn, raw)
-            built = build(entry.spec)
-            row, state = await _by_key(db, built["key"]), "exists"
-            if row is None:
-                await file_ops.count_hourly(
-                    settings,
-                    "hardware",
-                    user_id,
-                    MAX_NEW_PER_HOUR,
-                    f"at most {MAX_NEW_PER_HOUR} new entries an hour: try again in an hour",
-                )
-                new_id = await db.scalar(
-                    insert(HardwareItem)
-                    .values(
-                        **built,
-                        **entry.model_dump(exclude={"spec"}),
-                        created_by_user_id=user_id,
-                        added_by_ai=added_by_ai,
-                    )
-                    .on_conflict_do_nothing(index_elements=["key"])
-                    .returning(HardwareItem.id)
-                )
-                await db.commit()
-                row = await _by_key(db, built["key"])
-                state = "exists" if new_id is None else "added"
+            good[index] = build(entry.spec), entry
         except OpError as exc:
-            state = "limited" if exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS else "invalid"
-            results.append(HardwareResult(index=index, status=state, error=str(exc.detail)))
-        else:
-            results.append(HardwareResult(index=index, status=state, item=out(row)))
-    return HardwareAddOut(results=results)
+            results[index] = HardwareResult(index=index, status="invalid", error=str(exc.detail))
+    keys = {built["key"] for built, _ in good.values()}
+    have = set(await db.scalars(select(HardwareItem.key).where(HardwareItem.key.in_(keys))))
+
+    new: dict[str, dict] = {}
+    claim: dict[str, int] = {}  # key: the entry that adds it
+    for index, (built, entry) in good.items():
+        key = built["key"]
+        if key in have or key in new:
+            continue
+        try:
+            await file_ops.count_hourly(
+                settings,
+                "hardware",
+                user_id,
+                MAX_NEW_PER_HOUR,
+                f"at most {MAX_NEW_PER_HOUR} new entries an hour: try again in an hour",
+            )
+        except OpError as exc:
+            results[index] = HardwareResult(index=index, status="limited", error=str(exc.detail))
+            continue
+        claim[key] = index
+        new[key] = {
+            **built,
+            **entry.model_dump(exclude={"spec"}),
+            "created_by_user_id": user_id,
+            "added_by_ai": added_by_ai,
+        }
+    added: set[str] = set()
+    if new:
+        stmt = (
+            insert(HardwareItem)
+            .values([new[k] for k in sorted(new)])
+            .on_conflict_do_nothing(index_elements=["key"])
+            .returning(HardwareItem.key)
+        )
+        added = set(await db.scalars(stmt))
+        await db.commit()
+    rows = {
+        r.key: r for r in await db.scalars(select(HardwareItem).where(HardwareItem.key.in_(keys)))
+    }
+    for index, (built, _) in good.items():
+        if index in results:
+            continue
+        key = built["key"]
+        state = "added" if key in added and claim.get(key) == index else "exists"
+        results[index] = HardwareResult(index=index, status=state, item=out(rows[key]))
+    return HardwareAddOut(results=[results[i] for i in sorted(results)])
 
 
 def _require_admin(is_admin: bool) -> None:

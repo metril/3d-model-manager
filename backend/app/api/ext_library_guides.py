@@ -3,15 +3,35 @@ HTTP; the rules are in ``services.guides`` and ``services.hardware``."""
 
 from __future__ import annotations
 
+import gzip
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+import anyio
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.ext_library import DB, Config, Key, LibraryRoute, VersionId
-from app.api.ext_library_assemblies import _put, _put_errors, etag, expected, read_body
-from app.schemas.guides import GuideIn, GuideOut
+from app.api.ext_library_assemblies import (
+    IMAGE_RESPONSES,
+    _put,
+    _put_errors,
+    expected,
+    picture_response,
+    read_body,
+)
+from app.schemas.guides import (
+    GUIDE_MAX_BODY,
+    GuideIn,
+    GuideMotionOut,
+    GuideOut,
+    GuideOutlineOut,
+    GuidePatchIn,
+    GuidePatchOut,
+    GuideStepsOut,
+    GuideWarningsOut,
+)
 from app.schemas.hardware import Category, HardwareAddIn, HardwareAddOut, HardwarePage
-from app.services import guides, hardware
+from app.services import guides, hardware, step_views
 from app.services.ext_openapi import errors
 from app.services.http_names import content_disposition_attachment
 from app.services.key_auth import KeyAuth, require_key
@@ -40,29 +60,141 @@ inventory_actor.x_scope = "inventory"  # read by services.ext_openapi
 InventoryKey = Annotated[tuple[Actor, KeyAuth], Depends(inventory_actor)]
 
 
+async def ready(request: Request, tag: str | None, body: bytes | None) -> Response:
+    """Ready-made JSON, compressed when the client takes it; 304 without a body."""
+    headers = {"Vary": "Accept-Encoding"}
+    if tag is not None:
+        headers |= {"ETag": tag, "Cache-Control": "private, no-cache"}
+    if body is None:
+        return Response(status_code=304, headers=headers)
+    if len(body) > 1024 and "gzip" in request.headers.get("accept-encoding", ""):
+        body = await anyio.to_thread.run_sync(gzip.compress, body, 5)
+        headers["Content-Encoding"] = "gzip"
+    return Response(body, media_type="application/json", headers=headers)
+
+
+async def whole_guide(request: Request, db: AsyncSession, actor: Actor, version_id: int):
+    guide = await guides.full_guide(db, actor, version_id)
+    return await ready(request, f'"v{guide.version}"', guide.data)
+
+
+def _unmodified(request: Request) -> str | None:
+    return request.headers.get("if-none-match")
+
+
+Cursor = Annotated[str | None, Query(description="next_cursor of the page before.")]
+
+_READ_ERRORS = errors({404: "No such version, or it has no guide."})
+_PAGE_ERRORS = errors(
+    {
+        404: "No such version, or it has no guide.",
+        409: "The guide changed since the cursor was given: start again without one.",
+    }
+)
+
+
 @router.get(
     "/versions/{version_id}/guide",
     response_model=GuideOut,
     summary="Get an assembly guide",
-    description="The assembly guide and parts list of a version, with warnings. ETag carries "
-    "its version.",
+    description="The whole assembly guide and parts list of a version, with warnings. ETag "
+    "carries its version. For a long guide read the outline and then the steps you need.",
     response_description="The guide.",
-    responses=errors({404: "No such version, or it has no guide."}),
+    responses=_READ_ERRORS,
 )
-async def get_guide(
-    version_id: VersionId, response: Response, db: DB, settings: Config, actor: Key
+async def get_guide(version_id: VersionId, request: Request, db: DB, actor: Key):
+    return await whole_guide(request, db, actor, version_id)
+
+
+@router.get(
+    "/versions/{version_id}/guide/outline",
+    response_model=GuideOutlineOut,
+    summary="Get a guide's outline",
+    description="Everything but the content of the steps; each step has a summary. "
+    "warning_count is null while it is being worked out.",
+    response_description="The outline.",
+    responses=_READ_ERRORS,
+)
+async def get_guide_outline(
+    version_id: VersionId, request: Request, db: DB, settings: Config, actor: Key
 ):
-    out = await guides.get_guide(db, settings, actor, version_id)
-    etag(response, out.version)
-    return out
+    since = _unmodified(request)
+    return await ready(request, *await guides.read_outline(db, settings, actor, version_id, since))
+
+
+@router.get(
+    "/versions/{version_id}/guide/steps",
+    response_model=GuideStepsOut,
+    summary="Get guide steps",
+    description="Full steps in document order: those named by ids, or a page of them.",
+    response_description="The steps.",
+    responses=_PAGE_ERRORS,
+)
+async def get_guide_steps(
+    version_id: VersionId,
+    request: Request,
+    db: DB,
+    actor: Key,
+    ids: Annotated[str | None, Query(description="Step ids, comma separated.")] = None,
+    cursor: Cursor = None,
+    limit: Annotated[int | None, Query(description="Steps in a page, up to 200.")] = None,
+):
+    since = _unmodified(request)
+    return await ready(
+        request, *await guides.read_steps(db, actor, version_id, ids, cursor, limit, since)
+    )
+
+
+@router.get(
+    "/versions/{version_id}/guide/motion",
+    response_model=GuideMotionOut,
+    summary="Get guide motion",
+    description="What playback needs of every action, a page at a time: no texts.",
+    response_description="The actions.",
+    responses=_PAGE_ERRORS,
+)
+async def get_guide_motion(
+    version_id: VersionId,
+    request: Request,
+    db: DB,
+    actor: Key,
+    cursor: Cursor = None,
+    limit: Annotated[int | None, Query(description="Actions in a page, up to 1000.")] = None,
+):
+    since = _unmodified(request)
+    return await ready(
+        request, *await guides.read_motion(db, actor, version_id, cursor, limit, since)
+    )
+
+
+@router.get(
+    "/versions/{version_id}/guide/warnings",
+    response_model=GuideWarningsOut,
+    summary="Get guide warnings",
+    description="All warnings of a guide, a page at a time.",
+    response_description="The warnings.",
+    responses=_PAGE_ERRORS,
+)
+async def get_guide_warnings(
+    version_id: VersionId,
+    request: Request,
+    db: DB,
+    actor: Key,
+    cursor: Cursor = None,
+    limit: Annotated[int | None, Query(description="Warnings in a page, up to 200.")] = None,
+):
+    since = _unmodified(request)
+    return await ready(
+        request, *await guides.read_warnings(db, actor, version_id, cursor, limit, since)
+    )
 
 
 @router.put(
     "/versions/{version_id}/guide",
     response_model=GuideOut,
     summary="Set an assembly guide",
-    description="Replaces the whole guide of the current version. Send If-None-Match: * to "
-    'create it, or If-Match: "v3" with the version you read to update it.',
+    description="Replaces the whole guide of the current version, up to 16 MiB. Send "
+    'If-None-Match: * to create it, or If-Match: "v3" with the version you read to update it.',
     response_description="The stored guide and its warnings.",
     responses=_put_errors(
         "No such version.",
@@ -75,19 +207,41 @@ async def get_guide(
         }
     ),
 )
-async def put_guide(
-    version_id: VersionId,
-    request: Request,
-    response: Response,
-    db: DB,
-    settings: Config,
-    actor: Key,
-):
+async def put_guide(version_id: VersionId, request: Request, db: DB, actor: Key):
     version = expected(request)
     await db.commit()  # hold nothing while the body arrives
-    out = await guides.put_guide(db, settings, actor, version_id, await read_body(request), version)
-    etag(response, out.version)
-    return out
+    body = await read_body(request, GUIDE_MAX_BODY)
+    await guides.replace_guide(db, actor, version_id, body, version)
+    return await whole_guide(request, db, actor, version_id)
+
+
+@router.patch(
+    "/versions/{version_id}/guide",
+    response_model=GuidePatchOut,
+    summary="Change part of an assembly guide",
+    description="Applies operations in order to the guide of the current version: all of them "
+    'or none. Send If-Match: "v3" with the version you read, or If-None-Match: * to start one. '
+    "A 412 answer lists the steps changed since that version.",
+    response_description="The new version, the changed steps and their warnings.",
+    responses=_put_errors(
+        "No such version.",
+        conflict="The version is not current, or a referenced file is still being processed.",
+    ),
+    openapi_extra=_put(
+        {
+            "operations": [
+                {"op": "put_section", "section": {"id": "base", "title": "Base"}},
+                {"op": "put_step", "section": "base", "step": {"id": "one", "title": "Feet"}},
+            ]
+        }
+    ),
+)
+async def patch_guide(version_id: VersionId, request: Request, db: DB, actor: Key):
+    version = expected(request)
+    await db.commit()
+    body = await read_body(request, GUIDE_MAX_BODY)
+    saved = await guides.change_guide(db, actor, version_id, body, version)
+    return await ready(request, f'"v{saved.version}"', guides.saved_json(saved))
 
 
 @router.get(
@@ -102,6 +256,30 @@ async def put_guide(
 )
 async def get_parts_csv(version_id: VersionId, db: DB, settings: Config, actor: Key):
     return csv_response(await guides.parts_csv(db, settings, actor, version_id))
+
+
+@router.get(
+    "/versions/{version_id}/guide/actions/{action_id}/image",
+    response_class=Response,
+    summary="Get a step picture",
+    description="A 1024 px PNG of one action of the guide: what it adds or moves highlighted "
+    "at the start of its path, with arrows to where it goes. Answers 202 while it is being drawn.",
+    responses={
+        **IMAGE_RESPONSES,
+        **errors({404: "No such version or action, or it has no guide or no assembly."}),
+    },
+)
+async def get_step_image(
+    version_id: VersionId,
+    action_id: Annotated[str, Path(description="Id of an action of the guide.")],
+    request: Request,
+    db: DB,
+    settings: Config,
+    actor: Key,
+    end: Annotated[bool, Query(description="Draw the state after the action.")] = False,
+):
+    image = await step_views.lookup(db, settings, actor, version_id, action_id, end)
+    return await picture_response(request, image)
 
 
 @router.get(
@@ -167,4 +345,5 @@ async def add_hardware(request: Request, db: DB, settings: Config, key: Inventor
 
 
 put_guide.body_model = GuideIn  # read by services.ext_openapi
+patch_guide.body_model = GuidePatchIn
 add_hardware.body_model = HardwareAddIn

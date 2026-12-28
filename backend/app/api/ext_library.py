@@ -80,6 +80,7 @@ class LibraryRoute(APIRoute):
                 body = {"detail": str(exc.detail), "code": code}
                 if errors := getattr(exc, "errors", None):
                     body["errors"] = errors
+                body |= getattr(exc, "extra", {})
                 return JSONResponse(body, exc.status_code, exc.headers)
             except RequestValidationError as exc:
                 request.state.error = exc

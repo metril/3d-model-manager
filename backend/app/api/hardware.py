@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, require_perm, require_session
+from app.api.ext_library import LibraryRoute
 from app.api.ext_library_assemblies import read_body
 from app.config import Settings, get_settings
 from app.db import get_db
@@ -13,7 +14,7 @@ from app.schemas.hardware import Category, HardwareAddOut, HardwareOut, Hardware
 from app.services import hardware
 from app.services.mcp_guard import deny_over_mcp
 
-router = APIRouter(tags=["hardware"])
+router = APIRouter(tags=["hardware"], route_class=LibraryRoute)
 
 _WRITE = [Depends(require_perm("inventory:write"))]
 
