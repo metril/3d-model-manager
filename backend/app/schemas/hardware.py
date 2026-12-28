@@ -305,6 +305,9 @@ class HardwareFileOut(BaseModel):
     kind: Literal["cad", "document", "image", "other"]
     size: int
     source_id: int | None = None  # of one maker only
+    # Chosen to be drawn: converting, or it could not be and the drawn one stayed.
+    cad_state: Literal["pending", "failed"] | None = None
+    cad_error: str | None = None
 
 
 class CadOut(BaseModel):

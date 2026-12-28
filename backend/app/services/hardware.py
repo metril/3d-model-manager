@@ -266,9 +266,7 @@ async def listed(
         .order_by(func.lower(HardwareFile.name), HardwareFile.id)
     )
     for f in await db.scalars(stmt):
-        entry = HardwareFileOut(
-            id=f.id, name=f.name, kind=f.kind, size=f.size, source_id=f.source_id
-        )
+        entry = HardwareFileOut.model_validate(f, from_attributes=True)
         files.setdefault(f.hardware_id, []).append(entry)
     holders = [*rows, *(s for r in rows for s in r.sources)]
     ids = {h.cad_by_user_id for h in holders if h.cad_by_user_id is not None}
@@ -480,7 +478,7 @@ def short(item: HardwareOut) -> dict[str, Any]:
     if item.cad:
         out["cad"] = item.cad.state
     if item.files:
-        out["files"] = [f.model_dump() for f in item.files]
+        out["files"] = [f.model_dump(exclude_none=True) for f in item.files]
     if item.cad and item.cad.state == "ready":
         out["pose_sure"] = item.cad.pose_sure
     return out

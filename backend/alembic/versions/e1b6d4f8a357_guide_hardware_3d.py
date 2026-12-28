@@ -87,6 +87,8 @@ def upgrade() -> None:
         sa.Column("name", sa.Text, nullable=False),
         sa.Column("kind", sa.String(10), nullable=False),
         sa.Column("size", sa.BigInteger, nullable=False),
+        sa.Column("cad_state", sa.String(10)),
+        sa.Column("cad_error", sa.Text),
         sa.Column(
             "added_by_user_id", sa.BigInteger, sa.ForeignKey("users.id", ondelete="SET NULL")
         ),

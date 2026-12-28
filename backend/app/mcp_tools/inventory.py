@@ -416,7 +416,8 @@ def register(tool: Callable, app: FastAPI) -> None:
         return await write(app, ctx, "get_hardware_cad_upload", build, audit=False)
 
     @tool(
-        "How a hardware entry's CAD file sits, or which file is drawn (file_id): unit (mm or "
+        "How a hardware entry's CAD file sits, or which file is drawn (file_id; the drawn one "
+        "stays until it is converted, see chosen): unit (mm or "
         "inch), rotation (quaternion x, y, z, "
         "w) and seat (shift, mm): a point p of the file is at rotation * (unit * p) + seat, "
         "with the seat at 0 and z out of the hole. Only the fields sent change. For entries "
@@ -439,7 +440,14 @@ def register(tool: Callable, app: FastAPI) -> None:
             if sent.file_id is not None:
                 of = next(f.source_id for f in item.files if f.id == sent.file_id)
             cad = item.cad if of is None else next(s.cad for s in item.sources if s.id == of)
-            return cad.model_dump_json(include={"state", "pose", "pose_sure", "size_differs"})
+            out = cad.model_dump(
+                mode="json", include={"state", "pose", "pose_sure", "size_differs"}
+            )
+            # A file chosen but not drawn (yet): the fields above are of the drawn one.
+            chosen = next((f for f in item.files if f.id == sent.file_id), None)
+            if chosen is not None and chosen.cad_state:
+                out["chosen"] = chosen.model_dump(include={"id", "cad_state", "cad_error"})
+            return _json(out)
 
         return await write(app, ctx, "set_hardware_cad_pose", op)
 

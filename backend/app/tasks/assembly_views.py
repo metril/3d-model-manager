@@ -487,14 +487,20 @@ def convert_hardware_cad(hardware_id: int, file_id: int, blob_hash: str) -> None
         holder = row
         if row is not None and file is not None and file.source_id is not None:
             holder = session.get(HardwareSource, file.source_id, with_for_update=True)
-        if holder is None or holder.cad_file_id != file_id or file.blob_hash != blob_hash:
+        if holder is None or file is None or file.blob_hash != blob_hash:
             return  # replaced or removed meanwhile
+        drawn = holder.cad_file_id == file_id
+        if not drawn and file.cad_state != "pending":
+            return  # another was chosen since
+        file.cad_state, file.cad_error = (None, None) if error is None else ("failed", error)
         if error is None:
             pose = hardware_cad.fit(mesh, hardware.shape_dict(row), fmt)
             pose |= {"by": "auto", "faces": len(mesh.faces), "box": mesh.bounds.tolist()}
             pose["blob"] = blob_hash
             holder.cad_state, holder.cad_pose, holder.cad_error = "ready", pose, None
-        else:
+            holder.cad_file_id, holder.cad_name = file_id, file.name
+            holder.cad_by_user_id = file.added_by_user_id
+        elif drawn:  # else what is drawn stays
             holder.cad_state, holder.cad_pose, holder.cad_error = "failed", None, error
         row.updated_at = func.now()
         session.commit()

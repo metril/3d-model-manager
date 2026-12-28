@@ -330,3 +330,29 @@ async def test_a_maker_has_its_own_file(env, made, app, rds, make_user, login_as
     assert (await env.session.delete(f"{url}/sources/{mine}")).status_code == 409
     assert (await other.delete(f"{url}/sources/{theirs}")).status_code == 204
     assert [f["source_id"] for f in (await env.session.get(f"{url}/files")).json()] == [mine]
+
+
+async def test_a_bad_choice_leaves_the_drawn_file(env, made, rds):
+    hid = await entry(env)
+    url = f"/api/hardware/{hid}"
+    for name, body in (("good.stl", made), ("wrong.step", b"not a model"), ("b.stl", made)):
+        assert (await put(env.session, hid, name, body)).status_code == 200
+    ids = {f["name"]: f["id"] for f in (await env.session.get(f"{url}/files")).json()}
+
+    async def state() -> tuple:
+        got = (await env.session.get(url)).json()
+        files = {f["name"]: (f["cad_state"], bool(f["cad_error"])) for f in got["files"]}
+        return got["cad"]["name"], got["cad"]["state"], files
+
+    r = await env.session.patch(f"{url}/cad", json={"file_id": ids["wrong.step"]})
+    assert r.status_code == 200, r.text
+    name, drawn, files = await state()
+    assert (name, drawn) == ("good.stl", "ready")
+    assert files["wrong.step"] == ("failed", True) and files["good.stl"] == (None, False)
+    r = await env.session.patch(f"{url}/cad", json={"file_id": ids["b.stl"]})
+    assert r.status_code == 200, r.text
+    name, drawn, files = await state()
+    assert (name, drawn, files["b.stl"]) == ("b.stl", "ready", (None, False))
+    # removing the drawn one does not fall back to the failed one
+    r = await env.session.delete(f"{url}/files/{ids['b.stl']}")
+    assert r.json()["cad"]["name"] == "good.stl", r.text
