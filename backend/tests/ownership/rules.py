@@ -264,6 +264,7 @@ PUT /api/revisions/{revision_id}/guide/build
 POST /api/revisions/{revision_id}/guide/build/finish
 POST /api/guide-builds/{build_id}/undo
 MCP find_hardware
+MCP get_hardware
 MCP list_hardware_kinds
 MCP get_hardware_file
 MCP get_assembly_holes

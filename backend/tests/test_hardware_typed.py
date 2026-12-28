@@ -268,7 +268,8 @@ CASES: list[tuple[str, dict | None]] = [
     ("mr105 zz", bearing("MR105-ZZ", 5, 10, 4)),
     ("mr 105 bearing", None),
     ("999 bearing", None),
-    ("608", None),
+    ("608", B608),
+    ("608 mm", None),
     ("bearing 608 x 2", None),
     # -- not parts
     ("clip", None),

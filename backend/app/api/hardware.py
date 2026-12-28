@@ -176,13 +176,17 @@ def download(path, name: str, *, temporary: bool = False) -> FileResponse:
     )
 
 
-def stl_response(found: tuple[bytes, str]) -> Response:
-    body, name = found
-    return Response(
-        body,
-        media_type="model/stl",
-        headers={"Content-Disposition": content_disposition_attachment(name)},
-    )
+def shape_response(found: hardware_cad.Drawn) -> Response:
+    headers = {
+        "Content-Disposition": content_disposition_attachment(found.name),
+        "Cache-Control": "private, no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "X-Shape": "mm; seat at 0; axis +z; simplified, no threads",
+    }
+    if found.estimated:
+        headers["X-Shape-Estimated"] = f"{found.estimated}: by proportion, not a standard"
+    media = "model/step" if found.name.endswith("step") else "model/stl"
+    return Response(found.body, media_type=media, headers=headers)
 
 
 def mesh_response(found: tuple, request: Request) -> Response:
@@ -260,13 +264,14 @@ async def delete_hardware_file(
     return await hardware_cad.remove(db, settings, viewer, hardware_id, file_id)
 
 
-@router.get("/hardware/{hardware_id}/shape.stl")
+@router.get("/hardware/{hardware_id}/shape.{fmt}")
 async def get_hardware_shape(
     hardware_id: int,
+    fmt: str,
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ):
-    return stl_response(await hardware_cad.shape_stl(db, hardware_id))
+    return shape_response(await hardware_cad.shape_file(db, hardware_id, fmt))
 
 
 @router.patch("/hardware/{hardware_id}/cad", response_model=HardwareOut, dependencies=_WRITE)

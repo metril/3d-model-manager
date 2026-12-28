@@ -3500,7 +3500,23 @@ export type HardwareSpec = HardwareFinish &
         fields?: Record<string, number | string> | null;
       }
   );
+/** One number with where it comes from. */
+export interface HardwareSize {
+  value: number;
+  unit: "mm" | "deg";
+  from: "standard" | "entry" | "estimate";
+  note?: string;
+}
+
 export interface HardwareOut {
+  /** What it takes to model the joint; what has no source is left out. */
+  dimensions?: Record<string, HardwareSize>;
+  /** Nominal, without print allowance. */
+  holes?: Record<string, HardwareSize>;
+  /** Which holes have no sourced size. */
+  holes_note?: string | null;
+  /** Where z = 0 of its CAD is on the part. */
+  seat?: string | null;
   id: number;
   category: HardwareCategory;
   spec: HardwareSpec;
@@ -3815,6 +3831,8 @@ export interface HardwareFile {
   source_id: number | null;
   /** Of the pack it came from. */
   licenses?: HardwarePackRef["licenses"];
+  /** The one guides draw. */
+  drawn?: boolean;
   /** Chosen to be drawn and not converted: the one drawn before stays. */
   cad_state: "pending" | "failed" | null;
   cad_error: string | null;
@@ -3850,6 +3868,11 @@ export interface HardwareSuggestion {
   name: string;
   standard: string | null;
   shape: HardwareShape | null;
+  note?: string | null;
+  dimensions?: Record<string, HardwareSize>;
+  holes?: Record<string, HardwareSize>;
+  holes_note?: string | null;
+  seat?: string | null;
 }
 /** `GET /api/hardware?q=&category=&kind=&cursor=&page_size=`, common sizes first. */
 export interface HardwarePage {
@@ -3859,6 +3882,10 @@ export interface HardwarePage {
   suggested: HardwareSuggestion[];
   /** Fields made out of a part typed only in part, to fill the form in. */
   understood: Record<string, string | number | boolean> | null;
+  /** A hint for printing, in none of the holes. */
+  print_allowance?: HardwareSize | null;
+  /** How to go on when nothing was found. */
+  hint?: string | null;
 }
 
 /** `GET /api/hardware/kinds`. */
@@ -3974,6 +4001,8 @@ export interface GuideItem {
   notes?: string | null;
   /** This maker only; absent: any. */
   source_id?: number | null;
+  /** Write only, library API and MCP: in place of `hardware_id`, adds the entry. */
+  spec?: string | HardwareSpec | null;
   /** Write only, in place of `source_id`. */
   brand?: string | null;
   part_number?: string | null;

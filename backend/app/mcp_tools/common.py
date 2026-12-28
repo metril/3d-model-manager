@@ -29,7 +29,7 @@ tool_scope: ContextVar[str] = ContextVar("mcp_tool_scope")
 tool_name: ContextVar[str] = ContextVar("mcp_tool_name", default="")
 
 # Their errors are worded for the hardware tools already.
-_OWN_WORDS = {"find_hardware", "add_hardware"}
+_OWN_WORDS = {"find_hardware", "get_hardware", "add_hardware"}
 _GUIDE_TOOLS = {"get_assembly_guide", "update_assembly_guide", "get_guide_step_image"}
 # What differs for those.
 _GUIDE_NEXT = {

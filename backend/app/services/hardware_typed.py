@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.schemas.hardware import COARSE_PITCH, _bearing_code, thread_form
-from app.services.hardware_shapes import BEARINGS, diameter
+from app.services.hardware_shapes import BEARINGS, SHIELDED_WIDTH, diameter
 
 _BORES = {code: rest for code, *rest in BEARINGS}
 # word or phrase: the fields it gives (longest first wins)
@@ -238,6 +238,10 @@ def _label(said: list) -> bool:
 
 def _finish(found: dict, numbers: list[_Num], sure: bool):
     hex_ = found.pop("hex", False)
+    # A bearing's number alone ("608") is the bearing; "608 mm" is a size.
+    alone = numbers[0] if len(numbers) == 1 and not (found or hex_) else None
+    if sure and alone and alone.unit is None and f"{alone.value:g}" in _BORES:
+        found["code"] = f"{numbers.pop().value:g}"
     category = found.get("category")
     if category is None and ("head" in found or hex_):
         category = found["category"] = "screw"
@@ -255,8 +259,11 @@ def _finish(found: dict, numbers: list[_Num], sure: bool):
         if "code" not in found and first in _BORES and numbers[0].unit is None:
             found["code"] = first
             del numbers[0]
-        if sizes := _BORES.get(found.get("code", "").partition("-")[0]):
+        base, shield, _ = found.get("code", "").partition("-")
+        if sizes := _BORES.get(base):
             found |= dict(zip(("bore", "outside_diameter", "width"), sizes, strict=True))
+            if shield:
+                found["width"] = SHIELDED_WIDTH.get(base, found["width"])
     sure = sure and ("grade" not in found or category == "magnet")
     if category == "magnet":
         keys = ("diameter", "thickness")
