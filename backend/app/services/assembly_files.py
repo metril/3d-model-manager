@@ -7,10 +7,10 @@ The caller holds the model row lock.
 
 from __future__ import annotations
 
-from sqlalchemy import Executable, delete, func, insert, literal, select
+from sqlalchemy import Executable, delete, func, insert, literal, select, update
 from sqlalchemy.orm import Session
 
-from app.models import DesignSource, RevisionAssembly, RevisionGuide
+from app.models import DesignSource, GuideStep, GuideUse, RevisionAssembly, RevisionGuide
 
 _SOURCE_COPY = (
     "rel_path",
@@ -33,17 +33,27 @@ NEXT_SOURCE_VERSION = func.nextval(func.pg_get_serial_sequence("design_sources",
 
 
 def copy_statements(old_revision_id: int, new_revision_id: int) -> list[Executable]:
-    """Copy all three tables to a new version; ``version`` starts again at 1."""
+    """Copy the tables to a new version; ``version`` starts again at 1."""
     out = []
-    for table, columns in (
+    versioned = (
         (RevisionAssembly, ("doc", "updated_by_user_id")),
-        (RevisionGuide, ("doc", "updated_by_user_id")),
+        (RevisionGuide, ("doc", "size", "updated_by_user_id")),
         (DesignSource, _SOURCE_COPY),
-    ):
-        rows = select(
-            literal(new_revision_id), literal(1), *(getattr(table, c) for c in columns)
-        ).where(table.revision_id == old_revision_id)
+        (GuideStep, ("step_id", "section_id", "position", "content", "summary", "motion", "size")),
+    )
+    for table, columns in versioned:
+        values = [getattr(table, c) for c in columns]
+        if table is RevisionGuide:  # deleted steps of the old version are not this one's
+            values[0] = RevisionGuide.doc.op("-")("removed")
+        rows = select(literal(new_revision_id), literal(1), *values).where(
+            table.revision_id == old_revision_id
+        )
         out.append(insert(table).from_select(["revision_id", "version", *columns], rows))
+    columns = ("step_id", "kind", "ref", "quantity", "action_id", "seq")
+    rows = select(literal(new_revision_id), *(getattr(GuideUse, c) for c in columns)).where(
+        GuideUse.revision_id == old_revision_id
+    )
+    out.append(insert(GuideUse).from_select(["revision_id", *columns], rows))
     return out
 
 
@@ -56,26 +66,46 @@ def forget_file(revision_id: int, rel_path: str) -> Executable:
     )
 
 
-def _moved_in_guide(doc: dict, old: str, new: str) -> dict:
-    """Part refs and photo paths."""
+def _rename_in_guide(s: Session, revision_id: int, old: str, new: str) -> None:
+    """Part refs in the head, and photo paths in the steps that show them."""
+    guide = s.scalar(
+        select(RevisionGuide)
+        .where(RevisionGuide.revision_id == revision_id)
+        .execution_options(populate_existing=True)
+    )
+    if guide is None:
+        return
 
     def move(ref: dict) -> dict:
         return {**ref, "path": new} if ref["path"] == old else ref
 
-    return {
-        **doc,
-        "parts": [{**p, "ref": move(p["ref"])} for p in doc["parts"]],
-        "sections": [
-            {
-                **section,
-                "steps": [
-                    {**step, "photos": [move(x) for x in step["photos"]]}
-                    for step in section["steps"]
-                ],
-            }
-            for section in doc["sections"]
-        ],
-    }
+    parts = [{**p, "ref": move(p["ref"])} for p in guide.doc["parts"]]
+    shown = select(GuideUse.step_id).where(
+        GuideUse.revision_id == revision_id, GuideUse.kind == "photo", GuideUse.ref == old
+    )
+    steps = s.execute(
+        select(GuideStep.step_id, GuideStep.content, GuideStep.summary).where(
+            GuideStep.revision_id == revision_id, GuideStep.step_id.in_(shown)
+        )
+    ).all()
+    if parts == guide.doc["parts"] and not steps:
+        return
+    for step_id, content, summary in steps:
+        content = {**content, "photos": [move(p) for p in content["photos"]]}
+        summary = {**summary, "photos": [p["path"] for p in content["photos"]]}
+        s.execute(
+            update(GuideStep)
+            .where(GuideStep.revision_id == revision_id, GuideStep.step_id == step_id)
+            .values(content=content, summary=summary, version=guide.version + 1)
+        )
+    s.execute(
+        update(GuideUse)
+        .where(GuideUse.revision_id == revision_id, GuideUse.kind == "photo", GuideUse.ref == old)
+        .values(ref=new)
+    )
+    guide.doc = {**guide.doc, "parts": parts}
+    guide.version += 1
+    guide.updated_at = func.now()
 
 
 def rename_file(s: Session, revision_id: int, old: str, new: str) -> None:
@@ -97,17 +127,7 @@ def rename_file(s: Session, revision_id: int, old: str, new: str) -> None:
             assembly.version += 1
             assembly.updated_at = func.now()
 
-    guide = s.scalar(
-        select(RevisionGuide)
-        .where(RevisionGuide.revision_id == revision_id)
-        .execution_options(populate_existing=True)
-    )
-    if guide is not None:
-        doc = _moved_in_guide(guide.doc, old, new)
-        if doc != guide.doc:
-            guide.doc = doc
-            guide.version += 1
-            guide.updated_at = func.now()
+    _rename_in_guide(s, revision_id, old, new)
 
     sources = list(
         s.scalars(

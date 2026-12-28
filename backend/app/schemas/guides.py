@@ -21,33 +21,61 @@ from app.schemas.assemblies import (
 )
 from app.schemas.hardware import HardwareOut
 
+# A guide's own ceiling, for the stored document and a request body. Nothing
+# counts its steps or actions.
+GUIDE_MAX_BODY = 16 * 1024 * 1024
+
+
+def _without(data, *names: str):
+    """Fields a read adds, ignored when sent back."""
+    if not isinstance(data, dict):
+        return data
+    return {k: v for k, v in data.items() if k not in names}
+
 
 class GuideNote(_In):
-    id: ItemId
-    title: ItemName
-    text: _text(10000) = ""
+    id: ItemId = Field(description="Your own short id, unique among notes")
+    title: ItemName = Field(description="Heading")
+    text: _text(10000) = Field("", description="Markdown")
 
 
 class GuidePart(_In):
-    id: ItemId
-    name: ItemName
-    ref: Ref
-    quantity: Annotated[int, Field(ge=1, le=10000)]
-    material: _text(100) | None = None
-    color: _text(100) | None = None
-    print_notes: _text(2000) | None = None
+    id: ItemId = Field(description="Your own id; steps point at it")
+    name: ItemName = Field(description="Name to show")
+    ref: Ref = Field(
+        description="File (path in the version) and, for a multi-part file, part key from get_parts"
+    )
+    quantity: Annotated[int, Field(ge=1, le=10000)] = Field(description="How many to print")
+    material: _text(100) | None = Field(None, description="Such as PETG")
+    color: _text(100) | None = Field(None, description="Color to print in")
+    print_notes: _text(2000) | None = Field(None, description="Orientation, supports, settings")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_only(cls, data):
+        return _without(data, "status", "file_id")
 
 
 class GuideItem(_In):
-    id: ItemId
-    hardware_id: Annotated[int, Field(ge=1, lt=2**63)] | None = None
-    name: ItemName | None = None
-    details: _text(500) | None = None
-    quantity: Annotated[float, Field(gt=0, le=100000, allow_inf_nan=False)]
-    unit: _text(20) | None = None
-    unit_cost: Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)] | None = None
-    url: Annotated[_text(2000), AfterValidator(_check_url)] | None = None
-    notes: _text(2000) | None = None
+    id: ItemId = Field(description="Your own id; steps point at it")
+    hardware_id: Annotated[int, Field(ge=1, lt=2**63)] | None = Field(
+        None, description="Catalogue id from find_hardware; needs this or name"
+    )
+    name: ItemName | None = Field(
+        None, description="Name of a bought part that is not in the catalogue"
+    )
+    details: _text(500) | None = Field(None, description="Size or variant")
+    quantity: Annotated[float, Field(gt=0, le=100000, allow_inf_nan=False)] = Field(
+        description="Total the steps use"
+    )
+    unit: _text(20) | None = Field(None, description="Such as m; empty for pieces")
+    unit_cost: Annotated[float, Field(ge=0, le=1e6, allow_inf_nan=False)] | None = Field(
+        None, description="Price of one unit"
+    )
+    url: Annotated[_text(2000), AfterValidator(_check_url)] | None = Field(
+        None, description="Where to buy (http/https)"
+    )
+    notes: _text(2000) | None = Field(None, description="Anything else")
 
     @model_validator(mode="after")
     def _named(self) -> GuideItem:
@@ -55,27 +83,34 @@ class GuideItem(_In):
             raise ValueError("needs hardware_id or name")
         return self
 
+    @model_validator(mode="before")
+    @classmethod
+    def _read_only(cls, data):
+        return _without(data, "hardware")
+
 
 class GuideTool(_In):
-    id: ItemId
-    name: ItemName
-    used_for: _text(500) | None = None
+    id: ItemId = Field(description="Your own id")
+    name: ItemName = Field(description="Name")
+    used_for: _text(500) | None = Field(None, description="What it is for")
 
 
 class GuidePhoto(_In):
-    path: FilePath
-    caption: _text(500) | None = None
+    path: FilePath = Field(description="Image file path in this version")
+    caption: _text(500) | None = Field(None, description="Caption")
 
 
 class GuideHardwareUse(_In):
-    item: ItemId
-    quantity: Annotated[float, Field(gt=0, le=100000, allow_inf_nan=False)]
-    where: _text(500) | None = None
+    item: ItemId = Field(description="id of an entry in items")
+    quantity: Annotated[float, Field(gt=0, le=100000, allow_inf_nan=False)] = Field(
+        description="How many this step uses"
+    )
+    where: _text(500) | None = Field(None, description="Where they go")
 
 
 class GuidePartUse(_In):
-    part: ItemId
-    quantity: Annotated[int, Field(ge=1, le=10000)]
+    part: ItemId = Field(description="id of an entry in parts")
+    quantity: Annotated[int, Field(ge=1, le=10000)] = Field(description="How many this step uses")
 
 
 Placements = Annotated[
@@ -85,28 +120,43 @@ Placements = Annotated[
 
 
 class GuideAdd(_In):
-    component: ItemId
-    placements: Placements | None = None
+    component: ItemId = Field(description="Component id from get_assembly")
+    placements: Placements | None = Field(
+        None, description="0-based indexes into its placements; absent: all"
+    )
 
 
 class GuideMove(_In):
-    component: ItemId
-    placements: Placements | None = None
-    path: list[Vector] = Field(min_length=2, max_length=10)
+    component: ItemId = Field(description="Component id from get_assembly")
+    placements: Placements | None = Field(
+        None, description="0-based indexes into its placements; absent: all"
+    )
+    path: list[Vector] = Field(
+        min_length=2,
+        max_length=10,
+        description="2-10 [x,y,z] offsets in mm from the assembled place, Z up: "
+        "start first, rest (usually [0,0,0]) last",
+    )
 
 
 def _direction(value: list[float]) -> list[float]:
     norm = math.hypot(*value)
     if norm < 1e-9:
         raise ValueError("direction must not be zero")
+    if abs(norm - 1) < 1e-12:  # already a unit: saving again must not change it
+        return value
     return [v / norm for v in value]
 
 
 class GuideCamera(_In):
-    direction: Vector
-    up: Vector | None = None
-    target: Vector | None = None
-    distance: Annotated[float, Field(gt=0, le=1e7, allow_inf_nan=False)] | None = None
+    direction: Vector = Field(description="From the target towards the viewer, Z up")
+    up: Vector | None = Field(None, description="Up vector")
+    target: Vector | None = Field(None, description="Point looked at, mm")
+    distance: Annotated[float, Field(gt=0, le=1e7, allow_inf_nan=False)] | None = Field(
+        None,
+        description="mm from target to camera, for a square frame with a 75 degree field of "
+        "view. Leave out to fit everything the action shows",
+    )
 
     @field_validator("direction", "up")
     @classmethod
@@ -115,30 +165,58 @@ class GuideCamera(_In):
 
 
 class GuideAction(_In):
-    id: ItemId
-    text: _text(5000, 1)
-    adds: list[GuideAdd] = Field(default_factory=list, max_length=100)
-    moves: list[GuideMove] = Field(default_factory=list, max_length=100)
-    camera: GuideCamera | None = None
+    id: ItemId = Field(description="Your own id, unique in the whole guide")
+    text: _text(5000, 1) = Field(description="One instruction")
+    adds: list[GuideAdd] = Field(
+        default_factory=list, max_length=100, description="Components that appear"
+    )
+    moves: list[GuideMove] = Field(
+        default_factory=list, max_length=100, description="Components that slide into place"
+    )
+    camera: GuideCamera | None = Field(
+        None, description="View for this action; absent: three-quarter view"
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _between(cls, data):
+        return data  # Python code: a long save lets other threads run
 
 
 class GuideStep(_In):
-    id: ItemId
-    title: ItemName
-    text: _text(10000) | None = None
-    minutes: Annotated[int, Field(ge=0, le=10000)] | None = None
-    difficulty: Literal["easy", "medium", "hard"] | None = None
-    warnings: list[_text(1000, 1)] = Field(default_factory=list, max_length=20)
-    photos: list[GuidePhoto] = Field(default_factory=list, max_length=20)
-    hardware: list[GuideHardwareUse] = Field(default_factory=list, max_length=100)
-    parts: list[GuidePartUse] = Field(default_factory=list, max_length=100)
-    actions: list[GuideAction] = Field(default_factory=list, max_length=50)
+    id: ItemId = Field(description="Your own id, unique in the whole guide")
+    title: ItemName = Field(description="Step heading")
+    text: _text(10000) | None = Field(None, description="Markdown")
+    minutes: Annotated[int, Field(ge=0, le=10000)] | None = Field(
+        None, description="Estimated time"
+    )
+    difficulty: Literal["easy", "medium", "hard"] | None = Field(None, description="How hard")
+    warnings: list[_text(1000, 1)] = Field(
+        default_factory=list, max_length=20, description="Cautions shown before the step"
+    )
+    photos: list[GuidePhoto] = Field(
+        default_factory=list, max_length=20, description="Pictures of the step"
+    )
+    hardware: list[GuideHardwareUse] = Field(
+        default_factory=list, max_length=100, description="Bought parts used here"
+    )
+    parts: list[GuidePartUse] = Field(
+        default_factory=list, max_length=100, description="Printed parts used here"
+    )
+    actions: list[GuideAction] = Field(
+        default_factory=list, description="Animated sub-steps, in order"
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_only(cls, data):
+        return _without(data, "section", "version")
 
 
 class GuideSection(_In):
     id: ItemId
     title: ItemName
-    steps: list[GuideStep] = Field(default_factory=list, max_length=300)
+    steps: list[GuideStep] = Field(default_factory=list)
 
 
 class GuideIn(_In):
@@ -154,17 +232,32 @@ class GuideIn(_In):
     parts: list[GuidePart] = Field(default_factory=list, max_length=500)
     items: list[GuideItem] = Field(default_factory=list, max_length=500)
     tools: list[GuideTool] = Field(default_factory=list, max_length=100)
-    sections: list[GuideSection] = Field(default_factory=list, max_length=50)
+    sections: list[GuideSection] = Field(default_factory=list)
     accept_changed: bool = False
+
+
+class StepHardware(BaseModel):
+    item: str
+    quantity: float
 
 
 class GuidePartOut(GuidePart):
     status: Literal["ok", "changed", "missing", "pending"]
     file_id: int | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _read_only(cls, data):
+        return data  # a read carries them
+
 
 class GuideItemOut(GuideItem):
     hardware: HardwareOut | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_only(cls, data):
+        return data  # a read carries them
 
 
 class WarningWhere(BaseModel):
@@ -202,3 +295,210 @@ class GuideOut(BaseModel):
     sections: list[GuideSection]
     warnings: list[GuideWarning]
     can_edit: bool
+
+
+TickKind = Literal["step", "part", "item", "tool"]
+
+
+class GuideTickIn(_In):
+    kind: TickKind
+    id: ItemId
+    done: bool
+
+
+class GuideProgressOut(BaseModel):
+    """The ids the caller has ticked off."""
+
+    step: list[str] = Field(default_factory=list)
+    part: list[str] = Field(default_factory=list)
+    item: list[str] = Field(default_factory=list)
+    tool: list[str] = Field(default_factory=list)
+
+
+# -- reading in parts -----------------------------------------------------
+
+
+class StepSummary(BaseModel):
+    """A step without its texts and movements."""
+
+    id: str
+    title: str
+    version: int  # the guide version that last changed the step
+    minutes: int | None = None
+    difficulty: Literal["easy", "medium", "hard"] | None = None
+    action_count: int
+    actions: list[str]  # action ids, in order
+    parts: list[GuidePartUse]
+    hardware: list[StepHardware]
+    photos: list[str]
+    components: dict[str, list[int] | None]  # placements named; null: all
+
+
+class OutlineSection(BaseModel):
+    id: str
+    title: str
+    steps: list[StepSummary]
+
+
+class GuideOutlineOut(BaseModel):
+    version: int
+    revision_id: int
+    notes: list[GuideNote]
+    parts: list[GuidePartOut]
+    items: list[GuideItemOut]
+    tools: list[GuideTool]
+    sections: list[OutlineSection]
+    warning_count: int | None  # null while being worked out
+    can_edit: bool
+
+
+class GuideStepOut(GuideStep):
+    section: str
+    version: int
+
+    @model_validator(mode="before")
+    @classmethod
+    def _read_only(cls, data):
+        return data  # a read carries them
+
+
+class GuideStepsOut(BaseModel):
+    version: int
+    revision_id: int
+    steps: list[GuideStepOut]
+    next_cursor: str | None = None
+
+
+class MotionAction(BaseModel):
+    id: str
+    step: str
+    adds: list[GuideAdd]
+    moves: list[GuideMove]
+    camera: GuideCamera | None = None
+
+
+class GuideMotionOut(BaseModel):
+    version: int
+    revision_id: int
+    actions: list[MotionAction]
+    next_cursor: str | None = None
+
+
+class GuideWarningsOut(BaseModel):
+    version: int
+    revision_id: int
+    warnings: list[GuideWarning]
+    next_cursor: str | None = None
+
+
+# -- changes to part of a guide -------------------------------------------
+
+Position = Annotated[int, Field(ge=0, description="0-based place; absent: the end, or unchanged")]
+SectionId = Annotated[ItemId, Field(description="id of a section")]
+StepId = Annotated[ItemId, Field(description="id of a step")]
+
+
+class ReplaceNotes(_In):
+    op: Literal["replace_notes"]
+    notes: list[GuideNote] = Field(max_length=30, description="All notes of the guide")
+
+
+class ReplaceParts(_In):
+    op: Literal["replace_parts"]
+    parts: list[GuidePart] = Field(max_length=500, description="The whole printed parts list")
+
+
+class ReplaceItems(_In):
+    op: Literal["replace_items"]
+    items: list[GuideItem] = Field(max_length=500, description="The whole bought parts list")
+
+
+class ReplaceTools(_In):
+    op: Literal["replace_tools"]
+    tools: list[GuideTool] = Field(max_length=100, description="All tools needed")
+
+
+class SectionHead(_In):
+    id: ItemId = Field(description="Your own id")
+    title: ItemName = Field(description="Heading")
+
+
+class PutSection(_In):
+    op: Literal["put_section"]
+    section: SectionHead
+    position: Position | None = None
+
+
+class MoveSection(_In):
+    op: Literal["move_section"]
+    section: SectionId
+    position: Position
+
+
+class DeleteSection(_In):
+    op: Literal["delete_section"]
+    section: SectionId
+
+
+class PutStep(_In):
+    op: Literal["put_step"]
+    section: SectionId
+    step: GuideStep = Field(description="The whole step: fields left out are cleared")
+    position: Position | None = None
+
+
+class MoveStep(_In):
+    op: Literal["move_step"]
+    step: StepId
+    section: SectionId
+    position: Position | None = None
+
+
+class DeleteStep(_In):
+    op: Literal["delete_step"]
+    step: StepId
+
+
+class Clear(_In):
+    op: Literal["clear"]  # empties the guide, to write it anew
+
+
+GuideOperation = Annotated[
+    ReplaceNotes
+    | ReplaceParts
+    | ReplaceItems
+    | ReplaceTools
+    | PutSection
+    | MoveSection
+    | DeleteSection
+    | PutStep
+    | MoveStep
+    | DeleteStep
+    | Clear,
+    Field(discriminator="op"),
+]
+
+
+class GuidePatchIn(_In):
+    field_docs: ClassVar[dict[str, str]] = {
+        "operations": "Changes, applied in order: all or nothing.",
+        "accept_changed": "Accept referenced files that changed.",
+    }
+    operations: list[GuideOperation] = Field(
+        min_length=1, description="Applied in order, all or nothing"
+    )
+    accept_changed: bool = Field(
+        False, description="Accept referenced files that changed; clears those warnings"
+    )
+
+
+class ChangedStep(StepSummary):
+    section: str
+
+
+class GuidePatchOut(BaseModel):
+    version: int
+    revision_id: int
+    steps: list[ChangedStep]  # written by this change
+    removed: list[str]  # step ids
+    warnings: list[GuideWarning]  # about what the change touched

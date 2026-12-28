@@ -77,7 +77,7 @@ async def test_slice_needs_print_permission_but_never_gets_it(
 
         @staticmethod
         def register(tool, app):
-            @tool("x")
+            @tool("x", title="X")
             async def probe() -> str:
                 mcp_guard.deny_over_mcp()
                 return "ran"
@@ -105,7 +105,7 @@ async def test_key_without_the_scope_cannot_call(app, make_key):  # noqa: F811
     _, h = await make_key()
     server = app.state.mcp.server
 
-    @server._registrar("files")("x")
+    @server._registrar("files")("x", title="X")
     async def probe() -> str:
         return "ran"
 
@@ -167,7 +167,7 @@ async def test_a_lost_permission_closes_the_scope(
     server = app.state.mcp.server
     register = server._registrar(scope)
 
-    @register("x")
+    @register("x", title="X")
     async def probe() -> str:
         return "ran"
 

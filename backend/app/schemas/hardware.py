@@ -54,59 +54,67 @@ def _bearing_code(value: str) -> str:
     return out
 
 
-Thread = Annotated[_text(30, 1), AfterValidator(_thread)]
+Thread = Annotated[
+    _text(30, 1), AfterValidator(_thread), Field(description="M3, M3x0.35, ST2.2 or #4-40")
+]
 Mm = Annotated[float, Field(ge=0.01, le=10_000, allow_inf_nan=False)]
 Word = _text(40, 1, strip=True)
 
 
 class _Spec(_In):
-    material: Word | None = None
-    finish: Word | None = None
+    material: Word | None = Field(None, description="Such as steel A2 or brass")
+    finish: Word | None = Field(None, description="Such as black oxide")
 
 
 class ScrewSpec(_Spec):
     category: Literal["screw"]
-    head: Literal["socket", "button", "countersunk", "pan", "hex", "set"]
+    head: Literal["socket", "button", "countersunk", "pan", "hex", "set"] = Field(
+        description="set: a grub screw"
+    )
     thread: Thread
-    length: Mm
-    self_tapping: bool = False
-    drive: Literal["hex", "torx", "phillips", "slotted", "pozidriv"] | None = None
+    length: Mm = Field(description="mm")
+    self_tapping: bool = Field(False, description="Cuts its own thread")
+    drive: Literal["hex", "torx", "phillips", "slotted", "pozidriv"] | None = Field(
+        None, description="Tool that turns it"
+    )
 
 
 class NutSpec(_Spec):
     category: Literal["nut"]
-    style: Literal["hex", "lock", "square", "square_thin", "flange", "t_slot"]
+    style: Literal["hex", "lock", "square", "square_thin", "flange", "t_slot"] = Field(
+        description="lock: with a nylon ring"
+    )
     thread: Thread
 
 
 class WasherSpec(_Spec):
     category: Literal["washer"]
-    style: Literal["flat", "large", "spring"]
+    style: Literal["flat", "large", "spring"] = Field(description="large: wide outside")
     thread: Thread
 
 
 class InsertSpec(_Spec):
     category: Literal["insert"]
     thread: Thread
-    length: Mm
-    outside_diameter: Mm
+    length: Mm = Field(description="mm")
+    outside_diameter: Mm = Field(description="mm")
 
 
 class StandoffSpec(_Spec):
     category: Literal["standoff"]
-    ends: Literal["male_female", "female_female"]
+    ends: Literal["male_female", "female_female"] = Field(description="Threaded ends")
     thread: Thread
-    length: Mm
+    length: Mm = Field(description="Body length, mm")
 
 
 class MagnetSpec(_Spec):
     category: Literal["magnet"]
-    shape: Literal["disc", "block"]
-    thickness: Mm
-    diameter: Mm | None = None
-    length: Mm | None = None
-    width: Mm | None = None
-    grade: Word | None = None
+    shape: Literal["disc", "block"] = Field(description="Which sizes apply")
+    thickness: Mm = Field(description="mm")
+    diameter: Mm | None = Field(None, description="Discs only, mm")
+    length: Mm | None = Field(None, description="Blocks only, mm")
+    width: Mm | None = Field(None, description="Blocks only, mm")
+    grade: Word | None = Field(None, description="Such as N42")
 
     @model_validator(mode="after")
     def _sizes(self) -> MagnetSpec:
@@ -120,10 +128,12 @@ class MagnetSpec(_Spec):
 
 class BearingSpec(_Spec):
     category: Literal["bearing"]
-    code: Annotated[_text(20, 1), AfterValidator(_bearing_code), Field(min_length=1)]
-    bore: Mm
-    outside_diameter: Mm
-    width: Mm
+    code: Annotated[_text(20, 1), AfterValidator(_bearing_code), Field(min_length=1)] = Field(
+        description="Such as 608-2RS"
+    )
+    bore: Mm = Field(description="mm")
+    outside_diameter: Mm = Field(description="mm")
+    width: Mm = Field(description="mm")
 
 
 Spec = Annotated[
@@ -137,18 +147,20 @@ Notes = _text(2000)
 
 
 class HardwareEntryIn(_In):
-    spec: Spec
-    brand: Brand | None = None
-    part_number: PartNumber | None = None
-    hole_mm: Mm | None = None
-    notes: Notes | None = None
+    spec: Spec = Field(description="What the part is; category picks the other fields")
+    brand: Brand | None = Field(None, description="Maker, if it matters")
+    part_number: PartNumber | None = Field(None, description="The maker's number")
+    hole_mm: Mm | None = Field(None, description="Hole to model for it, mm")
+    notes: Notes | None = Field(None, description="Anything else")
 
 
 class HardwareAddIn(_In):
     field_docs: ClassVar[dict[str, str]] = {
         "items": "Up to 100 entries: a spec, and optionally brand, part_number, hole_mm, notes.",
     }
-    items: list[HardwareEntryIn] = Field(min_length=1, max_length=MAX_BATCH)
+    items: list[HardwareEntryIn] = Field(
+        min_length=1, max_length=MAX_BATCH, description="Parts to add"
+    )
 
 
 class HardwareBatch(_In):

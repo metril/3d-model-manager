@@ -61,10 +61,11 @@ def inlined(schema: type[BaseModel]) -> dict:
     return expand(root)
 
 
-def body_param(schema: type[BaseModel]) -> Any:
+def body_param(schema: type[BaseModel], description: str | None = None) -> Any:
     """A request body: the client sees the REST schema, and the value reaches
     the service unchecked so that both APIs validate and refuse alike."""
-    return Annotated[Any, WithJsonSchema(inlined(schema))]
+    extra = {"description": description} if description else {}
+    return Annotated[Any, WithJsonSchema(inlined(schema) | extra)]
 
 
 def tool_error(exc: HTTPException) -> ToolError:
@@ -72,7 +73,10 @@ def tool_error(exc: HTTPException) -> ToolError:
         "status": exc.status_code,
         "code": getattr(exc, "code", None) or _CODES.get(exc.status_code, "error"),
         "detail": str(exc.detail),
-    }
+    } | getattr(exc, "extra", {})
+    # A long list of changed steps is cut: an answer stays readable.
+    if len(ids := error.get("changed_steps", [])) > 200:
+        error |= {"changed_steps": ids[:200], "changed_steps_total": len(ids)}
     if retry := (exc.headers or {}).get("Retry-After"):
         error["retry_after"] = int(retry)
     return ToolError(json.dumps(error))

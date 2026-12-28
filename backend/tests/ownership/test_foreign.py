@@ -202,6 +202,27 @@ async def _token_import(w, f):
     return "/api/ext/imports", {"json": body, "headers": auth}
 
 
+async def _guided(w) -> str:
+    """The owner's version with a guide and a tick; the address of its progress."""
+    rid = (await w.model())["rid"]
+    url = f"/api/revisions/{rid}/guide"
+    doc = {"tools": [{"id": "hex", "name": "Hex key"}]}
+    await w.ok(await w.api.put(url, json=doc, headers={"If-None-Match": "*"}))
+    tick = {"kind": "tool", "id": "hex", "done": True}
+    await w.ok(await w.api.put(f"{url}/progress", json=tick))
+    return f"{url}/progress"
+
+
+@case("PUT", "/api/revisions/{revision_id}/guide/progress")
+async def _tick(w, f):
+    return await _guided(w), {"json": {"kind": "tool", "id": "hex", "done": True}}
+
+
+@case("DELETE", "/api/revisions/{revision_id}/guide/progress")
+async def _start_over(w, f):
+    return await _guided(w), {}
+
+
 def test_every_foreign_route_has_a_case():
     assert set(CASES) == set(rules.FOREIGN)
 

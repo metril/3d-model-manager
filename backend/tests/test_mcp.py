@@ -56,6 +56,7 @@ READ_TOOLS = {
     "get_assembly",
     "get_design_source",
     "get_assembly_image",
+    "get_guide_step_image",
     "get_assembly_guide",
     "find_hardware",
     "get_upload_instructions",
@@ -67,7 +68,7 @@ WRITE_TOOLS = {
     "update_model": True,
     "set_assembly": True,
     "set_design_source": True,
-    "set_assembly_guide": True,
+    "update_assembly_guide": False,
 }
 
 
@@ -121,6 +122,8 @@ async def call(client, tool: str, **args):
     result = await client.call_tool(tool, args)
     if not result.is_error:
         data = result.structured_content
+        if data is None:  # a tool without an output schema: compact JSON text
+            return json.loads(result.content[0].text), None
         return data.get("result", data) if set(data) == {"result"} else data, None
     text = result.content[0].text
     return None, json.loads(text[text.index("{") :])
@@ -165,7 +168,8 @@ async def test_tool_list_and_hints(app, make_key):
     assert set(tools) == READ_TOOLS | set(WRITE_TOOLS)
     for name, t in tools.items():
         hints = t.annotations
-        assert hints.destructive_hint is False and hints.open_world_hint is False, name
+        assert hints.destructive_hint is (name == "update_assembly_guide"), name
+        assert hints.open_world_hint is False and t.title, name
         assert hints.read_only_hint is (name in READ_TOOLS), name
         assert hints.idempotent_hint is WRITE_TOOLS.get(name, True), name
         assert "$ref" not in json.dumps(t.input_schema), name
