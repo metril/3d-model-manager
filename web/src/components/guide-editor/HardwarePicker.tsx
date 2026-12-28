@@ -10,7 +10,7 @@ import type { HardwareOut } from "@/api/types";
 import { KindSelect } from "@/components/inventory/hardware/filters";
 import { ImportDialog } from "@/components/inventory/hardware/import/ImportDialog";
 import { LoadMore } from "@/components/inventory/hardware/shared";
-import { EXAMPLES, useAddSuggestion } from "@/components/inventory/hardware/typed";
+import { useAddSuggestion } from "@/components/inventory/hardware/typed";
 import { Button } from "@/components/ui/button";
 import { Command, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -50,7 +50,8 @@ export function HardwarePicker({
   const wanted = text.trim().toLowerCase();
   const mine = extra?.filter((e) => e.name.toLowerCase().includes(wanted)) ?? [];
   const empty = !items.length && !suggested.length && !mine.length;
-  const examples = empty && !q && !filter && !search.isFetching && !search.isError;
+  // Nothing typed and nothing held: the field's own hint says enough.
+  const blank = !q && !filter && !search.isFetching;
   // cmdk doesn't select results that arrive later: keep the first one picked.
   const first = suggested.length ? "s:0" : mine[0] ? `own:${mine[0].id}` : items[0] ? `hw:${items[0].id}` : "";
   const [selected, setSelected] = useState(first);
@@ -73,8 +74,9 @@ export function HardwarePicker({
     close();
     onPick(hardware);
   });
-  // Else cmdk takes these keys from the controls below and picks an entry.
-  const own = (event: KeyboardEvent) => event.key !== "Escape" && event.stopPropagation();
+  // Else cmdk takes these keys from the controls below and picks an entry. Tab
+  // goes on: the popover keeps it going round inside.
+  const own = (event: KeyboardEvent) => !["Escape", "Tab"].includes(event.key) && event.stopPropagation();
   const create = () => setCreating({ start: page?.understood ?? null });
 
   return (
@@ -119,20 +121,10 @@ export function HardwarePicker({
                   </span>
                 </CommandItem>
               ))}
-              {examples && (
-                <>
-                  <p className="px-2 py-1.5 text-muted-foreground">{t("hardwarePage.typeASize")}</p>
-                  {EXAMPLES.map((x) => (
-                    <CommandItem key={x} value={`ex:${x}`} onSelect={() => setText(x)} className={ITEM}>
-                      {x}
-                    </CommandItem>
-                  ))}
-                </>
-              )}
               {search.isError ? (
                 <p className="p-3 text-destructive">{t("guideEditor.searchFailed")}</p>
               ) : (
-                empty && !examples && (
+                empty && !blank && (
                   <p className="py-6 text-center">{search.isFetching ? t("guideEditor.searching") : t("guideEditor.noMatch")}</p>
                 )
               )}

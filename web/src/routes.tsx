@@ -16,6 +16,7 @@ import { parseLibrarySearch, type LibrarySearch } from "@/pages/librarySearch";
 import { parsePrintHistorySearch } from "@/pages/printHistorySearch";
 import { parseQueueSearch } from "@/pages/queueSearch";
 import { parsePrintDashSearch } from "@/pages/printerDashSearch";
+import { parseHardwareSearch } from "@/pages/hardwareSearch";
 import { parseProfilesSearch } from "@/pages/profilesSearch";
 import { parseViewerWindowSearch } from "@/pages/viewerWindowSearch";
 
@@ -432,11 +433,7 @@ const inventoryMaterialsRoute = createRoute({
 const inventoryHardwareRoute = createRoute({
   getParentRoute: () => authenticatedRoute,
   path: "/inventory/hardware",
-  validateSearch: (search: Record<string, unknown>): { tab?: string; part?: number } => ({
-    tab: typeof search.tab === "string" ? search.tab : undefined,
-    // A catalogue entry to show on arrival.
-    part: typeof search.part === "number" ? search.part : undefined,
-  }),
+  validateSearch: (search: Record<string, unknown>) => parseHardwareSearch(search),
   component: lazyRouteComponent(() => import("@/pages/HardwarePage"), "HardwarePage"),
 });
 

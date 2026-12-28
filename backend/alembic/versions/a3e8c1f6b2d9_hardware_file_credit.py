@@ -1,7 +1,7 @@
 """A catalogue file says where it came from and its licence.
 
 Revision ID: a3e8c1f6b2d9
-Revises: f2c7a9d4b6e1
+Revises: a9d3c6f1b2e4
 Create Date: 2026-12-28
 """
 
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "a3e8c1f6b2d9"
-down_revision = "f2c7a9d4b6e1"
+down_revision = "a9d3c6f1b2e4"
 branch_labels = None
 depends_on = None
 

@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, Field
 
 from app.schemas.assemblies import _In, _text
+from app.schemas.hardware import Category
 
 ImportState = Literal[
     "reading", "ready", "applying", "undoing", "done", "failed", "cancelled", "undone"
@@ -58,9 +59,48 @@ class ImportSelectIn(_In):
     )
 
 
+ExportFiles = Literal["none", "cad", "all"]
+_Narrow = _text(200)
+
+
+class ExportMatch(_In):
+    """What a search and its filters match, as the list does."""
+
+    q: _Narrow | None = Field(None, description="The search")
+    category: Category | None = None
+    kind: _Narrow | None = Field(None, description="Of a custom one")
+    thread: _Narrow | None = None
+    head: _text(40) | None = Field(None, description="Head or style")
+    length_from: float | None = Field(None, allow_inf_nan=False)
+    length_to: float | None = Field(None, allow_inf_nan=False)
+    mine: bool = Field(False, description="Only what you have in stock")
+
+
+class ExportGroup(ExportMatch):
+    """One group, narrowed by the search and filters it was picked under."""
+
+    category: Category
+    key: Annotated[str, Field(max_length=200, pattern=r"^[^\x00|]*\|[^\x00]*$")] = Field(
+        description="A group's key"
+    )
+
+
 class ExportIn(_In):
+    """Parts named by ids, groups or match together; none of the three: all."""
+
     ids: list[_Id] | None = Field(None, description="Only these entries; null: all")
-    files: bool = Field(True, description="With their files")
+    groups: list[ExportGroup] | None = Field(None, description="Whole groups")
+    match: ExportMatch | None = Field(None, description="All that a search matches")
+    exclude: list[_Id] = Field(default_factory=list, description="Left out of groups and match")
+    files: bool | ExportFiles = Field(True, description="none, cad or all; true is all")
+    count: bool = Field(False, description="Answer what it would hold, not the pack")
+
+
+class ExportCount(BaseModel):
+    parts: int
+    files: int
+    bytes: int
+    sourced: int = Field(description="How many of the files came from another site")
 
 
 class LibraryImportIn(_In):

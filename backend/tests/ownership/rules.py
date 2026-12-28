@@ -234,7 +234,6 @@ MCP save_recipe
 # Uses things (others' included) without changing them.
 USE = """
 POST /api/hardware/export
-POST /api/hardware/export/sourced
 POST /api/ext/v2/library/hardware/export
 POST /api/files/{file_id}/slicer-link
 POST /api/slicer-pipelines/{pipeline_id}/run
@@ -544,7 +543,6 @@ _COPY = "makes the caller's own copy"
 _REFERS = "the new item only refers to it"
 FOREIGN = {
     ("POST", "/api/hardware/export"): "the catalogue is shared; changes nothing",
-    ("POST", "/api/hardware/export/sourced"): "the catalogue is shared; changes nothing",
     ("POST", "/api/ext/v2/library/hardware/export"): "the catalogue is shared; changes nothing",
     ("PUT", "/api/revisions/{revision_id}/guide/progress"): "the caller's own tick",
     ("DELETE", "/api/revisions/{revision_id}/guide/progress"): "clears the caller's own ticks",

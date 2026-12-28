@@ -16,7 +16,7 @@ vi.mock("@/api/client", async (importOriginal) => ({
     get: async () => [],
     post: async (_url: string, body: { ids?: number[] }) => {
       posted.push(body);
-      return { files: body.ids ? 1 : 3 };
+      return { parts: 1, files: 3, bytes: 1, sourced: body.ids ? 1 : 3 };
     },
   },
 }));
@@ -49,11 +49,14 @@ describe("file credit", () => {
   });
 
   it("says how many exported files came from another site", async () => {
-    wrap(<ExportDialog ticked={[4]} onClose={() => {}} />);
+    wrap(<ExportDialog selected={{ ids: [4] }} onClose={() => {}} />);
     expect(await screen.findByText("1 file came from another site.")).toBeTruthy();
-    fireEvent.change(screen.getByRole("combobox"), { target: { value: "all" } });
+    fireEvent.change(screen.getByLabelText("Parts"), { target: { value: "all" } });
     expect(await screen.findByText("3 files came from another site.")).toBeTruthy();
-    expect(posted).toEqual([{ ids: [4] }, {}]);
+    expect(posted).toEqual([
+      { ids: [4], files: "all", count: true },
+      { files: "all", count: true },
+    ]);
   });
 });
 

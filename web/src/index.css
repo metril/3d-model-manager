@@ -409,3 +409,23 @@ select:not([multiple]) { padding-inline-end: 1.75rem; }
 [data-search-hidden] {
   display: none !important;
 }
+
+/* The hardware catalogue's filters. With little room (no kinds list, or a short
+ * window) only the search stays in view and the rest scrolls away. Otherwise the
+ * whole block does: one row of fields from 48rem, two below it. */
+.hw-filters { display: contents; }
+.hw-search { position: sticky; top: -1.5rem; z-index: 10; background: var(--background); padding-block: 0.5rem; }
+@container (min-width: 48rem) {
+  @media (min-height: 19rem) {
+    .hw-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 0.75rem; position: sticky; top: -1.5rem; z-index: 10; margin-inline: -0.25rem; padding: 0.5rem 0.25rem; background: var(--background); }
+    .hw-search { position: static; padding: 0; }
+    .hw-rest { display: contents; }
+  }
+}
+@container (min-width: 42rem) and (max-width: 47.999rem) {
+  @media (min-height: 32rem) {
+    .hw-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 0.75rem; position: sticky; top: -1.5rem; z-index: 10; margin-inline: -0.25rem; padding: 0.5rem 0.25rem; background: var(--background); }
+    .hw-search { position: static; padding: 0; }
+    .hw-rest { display: contents; }
+  }
+}

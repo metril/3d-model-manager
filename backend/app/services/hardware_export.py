@@ -15,7 +15,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import func, select
+from sqlalchemy import BigInteger, and_, func, literal, or_, select, true
+from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.config import Settings
@@ -29,7 +31,8 @@ from app.models import (
     HardwarePackFile,
 )
 from app.pipeline import hardware_cad as cad
-from app.services import hardware_search
+from app.schemas.hardware_import import ExportCount, ExportIn, ExportMatch
+from app.services import hardware, hardware_search
 from app.services.hardware_import.compare import any_of
 from app.tasks import base
 
@@ -135,9 +138,9 @@ def _spec_row(row: HardwareItem) -> tuple[dict[str, tuple[Any, dict]], bool]:
 
 
 class _Export:
-    def __init__(self, session: Session, settings: Settings, folder: Path, zf, with_files: bool):
+    def __init__(self, session: Session, settings: Settings, folder: Path, zf, files: str):
         self.session, self.settings, self.folder, self.zf = session, settings, folder, zf
-        self.with_files = with_files
+        self.files_wanted = files
         self.groups: dict[str, _Group] = {}
         self.files: list[dict] = []
         self.kinds: set[str] = set()
@@ -156,12 +159,12 @@ class _Export:
             self.by_pack[link.hardware_id, link.source_id, link.pack] = link.licenses
         packs = {x.pack for x in links.values()}
         files: dict[tuple[int, int | None], list] = {}
-        if self.with_files:
+        if self.files_wanted != "none":
             stmt = (
                 select(HardwareFile, Blob.format, HardwarePackFile)
                 .join(Blob, Blob.hash == HardwareFile.blob_hash)
                 .outerjoin(HardwarePackFile, HardwarePackFile.file_id == HardwareFile.id)
-                .where(any_of(HardwareFile.hardware_id, ids))
+                .where(any_of(HardwareFile.hardware_id, ids), *_of(self.files_wanted))
                 .order_by(HardwareFile.id)
             )
             for file, fmt, packed in self.session.execute(stmt):
@@ -371,16 +374,68 @@ def _order(column: str) -> int:
     return first.index(column) if column in first else len(first)
 
 
-def from_elsewhere(session: Session, ids: list[int] | None) -> int:
-    """How many files of these entries (none: all) came from another site."""
-    stmt = select(func.count()).select_from(HardwareFile)
-    stmt = stmt.where(HardwareFile.source_url.is_not(None))
-    if ids is not None:
-        stmt = stmt.where(any_of(HardwareFile.hardware_id, ids))
-    return session.scalar(stmt)
+# -- which entries and files ----------------------------------------------
 
 
-def build(settings: Settings, ids: list[int] | None, with_files: bool = True) -> Path:
+def files_of(files: bool | str) -> str:
+    """``none``, ``cad`` or ``all``; true and false as before."""
+    return files if isinstance(files, str) else "all" if files else "none"
+
+
+def _of(files: str) -> list:
+    return [HardwareFile.kind == "cad"] if files == "cad" else []
+
+
+def _matching(of: ExportMatch, user_id: int) -> list:
+    stock_of = user_id if of.mine else None
+    filters = hardware.Filters(
+        of.thread, of.head, of.length_from, of.length_to, in_stock_of=stock_of
+    )
+    return hardware.matching(of.q, of.category, of.kind, filters)[0]
+
+
+def selection(wanted: ExportIn, user_id: int) -> list:
+    """What narrows the catalogue to the parts asked for; nothing: all of it."""
+    # not ``~any_of``: that reads "differs from any of them", true of every row
+    out = literal(wanted.exclude, ARRAY(BigInteger))
+    left_out = [HardwareItem.id != func.all(out)] if wanted.exclude else []
+    if wanted.ids is None and wanted.groups is None and wanted.match is None:
+        return left_out
+    # Groups of one kind picked under one search go into one list, however many.
+    together: dict[tuple, tuple[ExportMatch, list[str]]] = {}
+    for group in wanted.groups or ():
+        of = ExportMatch(**group.model_dump(exclude={"key", "category", "kind"}))
+        kind = group.kind if group.category == "custom" else None
+        where = (of.model_dump_json(), group.category, kind)
+        together.setdefault(where, (of, []))[1].append(group.key)
+    found = [
+        and_(hardware.in_groups(category, kind, keys), *_matching(of, user_id))
+        for (_, category, kind), (of, keys) in together.items()
+    ]
+    if wanted.match is not None:
+        found.append(and_(true(), *_matching(wanted.match, user_id)))
+    either = [any_of(HardwareItem.id, wanted.ids or [])]
+    if found:
+        either.append(and_(or_(*found), *left_out))
+    return [or_(*either)]
+
+
+async def count(db: AsyncSession, where: list, files: str) -> ExportCount:
+    parts = await db.scalar(select(func.count()).select_from(HardwareItem).where(*where))
+    number, size, sourced = 0, 0, 0
+    if files != "none":
+        ids = select(HardwareItem.id).where(*where)
+        stmt = select(
+            func.count(),
+            func.coalesce(func.sum(HardwareFile.size), 0),
+            func.count(HardwareFile.source_url),
+        )
+        stmt = stmt.where(HardwareFile.hardware_id.in_(ids), *_of(files))
+        number, size, sourced = (await db.execute(stmt)).one()
+    return ExportCount(parts=parts, files=number, bytes=size, sourced=sourced)
+
+
+def build(settings: Settings, where: list, files: str = "all") -> Path:
     """A temporary zip; the caller removes it."""
     fd, name = tempfile.mkstemp(prefix="tdmm-hardware-", suffix=".zip")
     os.close(fd)
@@ -390,12 +445,10 @@ def build(settings: Settings, ids: list[int] | None, with_files: bool = True) ->
             tempfile.TemporaryDirectory(prefix="tdmm-export-") as tmp,
             zipfile.ZipFile(name, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as zf,
         ):
-            export = _Export(session, settings, Path(tmp), zf, with_files)
+            export = _Export(session, settings, Path(tmp), zf, files)
             after = 0
             while True:
-                stmt = select(HardwareItem).where(HardwareItem.id > after)
-                if ids is not None:
-                    stmt = stmt.where(any_of(HardwareItem.id, ids))
+                stmt = select(HardwareItem).where(HardwareItem.id > after, *where)
                 items = list(session.scalars(stmt.order_by(HardwareItem.id).limit(_BATCH)))
                 if not items:
                     break

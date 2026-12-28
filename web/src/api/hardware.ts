@@ -5,6 +5,11 @@ import { api, ApiError } from "@/api/client";
 import type {
   HardwareCadPatch,
   HardwareCategory,
+  HardwareExportCount,
+  HardwareExportIn,
+  HardwareExportMatch,
+  HardwareGroup,
+  HardwareGroupPage,
   HardwareKindCount,
   HardwareOut,
   HardwarePage,
@@ -58,8 +63,54 @@ function useHardwarePages(key: string, q: string, filter: KindFilterValue | unde
 export const useHardwareSearch = (q: string, enabled: boolean, filter?: KindFilterValue) =>
   useHardwarePages("search", q, filter, 30, enabled);
 
-export const useCatalogue = (q: string, filter: KindFilterValue | undefined) =>
-  useHardwarePages("catalogue", q, filter, 100, true);
+const params = (values: object) => {
+  const out = new URLSearchParams();
+  for (const [name, value] of Object.entries(values)) if (value !== undefined && value !== null && value !== "") out.set(name, String(value));
+  return out;
+};
+
+/** The groups of what a search and its filters match, paged. */
+export function useHardwareGroups(match: HardwareExportMatch) {
+  return useInfiniteQuery({
+    queryKey: ["hardware", "groups", match],
+    queryFn: ({ pageParam, signal }) => api.get<HardwareGroupPage>(`/hardware/groups?${params({ ...match, cursor: pageParam })}`, { signal }),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** All that a search matches, when it fits one page: its groups are split from it. */
+export function useHardwareWhole(match: HardwareExportMatch, enabled: boolean) {
+  const of = { ...match, sort: "length", page_size: 100 };
+  return useQuery({
+    queryKey: ["hardware", "whole", of],
+    queryFn: ({ signal }) => api.get<HardwarePage>(`/hardware?${params(of)}`, { signal }),
+    enabled,
+  });
+}
+
+/** An opened group's parts, shortest first. */
+export function useHardwareGroupParts(match: HardwareExportMatch, group: HardwareGroup, enabled = true) {
+  const of = { ...match, category: group.category, kind: group.kind, group: group.key, sort: "length", page_size: 100 };
+  return useInfiniteQuery({
+    enabled,
+    queryKey: ["hardware", "group", of],
+    queryFn: ({ pageParam, signal }) => api.get<HardwarePage>(`/hardware?${params({ ...of, cursor: pageParam })}`, { signal }),
+    initialPageParam: "",
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+  });
+}
+
+/** How many parts and files an export would hold. */
+export function useExportCount(body: HardwareExportIn | null) {
+  return useQuery({
+    queryKey: ["hardware", "export-count", body],
+    queryFn: ({ signal }) => api.post<HardwareExportCount>("/hardware/export", { ...body, count: true }, { signal }),
+    enabled: body !== null,
+    placeholderData: keepPreviousData,
+  });
+}
 
 /** Every kind held, with how many. */
 export function useHardwareKinds(enabled = true) {

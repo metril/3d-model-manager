@@ -17,6 +17,8 @@ from app.api.ext_library_assemblies import read_body
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.schemas.hardware_import import (
+    ExportCount,
+    ExportFiles,
     ExportIn,
     ImportOut,
     ImportRowPage,
@@ -49,8 +51,9 @@ def schema_response() -> FileResponse:
     return FileResponse(path, media_type="application/schema+json")
 
 
-async def export_response(settings: Settings, ids: list[int] | None, files: bool) -> FileResponse:
-    path = await anyio.to_thread.run_sync(hardware_export.build, settings, ids, files)
+async def export_response(settings: Settings, where: list, files: bool | str) -> FileResponse:
+    wanted = hardware_export.files_of(files)
+    path = await anyio.to_thread.run_sync(hardware_export.build, settings, where, wanted)
     return FileResponse(
         path,
         media_type="application/zip",
@@ -60,6 +63,21 @@ async def export_response(settings: Settings, ids: list[int] | None, files: bool
         },
         background=BackgroundTask(path.unlink, missing_ok=True),
     )
+
+
+async def export_selection(
+    db: AsyncSession, settings: Settings, wanted: ExportIn, user_id: int
+) -> FileResponse | ExportCount:
+    """The pack of what is asked for, or with ``count`` what it would hold."""
+    where = hardware_export.selection(wanted, user_id)
+    if wanted.count:
+        return await hardware_export.count(db, where, hardware_export.files_of(wanted.files))
+    await db.commit()
+    return await export_response(settings, where, wanted.files)
+
+
+def only(ids: list[int] | None) -> list:
+    return hardware_export.selection(ExportIn(ids=ids), 0)
 
 
 @router.get("/hardware/pack-schema")
@@ -82,39 +100,27 @@ async def delete_pack_kind(
     await imports.remove_kind(db, kind_id)
 
 
-@router.post("/hardware/export")
+@router.post("/hardware/export", response_model=None)
 async def export_ticked(
     request: Request,
     settings: Settings = Depends(get_settings),
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ):
-    """As GET, for more entries than a query string holds."""
+    """As GET, for more entries than a query string holds, and for groups and searches."""
     await db.commit()
     wanted = parse_body(ExportIn, await read_body(request))
-    return await export_response(settings, wanted.ids, wanted.files)
-
-
-@router.post("/hardware/export/sourced")
-async def count_sourced_files(
-    request: Request,
-    db: AsyncSession = Depends(get_db),
-    ctx: AuthContext = Depends(require_session),
-):
-    """How many files of an export came from another site."""
-    wanted = parse_body(ExportIn, await read_body(request))
-    count = await db.run_sync(hardware_export.from_elsewhere, wanted.ids)
-    return {"files": count}
+    return await export_selection(db, settings, wanted, ctx.user.id)
 
 
 @router.get("/hardware/export")
 async def export_hardware(
     ids: Annotated[list[Annotated[int, Field(ge=1, lt=2**63)]] | None, Query()] = None,
-    files: bool = True,
+    files: bool | ExportFiles = True,
     settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_session),
 ):
-    return await export_response(settings, ids, files)
+    return await export_response(settings, only(ids), files)
 
 
 @router.get("/hardware/packs", response_model=LibraryOut)

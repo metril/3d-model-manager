@@ -152,10 +152,19 @@ async def test_export_and_import_carry_each_file(authenticated_client):
     await put(client, hid, "web.stl", b"solid a", source_url=URL, license="CC-BY-4.0")
     await put(client, hid, "site.pdf", b"site", source_url="https://example.com/s")
     await put(client, hid, "mine.pdf", b"mine")
-    r = await client.post("/api/hardware/export/sourced", json={})
-    assert r.json() == {"files": 2}, r.text
-    r = await client.post("/api/hardware/export/sourced", json={"ids": [hid + 1]})
-    assert r.json() == {"files": 0}, r.text
+
+    async def sourced(**choice) -> int:
+        r = await client.post("/api/hardware/export", json={**choice, "count": True})
+        assert r.status_code == 200, r.text
+        return r.json()["sourced"]
+
+    assert await sourced() == 2
+    assert await sourced(ids=[hid + 1]) == 0
+    assert await sourced(match={"q": "m3"}) == 2
+    assert await sourced(match={"q": "m3"}, exclude=[hid]) == 0
+    assert await sourced(groups=[{"category": "screw", "key": "socket|M3"}]) == 2
+    assert await sourced(files="none") == 0
+    assert await sourced(files="cad") == 1
 
     first = (await client.get("/api/hardware/export")).content
     found = files_of(first)
@@ -209,7 +218,7 @@ async def test_migration_up_and_down(scratch_db) -> None:
     new = {"source_url", "license"}
     await _run_alembic(sa_url, command.upgrade, "head")
     assert new <= await columns()
-    await _run_alembic(sa_url, command.downgrade, "f2c7a9d4b6e1")
+    await _run_alembic(sa_url, command.downgrade, "a9d3c6f1b2e4")
     assert not new & await columns()
     await _run_alembic(sa_url, command.upgrade, "head")
     assert new <= await columns()
@@ -449,7 +458,7 @@ async def test_export_asks_as_much_for_many_files_as_for_one(authenticated_clien
 
         event.listen(Engine, "before_cursor_execute", note)
         try:
-            hardware_export.build(get_settings(), None).unlink()
+            hardware_export.build(get_settings(), []).unlink()
         finally:
             event.remove(Engine, "before_cursor_execute", note)
         return len(seen)
