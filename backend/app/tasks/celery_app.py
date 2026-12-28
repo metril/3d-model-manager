@@ -65,6 +65,8 @@ celery_app.conf.update(
         "app.tasks.media.*": {"queue": "cpu"},
         # P6 Task 5: slicing is CPU-heavy like the two entries above, same
         # reason it needs its own entry ahead of the general catch-all.
+        # reading old sliced files must not keep a person's slice waiting
+        "app.tasks.slicing.read_plate_parts": {"queue": "io"},
         "app.tasks.slicing.*": {"queue": "cpu"},
         "app.tasks.*": {"queue": "io"},
     },

@@ -211,6 +211,12 @@ _EXEMPT: dict[str, str] = {
     "works out a price; changes nothing": """
         services.guide_builds:_run_price
     """,
+    "forgets what a sliced file's plates held once the scanner finds it changed": """
+        services.file_parts:forget_sync
+    """,
+    "resets a count of readings that never ended; nothing is deleted": """
+        services.file_parts:retry
+    """,
     "a project's bill of materials, filled from a guide; session only": """
         services.projects:add_from_guide
     """,

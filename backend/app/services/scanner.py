@@ -105,7 +105,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.config import Settings
 from app.models import Blob, File, FileLocation, Job, Model, Revision, ScanRun, StorageBackendRow
-from app.services import layout, pending_deletes
+from app.services import file_parts, layout, pending_deletes
 from app.services import prints as prints_service
 from app.services import storage_backends as storage_backends_service
 from app.services.archive_blobs import lock_existing_blob
@@ -552,6 +552,7 @@ def _reconcile_known(
     counters: dict[str, int],
     report: dict[str, object],
 ) -> None:
+    file_parts.retry(file)
     blob = file.blob
     unchanged = entry.size == blob.size and (
         size_only
@@ -586,6 +587,7 @@ def _reconcile_known(
         session.add(new_blob)
         session.flush()
 
+    file_parts.forget_sync(session, file)
     file.blob_hash = new_hash
     file.mtime = entry.mtime
     file.verified_at = now

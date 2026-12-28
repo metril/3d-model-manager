@@ -727,6 +727,26 @@ class PrinterWorker:
             .first()
         )
 
+    def _keep_skipped(self, object_ids: list[int]) -> None:
+        """Add an accepted skip to the running print: what it names is not made.
+        The printer's status is not read for this (no field of it is known to
+        list them), so skips made elsewhere are not seen."""
+        try:
+            with base.sync_session() as session:
+                job = self._active_job(session)
+                if job is None:
+                    return
+                job.skipped_objects = sorted(set(job.skipped_objects or ()) | set(object_ids))
+                session.commit()
+                publish_print_job_event_sync(
+                    self.settings.redis_url,
+                    print_job_id=job.id,
+                    printer_id=self.printer_id,
+                    state=job.state.value,
+                )
+        except Exception:  # noqa: BLE001 -- the printer has skipped them either way
+            log.exception("printerd: keeping skipped objects failed for %s", self.printer_id)
+
     def _error_baseline(self, job, public: PrinterPublicState) -> int:
         """The printer's ``print_error`` when this job was sent (persisted, so it
         survives a printerd restart); first-seen value for legacy rows."""
@@ -1179,6 +1199,11 @@ class PrinterWorker:
                     "code": "dev_mode_off",
                     "message": str((reply or {}).get("reason", "")),
                 }
+            if command == "skip_objects" and str((reply or {}).get("result", "")).lower() not in (
+                "fail",
+                "failed",
+            ):
+                self._keep_skipped(clean["object_ids"])
             if (post := self._kprofile_post(command, clean, reply)) is not None:
                 return post
             return {"ok": True}

@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 import redis as redis_lib
+from sqlalchemy import select
 
 from app import printerd as printerd_module
 from app.config import get_settings
@@ -1525,3 +1526,19 @@ def test_paused_at_set_on_pause_and_cleared_on_resume(worker):
     w.handle_report({"gcode_state": "RUNNING"})
     with base.sync_session() as s:
         assert s.get(PrintJob, job_id).paused_at is None
+
+
+def test_an_accepted_skip_is_kept_on_the_run(worker):
+    w, adapter, pid, _c = worker
+
+    def kept() -> list:
+        with base.sync_session() as s:
+            return s.scalar(select(PrintJob.skipped_objects).where(PrintJob.printer_id == pid))
+
+    w.handle_report({"gcode_state": "RUNNING", "subtask_name": "x"})
+    assert w.handle_command("skip_objects", {"object_ids": [3]}) == {"ok": True}
+    assert w.handle_command("skip_objects", {"object_ids": [1, 3]}) == {"ok": True}
+    assert kept() == [1, 3]
+    adapter.reply = {"command": "skip_objects", "result": "fail"}
+    w.handle_command("skip_objects", {"object_ids": [9]})
+    assert kept() == [1, 3]

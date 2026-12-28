@@ -32,6 +32,7 @@ from pathlib import Path
 from billiard.exceptions import SoftTimeLimitExceeded
 from blake3 import blake3
 from sqlalchemy import select, update
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -153,6 +154,7 @@ def _discard_new_file(session: Session, settings, outcome: SliceOutcome | None) 
 # kill still leaves behind.
 SLICE_TASK_SOFT_LIMIT_S = SLICE_TIMEOUT_MAX_S + 600
 SLICE_TASK_HARD_LIMIT_S = SLICE_TASK_SOFT_LIMIT_S + 300
+PLATE_READ_SOFT_LIMIT_S = 300
 
 
 @celery_app.task(
@@ -796,45 +798,61 @@ def slice_source(
         return SliceOutcome(new_file.id, _meta_summary(meta), created=True, log_tail=run_log)
 
 
-def _record_plates(session: Session, file_id: int, path: Path, source_id: int | None) -> None:
+def _record_plates(session: Session, file_id: int, path: Path, source_id: int | None) -> bool:
     """Record what is on each plate of the sliced file ``file_id``; never raises.
-    Left unread, for ``read_plate_parts``, while the source's parts are pending."""
+    A file that cannot be read is marked so, with why. It is left unread, for
+    ``read_plate_parts``, while the source's parts are pending or when the database
+    or the time limit got in the way; False for the time limit."""
     try:
         sliced = session.get(File, file_id)
         source = session.get(File, source_id) if source_id is not None else None
         links = file_parts.plate_links_sync(session, sliced, path, source)
-        if links:
-            file_parts.record_sync(session, file_id, links)
-        elif links is not None:
-            file_parts.mark_read_sync(session, file_id)
-    except Exception:  # noqa: BLE001
+        if links is None:
+            sliced.plate_parts_tries = None  # not this file's doing
+            session.commit()
+        else:
+            file_parts.store_sync(session, file_id, links)
+    except SoftTimeLimitExceeded:
+        session.rollback()
+        return False
+    except OperationalError:
         logger.warning("could not record the plates of file %s", file_id, exc_info=True)
         session.rollback()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("could not record the plates of file %s", file_id, exc_info=True)
+        session.rollback()
+        file_parts.mark_read_sync(session, file_id, f"{type(exc).__name__}: {exc}"[:500])
+    return True
 
 
-def _read_one(session: Session, settings, file_id: int) -> None:
+def _read_one(session: Session, settings, file_id: int) -> bool:
+    """False when the task's time is up."""
     file = session.get(File, file_id)
     if file is None:
-        return
+        return True
     if session.scalar(select(FilePart.id).where(FilePart.file_id == file_id).limit(1)):
         file_parts.mark_read_sync(session, file_id)
-        return
+        return True
     wanted = (file.source_meta or {}).get("sliced_from") or {}
     source = session.get(File, wanted["file_id"]) if wanted.get("file_id") else None
     if source is not None and source.blob_hash != wanted.get("blob_hash"):
         file_parts.mark_read_sync(session, file_id)  # replaced since: not what was sliced
-        return
+        return True
+    # counted before it starts: a worker killed mid-read must not be fed it for ever
+    file.plate_parts_tries = (file.plate_parts_tries or 0) + 1
+    session.commit()
     with tempfile.TemporaryDirectory() as tmp:
         path = derivatives.fetch_blob_to_temp(
             session, settings, file.blob_hash, Path(tmp), ".gcode.3mf"
         )
-        _record_plates(session, file_id, path, source.id if source else None)
+        return _record_plates(session, file_id, path, source.id if source else None)
 
 
+# Not on the queue slicing waits in (see ``celery_app``'s routes).
 @celery_app.task(
     name="app.tasks.slicing.read_plate_parts",
-    soft_time_limit=SLICE_TASK_SOFT_LIMIT_S,
-    time_limit=SLICE_TASK_HARD_LIMIT_S,
+    soft_time_limit=PLATE_READ_SOFT_LIMIT_S,
+    time_limit=PLATE_READ_SOFT_LIMIT_S + 60,
 )
 def read_plate_parts(revision_id: int) -> None:
     """Once per sliced file made before plates were recorded."""
@@ -851,18 +869,21 @@ def read_plate_parts(revision_id: int) -> None:
                 .where(
                     File.revision_id == revision_id,
                     Blob.format == BlobFormat.GCODE_3MF,
-                    File.plate_parts_v.is_(None),
+                    file_parts.unread(),
                 )
                 .order_by(File.id)
             )
         )
         for file_id in ids:
             try:
-                _read_one(session, settings, file_id)
+                if not _read_one(session, settings, file_id):
+                    break
+            except SoftTimeLimitExceeded:
+                session.rollback()
+                break
             except Exception:  # noqa: BLE001 -- one bad file must not block the rest
                 logger.warning("could not read the plates of file %s", file_id, exc_info=True)
                 session.rollback()
-                file_parts.mark_read_sync(session, file_id)
     events.publish_event_sync(
         settings.redis_url, {"type": "plate_parts.read", "model_id": model_id}
     )

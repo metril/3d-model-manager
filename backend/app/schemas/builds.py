@@ -108,6 +108,7 @@ class BuildFinishIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     build: int | None
+    started_at: datetime | None = Field(description="As the build was read")
     copies: int = Field(ge=1, le=999)
     take: list[BuildTake] = Field(default_factory=list, description="Stock to lower")
 

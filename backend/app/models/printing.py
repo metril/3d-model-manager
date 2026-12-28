@@ -143,6 +143,8 @@ class PrintJob(Base):
         server_default=text("'app'"),
     )
     plate: Mapped[int | None] = mapped_column(Integer)
+    # ``identify_id``s the printer accepted a skip of during this print
+    skipped_objects: Mapped[list[int] | None] = mapped_column(JSONB(none_as_null=True))
     subtask_name: Mapped[str | None] = mapped_column(String)
     state: Mapped[PrintJobState] = mapped_column(
         str_enum(PrintJobState, "print_job_state"), nullable=False, index=True

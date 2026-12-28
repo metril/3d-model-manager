@@ -7,6 +7,7 @@ Revises: c3e8f1a6b924
 from collections.abc import Sequence
 
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
@@ -17,6 +18,9 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    # objects skipped during a print, and which of a plate's objects a row is
+    op.add_column("print_jobs", sa.Column("skipped_objects", postgresql.JSONB))
+    op.add_column("file_parts", sa.Column("object_ids", postgresql.JSONB))
     # Generated, so the rows there are get it now and no writer has to set it.
     op.add_column(
         "hardware_items",
@@ -133,6 +137,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_column("file_parts", "object_ids")
+    op.drop_column("print_jobs", "skipped_objects")
     op.drop_column("project_items", "source_id")
     op.drop_column("project_items", "hardware_id")
     op.drop_table("hardware_stock")

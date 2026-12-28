@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import re
 import zipfile
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -172,15 +172,28 @@ def _plan_parts(
     sess: SessionTarget | None,
     filename: str,
 ) -> tuple[list[file_parts.PartLink], str]:
-    """The printed plate's parts matched to the revision's files, and the folder to store
-    the print in; ``([], "")`` (top folder, no links) on any problem."""
+    """Every plate's parts matched to the revision's files, and the folder to store the
+    print in (that of the printed plate's); ``([], "")`` (top folder, no links) on any
+    problem."""
     try:
-        found = print_name.plate_objects(path, _printed_plate(path, options))
-        parts = print_name.part_counts(found[0]) if found else []
+        plates, _ = print_name.read_plates(path)
+        printed = print_name.names(
+            print_name.pick_plate(plates, _printed_plate(path, options)) or []
+        )
         opened = sess.files if sess else ()
-        links, folder = file_parts.plan_sync(s, target[1].id, parts, opened, filename)
-        plate = _printed_plate(path, options)
-        return [replace(link, plate=plate) for link in links], folder
+        names = file_parts.names_sync(s, target[1].id, opened)
+        counts = print_name.part_counts(printed)
+        _, folder = file_parts.plan_sync(s, target[1].id, counts, opened, filename, names)
+        links = [
+            link
+            for plate, live in sorted(plates, key=lambda p: p[0])
+            for link in file_parts.with_ids(
+                names.links(print_name.part_counts(print_name.names(live))),
+                plate,
+                print_name.object_ids(live),
+            )
+        ]
+        return links, folder
     except Exception:  # noqa: BLE001
         log.warning("could not match the print's parts", exc_info=True)
         s.rollback()  # a failed query must not take the print down with it
@@ -258,6 +271,10 @@ def _ingest(
     path.unlink(missing_ok=True)
     if returned is not None:
         events.publish_event_sync(settings.redis_url, returned)
+    if entry_id is not None:
+        events.publish_event_sync(
+            settings.redis_url, {"type": "queue.updated", "model_ids": [res.model_id]}
+        )
     return IngestResult(res.model_id, res.file_id, entry_id)
 
 
@@ -270,6 +287,7 @@ def _enqueue(
     blob = s.get(Blob, file.blob_hash) if file else None
     if blob is None or blob.format != BlobFormat.GCODE_3MF:
         return None  # not a sliced file: library only, nothing printable to queue
+    file_parts.retry(file)
     mode = cfg.mode
     if cfg.internal:
         mode = VirtualPrinterMode.REVIEW  # an OrcaSlicer print always waits for approval

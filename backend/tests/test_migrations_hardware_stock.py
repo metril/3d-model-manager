@@ -37,6 +37,9 @@ async def test_up_and_down_with_rows(scratch_db) -> None:
         except asyncpg.UniqueViolationError:
             pass
 
+        await conn.execute("update print_jobs set skipped_objects = '[1]'")
+        await conn.execute("update file_parts set object_ids = '[1]'")
+
         await _run_alembic(sa_url, command.downgrade, _PREV)
         row = await conn.fetchrow("select * from hardware_items where id = $1", made)
         assert (row["brand"], row["part_number"], row["hole_mm"]) == (" Acme  Co ", "N-1", 4.0)

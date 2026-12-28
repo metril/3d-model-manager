@@ -33,6 +33,7 @@ class Run:
     file_ids: frozenset[int] = frozenset()  # the file sent and the one it was sliced from
     printed: tuple[int, ...] = ()  # ``file_ids``, the file sent first
     by_user_id: int | None = None  # who started the job
+    skipped: frozenset[int] = frozenset()  # objects skipped during it
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,9 @@ class OnPlate:
     part_key: str | None
     plate: int | None  # None: any plate
     count: int
+    part_hash: str | None = None  # its content when printed; None: what it holds now
+    part_print: str | None = None
+    object_ids: frozenset[int] = frozenset()  # as a skip names the copies
 
 
 async def plate_rows(db: AsyncSession, file_ids: Iterable[int]) -> dict[int, list[OnPlate]]:
@@ -58,25 +62,33 @@ async def plate_rows(db: AsyncSession, file_ids: Iterable[int]) -> dict[int, lis
         FilePart.part_key,
         FilePart.plate,
         FilePart.count,
+        FilePart.part_hash,
+        FilePart.part_print,
+        FilePart.object_ids,
     ).where(FilePart.file_id == func.any(literal(ids, ARRAY(BigInteger))))
-    for fid, part_file_id, key, plate, count in await db.execute(stmt):
-        out.setdefault(fid, []).append(OnPlate(part_file_id or 0, key, plate, count))
+    for fid, part_file_id, *rest, ids in await db.execute(stmt):
+        out.setdefault(fid, []).append(OnPlate(part_file_id or 0, *rest, frozenset(ids or ())))
     return out
 
 
 def parts_on(
-    rows: dict[int, list[OnPlate]], files: Sequence[int], plate: int | None
-) -> dict[tuple[int, str | None], int]:
-    """``(part file, part key) -> copies`` on ``plate`` of the first of ``files``
-    that has it recorded; empty when none has."""
+    rows: dict[int, list[OnPlate]],
+    files: Sequence[int],
+    plate: int | None,
+    skipped: frozenset[int] = frozenset(),
+) -> dict[tuple[int, str | None, str | None, str | None], int]:
+    """``(part file, part key, content, fingerprint) -> copies`` on ``plate`` of the
+    first of
+    ``files`` that has it recorded; empty when none has. Objects in ``skipped`` are
+    left out, so a part's copies may come to 0."""
     for fid in files:
         found = [r for r in rows.get(fid, ()) if r.plate is None or r.plate == (plate or 1)]
         if found:
-            out: dict[tuple[int, str | None], int] = {}
+            out: dict[tuple[int, str | None, str | None, str | None], int] = {}
             for r in found:
                 if r.part_file_id:
-                    key = (r.part_file_id, r.part_key)
-                    out[key] = out.get(key, 0) + r.count
+                    key = (r.part_file_id, r.part_key, r.part_hash, r.part_print)
+                    out[key] = out.get(key, 0) + max(0, r.count - len(skipped & r.object_ids))
             return out
     return {}
 
@@ -152,9 +164,9 @@ async def runs(
             if job_id is not None and job_id == a.print_job_id:
                 times.append(a.created_at)
             pairs.append((a, run, job_id, max(times, default=None)))
-    stmt = select(PrintJob.id, PrintJob.file_id, PrintJob.created_by_user_id).where(
-        _among(PrintJob.id, {p[2] for p in pairs})
-    )
+    stmt = select(
+        PrintJob.id, PrintJob.file_id, PrintJob.created_by_user_id, PrintJob.skipped_objects
+    ).where(_among(PrintJob.id, {p[2] for p in pairs}))
     visible = visible_jobs(ctx) if ctx is not None else None
     if visible is not None:
         stmt = stmt.where(visible)
@@ -215,6 +227,7 @@ async def runs(
                 files,
                 tuple(sorted(files, key=lambda f: (f != file_id, f))),
                 job.created_by_user_id if job else None,
+                frozenset(job.skipped_objects or ()) if job else frozenset(),
             )
         )
     return out
