@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 
 import { useGuideOutline } from "@/api/guides";
 import type { GuideOutline, ModelDetail } from "@/api/types";
+import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -30,12 +31,17 @@ export function GuideCard({
         {guide && action && <CardAction>{action}</CardAction>}
       </CardHeader>
       <CardContent className="min-w-0 space-y-4">
-        {query.isLoading ? (
-          <Skeleton className="h-24 w-full" />
-        ) : query.isError ? (
-          <p className="text-sm text-destructive">{t("guidePage.loadError")}</p>
-        ) : guide ? (
+        {guide ? (
           children(guide)
+        ) : query.isLoading ? (
+          <Skeleton className="h-24 w-full" />
+        ) : guide === undefined && query.isError ? (
+          <div className="flex flex-col items-start gap-2 text-sm">
+            <p className="text-destructive">{t("guidePage.loadError")}</p>
+            <Button type="button" variant="outline" size="sm" onClick={() => void query.refetch()}>
+              {t("common.retry")}
+            </Button>
+          </div>
         ) : (
           <EmptyState icon={BookOpenIcon} title={t("guidePage.none")} className="py-4" />
         )}

@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { RootState } from "@react-three/fiber";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 import type { AssemblySceneModel } from "@/components/viewer/assembly/useAssemblyView";
 import { createGuideDriver } from "./driver";
@@ -122,4 +122,40 @@ it("aims again when the scene is scaled or narrowed after the flight", () => {
   driver.frame();
   driver.frame();
   expect(camera.position.distanceTo(target)).toBeGreaterThan(far / 2);
+});
+
+it("waits only once for a part that is never measured", () => {
+  const { playback, camera, driver } = setup();
+  let time = 0;
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => time);
+  const run = (id: string) => {
+    playback.show(id, { play: false });
+    driver.update(
+      {
+        box: { min: [0, 0, 0], max: [10, 10, 10] },
+        shift: [0, 0, 0],
+        instances: [{ id: 1, box: null }],
+        guide: { actions, run: playback.getSnapshot().run, camera: null, duration: 1, motions: new Map(), boxes: [] },
+      } as unknown as AssemblySceneModel,
+      { refresh: () => {} },
+    );
+    driver.restart();
+    driver.frame();
+  };
+  const at = () => camera.position.toArray();
+  const before = at();
+  run("a");
+  expect(at()).toEqual(before);
+  time = 6000;
+  driver.frame();
+  time = 7000;
+  driver.frame();
+  expect(at()).not.toEqual(before);
+
+  camera.position.set(0, 0, 500);
+  run("c");
+  time = 8000;
+  driver.frame();
+  expect(at()).not.toEqual([0, 0, 500]);
+  clock.mockRestore();
 });

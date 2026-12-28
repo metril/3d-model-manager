@@ -164,7 +164,7 @@ async def test_changes_are_announced(app, client, member, make_user, login_as, r
 
     def sent() -> list[str]:
         found = []
-        while message := sub.get_message(timeout=1):
+        while message := sub.get_message(timeout=0.2):
             if "hardware." in (data := message["data"].decode()):
                 found.append(data)
         return found

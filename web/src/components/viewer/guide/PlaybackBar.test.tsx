@@ -34,3 +34,15 @@ it("steps, scrubs and counts within the step", () => {
   fireEvent.click(button("Leave the guide"));
   expect(screen.queryByTestId("playback-bar")).toBeNull();
 });
+
+it("offers Retry when a newer version of a loaded action can't be read", () => {
+  const playback = createGuidePlayback(() => false);
+  render(<PlaybackBar playback={playback} actions={actions} />);
+  let retried = 0;
+  act(() => {
+    playback.show("a");
+    playback.setRetry(() => retried++);
+  });
+  fireEvent.click(button("Retry"));
+  expect(retried).toBe(1);
+});
