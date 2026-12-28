@@ -308,4 +308,37 @@ describe("EventsProvider guide progress", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["models", "guide", 4, "outline"] });
     vi.unstubAllGlobals();
   });
+
+  it("reads open hardware searches again on hardware.updated", () => {
+    FakeEventSource.instances = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const queryClient = new QueryClient();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    render(
+      <QueryClientProvider client={queryClient}>
+        <EventsProvider>ready</EventsProvider>
+      </QueryClientProvider>,
+    );
+    const data = JSON.stringify({ type: "hardware.updated", ids: [1] });
+    FakeEventSource.instances[0].onmessage?.({ data } as MessageEvent<string>);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["hardware"] });
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("EventsProvider guide builds", () => {
+  beforeEach(() => {
+    FakeEventSource.instances = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  // A print from OrcaSlicer joins the queue: it must not be offered again.
+  it("reads the model's build again on queue.updated", () => {
+    const spy = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    renderProvider();
+    FakeEventSource.instances[0].onmessage?.({ data: JSON.stringify({ type: "queue.updated", model_ids: [4] }) } as MessageEvent<string>);
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["guide-build", 4] });
+    spy.mockRestore();
+  });
 });

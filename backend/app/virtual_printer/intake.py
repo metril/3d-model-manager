@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import re
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -178,7 +178,9 @@ def _plan_parts(
         found = print_name.plate_objects(path, _printed_plate(path, options))
         parts = print_name.part_counts(found[0]) if found else []
         opened = sess.files if sess else ()
-        return file_parts.plan_sync(s, target[1].id, parts, opened, filename)
+        links, folder = file_parts.plan_sync(s, target[1].id, parts, opened, filename)
+        plate = _printed_plate(path, options)
+        return [replace(link, plate=plate) for link in links], folder
     except Exception:  # noqa: BLE001
         log.warning("could not match the print's parts", exc_info=True)
         s.rollback()  # a failed query must not take the print down with it

@@ -2,7 +2,7 @@
 they were placed against
 
 Revision ID: e1b6d4f8a357
-Revises: e9a4c2b7d5f1
+Revises: d7a2c5e9f013
 """
 
 from collections.abc import Sequence
@@ -14,11 +14,12 @@ from alembic import op
 from app.services import hardware_search
 
 revision: str = "e1b6d4f8a357"
-down_revision: str | Sequence[str] | None = "e9a4c2b7d5f1"
+down_revision: str | Sequence[str] | None = "d7a2c5e9f013"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 _BATCH = 200  # steps
+_DRAWN = ("hardware_items", "hardware_sources")  # what has a drawn file
 
 steps = sa.table(
     "guide_steps",
@@ -65,10 +66,11 @@ def upgrade() -> None:
         sa.Column("part_key", sa.Text, primary_key=True),
         sa.Column("v", sa.SmallInteger, primary_key=True),
         sa.Column("holes", postgresql.JSONB),
+        sa.Column("incomplete", sa.Boolean, nullable=False, server_default=sa.false()),
     )
     op.add_column("revision_guides", sa.Column("places_layout", sa.String(64)))
     op.add_column("revision_assemblies", sa.Column("layout_hash", sa.String(64)))
-    # Files of catalogue items; one of them may be drawn.
+    # Files of catalogue items and of their makers; one of each may be drawn.
     op.create_table(
         "hardware_files",
         sa.Column("id", sa.BigInteger, sa.Identity(), primary_key=True),
@@ -77,6 +79,9 @@ def upgrade() -> None:
             sa.BigInteger,
             sa.ForeignKey("hardware_items.id", ondelete="CASCADE"),
             nullable=False,
+        ),
+        sa.Column(
+            "source_id", sa.BigInteger, sa.ForeignKey("hardware_sources.id", ondelete="CASCADE")
         ),
         sa.Column("blob_hash", sa.CHAR(64), sa.ForeignKey("blobs.hash"), nullable=False),
         sa.Column("name", sa.Text, nullable=False),
@@ -88,30 +93,43 @@ def upgrade() -> None:
         sa.Column(
             "created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False
         ),
-        sa.UniqueConstraint("hardware_id", "name", name="uq_hardware_files_name"),
+        sa.UniqueConstraint(
+            "hardware_id",
+            "source_id",
+            "name",
+            name="uq_hardware_files_name",
+            postgresql_nulls_not_distinct=True,
+        ),
     )
     op.create_index("ix_hardware_files_blob_hash", "hardware_files", ["blob_hash"])
+    op.create_index("ix_hardware_files_source_id", "hardware_files", ["source_id"])
+    for table in _DRAWN:
+        _add_drawn(table)
+    _no_built_ins()
+    _searchable()
+    # Old steps read as having no places.
+    _rewrite("""|| '{"places": []}'""", """|| '{"placed": []}'""")
+
+
+def _add_drawn(table: str) -> None:
+    by_user = sa.ForeignKey("users.id", ondelete="SET NULL")
     for column in (
         sa.Column("cad_file_id", sa.BigInteger),
         sa.Column("cad_name", sa.Text),
         sa.Column("cad_pose", postgresql.JSONB),
-        sa.Column("cad_by_user_id", sa.BigInteger, sa.ForeignKey("users.id", ondelete="SET NULL")),
+        sa.Column("cad_by_user_id", sa.BigInteger, by_user),
         sa.Column("cad_state", sa.String(10)),
         sa.Column("cad_error", sa.Text),
     ):
-        op.add_column("hardware_items", column)
+        op.add_column(table, column)
     op.create_foreign_key(
-        "fk_hardware_items_cad_file_id",
-        "hardware_items",
+        f"fk_{table}_cad_file_id",
+        table,
         "hardware_files",
         ["cad_file_id"],
         ["id"],
         ondelete="SET NULL",
     )
-    _no_built_ins()
-    _searchable()
-    # Old steps read as having no places.
-    _rewrite("""|| '{"places": []}'""", """|| '{"placed": []}'""")
 
 
 def _drop_places(bind) -> None:
@@ -165,11 +183,17 @@ def _drop_places(bind) -> None:
 
 
 def _no_built_ins() -> None:
-    """Built-in entries nobody used or changed go; the rest become ordinary."""
+    """Built-in entries nobody changed, stocked, gave a maker or used go; the
+    rest become ordinary."""
+    named = "jsonb_build_array(jsonb_build_object('hardware_id', h.id))"
     op.execute(
         "DELETE FROM hardware_items h WHERE h.builtin AND h.updated_at = h.created_at "
+        "AND NOT EXISTS (SELECT 1 FROM hardware_stock s WHERE s.hardware_id = h.id) "
+        "AND NOT EXISTS (SELECT 1 FROM hardware_sources s WHERE s.hardware_id = h.id) "
+        "AND NOT EXISTS (SELECT 1 FROM project_items p WHERE p.hardware_id = h.id) "
         "AND NOT EXISTS (SELECT 1 FROM revision_guides g WHERE g.doc -> 'items' "
-        "@> jsonb_build_array(jsonb_build_object('hardware_id', h.id)))"
+        f"@> {named}) "
+        f"AND NOT EXISTS (SELECT 1 FROM guide_builds b WHERE b.taken -> 'stock' @> {named})"
     )
     op.drop_column("hardware_items", "builtin")
 
@@ -183,8 +207,10 @@ def _searchable() -> None:
         op.add_column("hardware_items", column)
     db = op.get_bind()
     read = sa.text(
-        "SELECT id, category, spec, name, standard, brand, part_number FROM hardware_items "
-        "WHERE id > :after ORDER BY id LIMIT 1000"
+        "SELECT h.id, h.category, h.spec, h.name, h.standard, ARRAY("
+        "SELECT t FROM hardware_sources s, unnest(ARRAY[s.brand, s.part_number]) t "
+        "WHERE s.hardware_id = h.id ORDER BY s.id) "
+        "FROM hardware_items h WHERE h.id > :after ORDER BY h.id LIMIT 1000"
     )
     write = sa.text(
         "UPDATE hardware_items SET search = :search, rank = :rank, sort_key = :sort_key "
@@ -213,9 +239,10 @@ def downgrade() -> None:
     _rewrite("- 'places'", "- 'placed'")
     op.execute("delete from guide_uses where kind in ('place', 'placed')")
     op.execute("update revision_guides set warning_count = null, warning_inputs = null")
-    op.drop_constraint("fk_hardware_items_cad_file_id", "hardware_items")
-    for name in ("file_id", "name", "pose", "by_user_id", "state", "error"):
-        op.drop_column("hardware_items", f"cad_{name}")
+    for table in _DRAWN:
+        op.drop_constraint(f"fk_{table}_cad_file_id", table)
+        for name in ("file_id", "name", "pose", "by_user_id", "state", "error"):
+            op.drop_column(table, f"cad_{name}")
     op.drop_table("hardware_files")
     op.drop_index("ix_hardware_items_search", "hardware_items")
     op.drop_index("ix_hardware_items_order", "hardware_items")

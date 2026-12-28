@@ -26,6 +26,7 @@ export function BillOfMaterialsCard({ model }: { model: ModelDetail }) {
         <>
           <GuideWarnings guide={guide} />
           <PartsList
+            model={model}
             guide={guide}
             onStep={(step) => void navigate({ to: "/models/$slug/guide", params: { slug: model.slug }, search: { step } })}
           />

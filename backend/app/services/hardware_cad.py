@@ -1,4 +1,5 @@
-"""Files of catalogue items, and which of them is drawn. A blob counts as used
+"""Files of catalogue items, of the entry or of one maker (``source_id``), and
+which of them is drawn for each. A blob counts as used
 while a file names it (``blob_sweep``, ``archive_blobs``); the bytes are kept by
 ``pipeline.hardware_cad``, not in a library."""
 
@@ -21,7 +22,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.models import HardwareFile, HardwareItem
+from app.models import HardwareFile, HardwareItem, HardwareSource
 from app.models.enums import BlobKind
 from app.models.library import Blob
 from app.pipeline import hardware_cad as cad
@@ -53,24 +54,45 @@ def _check_name(name: str) -> None:
         raise OpError(422, "invalid_name", "name must be a file name")
 
 
-async def _editable(db: AsyncSession, hardware_id: int, viewer: Viewer) -> HardwareItem:
+Holder = HardwareItem | HardwareSource  # what a file is of and drawn for
+
+
+def _holder(row: HardwareItem, source_id: int | None) -> Holder:
+    if source_id is None:
+        return row
+    if found := next((s for s in row.sources if s.id == source_id), None):
+        return found
+    raise _missing("maker of this entry")
+
+
+def _source_id(row: HardwareItem, holder: Holder) -> int | None:
+    return None if holder is row else holder.id
+
+
+async def _editable(
+    db: AsyncSession, hardware_id: int, viewer: Viewer, source_id: int | None
+) -> tuple[HardwareItem, Holder]:
     row = await hardware._locked(db, hardware_id)
-    if not hardware.may_edit(row, *viewer):
+    holder = _holder(row, source_id)
+    if not hardware.may_edit(holder, *viewer):
+        who = "entry" if holder is row else "maker"
         raise OpError(
             status.HTTP_403_FORBIDDEN,
             "no_permission",
-            "only who added this entry, or an admin, can change its files",
+            f"only who added this {who}, or an admin, can change its files",
         )
-    return row
+    return row, holder
 
 
-async def check(db: AsyncSession, viewer: Viewer, hardware_id: int, name: str) -> None:
+async def check(
+    db: AsyncSession, viewer: Viewer, hardware_id: int, name: str, source_id: int | None = None
+) -> None:
     """Whether an upload would be taken, before any byte of it."""
     _check_name(name)
-    await _editable(db, hardware_id, viewer)
+    await _editable(db, hardware_id, viewer, source_id)
 
 
-def _draw(row: HardwareItem, file: HardwareFile | None) -> None:
+def _draw(row: Holder, file: HardwareFile | None) -> None:
     """``file`` becomes what is drawn (``None``: the plain shape), not yet converted."""
     row.cad_file_id = file and file.id
     row.cad_name = file and file.name
@@ -114,11 +136,12 @@ async def upload(
     hardware_id: int,
     name: str,
     request: Request,
+    source_id: int | None = None,
 ) -> HardwareOut:
-    """The raw body becomes a file of the entry; the same name replaces. The
-    first one that can be drawn is converted."""
+    """The raw body becomes a file of the entry, or of one of its makers; the
+    same name replaces. The first one that can be drawn is converted."""
     # Fail before reading the body; no lock is held while it streams.
-    await check(db, viewer, hardware_id, name)
+    await check(db, viewer, hardware_id, name, source_id)
     kind, fmt = layout.infer_blob_kind_format(name)
     limit = (await get_server_config(db, settings)).max_upload_bytes
     await db.commit()
@@ -131,7 +154,7 @@ async def upload(
     try:
         if not size:
             raise OpError(status.HTTP_400_BAD_REQUEST, "bad_request", "the body is empty")
-        row = await _editable(db, hardware_id, viewer)
+        row, holder = await _editable(db, hardware_id, viewer, source_id)
         values = {"hash": blob_hash, "size": size, "kind": kind, "format": fmt}
         await db.execute(insert(Blob).values(**values).on_conflict_do_nothing())
         # held until the commit, so that the sweep cannot take it
@@ -149,17 +172,19 @@ async def upload(
             tmp.replace(dest)
 
         await anyio.to_thread.run_sync(keep)
-        where = (HardwareFile.hardware_id == hardware_id, HardwareFile.name == name)
+        where = (*_of(hardware_id, source_id), HardwareFile.name == name)
         file = await db.scalar(select(HardwareFile).where(*where))
         if file is None:
-            file = HardwareFile(hardware_id=hardware_id, name=name)
+            file = HardwareFile(hardware_id=hardware_id, source_id=source_id, name=name)
             db.add(file)
         file.blob_hash, file.size, file.added_by_user_id = blob_hash, size, viewer[0]
         file.kind = _KINDS.get(kind, "other")
         await db.flush()
-        draw = _drawable(name) and (row.cad_file_id in (None, file.id) or row.cad_state == "failed")
+        draw = _drawable(name) and (
+            holder.cad_file_id in (None, file.id) or holder.cad_state == "failed"
+        )
         if draw:
-            _draw(row, file)
+            _draw(holder, file)
         return await _commit(db, settings, row, viewer, file if draw else None)
     finally:
         await anyio.to_thread.run_sync(functools.partial(spooled.unlink, missing_ok=True))
@@ -174,24 +199,39 @@ async def _file(db: AsyncSession, hardware_id: int, file_id: int) -> HardwareFil
     return file
 
 
+def _of(hardware_id: int, source_id: int | None) -> tuple:
+    """The files of one holder."""
+    one = HardwareFile.source_id.is_(None)
+    if source_id is not None:
+        one = HardwareFile.source_id == source_id
+    return HardwareFile.hardware_id == hardware_id, one
+
+
 async def set_pose(
     db: AsyncSession, settings: Settings, viewer: Viewer, hardware_id: int, body: bytes | dict
 ) -> HardwareOut:
     """Which file is drawn, or a person's say on how it sits (kept when the entry changes)."""
     wanted = parse_body(CadPoseIn, body)
-    row = await _editable(db, hardware_id, viewer)
-    pose_fields = wanted.model_dump(mode="json", exclude_none=True, exclude={"file_id"})
-    if wanted.file_id is not None and wanted.file_id != row.cad_file_id:
+    source_id = wanted.source_id
+    if wanted.file_id is not None:
+        source_id = (await _file(db, hardware_id, wanted.file_id)).source_id
+        if wanted.source_id not in (None, source_id):
+            raise OpError(422, "invalid", "that file is not of this maker")
+    row, holder = await _editable(db, hardware_id, viewer, source_id)
+    pose_fields = wanted.model_dump(
+        mode="json", exclude_none=True, exclude={"file_id", "source_id"}
+    )
+    if wanted.file_id is not None and wanted.file_id != holder.cad_file_id:
         file = await _file(db, hardware_id, wanted.file_id)
         if not _drawable(file.name):
             raise OpError(422, "unsupported_format", f"{file.name!r} cannot be drawn")
         if pose_fields:
             raise OpError(422, "invalid", "set the pose once the new file is converted")
-        _draw(row, file)
+        _draw(holder, file)
         return await _commit(db, settings, row, viewer, file)
-    if row.cad_state != "ready":
+    if holder.cad_state != "ready":
         raise OpError(status.HTTP_409_CONFLICT, "not_ready", "there is no converted CAD file")
-    pose = {**row.cad_pose, **pose_fields}
+    pose = {**holder.cad_pose, **pose_fields}
     shape = hardware.shape_dict(row)
     path = cad.mesh_path(settings, pose["blob"])
 
@@ -200,7 +240,7 @@ async def set_pose(
         return cad.size_differs(mesh.vertices, shape, pose["unit"])
 
     pose["size_differs"] = await anyio.to_thread.run_sync(differs)
-    row.cad_pose = {**pose, "sure": True, "by": "person"}
+    holder.cad_pose = {**pose, "sure": True, "by": "person"}
     return await _commit(db, settings, row, viewer)
 
 
@@ -209,11 +249,12 @@ async def remove(
 ) -> HardwareOut:
     """Taking away the drawn file draws the next one that can be."""
     deny_over_mcp()
-    row = await _editable(db, hardware_id, viewer)
+    source_id = (await _file(db, hardware_id, file_id)).source_id
+    row, holder = await _editable(db, hardware_id, viewer, source_id)
     file = await _file(db, hardware_id, file_id)
-    drawn = row.cad_file_id == file.id
+    drawn = holder.cad_file_id == file.id
     if drawn:
-        _draw(row, None)
+        _draw(holder, None)
         await db.flush()
     await db.delete(file)
     await db.flush()
@@ -221,12 +262,12 @@ async def remove(
     if drawn:
         stmt = (
             select(HardwareFile)
-            .where(HardwareFile.hardware_id == hardware_id, HardwareFile.kind == "cad")
+            .where(*_of(hardware_id, source_id), HardwareFile.kind == "cad")
             .order_by(HardwareFile.id)
         )
         follow = next((f for f in await db.scalars(stmt) if _drawable(f.name)), None)
         if follow:
-            _draw(row, follow)
+            _draw(holder, follow)
     return await _commit(db, settings, row, viewer, follow)
 
 
@@ -256,17 +297,22 @@ async def stored(
     return await _on_disk(settings, found.hash, found.format), found.name
 
 
-async def mesh(db: AsyncSession, settings: Settings, hardware_id: int) -> tuple[Path, str]:
+async def mesh(
+    db: AsyncSession, settings: Settings, hardware_id: int, source_id: int | None = None
+) -> tuple[Path, str]:
     """``(path, blob hash)`` of the drawn file's mesh."""
     row = None
     if 0 < hardware_id < 2**63:
         row = await db.get(HardwareItem, hardware_id, populate_existing=True)
-    if row is None or row.cad_state != "ready":
+    if row is None:
         raise _missing("converted CAD file")
-    path = cad.mesh_path(settings, row.cad_pose["blob"])
+    holder = _holder(row, source_id)
+    if holder.cad_state != "ready":
+        raise _missing("converted CAD file")
+    path = cad.mesh_path(settings, holder.cad_pose["blob"])
     if not await anyio.to_thread.run_sync(path.is_file):
         raise _missing("converted CAD file")
-    return path, row.cad_pose["blob"]
+    return path, holder.cad_pose["blob"]
 
 
 async def archive(db: AsyncSession, settings: Settings, hardware_id: int) -> tuple[Path, str]:
@@ -275,12 +321,17 @@ async def archive(db: AsyncSession, settings: Settings, hardware_id: int) -> tup
     if not entry.files:
         raise _missing("files")
     stmt = (
-        select(HardwareFile.name, Blob.hash, Blob.format)
+        select(HardwareFile.name, HardwareFile.source_id, Blob.hash, Blob.format)
         .join(Blob, Blob.hash == HardwareFile.blob_hash)
         .where(HardwareFile.hardware_id == hardware_id)
     )
     found = (await db.execute(stmt)).all()
-    files = [(await _on_disk(settings, f.hash, f.format), f.name) for f in found]
+    # A maker's in its own folder: two makers may name a file alike.
+    folders = {s.id: f"{_safe(hardware.maker(s))} ({s.id})/" for s in entry.sources}
+    files = [
+        (await _on_disk(settings, f.hash, f.format), folders.get(f.source_id, "") + f.name)
+        for f in found
+    ]
 
     def build() -> Path:
         fd, name = tempfile.mkstemp(prefix="tdmm-hardware-", suffix=".zip")

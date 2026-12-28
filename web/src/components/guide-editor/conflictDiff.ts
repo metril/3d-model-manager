@@ -1,8 +1,11 @@
 /** What differs between two versions of a step, or of a whole guide, as short
  * lines for the save conflict. */
+import type { DraftItem } from "./draft";
+import { makerName } from "@/lib/hardware";
 import type { TFunction } from "i18next";
 
 import type { GuideAction, GuideStep } from "@/api/types";
+import { changedFields, clashingFields } from "./patch";
 import { readSimple } from "./paths";
 
 export interface DiffRow {
@@ -161,4 +164,38 @@ export function guideRows(mine: GuideSides, theirs: GuideSides, t: TFunction): D
   return labels.flatMap(([key, label]) =>
     mine[key].length || theirs[key].length ? [{ key, label, mine: cell(mine[key]), theirs: cell(theirs[key]) }] : [],
   );
+}
+
+/** A list entry, or a section's title, changed on both sides: the fields both
+ * changed; with one side deleted, what the other changed. */
+export function entryRows(
+  base: object,
+  mine: object | undefined,
+  theirs: object | undefined,
+  t: TFunction,
+): DiffRow[] {
+  const kept = mine ?? theirs;
+  if (!kept) return [];
+  const keys = mine && theirs ? clashingFields(base, mine, theirs) : changedFields(base, kept);
+  const text = (entry: object | undefined, key: string) => {
+    if (!entry) return t("guideEditor.diff.deleted");
+    const value = (entry as Record<string, unknown>)[key];
+    if (value == null || value === "") return NONE;
+    if (key === "ref") {
+      const ref = value as { path: string; part?: string | null };
+      return ref.part ? `${ref.path} · ${ref.part}` : ref.path;
+    }
+    if (key === "hardware_id") return (entry as { hardware?: { name?: string } }).hardware?.name ?? String(value);
+    if (key === "source_id") {
+      const source = (entry as DraftItem).source;
+      return source ? makerName(t, source) : String(value);
+    }
+    return String(value);
+  };
+  return keys.map((key) => ({
+    key,
+    label: t(`guideEditor.diff.field.${key}`, { defaultValue: key }),
+    mine: text(mine, key),
+    theirs: text(theirs, key),
+  }));
 }

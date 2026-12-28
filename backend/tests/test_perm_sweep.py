@@ -44,6 +44,10 @@ VIEWER_ALLOWLIST: set[tuple[str, str]] = {
     # The caller's own progress ticks on a guide; the read check is in the service.
     ("PUT", "/api/revisions/{revision_id}/guide/progress"),
     ("DELETE", "/api/revisions/{revision_id}/guide/progress"),
+    # The caller's own build of a guide, like their ticks; the read check is in the service.
+    ("PUT", "/api/revisions/{revision_id}/guide/build"),
+    ("POST", "/api/revisions/{revision_id}/guide/build/finish"),
+    ("POST", "/api/guide-builds/{build_id}/undo"),
     # P5 spool tray plan: a plan preview mutates nothing -- per-printer
     # access (when a printer_id is given) is checked inside the handler
     # itself, not via a global permission gate.

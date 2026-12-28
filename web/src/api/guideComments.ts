@@ -4,16 +4,43 @@ import { useInfiniteQuery, useMutation, useQueryClient, type QueryClient } from 
 
 import { api } from "@/api/client";
 import { outlineKey } from "@/api/guides";
-import type { GuideComment, GuideCommentState, GuideCommentsPage } from "@/api/types";
+import type {
+  GuideComment,
+  GuideCommentsEvent,
+  GuideCommentState,
+  GuideCommentsPage,
+  GuideOutline,
+} from "@/api/types";
 
 export const commentsKey = (revisionId: number) => ["guide-comments", revisionId] as const;
 
-/** After a change here or elsewhere: the lists, and the outline's counts. */
-export function refreshGuideComments(queryClient: QueryClient, revisionId: number) {
-  return Promise.all([
-    queryClient.invalidateQueries({ queryKey: commentsKey(revisionId) }),
-    queryClient.invalidateQueries({ queryKey: outlineKey(revisionId) }),
-  ]);
+/** An event of a change, here or elsewhere: the lists are read again, and the
+ * counts are put into the cached outline, which is far too large to reread. */
+export function guideCommentsChanged(queryClient: QueryClient, event: GuideCommentsEvent) {
+  const key = outlineKey(event.revision_id);
+  // An answer on its way may hold the old counts: ask again instead.
+  if (queryClient.getQueryState(key)?.fetchStatus === "fetching") {
+    void queryClient.invalidateQueries({ queryKey: key });
+  } else {
+    queryClient.setQueryData<GuideOutline | null>(key, (old) => old && withCounts(old, event));
+  }
+  return queryClient.invalidateQueries({ queryKey: commentsKey(event.revision_id) });
+}
+
+function withCounts(outline: GuideOutline, event: GuideCommentsEvent): GuideOutline {
+  const { step_id, step_open_comments } = event;
+  return {
+    ...outline,
+    open_comments: event.open_comments,
+    sections: outline.sections.map((section) =>
+      section.steps.some((s) => s.id === step_id)
+        ? {
+            ...section,
+            steps: section.steps.map((s) => (s.id === step_id ? { ...s, open_comments: step_open_comments! } : s)),
+          }
+        : section,
+    ),
+  };
 }
 
 /** Newest first; without a step, those of the whole guide. */
@@ -33,7 +60,14 @@ export function useGuideComments(revisionId: number, state: GuideCommentState, s
 
 function useCommentMutation<V, R>(revisionId: number, mutationFn: (variables: V) => Promise<R>) {
   const queryClient = useQueryClient();
-  return useMutation({ mutationFn, onSuccess: () => refreshGuideComments(queryClient, revisionId) });
+  return useMutation({
+    mutationFn,
+    onSuccess: () => {
+      // The counts come with the event; without one, the next read has them.
+      void queryClient.invalidateQueries({ queryKey: outlineKey(revisionId), refetchType: "none" });
+      return queryClient.invalidateQueries({ queryKey: commentsKey(revisionId) });
+    },
+  });
 }
 
 export const useAddGuideComment = (revisionId: number) =>

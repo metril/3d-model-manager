@@ -17,10 +17,12 @@ from app.schemas.hardware import (
     HardwareAddOut,
     HardwareFileOut,
     HardwareKind,
+    HardwareListed,
+    HardwareListedPage,
     HardwareOut,
-    HardwarePage,
+    HardwareSourceOut,
 )
-from app.services import hardware, hardware_cad
+from app.services import hardware, hardware_cad, hardware_stock
 from app.services.http_names import content_disposition_attachment
 from app.services.mcp_guard import deny_over_mcp
 
@@ -29,7 +31,7 @@ router = APIRouter(tags=["hardware"], route_class=LibraryRoute)
 _WRITE = [Depends(require_perm("inventory:write"))]
 
 
-@router.get("/hardware", response_model=HardwarePage)
+@router.get("/hardware", response_model=HardwareListedPage)
 async def list_hardware(
     q: str | None = None,
     category: Category | None = None,
@@ -41,7 +43,7 @@ async def list_hardware(
     ctx: AuthContext = Depends(require_session),
 ):
     viewer = (ctx.user.id, ctx.is_admin)
-    return await hardware.search(
+    found = await hardware.search(
         db,
         q=q,
         category=category,
@@ -51,6 +53,9 @@ async def list_hardware(
         cursor=cursor,
         viewer=viewer,
     )
+    mine = await hardware_stock.own_exact(db, ctx.user.id, [i.id for i in found.items])
+    items = [HardwareListed(**i.model_dump(), mine=mine.get(i.id, 0)) for i in found.items]
+    return HardwareListedPage(**found.model_dump(exclude={"items"}), items=items)
 
 
 @router.post("/hardware", response_model=HardwareAddOut, dependencies=_WRITE)
@@ -76,6 +81,63 @@ async def update_hardware(
     viewer = (ctx.user.id, ctx.is_admin)
     await db.commit()
     return await hardware.update(db, settings, viewer, hardware_id, await read_body(request))
+
+
+@router.post(
+    "/hardware/{hardware_id}/sources", response_model=HardwareSourceOut, dependencies=_WRITE
+)
+async def add_source(
+    hardware_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    user_id = ctx.user.id
+    await db.commit()
+    body = await read_body(request)
+    return await hardware.add_source(db, settings, user_id, hardware_id, body)
+
+
+def _own(ctx: AuthContext):
+    admin, user_id = ctx.is_admin, ctx.user.id
+    return lambda creator: admin or creator == user_id
+
+
+@router.patch(
+    "/hardware/{hardware_id}/sources/{source_id}",
+    response_model=HardwareSourceOut,
+    dependencies=_WRITE,
+)
+async def update_source(
+    hardware_id: int,
+    source_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    own = _own(ctx)
+    await db.commit()
+    body = await read_body(request)
+    return await hardware.update_source(db, settings, own, hardware_id, source_id, body)
+
+
+@router.delete(
+    "/hardware/{hardware_id}/sources/{source_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=_WRITE,
+)
+async def delete_source(
+    hardware_id: int,
+    source_id: int,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    deny_over_mcp()
+    await hardware.delete_source(db, settings, _own(ctx), hardware_id, source_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.delete(
@@ -154,12 +216,13 @@ async def put_hardware_file(
     hardware_id: int,
     name: str,
     request: Request,
+    source_id: int | None = None,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_session),
 ):
     viewer = (ctx.user.id, ctx.is_admin)
-    return await hardware_cad.upload(db, settings, viewer, hardware_id, name, request)
+    return await hardware_cad.upload(db, settings, viewer, hardware_id, name, request, source_id)
 
 
 @router.get("/hardware/{hardware_id}/files.zip")
@@ -223,8 +286,9 @@ async def patch_hardware_cad(
 async def get_hardware_cad_mesh(
     hardware_id: int,
     request: Request,
+    source_id: int | None = None,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_session),
 ):
-    return mesh_response(await hardware_cad.mesh(db, settings, hardware_id), request)
+    return mesh_response(await hardware_cad.mesh(db, settings, hardware_id, source_id), request)

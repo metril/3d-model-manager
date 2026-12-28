@@ -1,6 +1,6 @@
 /** "Add" that opens a catalogue search, with a new-entry form and a custom
  * item underneath. */
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { PlusIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useDebouncedValue } from "@/lib/format";
+import { brands } from "@/lib/hardware";
 import { NewHardwareDialog } from "./NewHardwareDialog";
 
 export function HardwarePicker({
@@ -19,7 +20,8 @@ export function HardwarePicker({
   label,
 }: {
   onPick: (hardware: HardwareOut) => void;
-  onCustom: () => void;
+  /** Absent where only catalogue entries make sense. */
+  onCustom?: () => void;
   /** Entries already in the guide, listed first. */
   extra?: { id: string; name: string; detail?: string; onPick: () => void }[];
   label?: ReactNode;
@@ -40,10 +42,15 @@ export function HardwarePicker({
     setSeen(first);
     setSelected(first);
   }
+  const trigger = useRef<HTMLButtonElement>(null);
   const pick = (fn: () => void) => () => {
     setOpen(false);
+    // Where a dialog that `fn` opens gives the focus back to.
+    trigger.current?.focus();
     fn();
   };
+  // Else cmdk takes Enter from these buttons and picks the highlighted entry.
+  const own = (event: KeyboardEvent) => event.key === "Enter" && event.stopPropagation();
 
   return (
     <>
@@ -55,7 +62,7 @@ export function HardwarePicker({
         }}
       >
         <PopoverTrigger asChild>
-          <Button type="button" variant="outline">
+          <Button ref={trigger} type="button" variant="outline">
             <PlusIcon />
             {label ?? t("common.add")}
           </Button>
@@ -74,7 +81,7 @@ export function HardwarePicker({
                 <CommandItem key={hw.id} value={`hw:${hw.id}`} onSelect={pick(() => onPick(hw))} className="justify-between data-[selected=true]:bg-primary/15">
                   <span className="min-w-0 break-words">{hw.name}</span>
                   <span className="shrink-0 text-xs text-muted-foreground">
-                    {[hw.standard, hw.brand].filter(Boolean).join(" · ")}
+                    {[hw.standard, brands(hw)].filter(Boolean).join(" · ")}
                   </span>
                 </CommandItem>
               ))}
@@ -86,14 +93,16 @@ export function HardwarePicker({
             </CommandList>
             <CommandSeparator alwaysRender />
             <div className="p-1">
-              <Button type="button" variant="ghost" className="w-full justify-start" onClick={pick(() => setCreating(true))}>
+              <Button type="button" variant="ghost" className="w-full justify-start" onClick={pick(() => setCreating(true))} onKeyDown={own}>
                 <PlusIcon />
                 {t("guideEditor.newEntry")}
               </Button>
-              <Button type="button" variant="ghost" className="w-full justify-start" onClick={pick(onCustom)}>
-                <PlusIcon />
-                {t("guideEditor.customItem")}
-              </Button>
+              {onCustom && (
+                <Button type="button" variant="ghost" className="w-full justify-start" onClick={pick(onCustom)} onKeyDown={own}>
+                  <PlusIcon />
+                  {t("guideEditor.customItem")}
+                </Button>
+              )}
             </div>
           </Command>
         </PopoverContent>

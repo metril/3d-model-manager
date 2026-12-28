@@ -13,6 +13,13 @@ from app.api.ext_library_assemblies import expected, picture_response, read_body
 from app.api.ext_library_guides import csv_response, ready, whole_guide
 from app.config import Settings, get_settings
 from app.db import get_db
+from app.schemas.builds import (
+    BuildFinishIn,
+    BuildFinishOut,
+    BuildOut,
+    BuildPutIn,
+    FinishedBuilds,
+)
 from app.schemas.guides import (
     GUIDE_MAX_BODY,
     CommentIn,
@@ -29,7 +36,14 @@ from app.schemas.guides import (
     GuideWarningsOut,
 )
 from app.schemas.projects import FromGuideIn, FromGuideOut
-from app.services import guide_comments, guide_progress, guides, projects, step_views
+from app.services import (
+    guide_builds,
+    guide_comments,
+    guide_progress,
+    guides,
+    projects,
+    step_views,
+)
 from app.services.library_ops import session_actor
 
 # Errors carry their ``code``, extras and headers, as the library API's do.
@@ -205,6 +219,83 @@ async def reset_progress(
     ctx: AuthContext = Depends(require_session),
 ):
     await guide_progress.reset(db, settings, session_actor(ctx), revision_id)
+
+
+# One's own build of the model: reading it is enough.
+
+
+async def _build_answer(request: Request, out: BuildOut) -> Response:
+    return await ready(request, *guide_builds.answer(out, request.headers.get("if-none-match")))
+
+
+@router.get("/revisions/{revision_id}/guide/build", response_model=BuildOut)
+async def get_build(
+    revision_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    out = await guide_builds.read(db, settings, session_actor(ctx), revision_id)
+    return await _build_answer(request, out)
+
+
+@router.get("/revisions/{revision_id}/guide/build/to-buy.csv", response_class=Response)
+async def get_to_buy_csv(
+    revision_id: int,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    actor = session_actor(ctx)
+    return csv_response(await guide_builds.to_buy_csv(db, settings, actor, revision_id))
+
+
+@router.get("/revisions/{revision_id}/guide/builds", response_model=FinishedBuilds)
+async def list_finished_builds(
+    revision_id: int,
+    cursor: int | None = None,
+    limit: int = 20,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+):
+    return await guide_builds.finished(db, session_actor(ctx), revision_id, cursor, limit)
+
+
+@router.put("/revisions/{revision_id}/guide/build", response_model=BuildOut)
+async def put_build(
+    revision_id: int,
+    body: BuildPutIn,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    out = await guide_builds.put(db, settings, session_actor(ctx), revision_id, body)
+    return await ready(request, *guide_builds.answer(out, None))
+
+
+@router.post("/revisions/{revision_id}/guide/build/finish", response_model=BuildFinishOut)
+async def finish_build(
+    revision_id: int,
+    body: BuildFinishIn,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    return await guide_builds.finish(db, settings, session_actor(ctx), revision_id, body)
+
+
+@router.post("/guide-builds/{build_id}/undo", response_model=BuildOut)
+async def undo_build(
+    build_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    out = await guide_builds.undo(db, settings, session_actor(ctx), build_id)
+    return await ready(request, *guide_builds.answer(out, None))
 
 
 # Comments: anyone who may write and can read the model.

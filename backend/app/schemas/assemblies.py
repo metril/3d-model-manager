@@ -60,13 +60,16 @@ class _In(BaseModel):
 
 
 class Ref(_In):
-    path: FilePath
-    part: PartKey | None = None
+    path: FilePath = Field(description="File path in the version, as get_version lists it")
+    part: PartKey | None = Field(None, description="Part key from get_parts; null: the whole file")
 
 
 class Placement(_In):
-    position: Vector = [0.0, 0.0, 0.0]
-    rotation: Quaternion = [0.0, 0.0, 0.0, 1.0]
+    position: Vector = Field([0.0, 0.0, 0.0], description="[x,y,z] offset in mm, Z up")
+    rotation: Quaternion = Field(
+        [0.0, 0.0, 0.0, 1.0],
+        description="Unit quaternion [x,y,z,w], applied before the offset",
+    )
 
     @field_validator("rotation")
     @classmethod
@@ -78,26 +81,37 @@ class Placement(_In):
 
 
 class Group(_In):
-    id: ItemId
-    name: ItemName
-    parent: ItemId | None = None
+    id: ItemId = Field(description="Your own id: a-z, 0-9, _ and -, unique among groups")
+    name: ItemName = Field(description="Name to show")
+    parent: ItemId | None = Field(None, description="id of the group it is in; 8 deep at most")
 
 
 class Component(_In):
-    id: ItemId
-    name: ItemName
-    group: ItemId | None = None
-    ref: Ref
+    id: ItemId = Field(
+        description="Your own id: a-z, 0-9, _ and -, unique among components; keep it"
+    )
+    name: ItemName = Field(description="Name to show")
+    group: ItemId | None = Field(None, description="id of an entry in groups")
+    ref: Ref = Field(description="The file or part it shows")
     placements: list[Placement] = Field(
-        default_factory=lambda: [Placement()], min_length=1, max_length=200
+        default_factory=lambda: [Placement()],
+        min_length=1,
+        max_length=200,
+        description="One per copy of the part; 2000 in all",
     )
 
 
 class Move(_In):
-    component: ItemId
-    direction: Vector
-    distance: Annotated[float, Field(ge=0, le=_MAX_LENGTH, allow_inf_nan=False)]
-    step: Annotated[int, Field(ge=1, le=999)] | None = None
+    component: ItemId = Field(description="id of a component; once per view")
+    direction: Vector = Field(description="[x,y,z] way it moves, Z up; any length but zero")
+    distance: Annotated[float, Field(ge=0, le=_MAX_LENGTH, allow_inf_nan=False)] = Field(
+        description="mm moved when fully exploded"
+    )
+    step: Annotated[int, Field(ge=1, le=999)] | None = Field(
+        None,
+        description="Order when stepping through, low first; parts of later steps are hidden "
+        "until their turn",
+    )
 
     @field_validator("direction")
     @classmethod
@@ -109,17 +123,20 @@ class Move(_In):
 
 
 class View(_In):
-    id: ItemId
-    name: ItemName
-    moves: list[Move] = Field(default_factory=list, max_length=500)
+    id: ItemId = Field(description="Your own id, unique among views")
+    name: ItemName = Field(description="Name to show, unique among views")
+    moves: list[Move] = Field(
+        default_factory=list, max_length=500, description="What moves; the rest stays"
+    )
 
 
 class AssemblyIn(_In):
     field_docs: ClassVar[dict[str, str]] = {
-        "groups": "Named groups of components.",
-        "components": "Parts and where they sit.",
-        "views": "Exploded views.",
-        "accept_changed": "Accept referenced files that changed.",
+        "groups": "Named groups of components, to show or hide together.",
+        "components": "Parts and where they sit. At most 500.",
+        "views": "Exploded views. At most 20.",
+        "accept_changed": "Accept referenced files that changed, clearing their changed "
+        "status. Only after checking those parts.",
     }
     groups: list[Group] = Field(default_factory=list, max_length=200)
     components: list[Component] = Field(default_factory=list, max_length=500)
@@ -192,16 +209,16 @@ class DesignSourceIn(_In):
     unmarks the file."""
 
     field_docs: ClassVar[dict[str, str]] = {
-        "marked": "false unmarks the file.",
-        "tool": "CAD tool.",
-        "tool_version": "Its version.",
+        "marked": "false unmarks the file; send nothing else then.",
+        "tool": "CAD tool, such as OpenSCAD.",
+        "tool_version": "Version of the tool.",
         "design_name": "Name of the design.",
         "units": "Units, for information only.",
         "url": "https address of the design. Never fetched.",
         "notes": "Free text.",
-        "parameters": "Design parameters.",
-        "extra": "Other values.",
-        "links": "Files this design produced.",
+        "parameters": "Design parameters, name to text, number or boolean. At most 200.",
+        "extra": "Other values, name to text, number or boolean. At most 200.",
+        "links": "Files of this version that the design produced.",
     }
     marked: bool = True
     tool: _text(100, strip=True) | None = None
@@ -268,4 +285,8 @@ class AssemblyHolesOut(BaseModel):
     holes: list[AssemblyHole]
     pending: list[str] = Field(description="Components still being searched: ask again")
     failed: list[str] = Field(description="Components that cannot be searched")
+    incomplete: list[str] = Field(
+        default_factory=list,
+        description="Components whose search stopped early: they may have more holes than listed",
+    )
     next_cursor: str | None = None

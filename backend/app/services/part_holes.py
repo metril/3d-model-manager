@@ -152,10 +152,14 @@ async def page(
     resolved = await _resolve(db, revision.id, chosen)
 
     keys = {key for _, _, key, _ in resolved if key}
-    stmt = select(PartHoles.blob_hash, PartHoles.part_key, PartHoles.holes).where(
-        PartHoles.blob_hash.in_({k[0] for k in keys}), PartHoles.v == finder.VERSION
-    )
-    stored = {(b, p): holes for b, p, holes in await db.execute(stmt)}
+    stmt = select(
+        PartHoles.blob_hash, PartHoles.part_key, PartHoles.holes, PartHoles.incomplete
+    ).where(PartHoles.blob_hash.in_({k[0] for k in keys}), PartHoles.v == finder.VERSION)
+    stored, cut = {}, set()
+    for blob_hash, part_key, holes, incomplete in await db.execute(stmt):
+        stored[blob_hash, part_key] = holes
+        if incomplete:
+            cut.add((blob_hash, part_key))
     wanted = sorted((k for k in keys if (k[0], k[1]) not in stored), key=lambda k: k[:2])
     version = row.version
     await db.commit()  # the queue needs no connection
@@ -196,4 +200,11 @@ async def page(
         return out, None
 
     found, next_ = await anyio.to_thread.run_sync(collect)
-    return AssemblyHolesOut(holes=found, pending=pending, failed=failed, next_cursor=next_)
+    incomplete = [c["id"] for _, c, key, _ in resolved if key and (key[0], key[1]) in cut]
+    return AssemblyHolesOut(
+        holes=found,
+        pending=pending,
+        failed=failed,
+        incomplete=incomplete,
+        next_cursor=next_,
+    )

@@ -86,6 +86,8 @@ class Actor:
     model_id: int | None = None
     # Re-checks the caller's right to write after a long wait.
     revalidate: Callable[[AsyncSession], Awaitable[None]] | None = None
+    # What the person may see of printers and jobs.
+    view: AuthContext | None = None
 
 
 def key_actor(auth: KeyAuth) -> Actor:
@@ -133,6 +135,7 @@ def key_actor(auth: KeyAuth) -> Actor:
         user_id=user_id,
         can_edit=lambda m: m.created_by_user_id is not None and m.created_by_user_id == user_id,
         can_write="library:write" in auth.ctx.perms,
+        view=auth.ctx,
     )
 
 
@@ -145,6 +148,7 @@ def session_actor(ctx: AuthContext) -> Actor:
             admin or (m.created_by_user_id is not None and m.created_by_user_id == user_id)
         ),
         can_write=ctx.can("library:write"),
+        view=ctx,
     )
 
 
@@ -331,6 +335,19 @@ async def get_model(
     db: AsyncSession, settings: Settings, actor: Actor, model_id: int
 ) -> LibraryModelDetail:
     return _detail(await _load_model(db, actor, model_id), actor)
+
+
+async def cover_file_id(db: AsyncSession, model_id: int) -> int | None:
+    """The file of the model that is its cover, of the current version if there
+    is one. ``None``: no cover, or one that is no file of this model."""
+    return await db.scalar(
+        select(File.id)
+        .join(Revision, File.revision_id == Revision.id)
+        .join(Model, Model.id == Revision.model_id)
+        .where(Model.id == model_id, File.blob_hash == Model.cover_blob_hash)
+        .order_by((Revision.id == Model.current_revision_id).desc(), File.id.desc())
+        .limit(1)
+    )
 
 
 async def _require_category(db: AsyncSession, category_id: int | None) -> None:

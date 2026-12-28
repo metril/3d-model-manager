@@ -83,8 +83,9 @@ def test_broken_and_hostile_meshes():
     assert holes.find(soup, rng.integers(0, 3000, (6000, 3))) == []
     with pytest.raises(holes.TooLarge):
         holes.find(vertices, np.zeros((holes.MAX_FACES + 1, 3), dtype=int))
-    with pytest.raises(holes.TooLarge):
-        holes.find_in(turned(THROUGH), deadline=time.monotonic() - 1)
+    late = holes.find_in(turned(THROUGH), deadline=time.monotonic() - 1)
+    assert late.incomplete and not late
+    assert not holes.find_in(turned(THROUGH)).incomplete
 
 
 def test_the_number_of_holes_is_bounded(monkeypatch):

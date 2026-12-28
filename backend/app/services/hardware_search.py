@@ -4,6 +4,7 @@ and where it sorts, written with the entry. Pure: migrations use it too."""
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from typing import Any
 
 from app.schemas.hardware import thread_form
@@ -77,13 +78,12 @@ def columns(
     spec: dict[str, Any],
     name: str,
     standard: str | None = None,
-    brand: str | None = None,
-    part_number: str | None = None,
+    makers: Iterable[str | None] = (),
 ) -> dict[str, Any]:
     """``search``, ``rank`` (0: a common size) and ``sort_key`` of an entry."""
     variant = spec.get("head") or spec.get("style")
     alias = _ALIASES.get((category, variant)) or _ALIASES.get((category, None), "")
-    said = [name, standard, brand, part_number, spec.get("code"), alias, category]
+    said = [name, standard, *makers, spec.get("code"), alias, category]
     said += [f"{k} {v}" for k, v in (spec.get("fields") or {}).items()]
     found = words(" ".join(t for t in said if t))
     found += [w[3:] for w in found if re.match(r"(din|iso)\d", w)]  # "4762" alone
@@ -95,5 +95,13 @@ def columns(
     common = (not thread or bool(size and 2 <= float(size[1].rstrip(".")) <= 8)) and (
         length is None or 4 <= length <= 40
     )
-    natural = re.sub(r"\d+(\.\d+)?", lambda m: f"{float(m[0]):012.4f}", name.lower())
-    return {"search": f" {' '.join(found)} ", "rank": 0 if common else 1, "sort_key": natural}
+    return {
+        "search": f" {' '.join(found)} ",
+        "rank": 0 if common else 1,
+        "sort_key": natural(name),
+    }
+
+
+def natural(name: str) -> str:
+    """As names sort: M3 x 8 before M3 x 10."""
+    return re.sub(r"\d+(\.\d+)?", lambda m: f"{float(m[0]):012.4f}", name.lower())

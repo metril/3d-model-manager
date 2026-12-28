@@ -260,3 +260,68 @@ async def test_a_step_picture_draws_the_file(env, made, scenes, rds):
         job(*json.loads(json.dumps(args)))
     pieces = [g for g in drawn[0].geometry.values() if len(g.faces) > 100]
     assert pieces, [len(g.faces) for g in drawn[0].geometry.values()]
+
+
+async def test_a_maker_has_its_own_file(env, made, app, rds, make_user, login_as):
+    clip = {"category": "custom", "kind": "Clip", "label": "cable"}  # no size: no shape
+    r = await env.session.post("/api/hardware", json={"items": [{"spec": clip, "brand": "A"}]})
+    item = r.json()["results"][0]["item"]
+    hid, mine = item["id"], item["sources"][0]["id"]
+    other = await login_as(await make_user("member"))
+    url = f"/api/hardware/{hid}"
+    theirs = (await other.post(f"{url}/sources", json={"brand": "B"})).json()["id"]
+    # each changes the files of their own maker only, and not the entry's
+    for session, source_id, status in (
+        (other, mine, 403),
+        (other, None, 403),
+        (env.session, 999999, 404),
+        (other, theirs, 200),
+        (env.session, mine, 200),
+    ):
+        params = {"name": "m3.stl"} | ({} if source_id is None else {"source_id": source_id})
+        r = await session.put(f"{url}/files", params=params, content=made)
+        assert r.status_code == status, (source_id, r.text)
+
+    got = (await env.session.get(url)).json()
+    assert got["cad"] is None and sorted(f["source_id"] for f in got["files"]) == [mine, theirs]
+    cad_ = next(s["cad"] for s in got["sources"] if s["id"] == mine)
+    assert cad_["state"] == "ready" and cad_["mesh_url"].endswith(f"&source_id={mine}")
+    assert (await env.session.get(cad_["mesh_url"])).content[:4] == b"glTF"
+    assert (await env.session.get(f"{url}/cad/mesh")).status_code == 404
+    packed = await env.session.get(f"{url}/files.zip")
+    with zipfile.ZipFile(io.BytesIO(packed.content)) as zf:
+        assert len(set(zf.namelist())) == 2
+
+    keys = await mint(env.session, "library", "inventory")
+    async with connect(app, keys) as client:
+        out, error = await call(
+            client, "set_hardware_cad_pose", hardware_id=hid,
+            pose={"source_id": mine, "seat": [0, 0, 1]},
+        )  # fmt: skip
+        assert error is None and out["pose"]["seat"] == [0, 0, 1], error
+        out, error = await call(
+            client, "get_hardware_cad_upload", hardware_id=hid, filename="b.stl", source_id=mine
+        )
+        assert error is None and out["url"].endswith(f"name=b.stl&source_id={mine}"), error
+        out, error = await call(
+            client, "update_hardware", hardware_id=hid,
+            changes={"source_id": mine, "hole_mm": 2.5},
+        )  # fmt: skip
+        assert error is None and out["sources"][0]["hole_mm"] == 2.5, (out, error)
+        _, error = await call(
+            client, "update_hardware", hardware_id=hid,
+            changes={"source_id": theirs, "hole_mm": 2.5},
+        )  # fmt: skip
+        assert error["status"] == 403, error
+
+    # only the item that names the maker has something to draw
+    doc = document(hid, action(places=[place()]))
+    r = await env.put(doc)
+    assert r.status_code == 422 and "no_shape" in r.text, r.text
+    doc["items"][0]["source_id"] = mine
+    r = await env.put(doc)
+    assert r.status_code == 200, r.text
+    assert r.json()["items"][0]["source"]["cad"]["state"] == "ready"
+    assert (await env.session.delete(f"{url}/sources/{mine}")).status_code == 409
+    assert (await other.delete(f"{url}/sources/{theirs}")).status_code == 204
+    assert [f["source_id"] for f in (await env.session.get(f"{url}/files")).json()] == [mine]

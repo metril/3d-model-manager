@@ -22,6 +22,7 @@ import {
   LayoutDashboard,
   ListChecks,
   ListOrdered,
+  Nut,
   Package,
   Plug,
   Plus,
@@ -107,6 +108,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: "Inventory",
     items: [
       { to: "/inventory/spools", label: "Spools", icon: Package },
+      { to: "/inventory/hardware", label: "Hardware", icon: Nut },
       { to: "/inventory/materials", label: "Materials", icon: Beaker, perm: "inventory:write" },
       { to: "/inventory/profiles", label: "Profiles & recipes", icon: Wrench },
     ],

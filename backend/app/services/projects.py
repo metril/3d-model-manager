@@ -17,20 +17,22 @@ from pathlib import Path
 
 import anyio
 from fastapi import HTTPException, status
-from sqlalchemy import case, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.archives import can_write
 from app.api.deps import AuthContext, require_owner_or_admin, visible_jobs
 from app.config import Settings
+from app.models import HardwareItem, HardwareSource
 from app.models.audit_log import AuditLog
-from app.models.enums import ArchiveResult, PrintResult, QueueState
-from app.models.library import File, Model, Print, PrintQueueEntry, Revision
+from app.models.enums import ArchiveResult, QueueState
+from app.models.library import File, Model, PrintQueueEntry, Revision
 from app.models.printing import PrintArchive, PrintJob
 from app.models.projects import Project, ProjectAttachment, ProjectEvent, ProjectItem
 from app.schemas import projects as s
+from app.schemas.hardware import HardwareSourceOut
 from app.schemas.queue import QueueEnqueueIn
-from app.services import guides, library
+from app.services import guides, hardware, hardware_match, library, print_match
 from app.services import queue as queue_service
 from app.services import tags as tags_svc
 from app.services.library_ops import Actor
@@ -83,29 +85,16 @@ async def log(
 
 
 @dataclass
-class _Arc:
-    id: int
-    model_id: int | None
-    plate: int | None
-    duration_s: int | None
-    filament_g: float | None
-    total_cost: float | None
-    explicit: bool
-    result: str
-    created_at: datetime
-    print_job_id: int  # this run's job
-    latest: bool  # the run the archive row itself describes
-    file_ids: frozenset[int] = frozenset()  # the file sent and the one it was sliced from
-
-
-@dataclass
 class _Rollup:
     items: list[ProjectItem]
     models: dict[int, Model]
     files: dict[int, File]
     done: dict[int, int] = field(default_factory=dict)
     queued: dict[int, int] = field(default_factory=dict)
-    arcs: dict[int, list[_Arc]] = field(default_factory=dict)  # item id -> archives
+    arcs: dict[int, list[tuple[print_match.Run, int]]] = field(default_factory=dict)  # by item id
+    # by item id, purchased: what fits, and this line's share of it
+    stock: dict[int, tuple[hardware_match.Found, Decimal]] = field(default_factory=dict)
+    sources: dict[int, HardwareSourceOut] = field(default_factory=dict)  # by id
 
 
 def _matches(item: ProjectItem, model_id: int | None, plate: int | None, files) -> bool:
@@ -116,98 +105,20 @@ def _matches(item: ProjectItem, model_id: int | None, plate: int | None, files) 
     )
 
 
-async def _file_families(db: AsyncSession, ids: set[int]) -> dict[int, frozenset[int]]:
-    """Each file id with the id it was sliced from, if any."""
-    if not ids:
-        return {}
-    rows = await db.execute(select(File.id, File.source_meta).where(File.id.in_(ids)))
-    out = {}
-    for fid, meta in rows:
-        src = ((meta or {}).get("sliced_from") or {}).get("file_id")
-        out[fid] = frozenset({fid, src} - {None})
-    return out
-
-
 async def _completed_archives(
     db: AsyncSession, project: Project, model_ids: set[int], ctx: AuthContext | None = None
-) -> list[_Arc]:
-    """One row per run (a reprint folded into an earlier archive is its own run),
-    newest first; an archive with no logged run counts once."""
-    eff = func.coalesce(PrintArchive.result_override, PrintArchive.result)
-    run_job = func.coalesce(Print.print_job_id, PrintArchive.print_job_id)
-    # The later of when the run printed and, for the archive's own run, when it was archived.
-    ran_at = func.greatest(
-        Print.printed_at, case((run_job == PrintArchive.print_job_id, PrintArchive.created_at))
-    )
-    cond = PrintArchive.project_id == project.id
-    if model_ids:
-        cond = cond | (
-            PrintArchive.project_id.is_(None)
-            & PrintArchive.model_id.in_(model_ids)
-            & (ran_at >= project.created_at)
-        )
-    stmt = (
-        select(
-            PrintArchive,
-            Print,
-            eff.label("eff"),
-            run_job.label("run_job"),
-            ran_at.label("ran_at"),
-            PrintJob.file_id,
-        )
-        .outerjoin(
-            Print,
-            (Print.archive_id == PrintArchive.id)
-            | (Print.archive_id.is_(None) & (Print.print_job_id == PrintArchive.print_job_id)),
-        )
-        .outerjoin(PrintJob, PrintJob.id == run_job)
-        .where(cond)
-        .order_by(ran_at.desc(), PrintArchive.id.desc(), Print.id.desc())
-    )
-    visible = visible_jobs(ctx) if ctx is not None else None
-    if visible is not None:
-        stmt = stmt.where(visible)
-    rows = (await db.execute(stmt)).all()
-    job_ids = {r.run_job for r in rows}
-    queued_from: dict[int, set[int]] = {}
-    if job_ids:
-        for job_id, file_id, sliced_id in await db.execute(
-            select(
-                PrintQueueEntry.print_job_id,
-                PrintQueueEntry.file_id,
-                PrintQueueEntry.sliced_file_id,
-            ).where(PrintQueueEntry.print_job_id.in_(job_ids))
-        ):
-            queued_from.setdefault(job_id, set()).update({file_id, sliced_id} - {None})
-    families = await _file_families(db, {r.file_id for r in rows if r.file_id is not None})
-    out = []
-    for a, run, res, job_id, when, file_id in rows:
-        latest = job_id == a.print_job_id
-        if latest:
-            result = str(res.value if hasattr(res, "value") else res)
-        else:
-            ok = run is not None and run.result == PrintResult.SUCCESS
-            result = (ArchiveResult.COMPLETED if ok else ArchiveResult.FAILED).value
-        duration = a.duration_s
-        if not latest:
-            duration = run.duration_min * 60 if run and run.duration_min is not None else None
-        out.append(
-            _Arc(
-                a.id,
-                a.model_id,
-                a.plate,
-                duration,
-                run.filament_g if run else None,
-                run.total_cost if run else None,
-                a.project_id is not None,
-                result,
-                when,
-                job_id,
-                latest,
-                families.get(file_id, frozenset()) | queued_from.get(job_id, set()),
-            )
-        )
-    return out
+) -> list[print_match.Run]:
+    """The project's runs: those linked to it, and its models' since it began."""
+
+    own = PrintArchive.project_id == project.id
+    if not model_ids:
+        return await print_match.runs(db, own, ctx)
+    theirs = PrintArchive.project_id.is_(None) & PrintArchive.model_id.in_(model_ids)
+
+    def since_it_began(a: PrintArchive, ran_at: datetime | None) -> bool:
+        return a.project_id == project.id or (ran_at is not None and ran_at >= project.created_at)
+
+    return await print_match.runs(db, own | theirs, ctx, since_it_began)
 
 
 async def _parts(db: AsyncSession, project_id: int) -> list[ProjectItem]:
@@ -224,12 +135,34 @@ async def _parts(db: AsyncSession, project_id: int) -> list[ProjectItem]:
 
 
 def _count_done(
-    parts: list[ProjectItem], runs: list[_Arc]
-) -> tuple[dict[int, int], dict[int, list[_Arc]]]:
+    parts: list[ProjectItem], runs: list[print_match.Run], rows: dict
+) -> tuple[dict[int, int], dict[int, list[tuple[print_match.Run, int]]]]:
+    """Copies done per line, and ``(run, copies)`` for each run a line took.
+    Every part recorded on a run's plate goes to the lines naming its file;
+    a run none of them takes counts once, for one line."""
     done: dict[int, int] = {}
-    arcs: dict[int, list[_Arc]] = {}
+    arcs: dict[int, list[tuple[print_match.Run, int]]] = {}
+
+    def give(item_id: int, run: print_match.Run, copies: int) -> None:
+        done[item_id] = done.get(item_id, 0) + copies
+        arcs.setdefault(item_id, []).append((run, copies))
+
     for a in runs:
         if a.result != ArchiveResult.COMPLETED.value:
+            continue
+        taken = False
+        for (fid, key), count in print_match.parts_on(rows, a.printed, a.plate).items():
+            if key is not None:  # one of several parts in a file: not the file itself
+                continue
+            cands = [
+                i for i in parts if i.file_id == fid and _matches(i, a.model_id, a.plate, {fid})
+            ]
+            cands.sort(key=lambda i: (i.plate is None, done.get(i.id, 0) >= i.quantity))
+            rooms = [(i.id, i.quantity - done.get(i.id, 0)) for i in cands]
+            for item_id, copies in print_match.spread(rooms, count):
+                give(item_id, a, copies)
+                taken = True
+        if taken:
             continue
         # A hand-linked run whose file is unknown still counts for its model.
         files = a.file_ids or ({i.file_id for i in parts} if a.explicit else set())
@@ -240,9 +173,7 @@ def _count_done(
         cands.sort(
             key=lambda i: (i.plate is None, i.file_id is None, done.get(i.id, 0) >= i.quantity)
         )
-        tgt = cands[0]
-        done[tgt.id] = done.get(tgt.id, 0) + 1
-        arcs.setdefault(tgt.id, []).append(a)
+        give(cands[0].id, a, 1)
     return done, arcs
 
 
@@ -292,15 +223,17 @@ async def _count_queued(
             continue
         theirs = await _parts(db, p.id)
         runs = await _completed_archives(db, p, {i.model_id for i in theirs})
-        competing.append((p, theirs, _count_done(theirs, runs)[0]))
-    families = await _file_families(
+        rows = await print_match.plate_rows(db, {f for a in runs for f in a.printed})
+        competing.append((p, theirs, _count_done(theirs, runs, rows)[0]))
+    families = await print_match.file_families(
         db, {f for e in entries for f in (e.file_id, e.sliced_file_id) if f is not None}
     )
+    rows = await print_match.plate_rows(db, {f for fs in families.values() for f in fs})
     queued: dict[int, int] = {}
-    # Entries with a known owner take their room first.
-    for e in sorted(entries, key=lambda e: e.id not in owner):
-        files = families.get(e.file_id, frozenset()) | families.get(e.sliced_file_id, frozenset())
-        cands = [
+
+    def best(e: PrintQueueEntry, files, fid: int | None = None) -> list[tuple]:
+        """The lines ``e`` may go to, best first (those naming ``fid`` only, if given)."""
+        return sorted(
             (
                 got.get(i.id, 0) + queued.get(i.id, 0) >= i.quantity,
                 rank,
@@ -308,14 +241,27 @@ async def _count_queued(
                 i.file_id is None,
                 n,
                 i.id,
+                i.quantity - got.get(i.id, 0) - queued.get(i.id, 0),
             )
             for rank, (p, items, got) in enumerate(competing)
             if owner.get(e.id, p.id) == p.id
             for n, i in enumerate(items)
-            if _matches(i, e.model_id, e.plate or 1, files)
-        ]
-        if cands:
-            item_id = min(cands)[-1]
+            if (fid is None or i.file_id == fid) and _matches(i, e.model_id, e.plate or 1, files)
+        )
+
+    # Entries with a known owner take their room first.
+    for e in sorted(entries, key=lambda e: e.id not in owner):
+        files = families.get(e.file_id, frozenset()) | families.get(e.sliced_file_id, frozenset())
+        printed = [f for f in (e.sliced_file_id, e.file_id) if f is not None]
+        taken = False
+        for (fid, key), count in print_match.parts_on(rows, printed, e.plate).items():
+            if key is None:
+                rooms = [(c[-2], c[-1]) for c in best(e, {fid}, fid)]
+                for item_id, n in print_match.spread(rooms, count * e.copies):
+                    queued[item_id] = queued.get(item_id, 0) + n
+                    taken = True
+        if not taken and (cands := best(e, files)):
+            item_id = cands[0][-2]
             queued[item_id] = queued.get(item_id, 0) + e.copies
     return {i.id: queued.get(i.id, 0) for i in parts}
 
@@ -354,11 +300,43 @@ async def _rollup(db: AsyncSession, project: Project, ctx: AuthContext | None = 
     )
     r = _Rollup(items, models, files)
     runs = await _completed_archives(db, project, mids, ctx)
-    r.done, r.arcs = _count_done(parts, runs)
+    rows = await print_match.plate_rows(db, {f for a in runs for f in a.printed})
+    r.done, r.arcs = _count_done(parts, runs, rows)
     if mids:
         finished = {a.print_job_id for a in runs}
         r.queued = await _count_queued(db, project, parts, r.done, finished)
     return r
+
+
+async def _makers(db: AsyncSession, r: _Rollup) -> None:
+    ids = {i.source_id for i in r.items if i.source_id is not None}
+    if ids:
+        rows = await db.scalars(select(HardwareSource).where(HardwareSource.id.in_(ids)))
+        r.sources = {s.id: hardware.source_out(s) for s in rows}
+
+
+async def _stock(db: AsyncSession, project: Project, r: _Rollup) -> None:
+    """What the owner has of the purchased lines, handed out in line order.
+    Nothing is reserved: two projects may count the same parts."""
+    await _makers(db, r)
+    lines = [i for i in r.items if i.kind == "purchased" and i.hardware_id is not None]
+    owner = project.created_by_user_id
+    if not lines:
+        return
+    wanted = [(i.hardware_id, i.source_id) for i in lines]
+    found = {} if owner is None else await hardware_match.matching_ids(db, owner, wanted)
+    fits = [found.get(w) or hardware_match.Found() for w in wanted]
+    needs = [Decimal(max(0, i.quantity - i.acquired)) for i in lines]
+    shares = hardware_match.allocate(list(zip(needs, fits, strict=True)))
+    for i, fit, kept in zip(lines, fits, shares, strict=True):
+        r.stock[i.id] = fit, sum((n for _, n in kept), Decimal(0))
+
+
+def _to_buy(i: ProjectItem, r: _Rollup) -> float | None:
+    if i.kind != "purchased":
+        return None
+    assigned = r.stock[i.id][1] if i.id in r.stock else 0
+    return float(max(0, i.quantity - i.acquired - assigned))
 
 
 def _item_out(i: ProjectItem, r: _Rollup) -> s.ItemOut:
@@ -366,6 +344,7 @@ def _item_out(i: ProjectItem, r: _Rollup) -> s.ItemOut:
     f = r.files.get(i.file_id) if i.file_id else None
     done = r.done.get(i.id, 0)
     queued = r.queued.get(i.id, 0)
+    fit, assigned = r.stock.get(i.id, (None, None))
     unit = float(i.unit_cost) if i.unit_cost is not None else None
     return s.ItemOut(
         id=i.id,
@@ -387,6 +366,12 @@ def _item_out(i: ProjectItem, r: _Rollup) -> s.ItemOut:
         line_cost=None if unit is None or i.kind == "part" else round(unit * i.quantity, 2),
         url=i.url,
         notes=i.notes,
+        hardware_id=i.hardware_id,
+        source=r.sources.get(i.source_id),
+        have=fit.made_of() if fit else [],
+        have_total=float(fit.total()) if fit else None,
+        assigned=None if assigned is None else float(assigned),
+        to_buy=_to_buy(i, r),
     )
 
 
@@ -409,20 +394,34 @@ def _progress(r: _Rollup) -> s.ProgressOut:
 
 
 def _cost(r: _Rollup) -> s.CostRollup:
-    g = t = cost = 0.0
+    """A run feeding several lines is counted once, shared by copies."""
+    runs: dict[int, tuple[print_match.Run, int]] = {}  # -> the run, its copies here
+    for arcs in r.arcs.values():
+        for a, n in arcs:
+            runs[id(a)] = (a, runs.get(id(a), (a, 0))[1] + n)
+    g = sum(a.filament_g or 0 for a, _ in runs.values())
+    t = sum(a.duration_s or 0 for a, _ in runs.values())
+    cost = sum(a.total_cost or 0 for a, _ in runs.values())
     est = 0.0
+    unpriced: list[s.UnpricedOut] = []
     for i in r.items:
-        if i.kind != "part":
-            continue
         arcs = r.arcs.get(i.id, [])
-        g += sum(a.filament_g or 0 for a in arcs)
-        t += sum(a.duration_s or 0 for a in arcs)
-        c = sum(a.total_cost or 0 for a in arcs)
-        cost += c
-        priced = [a for a in arcs if a.total_cost is not None]
-        if priced:
-            avg = sum(a.total_cost or 0 for a in priced) / len(priced)
-            est += avg * max(0, i.quantity - len(arcs))
+        reason = None
+        if i.kind == "part":
+            priced = [(a, n) for a, n in arcs if a.total_cost is not None]
+            if priced:
+                share = sum((a.total_cost or 0) * n / runs[id(a)][1] for a, n in priced)
+                avg = share / sum(n for _, n in priced)
+                est += avg * max(0, i.quantity - r.done.get(i.id, 0))
+            if len(priced) < len(arcs):
+                reason = "no_cost"
+        elif i.unit_cost is None:
+            reason = "no_price"
+        if reason:
+            model = r.models.get(i.model_id) if i.model_id else None
+            kind = "part" if i.kind == "part" else "item"
+            name = i.name or (model.name if model else "")
+            unpriced.append(s.UnpricedOut(kind=kind, id=i.id, name=name, reason=reason))
     buy = sum(float(i.unit_cost or 0) * i.quantity for i in r.items if i.kind == "purchased")
     return s.CostRollup(
         filament_g=round(g, 1),
@@ -431,6 +430,8 @@ def _cost(r: _Rollup) -> s.CostRollup:
         purchased_cost=round(buy, 2),
         total_cost=round(cost + buy, 2),
         estimated_remaining_cost=round(est, 2),
+        complete=not unpriced,
+        unpriced=unpriced,
     )
 
 
@@ -500,6 +501,7 @@ async def to_summary(
 
 async def to_out(db: AsyncSession, p: Project, ctx: AuthContext | None = None) -> s.ProjectOut:
     r = await _rollup(db, p, ctx)
+    await _stock(db, p, r)
     return s.ProjectOut(
         **await _summary_fields(db, p, r),
         notes=p.notes,
@@ -651,6 +653,18 @@ async def _validate_part(db: AsyncSession, model_id: int | None, file_id: int | 
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "file is not on that model")
 
 
+async def _check_hardware(db: AsyncSession, hardware_id: int | None, source_id: int | None) -> None:
+    """The entry exists, and the maker is one of its."""
+    refused = status.HTTP_422_UNPROCESSABLE_CONTENT
+    if hardware_id is not None and await db.get(HardwareItem, hardware_id) is None:
+        raise HTTPException(refused, f"no hardware {hardware_id}")
+    if source_id is None:
+        return
+    source = await db.get(HardwareSource, source_id)
+    if source is None or source.hardware_id != hardware_id:
+        raise HTTPException(refused, f"no maker {source_id} of this part")
+
+
 async def add_item(
     db: AsyncSession, ctx: AuthContext, project_id: int, payload: s.ItemIn
 ) -> ProjectItem:
@@ -659,7 +673,12 @@ async def add_item(
         await _validate_part(db, payload.model_id, payload.file_id)
     elif not (payload.name or "").strip():
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "purchased item needs a name")
+    bought = payload.kind == "purchased"
+    if bought:
+        await _check_hardware(db, payload.hardware_id, payload.source_id)
     item = ProjectItem(
+        hardware_id=payload.hardware_id if bought else None,
+        source_id=payload.source_id if bought else None,
         project_id=p.id,
         kind=payload.kind,
         position=await _next_position(db, p.id),
@@ -749,6 +768,8 @@ def _guide_entries(guide: guides.Context, copies: int) -> dict[str, dict]:
             "unit_cost": None,
             "url": None,
             "notes": part.print_notes,
+            "hardware_id": None,
+            "source_id": None,
         }
     for item in guide.items:
         name = item.name or item.id
@@ -762,6 +783,8 @@ def _guide_entries(guide: guides.Context, copies: int) -> dict[str, dict]:
             "unit_cost": None if cost is None else round(cost, 2),
             "url": item.url,
             "notes": item.notes,
+            "hardware_id": item.hardware.id if item.hardware else None,
+            "source_id": item.source.id if item.source else None,
         }
     return out
 
@@ -812,7 +835,9 @@ async def add_from_guide(
             )
             added += 1
             continue
-        changes = {k: values[k] for k in ("name", "file_id", "quantity")}
+        changes = {
+            k: values[k] for k in ("name", "file_id", "quantity", "hardware_id", "source_id")
+        }
         before = item.guide_values or {}
         for key in _HAND_EDITED:
             if _stored(item, key) == before.get(key):
@@ -863,6 +888,14 @@ async def patch_item(
         if f in ("quantity", "acquired") and v is None:
             continue
         setattr(i, f, v)
+    if i.kind == "purchased" and sent & {"hardware_id", "source_id"}:
+        hardware_id = payload.hardware_id if "hardware_id" in sent else i.hardware_id
+        source_id = payload.source_id if "source_id" in sent else i.source_id
+        # Another part: the maker goes unless one is named with it.
+        if hardware_id != i.hardware_id and "source_id" not in sent:
+            source_id = None
+        await _check_hardware(db, hardware_id, source_id)
+        i.hardware_id, i.source_id = hardware_id, source_id
     await log(
         db, ctx, p, "bom_update", f"Updated BOM item {i.name or i.model_id}", {"item_id": i.id}
     )
@@ -886,6 +919,7 @@ async def delete_item(db: AsyncSession, ctx: AuthContext, project_id: int, item_
 async def item_out(db: AsyncSession, project_id: int, item_id: int) -> s.ItemOut:
     p = await get_or_404(db, project_id)
     r = await _rollup(db, p)
+    await _stock(db, p, r)
     return _item_out(next(i for i in r.items if i.id == item_id), r)
 
 
@@ -1122,6 +1156,8 @@ async def _copy_items(db: AsyncSession, src: Project, dst: Project) -> None:
                 url=i.url,
                 notes=i.notes,
                 guide_model_id=i.guide_model_id,
+                hardware_id=i.hardware_id,
+                source_id=i.source_id,
                 guide_ref=i.guide_ref,
                 guide_values=i.guide_values,
             )
@@ -1255,6 +1291,16 @@ async def queue_remaining(
 # ---------------------------------------------------------------- export
 
 
+def _made_of(item: s.ItemOut) -> str:
+    """``100 ruthex; 40 maker not known, brass``."""
+    parts = []
+    for h in item.have:
+        maker = hardware.maker(h.source) or "maker not known"
+        material = f", {h.material}" if h.material else ""
+        parts.append(f"{h.quantity:.10g} {maker}{material}")
+    return "; ".join(parts)
+
+
 def bom_csv(out: s.ProjectOut) -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
@@ -1272,6 +1318,11 @@ def bom_csv(out: s.ProjectOut) -> str:
             "line_cost",
             "url",
             "notes",
+            "have_in_total",
+            "have_made_of",
+            "assigned_here",
+            "to_buy",
+            "maker",
         ]
     )
     for i in out.items:
@@ -1288,6 +1339,11 @@ def bom_csv(out: s.ProjectOut) -> str:
             "" if i.line_cost is None else i.line_cost,
             i.url or "",
             i.notes or "",
+            "" if i.have_total is None else i.have_total,
+            csv_safe(_made_of(i)),
+            "" if i.assigned is None else i.assigned,
+            "" if i.to_buy is None else i.to_buy,
+            hardware.maker(i.source),
         ]
         w.writerow([csv_safe(v) if isinstance(v, str) else v for v in row])
     return buf.getvalue()

@@ -1,12 +1,19 @@
-import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useDeleteGuideComment, usePatchGuideComment } from "@/api/guideComments";
 import type { GuideComment } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
+import { ROW_LINE } from "@/components/ui/row-line";
+import { cn } from "@/lib/utils";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime, formatRelativeTime } from "@/lib/format";
+
+/** A comment's text being changed, and as it was when that began. */
+export interface CommentEdit {
+  text: string;
+  was: string;
+}
 
 /** One comment. Its text is shown as written: never markup. */
 export function CommentItem({
@@ -14,30 +21,27 @@ export function CommentItem({
   comment,
   where,
   onWhere,
-  onDirty,
+  edit,
+  onEdit,
 }: {
   revisionId: number;
   comment: GuideComment;
   /** The step it is on, in the whole guide's list. */
   where?: string;
   onWhere?: () => void;
-  onDirty: (id: number, dirty: boolean) => void;
+  /** Absent: not being edited. */
+  edit?: CommentEdit;
+  onEdit: (id: number, edit: CommentEdit | null) => void;
 }) {
   const { t } = useTranslation();
   const patch = usePatchGuideComment(revisionId);
   const remove = useDeleteGuideComment(revisionId);
-  /** `null`: not being edited. */
-  const [draft, setDraft] = useState<string | null>(null);
-  const dirty = draft !== null && draft !== comment.body;
-  useEffect(() => {
-    onDirty(comment.id, dirty);
-    return () => onDirty(comment.id, false);
-  }, [comment.id, dirty, onDirty]);
+  const draft = edit?.text ?? null;
   const resolved = comment.resolved_at !== null;
   const name = (who: GuideComment["author"]) => who?.name ?? t("guideComments.someone");
 
   return (
-    <li className="space-y-1 border-b border-border/50 py-3 last:border-0">
+    <li className={cn(ROW_LINE, "space-y-1 py-3")}>
       {where &&
         (onWhere ? (
           <button
@@ -64,7 +68,7 @@ export function CommentItem({
           autoFocus
           maxLength={2000}
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => onEdit(comment.id, { was: edit!.was, text: e.target.value })}
         />
       )}
       {resolved && (
@@ -79,11 +83,17 @@ export function CommentItem({
               type="button"
               size="sm"
               disabled={!draft.trim() || patch.isPending}
-              onClick={() => patch.mutate({ id: comment.id, body: draft.trim() }, { onSuccess: () => setDraft(null) })}
+              onClick={() =>
+                // Not `mutate`'s callback: the row may be gone by the answer.
+                void patch.mutateAsync({ id: comment.id, body: draft.trim() }).then(
+                  () => onEdit(comment.id, null),
+                  () => {},
+                )
+              }
             >
               {t("common.save")}
             </Button>
-            <Button type="button" variant="ghost" size="sm" onClick={() => setDraft(null)}>
+            <Button type="button" variant="ghost" size="sm" onClick={() => onEdit(comment.id, null)}>
               {t("common.cancel")}
             </Button>
           </>
@@ -101,7 +111,7 @@ export function CommentItem({
               </Button>
             )}
             {comment.can_edit && (
-              <Button type="button" variant="ghost" size="sm" onClick={() => setDraft(comment.body)}>
+              <Button type="button" variant="ghost" size="sm" onClick={() => onEdit(comment.id, { text: comment.body, was: comment.body })}>
                 {t("common.edit")}
               </Button>
             )}

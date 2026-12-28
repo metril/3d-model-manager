@@ -379,7 +379,7 @@ export function SpoolForm({
                   />
                 )}
               </SettingsRow>
-              <div className="col-span-2 flex items-center justify-between gap-2 border-b border-border/50 py-1.5">
+              <div className="col-span-2 flex items-center justify-between gap-2 border-b border-border py-1.5">
                 <span className="min-w-0 truncate font-mono text-xs tabular-nums text-muted-foreground">
                   {weighedUsed != null ? t("spoolForm.weighedUsed", { g: weighedUsed.toFixed(1) }) : ""}
                 </span>

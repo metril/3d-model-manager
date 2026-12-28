@@ -3,7 +3,7 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/r
 
 import { api } from "@/api/client";
 import { appendTagParams, type TagMode } from "@/api/tags";
-import type { GuideProjectCounts, TagRef } from "@/api/types";
+import type { GuideProjectCounts, HardwareHave, HardwareSource, TagRef, Unpriced } from "@/api/types";
 
 export type ProjectStatus = "planning" | "active" | "on_hold" | "completed" | "archived";
 export const PROJECT_STATUSES: ProjectStatus[] = ["planning", "active", "on_hold", "completed", "archived"];
@@ -28,6 +28,17 @@ export interface ProjectItem {
   line_cost: number | null;
   url: string | null;
   notes: string | null;
+  /** Purchased: the catalogue entry it is, and the maker if only that one. */
+  hardware_id: number | null;
+  source: HardwareSource | null;
+  /** All of the owner's stock that fits, by maker and material. */
+  have: HardwareHave[];
+  /** Sum of `have`; `null`: no catalogue entry. */
+  have_total: number | null;
+  /** This line's share of it, so no part counts twice in a project. */
+  assigned: number | null;
+  /** Purchased lines only. */
+  to_buy: number | null;
 }
 
 export interface CostRollup {
@@ -37,6 +48,10 @@ export interface CostRollup {
   purchased_cost: number;
   total_cost: number;
   estimated_remaining_cost: number;
+  /** Nothing is `unpriced`. */
+  complete: boolean;
+  /** `id` is the project item's. */
+  unpriced: Unpriced<number>[];
 }
 
 export interface ProjectProgress {
@@ -136,6 +151,8 @@ export interface ItemBody {
   unit_cost?: number | null;
   url?: string | null;
   notes?: string | null;
+  hardware_id?: number | null;
+  source_id?: number | null;
 }
 
 export const projectsQueryOptions = (filters: ProjectFilters = {}) => {

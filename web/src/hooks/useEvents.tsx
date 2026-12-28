@@ -11,7 +11,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { api } from "@/api/client";
-import { refreshGuideComments } from "@/api/guideComments";
+import { guideCommentsChanged } from "@/api/guideComments";
 import { hardwareChanged, outlineKey, progressKey, warningsKey } from "@/api/guides";
 import type { AppEvent } from "@/api/types";
 import i18n from "@/i18n";
@@ -34,7 +34,8 @@ export const RECONNECT_MAX_MS = 30_000;
 const RESYNC_KEYS = [
   "queue", "jobs", "models", "printers", "print-jobs",
   "archives", "spools", "imports", "scan", "revisions", "slice-job", "orcaslicer", "guide-progress", "guide-comments",
-  "guide-warnings",
+  "guide-warnings", "hardware", "guide-build",
+  "hardware-stock", "projects",
 ];
 
 export function EventsProvider({ children }: { children: ReactNode }) {
@@ -83,6 +84,7 @@ export function EventsProvider({ children }: { children: ReactNode }) {
         // the job list / printer status", so it's a plain invalidation with
         // no listener fan-out.
         if (parsed.type === "print_job.updated") {
+          void queryClient.invalidateQueries({ queryKey: ["guide-build"] });
           void queryClient.invalidateQueries({ queryKey: ["print-jobs"] });
           // `["printers"]` prefix-matches `["printers", "overview"]` under
           // react-query's default partial matching -- the overview (which
@@ -98,6 +100,7 @@ export function EventsProvider({ children }: { children: ReactNode }) {
         // A slice (queue entry or standalone job) changed state: refresh the
         // queue and the followed job; a finished one also adds a file.
         if (parsed.type === "slice.updated") {
+          void queryClient.invalidateQueries({ queryKey: ["guide-build"] });
           void queryClient.invalidateQueries({ queryKey: ["queue"] });
           if (parsed.slice_job_id) {
             void queryClient.invalidateQueries({ queryKey: ["slice-job", parsed.slice_job_id] });
@@ -141,12 +144,13 @@ export function EventsProvider({ children }: { children: ReactNode }) {
         // settling refetches.
         if (parsed.type === "guide_progress.updated") {
           const key = progressKey(parsed.revision_id);
+          void queryClient.invalidateQueries({ queryKey: ["guide-build"], predicate: (q) => q.queryKey[2] === parsed.revision_id });
           if (!queryClient.isMutating({ mutationKey: key })) void queryClient.invalidateQueries({ queryKey: key });
           return;
         }
 
         if (parsed.type === "guide.comments_changed") {
-          void refreshGuideComments(queryClient, parsed.revision_id);
+          void guideCommentsChanged(queryClient, parsed);
           return;
         }
 
@@ -158,6 +162,27 @@ export function EventsProvider({ children }: { children: ReactNode }) {
 
         if (parsed.type === "hardware.updated") {
           void hardwareChanged(queryClient, parsed.ids);
+          void queryClient.invalidateQueries({ queryKey: ["guide-build"] });
+          // Open searches: those on screen are read again, the rest when opened.
+          void queryClient.invalidateQueries({ queryKey: ["hardware"] });
+          return;
+        }
+
+        if (parsed.type === "hardware_stock.updated") {
+          // Anyone's: projects show their owner's stock. "hardware" has one's own counts.
+          for (const key of ["hardware-stock", "hardware", "guide-build", "projects"]) {
+            void queryClient.invalidateQueries({ queryKey: [key] });
+          }
+          return;
+        }
+
+        if (parsed.type === "guide_build.updated" || parsed.type === "plate_parts.read") {
+          void queryClient.invalidateQueries({ queryKey: ["guide-build", parsed.model_id] });
+          return;
+        }
+
+        if (parsed.type === "queue.updated") {
+          for (const id of parsed.model_ids) void queryClient.invalidateQueries({ queryKey: ["guide-build", id] });
           return;
         }
 

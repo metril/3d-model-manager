@@ -9,8 +9,9 @@ vi.mock("@tanstack/react-router", () => ({
   getRouteApi: () => ({ useParams: () => ({ slug: "lamp" }) }),
   Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
 }));
+const { files } = vi.hoisted(() => ({ files: [] as object[] }));
 vi.mock("@/api/library", () => ({
-  useModel: () => ({ data: { slug: "lamp", name: "Lamp", current_revision: { id: 3, files: [] } } }),
+  useModel: () => ({ data: { slug: "lamp", name: "Lamp", current_revision: { id: 3, files } } }),
 }));
 
 afterEach(() => vi.unstubAllGlobals());
@@ -77,4 +78,32 @@ it("offers the print dialog once every step and picture is in or has failed", as
   // The one that failed is left out, its text kept.
   expect(screen.queryByAltText("do Two")).toBeNull();
   expect(screen.getByText("do Two")).toBeInTheDocument();
+});
+
+it("prints a step that lists one photo twice", async () => {
+  const print = vi.fn();
+  vi.stubGlobal("print", print);
+  URL.createObjectURL = () => "blob:picture";
+  URL.revokeObjectURL = () => {};
+  vi.spyOn(HTMLImageElement.prototype, "complete", "get").mockReturnValue(true);
+  files.push({ id: 7, rel_path: "a.jpg", kind: "image" });
+  const twice = { ...step("1", "One"), actions: [], photos: [{ path: "a.jpg" }, { path: "a.jpg" }] };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) => {
+      const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body)));
+      if (url.endsWith("/outline")) return json({ ...outline, sections: [{ id: "s", title: "Frame", steps: [twice] }] });
+      if (url.includes("/guide/steps")) return json({ version: 1, next_cursor: null, steps: [twice] });
+      return json({});
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <GuidePrintPage />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(document.querySelectorAll("img")).toHaveLength(2));
+  document.querySelectorAll("img").forEach((img) => fireEvent.load(img));
+  await waitFor(() => expect(print).toHaveBeenCalledTimes(1));
+  files.length = 0;
 });

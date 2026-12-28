@@ -1,4 +1,5 @@
 /** The parts lists on paper, with a box to tick by hand. */
+import { withMaker } from "@/lib/hardware";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -72,7 +73,7 @@ export function PrintParts({ guide }: { guide: GuideOutline }) {
         quantity={t("guidePage.qty")}
         rows={guide.items.map((i) => ({
           id: i.id,
-          name: i.name,
+          name: withMaker(i.name, i.source),
           detail: [i.details, i.notes, i.url].filter(Boolean).join(" · "),
           quantity: `${i.quantity}${i.unit ? ` ${i.unit}` : ""}`,
         }))}

@@ -21,6 +21,7 @@ from sqlalchemy import (
     SmallInteger,
     Text,
     UniqueConstraint,
+    false,
     func,
     text,
 )
@@ -156,3 +157,5 @@ class PartHoles(Base):
     v: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
     # ``None``: the mesh could not be searched
     holes: Mapped[list | None] = mapped_column(JSONB(none_as_null=True))
+    # stopped at the limit of holes or of time: there may be more
+    incomplete: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())

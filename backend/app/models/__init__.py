@@ -32,12 +32,15 @@ from app.models.detection import FailureDetection
 from app.models.drying import ScheduledDrying
 from app.models.external_link import ExternalLink
 from app.models.guides import (
+    GuideBuild,
     GuideComment,
     GuideProgress,
     GuideStep,
     GuideUse,
     HardwareFile,
     HardwareItem,
+    HardwareSource,
+    HardwareStock,
     RevisionGuide,
 )
 from app.models.home_assistant import HaLink
@@ -123,6 +126,8 @@ __all__ = [
     "HaLink",
     "HardwareFile",
     "HardwareItem",
+    "HardwareSource",
+    "HardwareStock",
     "VirtualPrinter",
     "Import",
     "Job",
@@ -167,6 +172,7 @@ __all__ = [
     "RevisionGuide",
     "GuideProgress",
     "GuideStep",
+    "GuideBuild",
     "GuideComment",
     "GuideUse",
     "ScanRun",

@@ -1,7 +1,7 @@
 /** The warnings the draft can count for itself, from the step summaries (the
  * rest come from the server), and what would make the server refuse a save. */
-import type { GuideWarning } from "@/api/types";
-import { itemName, placedCounts, refKey, type Draft, type FillComponent, type View } from "./draft";
+import type { GuideOutline, GuidePart, GuideWarning } from "@/api/types";
+import { itemName, placedCounts, refKey, removeEntry, type Draft, type FillComponent, type View } from "./draft";
 
 export interface Where {
   section?: string;
@@ -89,4 +89,38 @@ export function draftProblems(draft: Draft): { code: ProblemCode; where: Where }
   for (const t of draft.tools) need(t.name, "toolName", { tool: t.id });
   for (const n of draft.notes) need(n.title, "noteTitle", { note: n.id });
   return out;
+}
+
+export interface Gone {
+  kind: "part" | "photo";
+  /** The part's id. */
+  id?: string;
+  name: string;
+  path: string;
+}
+
+/** Files the draft newly names that the version lacks, which refuses the save. */
+export function goneFiles(saved: GuideOutline | null, draft: Draft, files: { rel_path: string }[]): Gone[] {
+  const has = new Set(files.map((f) => f.rel_path));
+  const ref = (p: GuidePart) => `${p.ref.path}\0${p.ref.part ?? ""}`;
+  const parts = new Set(saved?.parts.map(ref));
+  const photos = new Set(saved?.sections.flatMap((s) => s.steps.flatMap((x) => x.photos)));
+  const out: Gone[] = draft.parts
+    .filter((p) => !has.has(p.ref.path) && !parts.has(ref(p)))
+    .map((p) => ({ kind: "part", id: p.id, name: p.name, path: p.ref.path }));
+  for (const step of Object.values(draft.steps)) {
+    for (const { path } of step.photos) {
+      if (!has.has(path) && !photos.has(path)) out.push({ kind: "photo", name: step.title, path });
+    }
+  }
+  return out;
+}
+
+export function withoutGone(draft: Draft, gone: Gone[]): Draft {
+  const out = gone.reduce((d, g) => (g.id ? removeEntry(d, "parts", g.id) : d), draft);
+  const paths = new Set(gone.filter((g) => g.kind === "photo").map((g) => g.path));
+  const steps = Object.fromEntries(
+    Object.entries(out.steps).map(([id, s]) => [id, { ...s, photos: s.photos.filter((p) => !paths.has(p.path)) }]),
+  );
+  return { ...out, steps };
 }

@@ -1,3 +1,10 @@
+import { useHardwareEntry } from "@/api/hardware";
+import type { HardwareOut } from "@/api/types";
+import { Row } from "@/components/guide-editor/fields";
+import { HardwarePicker } from "@/components/guide-editor/HardwarePicker";
+import { MakerSelect } from "@/components/inventory/hardware/MakerSelect";
+import { makerName } from "@/lib/hardware";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useTranslation } from "react-i18next";
 import { useRef, useState } from "react";
 import { EntityTags } from "@/components/tags/EntityTags";
@@ -44,7 +51,7 @@ import { PageContainer } from "@/components/ui/page-container";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { formatCost, formatDateTime, humanizeBytes, humanizeDuration, useDebouncedValue } from "@/lib/format";
+import { formatCost, formatDateTime, humanizeBytes, humanizeDuration, useDebouncedValue, knownCost } from "@/lib/format";
 import { nativeSelectClass } from "@/components/ui/native-select";
 
 function NumberCell({
@@ -142,25 +149,56 @@ function AddPurchasedDialog({
   const [qty, setQty] = useState("1");
   const [cost, setCost] = useState("");
   const [url, setUrl] = useState("");
+  const [hardware, setHardware] = useState<HardwareOut | null>(null);
+  const [sourceId, setSourceId] = useState<number | null>(null);
   const add = useAddItem(projectId);
+  const reset = () => {
+    setName("");
+    setQty("1");
+    setCost("");
+    setUrl("");
+    setHardware(null);
+    setSourceId(null);
+  };
   return (
     <FormDialog
       open={open}
       onOpenChange={(next) => {
         onOpenChange(next);
-        if (!next) {
-          setName("");
-          setQty("1");
-          setCost("");
-          setUrl("");
-        }
+        if (!next) reset();
       }}
-      dirty={name !== "" || qty !== "1" || cost !== "" || url !== ""}
+      dirty={name !== "" || qty !== "1" || cost !== "" || url !== "" || hardware !== null}
       busy={add.isPending}
     >
       <DialogHeader>
         <DialogTitle>{t("projectDetail.addPurchased")}</DialogTitle>
       </DialogHeader>
+      <Row label={t("projectDetail.catalogue")}>
+        <HardwarePicker
+          label={t("projectDetail.pick")}
+          onPick={(hw) => {
+            setHardware(hw);
+            setSourceId(null);
+            setName(hw.name);
+          }}
+        />
+        {hardware && (
+          <Button type="button" variant="ghost" size="sm" aria-label={t("projectDetail.unlink", { name: hardware.name })} onClick={() => setHardware(null)}>
+            {t("common.remove")}
+          </Button>
+        )}
+        <span className="w-full break-words text-muted-foreground">{hardware?.name ?? t("projectDetail.noEntry")}</span>
+      </Row>
+      <Row label={t("hardwarePage.field.maker")} htmlFor="buy-maker">
+        <MakerSelect
+          id="buy-maker"
+          sources={hardware?.sources ?? []}
+          value={sourceId}
+          onChange={setSourceId}
+          disabled={!hardware}
+          reason={t("projectDetail.pickFirst")}
+        />
+      </Row>
       <Input
         aria-label={t("projectDetail.itemName")}
         placeholder={t("projectDetail.itemNamePlaceholder")}
@@ -197,13 +235,12 @@ function AddPurchasedDialog({
                 quantity: Math.max(1, Number(qty) || 1),
                 unit_cost: cost === "" ? null : Number(cost),
                 url: url.trim() || null,
+                ...(hardware && { hardware_id: hardware.id, source_id: sourceId }),
               },
               {
                 onSuccess: () => {
                   onOpenChange(false);
-                  setName("");
-                  setCost("");
-                  setUrl("");
+                  reset();
                 },
               },
             )
@@ -213,6 +250,64 @@ function AddPurchasedDialog({
         </Button>
       </DialogFooter>
     </FormDialog>
+  );
+}
+
+/** The maker of a catalogue line, with the entry's makers read on its own. */
+function LineMaker({ item, canWrite, onChange }: { item: ProjectItem; canWrite: boolean; onChange: (sourceId: number | null) => void }) {
+  const { t } = useTranslation();
+  const entry = useHardwareEntry(canWrite ? item.hardware_id : null);
+  const sources = entry.data?.sources ?? (item.source ? [item.source] : []);
+  if (!canWrite) return item.source ? <span className="block text-xs text-muted-foreground">{makerName(t, item.source)}</span> : null;
+  return (
+    <label className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+      {t("hardwarePage.field.maker")}
+      <MakerSelect
+        aria-label={t("guideEditor.makerOf", { name: item.name })}
+        className="h-7 text-foreground"
+        sources={sources}
+        value={item.source?.id ?? null}
+        onChange={onChange}
+      />
+    </label>
+  );
+}
+
+/** The whole stock that fits a line; its makers on hover, focus or tap. */
+function InStock({ item }: { item: ProjectItem }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const text = t("projectDetail.inStock", { n: item.have_total });
+  const style = "block w-full text-right text-xs whitespace-nowrap text-muted-foreground";
+  if (!item.have.length) return <span className={style}>{text}</span>;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className={`${style} rounded-sm underline decoration-dotted underline-offset-2 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none`}
+          onPointerEnter={(e) => e.pointerType === "mouse" && setOpen(true)}
+          onPointerLeave={(e) => e.pointerType === "mouse" && setOpen(false)}
+          onFocus={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+          onClick={(e) => {
+            // Opens, never toggles: focus or hover may have opened it already.
+            e.preventDefault();
+            setOpen(true);
+          }}
+        >
+          {text}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-auto max-w-72 gap-1" onOpenAutoFocus={(e) => e.preventDefault()} onCloseAutoFocus={(e) => e.preventDefault()}>
+        {item.have.map((h, n) => (
+          <span key={n} className="flex justify-between gap-4">
+            <span className="min-w-0 break-words">{[makerName(t, h.source), h.material].filter(Boolean).join(", ")}</span>
+            <span className="tabular-nums">{h.quantity}</span>
+          </span>
+        ))}
+      </PopoverContent>
+    </Popover>
   );
 }
 
@@ -249,6 +344,7 @@ function BomCard({ project, canWrite }: { project: ProjectDetail; canWrite: bool
                 <th className="py-1">{t("projectDetail.col.item")}</th>
                 <th className="text-right">{t("projectDetail.col.qty")}</th>
                 <th className="text-right">{t("projectDetail.col.progress")}</th>
+                <th className="pl-2 text-right">{t("projectDetail.col.toBuy")}</th>
                 <th className="text-right">{t("projectDetail.col.cost")}</th>
                 <th />
               </tr>
@@ -273,6 +369,7 @@ function BomCard({ project, canWrite }: { project: ProjectDetail; canWrite: bool
                     </Badge>
                     {i.file_name && <span className="ml-2 text-xs text-muted-foreground">{i.file_name}</span>}
                     {i.plate && <span className="ml-1 text-xs text-muted-foreground">{t("projectDetail.plate", { plate: i.plate })}</span>}
+                    {i.hardware_id !== null && <LineMaker item={i} canWrite={canWrite} onChange={(source_id) => edit(i, { source_id })} />}
                   </td>
                   <td className="text-right">
                     <NumberCell
@@ -299,6 +396,10 @@ function BomCard({ project, canWrite }: { project: ProjectDetail; canWrite: bool
                       />
                     )}
                   </td>
+                  <td className="pl-2 text-right tabular-nums">
+                    {i.to_buy}
+                    {i.have_total !== null && <InStock item={i} />}
+                  </td>
                   <td className="text-right tabular-nums">{i.kind === "purchased" ? formatCost(i.line_cost) : ""}</td>
                   <td className="text-right">
                     {canWrite && (
@@ -318,6 +419,7 @@ function BomCard({ project, canWrite }: { project: ProjectDetail; canWrite: bool
             </tbody>
           </table>
         )}
+        {project.items.some((i) => i.have_total !== null) && <p className="pt-2 text-xs text-muted-foreground">{t("projectDetail.notReserved")}</p>}
       </CardContent>
       <AddPartDialog projectId={project.id} open={partOpen} onOpenChange={setPartOpen} />
       <AddPurchasedDialog projectId={project.id} open={buyOpen} onOpenChange={setBuyOpen} />
@@ -718,14 +820,28 @@ export function ProjectDetailPage() {
             <dt className="text-muted-foreground">{t("projectDetail.cost.time")}</dt>
             <dd>{humanizeDuration(p.cost.print_time_s)}</dd>
             <dt className="text-muted-foreground">{t("projectDetail.cost.print")}</dt>
-            <dd>{formatCost(p.cost.print_cost)}</dd>
+            <dd>{knownCost(p.cost, p.cost.print_cost, "part")}</dd>
             <dt className="text-muted-foreground">{t("projectDetail.cost.purchased")}</dt>
-            <dd>{formatCost(p.cost.purchased_cost)}</dd>
-            <dt className="font-medium">{t("projectDetail.cost.total")}</dt>
-            <dd className="font-medium">{formatCost(p.cost.total_cost)}</dd>
+            <dd>{knownCost(p.cost, p.cost.purchased_cost, "item")}</dd>
+            <dt className="font-medium">
+              {p.cost.complete
+                ? t("projectDetail.cost.total")
+                : t("guideBuild.cost.totalWithout", { count: p.cost.unpriced.length })}
+            </dt>
+            <dd className="font-medium">{knownCost(p.cost, p.cost.total_cost)}</dd>
             <dt className="text-muted-foreground">{t("projectDetail.cost.remaining")}</dt>
-            <dd>{formatCost(p.cost.estimated_remaining_cost)}</dd>
+            <dd>{knownCost(p.cost, p.cost.estimated_remaining_cost, "part")}</dd>
           </dl>
+          {p.cost.unpriced.length > 0 && (
+            <ul className="text-sm sm:col-start-2">
+              {p.cost.unpriced.map((u) => (
+                <li key={`${u.kind}:${u.id}`} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4">
+                  <span className="truncate" title={u.name}>{u.name}</span>
+                  <span className="text-xs text-muted-foreground">{t(`guideBuild.cost.reason.${u.reason}`)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </CardContent>
       </Card>
       <BomCard project={p} canWrite={canWrite} />

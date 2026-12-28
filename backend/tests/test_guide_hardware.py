@@ -170,7 +170,13 @@ async def _holes(env, **params):
 async def test_holes_are_searched_once_and_placed(env, plate, app):
     r = await _holes(env)
     assert r.status_code == 200, r.text
-    assert r.json() == {"holes": [], "pending": ["plate"], "failed": [], "next_cursor": None}
+    assert r.json() == {
+        "holes": [],
+        "pending": ["plate"],
+        "failed": [],
+        "incomplete": [],
+        "next_cursor": None,
+    }
     await _holes(env)
     assert len(plate) == 1  # queued once
     task.find_part_holes(*plate[0])
@@ -199,6 +205,20 @@ async def test_holes_are_searched_once_and_placed(env, plate, app):
     model.deleted_at = datetime.now(UTC)
     await env.db.commit()
     assert (await _holes(env)).status_code == 404
+
+
+async def test_a_search_that_stops_early_says_so(env, plate, monkeypatch):
+    await _holes(env)
+    monkeypatch.setattr(task.holes, "MAX_HOLES", 1)
+    task.find_part_holes(*plate[0])
+    found = (await _holes(env)).json()
+    assert found["incomplete"] == ["plate"] and len(found["holes"]) == 2, found  # both placements
+
+
+async def test_an_action_has_as_many_places_as_fit(env, screw):
+    places = [place(f"p{i}", count=1) for i in range(150)]
+    r = await env.put(document(screw, action(places=places), quantity=150))
+    assert r.status_code == 200, r.text
 
 
 async def test_a_part_that_cannot_be_searched_is_failed(env, plate, monkeypatch):

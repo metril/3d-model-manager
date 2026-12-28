@@ -9,7 +9,7 @@ import json
 import anyio
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import guide_comments, guides, part_holes
+from app.services import guide_builds, guide_comments, guides, part_holes
 from app.services import guide_store as store
 from app.services.guide_store import dumps
 from app.services.library_ops import Actor
@@ -179,6 +179,49 @@ async def _comments(db, actor, version_id: int, cursor: str | None, limit: int |
         limit //= 2
 
 
+_BUILD_NOTE = (
+    "Progress and cost of the signed-in person's own build. You cannot print; "
+    "tell the person what is missing."
+)
+
+
+async def _build(db, settings, actor: Actor, version_id: int, cursor: str | None) -> str:
+    """Parts with something missing first, then the rest, then bought items."""
+    if cursor is not None and not cursor.isdecimal():
+        raise guides._invalid("cursor", "not a next_cursor of a build")
+    start = int(cursor or 0)
+    out = await guide_builds.read(db, settings, actor, version_id)
+    _, _, row = await guides.open_guide(db, actor, version_id)
+    names = {p["id"]: p["name"] for p in row.doc["parts"]}
+    bought = {i["id"]: i["name"] or i.get("hardware_name") for i in row.doc["items"]}
+    lines = [
+        ("parts", compact({"name": names.get(p.id)} | p.model_dump(mode="json")))
+        for p in sorted(out.parts, key=lambda p: p.missing == 0)
+    ]
+    lines += [
+        ("items", compact({"name": bought.get(i.id)} | i.model_dump(mode="json")))
+        for i in out.items
+    ]
+    cost = out.cost.model_dump(mode="json")
+    if len(cost["unpriced"]) > 40:
+        cost["unpriced_total"] = len(cost["unpriced"])
+        cost["unpriced"] = cost["unpriced"][:40]
+    head = {"note": _BUILD_NOTE} | compact(
+        out.model_dump(mode="json", include={"id", "copies", "started_at", "reading"})
+        | {"cost": cost}
+    )
+    size, page = len(dumps(head)), 0
+    for name, line in lines[start:]:
+        size += len(dumps(line)) + 1
+        if size > BUDGET and page:
+            break
+        head.setdefault(name, []).append(line)
+        page += 1
+    if start + page < len(lines):
+        head["next_cursor"] = f"b.{start + page}"
+    return dumps(head)
+
+
 async def _full(db, ctx, size: int) -> str | None:
     """The whole guide, when it fits."""
     if size > 3 * BUDGET:
@@ -214,10 +257,15 @@ async def get(
     limit: int | None,
     warnings: bool,
     comments: bool = False,
+    build: bool = False,
 ) -> str:
     model, revision_id, row = await guides.open_guide(db, actor, version_id)
     # A cursor says by its start which list it is of, whatever else is asked.
     kind, _, rest = (cursor or "").partition(".")
+    if kind == "b" or build:
+        if outline or step_ids or limit is not None or warnings or comments:
+            raise guides._invalid("build", "build goes with cursor only")
+        return await _build(db, settings, actor, version_id, rest if kind == "b" else cursor)
     if kind == "c" or comments:
         start = rest if kind == "c" else cursor
         return await _comments(db, actor, version_id, start, limit)

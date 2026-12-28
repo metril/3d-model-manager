@@ -25,6 +25,8 @@ import { addSection, addStep, emptyStep, moveSection, moveStep, newId, removeSec
 
 // Constant: new options would give every row a new drag context on each edit.
 const POINTER = { activationConstraint: { distance: 4 } };
+/** A section's heading as a place to drop: before its first step. */
+const START = "start\n";
 const KEYBOARD = { coordinateGetter: sortableKeyboardCoordinates };
 
 export const StepList = memo(function StepList({
@@ -67,13 +69,29 @@ export const StepList = memo(function StepList({
     return from + section.steps.length;
   }, 1);
 
-  function drop({ active, over }: DragEndEvent) {
+  function drop({ active, over, activatorEvent }: DragEndEvent) {
     setActive(null);
     if (!over || over.id === active.id) return;
+    if (String(over.id).startsWith(START)) {
+      edit((d) => moveStep(d, String(active.id), String(over.id).slice(START.length), 0));
+      return;
+    }
     const target = draft.sections.find((s) => s.id === over.id || s.steps.includes(String(over.id)));
     if (!target) return;
-    const at = target.steps.indexOf(String(over.id));
-    edit((d) => moveStep(d, String(active.id), target.id, at < 0 ? target.steps.length : at));
+    let at = target.steps.indexOf(String(over.id));
+    if (at < 0) at = target.steps.length;
+    else if (!target.steps.includes(String(active.id))) {
+      // Coming from another section no row has made way: before or after it.
+      const flat = draft.sections.flatMap((s) => s.steps);
+      const box = active.rect.current.translated;
+      const after =
+        activatorEvent instanceof KeyboardEvent
+          ? // A key puts the row right on the other one: its direction tells.
+            flat.indexOf(String(over.id)) < flat.indexOf(String(active.id))
+          : !!box && box.top + box.height / 2 > over.rect.top + over.rect.height / 2;
+      if (after) at++;
+    }
+    edit((d) => moveStep(d, String(active.id), target.id, at));
   }
 
   return (
@@ -95,6 +113,7 @@ export const StepList = memo(function StepList({
               from={starts[i]}
               first={i === 0}
               last={i === view.sections.length - 1}
+              above={draft.sections.findIndex((s) => !!active && s.steps.includes(active)) > i}
               stepId={stepId && items.includes(stepId) ? stepId : null}
               active={active && items.includes(active) ? active : null}
               warned={warned}
@@ -124,6 +143,8 @@ interface SectionProps {
   from: number;
   first: boolean;
   last: boolean;
+  /** The row in hand comes from a section further down. */
+  above: boolean;
   stepId: string | null;
   active: string | null;
   warned: ReadonlySet<string>;
@@ -149,6 +170,7 @@ const Section = memo(function Section({
   from,
   first,
   last,
+  above,
   stepId,
   active,
   warned,
@@ -157,11 +179,16 @@ const Section = memo(function Section({
   onSelect,
 }: SectionProps) {
   const { t } = useTranslation();
-  const { setNodeRef, isOver } = useDroppable({ id: section.id });
+  // A section with steps is not a place to drop: it would win over the row
+  // nearest the pointer or key, and append.
+  const { setNodeRef, isOver } = useDroppable({ id: section.id, disabled: items.length > 0 });
+  // Rows of another section make no way: only the heading says "first". Just
+  // from below, else it would be a second stop for the same place.
+  const start = useDroppable({ id: START + section.id, disabled: !above || !items.length });
   const [open, setOpen] = useState(false);
   return (
     <section ref={setNodeRef} aria-label={section.title} className={cn("rounded-lg", isOver && "bg-muted/40")}>
-      <div className="flex items-center gap-1 pl-2">
+      <div ref={start.setNodeRef} className={cn("flex items-center gap-1 rounded-md pl-2", start.isOver && "bg-primary/15")}>
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger asChild>
             <button

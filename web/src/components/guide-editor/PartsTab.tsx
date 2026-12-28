@@ -14,7 +14,7 @@ import { applyCount, type Count } from "./checks";
 import { useEditor } from "./context";
 import {
   fillFromAssembly,
-  itemName,
+  itemLabel, itemName,
   newId,
   refKey,
   removeEntry,
@@ -22,6 +22,9 @@ import {
   type DraftItem,
 } from "./draft";
 import { EditDialog, NumberInput, type Field } from "./fields";
+import { MakerSelect } from "@/components/inventory/hardware/MakerSelect";
+import { SourceDialog } from "@/components/inventory/hardware/SourceDialog";
+import { useAuth } from "@/api/auth";
 import { HardwarePicker } from "./HardwarePicker";
 import { itemFor, orNull } from "./items";
 
@@ -39,6 +42,8 @@ export function PartsTab({ warnings, focus }: { warnings: Count[]; focus: string
   const { t } = useTranslation();
   const { draft, edit, components, files, view } = useEditor();
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [naming, setNaming] = useState<DraftItem | null>(null);
+  const { can } = useAuth();
   const [removing, setRemoving] = useState<{ kind: "part" | "item"; id: string; name: string; steps: string[] } | null>(null);
   const order = new Map(view.steps.map((s, i) => [s.id, i + 1]));
   const numbers = (ids: string[]) => ids.map((id) => order.get(id)).join(", ");
@@ -73,13 +78,14 @@ export function PartsTab({ warnings, focus }: { warnings: Count[]; focus: string
     setRemoving({ kind, id, name, steps: steps.map((s) => `${order.get(s.id)} ${s.title || t("guideEditor.untitled")}`) });
   }
 
-  const menu = (kind: Dialog["kind"], id: string, name: string) => (
+  const menu = (kind: Dialog["kind"], id: string, name: string, more: { id: string; label: string; onSelect: () => void }[] = []) => (
     <OverflowMenu
       ariaLabel={t("common.moreActionsFor", { name })}
       groups={[
         {
           items: [
             { id: "edit", label: t("common.edit"), onSelect: () => setDialog({ kind, id }) },
+            ...more,
             {
               id: "delete",
               label: t("common.delete"),
@@ -92,10 +98,30 @@ export function PartsTab({ warnings, focus }: { warnings: Count[]; focus: string
     />
   );
 
+  /** The same part listed once more, for a maker no line of it names. */
+  const another = (item: DraftItem) => {
+    // With no maker there is no Maker control: this is where the first is named.
+    if (item.hardware && !item.hardware.sources.length) {
+      return can("inventory:write") ? [{ id: "maker", label: t("guideEditor.addMaker"), onSelect: () => setNaming(item) }] : [];
+    }
+    const taken = new Set(draft.items.filter((i) => i.hardware_id === item.hardware_id).map((i) => i.source_id ?? null));
+    const source = item.hardware?.sources.find((s) => !taken.has(s.id));
+    if (!source) return [];
+    return [
+      {
+        id: "maker",
+        label: t("guideEditor.anotherMaker"),
+        onSelect: () =>
+          edit((d) => upsert(d, "items", { ...item, id: newId(d, "item"), quantity: 1, source_id: source.id, source })),
+      },
+    ];
+  };
+
   const itemRow = (item: DraftItem) => {
     const name = itemName(item);
     const details = item.details || item.hardware?.standard || item.notes || item.url;
     const used = view.steps.filter((s) => s.hardware.some((u) => u.item === item.id));
+    const sources = item.hardware?.sources ?? [];
     const set = (patch: Partial<DraftItem>, key: string) =>
       edit((d) => upsert(d, "items", { ...item, ...patch }), `${key}:${item.id}`);
     return (
@@ -104,6 +130,18 @@ export function PartsTab({ warnings, focus }: { warnings: Count[]; focus: string
           {name}
           <span className="block text-xs text-muted-foreground md:hidden">{details}</span>
           <span className="md:hidden">{countFix(item.id)}</span>
+          {sources.length > 0 && (
+            <label className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+              {t("hardwarePage.field.maker")}
+              <MakerSelect
+                aria-label={t("guideEditor.makerOf", { name })}
+                className="h-7 text-foreground"
+                sources={sources}
+                value={item.source_id ?? null}
+                onChange={(source_id) => set({ source_id, source: sources.find((x) => x.id === source_id) ?? null }, "maker")}
+              />
+            </label>
+          )}
         </span>
         <span className={cn(WIDE, "min-w-0 break-words text-muted-foreground")}>
           {details}
@@ -128,7 +166,7 @@ export function PartsTab({ warnings, focus }: { warnings: Count[]; focus: string
           value={item.unit_cost}
           onValue={(unit_cost) => set({ unit_cost }, "cost")}
         />
-        {menu("item", item.id, name)}
+        {menu("item", item.id, itemLabel(item), another(item))}
       </Line>
     );
   };
@@ -274,6 +312,22 @@ export function PartsTab({ warnings, focus }: { warnings: Count[]; focus: string
         />
       )}
 
+      {naming?.hardware && (
+        <SourceDialog
+          hardwareId={naming.hardware.id}
+          source={null}
+          onClose={() => setNaming(null)}
+          onSaved={(source) =>
+            edit((d) => {
+              const item = d.items.find((i) => i.id === naming.id);
+              if (!item?.hardware) return d;
+              const hardware = { ...item.hardware, sources: [...item.hardware.sources.filter((s) => s.id !== source.id), source] };
+              return upsert(d, "items", { ...item, hardware, source, source_id: source.id });
+            })
+          }
+        />
+      )}
+
       {dialog && <EntryDialog {...dialog} files={files.map((f) => f.rel_path)} onClose={() => setDialog(null)} />}
     </div>
   );
@@ -309,6 +363,15 @@ function Line({ focused, children }: { focused: boolean; children: ReactNode }) 
   );
 }
 
+/** `next`, but for the fields left alone in the form, which stay as they are
+ * now: they may have changed since it opened. */
+function keep<T extends object>(now: T | undefined, next: T, touched: ReadonlySet<string>): T {
+  if (!now) return next;
+  const out = { ...next } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(now)) if (key !== "id" && !touched.has(key)) out[key] = value;
+  return out as T;
+}
+
 /** Add or edit what the row itself has no field for. */
 function EntryDialog({ kind, id, files, onClose }: Dialog & { files: string[]; onClose: () => void }) {
   const { t } = useTranslation();
@@ -332,10 +395,10 @@ function EntryDialog({ kind, id, files, onClose }: Dialog & { files: string[]; o
         onClose={onClose}
         fields={[text("name", 200, { required: true }), text("used_for", 500)]}
         initial={{ name: old?.name ?? "", used_for: old?.used_for ?? "" }}
-        onSubmit={(v) => {
+        onSubmit={(v, touched) => {
           if (!v.name.trim()) return t("guideEditor.nameNeeded");
           const tool: GuideTool = { id: old?.id ?? newId(draft, "tool"), name: v.name.trim(), used_for: orNull(v.used_for) };
-          edit((d) => upsert(d, "tools", tool));
+          edit((d) => upsert(d, "tools", keep(old, tool, touched)));
         }}
       />
     );
@@ -365,20 +428,24 @@ function EntryDialog({ kind, id, files, onClose }: Dialog & { files: string[]; o
           url: old?.url ?? "",
           notes: old?.notes ?? "",
         }}
-        onSubmit={(v) => {
+        onSubmit={(v, touched) => {
           if (named && !v.name.trim()) return t("guideEditor.nameNeeded");
           const cost = v.unit_cost.trim() === "" ? null : Number(v.unit_cost);
           if (cost !== null && !(cost >= 0 && cost <= 1e6)) return t("guideEditor.badCost");
+          const typed = {
+            name: orNull(v.name),
+            details: orNull(v.details),
+            unit: orNull(v.unit),
+            unit_cost: cost,
+            url: orNull(v.url),
+            notes: orNull(v.notes),
+          };
           edit((d) =>
-            upsert(d, "items", {
-              ...(old ?? { id: newId(d, "item"), quantity: 1 }),
-              name: orNull(v.name),
-              details: orNull(v.details),
-              unit: orNull(v.unit),
-              unit_cost: cost,
-              url: orNull(v.url),
-              notes: orNull(v.notes),
-            }),
+            upsert(
+              d,
+              "items",
+              old ? keep(old, { ...old, ...typed }, touched) : { id: newId(d, "item"), quantity: 1, ...typed },
+            ),
           );
         }}
       />
@@ -412,19 +479,23 @@ function EntryDialog({ kind, id, files, onClose }: Dialog & { files: string[]; o
         color: old?.color ?? "",
         print_notes: old?.print_notes ?? "",
       }}
-      onSubmit={(v) => {
+      onSubmit={(v, touched) => {
         const picked = refs.get(v.ref);
         if (!picked) return t("guideEditor.noFiles");
         const fallback = picked.ref.part ?? picked.ref.path.split("/").pop()!.replace(/\.[^.]+$/, "");
+        const typed = {
+          ref: picked.ref,
+          name: v.name.trim() || fallback,
+          material: orNull(v.material),
+          color: orNull(v.color),
+          print_notes: orNull(v.print_notes),
+        };
         edit((d) =>
-          upsert(d, "parts", {
-            ...(old ?? { id: newId(d, "part"), quantity: 1 }),
-            ref: picked.ref,
-            name: v.name.trim() || fallback,
-            material: orNull(v.material),
-            color: orNull(v.color),
-            print_notes: orNull(v.print_notes),
-          }),
+          upsert(
+            d,
+            "parts",
+            old ? keep(old, { ...old, ...typed }, touched) : { id: newId(d, "part"), quantity: 1, ...typed },
+          ),
         );
       }}
     />

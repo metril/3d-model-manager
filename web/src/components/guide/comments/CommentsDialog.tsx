@@ -12,7 +12,7 @@ import { FormDialog } from "@/components/ui/form-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { can } from "@/lib/permissions";
-import { CommentItem } from "./CommentItem";
+import { CommentItem, type CommentEdit } from "./CommentItem";
 
 export function CommentsDialog({
   revisionId,
@@ -31,14 +31,14 @@ export function CommentsDialog({
   const query = useGuideComments(revisionId, state, stepId);
   const add = useAddGuideComment(revisionId);
   const [text, setText] = useState("");
-  /** Comments being edited, which closing would lose. */
-  const [editing, setEditing] = useState<ReadonlySet<number>>(new Set());
-  const onDirty = useCallback(
-    (id: number, dirty: boolean) =>
-      setEditing((old) => {
-        if (old.has(id) === dirty) return old;
-        const next = new Set(old);
-        if (dirty) next.add(id);
+  /** Comments being edited, held here so that they outlast their row: another
+   * tab, or someone resolving one, takes it off the list. */
+  const [edits, setEdits] = useState<ReadonlyMap<number, CommentEdit>>(new Map());
+  const onEdit = useCallback(
+    (id: number, edit: CommentEdit | null) =>
+      setEdits((old) => {
+        const next = new Map(old);
+        if (edit) next.set(id, edit);
         else next.delete(id);
         return next;
       }),
@@ -91,7 +91,8 @@ export function CommentsDialog({
       comment={comment}
       where={where}
       onWhere={go}
-      onDirty={onDirty}
+      edit={edits.get(comment.id)}
+      onEdit={onEdit}
     />
   );
   const title = stepId ? steps.get(stepId) : undefined;
@@ -100,7 +101,7 @@ export function CommentsDialog({
     <FormDialog
       open
       onOpenChange={(open) => !open && onClose()}
-      dirty={text.trim() !== "" || editing.size > 0}
+      dirty={text.trim() !== "" || [...edits.values()].some((e) => e.text !== e.was)}
       className="flex h-[min(40rem,85svh)] flex-col gap-3 sm:max-w-lg"
       aria-describedby={undefined}
     >

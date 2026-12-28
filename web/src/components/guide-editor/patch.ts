@@ -3,7 +3,7 @@
  * outline they leave, and carrying it over to someone else's newer version.
  */
 import type { GuideOperation, GuideOutline, GuidePatchOut, GuideStep, GuideStepSummary } from "@/api/types";
-import { fromOutline, itemName, itemsIn, stepIn, summaries, type Draft, type DraftSection, type ListKey } from "./draft";
+import { fromOutline, itemName, itemsIn, stepIn, summaries, type Draft, type DraftItem, type DraftSection, type ListKey } from "./draft";
 
 const LISTS: ListKey[] = ["notes", "parts", "items", "tools"];
 
@@ -153,7 +153,7 @@ export function applied(outline: GuideOutline | null, draft: Draft, out: GuidePa
       const was = outline?.parts.find((p) => p.id === part.id);
       return { ...part, status: draft.accept_changed ? "ok" : (was?.status ?? "ok"), file_id: was?.file_id ?? null };
     }),
-    items: draft.items.map((item) => ({ ...item, name: itemName(item), hardware: item.hardware ?? null })),
+    items: draft.items.map((item) => ({ ...item, name: itemName(item), hardware: item.hardware ?? null, source: item.source ?? null })),
     tools: draft.tools,
     sections: draft.sections.map(({ id, title, steps }) => ({
       id,
@@ -174,6 +174,8 @@ export interface Base {
 
 export type Choice = "mine" | "theirs";
 export interface Conflict {
+  /** A step's id; `list\nid` for a list entry or a section's title; `""` for
+   * the whole guide. */
   id: string;
   title: string;
   /** What happened on each side. */
@@ -181,35 +183,127 @@ export interface Conflict {
   theirs: "edited" | "deleted";
 }
 
-/** The steps changed both here and in `theirs`. */
-export function conflicts(baseOutline: GuideOutline | null, draft: Draft, theirs: GuideOutline | null): Conflict[] {
+type Entry = { id: string } & Record<string, unknown>;
+
+/** The fields that differ. An item's `hardware` and `source` only follow their ids. */
+export const changedFields = (a: object, b: object): string[] =>
+  [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(
+    (k) => k !== "hardware" && k !== "source" && !same((a as Entry)[k] ?? null, (b as Entry)[k] ?? null),
+  );
+
+/** The fields both changed, each to something else. */
+export const clashingFields = (base: object, mine: object, theirs: object): string[] => {
+  const other = new Set(changedFields(base, theirs));
+  const differ = new Set(changedFields(mine, theirs));
+  return changedFields(base, mine).filter((k) => other.has(k) && differ.has(k));
+};
+
+export const conflictId = (list: ListKey | "sections", id: string) => `${list}\n${id}`;
+
+function entryName(entry: object): string {
+  const e = entry as DraftItem & { title?: string };
+  return e.title ?? itemName(e);
+}
+
+/** The entries of one list that need a choice. */
+function listConflicts(key: ListKey, base: Draft, mine: Draft, theirs: Draft): Conflict[] {
+  if (mine[key] === base[key]) return [];
+  const now = new Map((mine[key] as { id: string }[]).map((x) => [x.id, x]));
+  const other = new Map((theirs[key] as { id: string }[]).map((x) => [x.id, x]));
+  return (base[key] as { id: string }[]).flatMap((was): Conflict[] => {
+    const m = now.get(was.id);
+    const their = other.get(was.id);
+    const found = (mine: Conflict["mine"], theirs: Conflict["theirs"]) => [
+      { id: conflictId(key, was.id), title: entryName(m ?? their ?? was), mine, theirs },
+    ];
+    if (!m) return their && changedFields(was, their).length ? found("deleted", "edited") : [];
+    if (!their) return changedFields(was, m).length ? found("edited", "deleted") : [];
+    return clashingFields(was, m, their).length ? found("edited", "edited") : [];
+  });
+}
+
+/** What was changed both here and in `theirs`. `changed` says which steps they
+ * changed, where their versions can't (another model version). */
+export function conflicts(
+  baseOutline: GuideOutline | null,
+  draft: Draft,
+  theirs: GuideOutline | null,
+  changed?: ReadonlySet<string>,
+): Conflict[] {
   // Someone else wrote the first guide: one choice for all of it.
   if (!baseOutline && theirs) return [{ id: "", title: "", mine: "edited", theirs: "edited" }];
   const base = summaries(baseOutline);
   const now = summaries(theirs);
-  const { deleted } = stepChanges(fromOutline(baseOutline).sections, draft.sections);
+  const was = fromOutline(baseOutline);
+  const next = fromOutline(theirs);
+  const { deleted } = stepChanges(was.sections, draft.sections);
   const out: Conflict[] = [];
-  for (const [id, was] of base) {
+  for (const [id, step] of base) {
     const mine = deleted.has(id) ? "deleted" : draft.steps[id] ? "edited" : null;
-    const their = !now.has(id) ? "deleted" : now.get(id)!.version !== was.version ? "edited" : null;
+    const differs = changed ? changed.has(id) : now.get(id)?.version !== step.version;
+    const their = !now.has(id) ? "deleted" : differs ? "edited" : null;
     if (!mine || !their || (mine === "deleted" && their === "deleted")) continue;
-    out.push({ id, title: draft.steps[id]?.title ?? was.title, mine, theirs: their });
+    out.push({ id, title: draft.steps[id]?.title ?? step.title, mine, theirs: their });
   }
+  // A section's title, or deleting one they renamed or added a step to.
+  for (const section of was.sections) {
+    const mine = draft.sections.find((s) => s.id === section.id);
+    const their = next.sections.find((s) => s.id === section.id);
+    const found = (title: string, mine: Conflict["mine"], theirs: Conflict["theirs"]) =>
+      out.push({ id: conflictId("sections", section.id), title, mine, theirs });
+    const renamed = (s: DraftSection) => s.title !== section.title;
+    if (mine && their) {
+      if (renamed(mine) && renamed(their) && mine.title !== their.title) found(mine.title, "edited", "edited");
+    } else if (their) {
+      if (renamed(their) || their.steps.some((id) => !base.has(id))) found(their.title, "deleted", "edited");
+    } else if (mine && renamed(mine)) found(mine.title, "edited", "deleted");
+  }
+  for (const key of LISTS) out.push(...listConflicts(key, was, draft, next));
   return out;
 }
 
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
-/** Their list, with what I changed, added and removed. */
-function mergeList<T extends { id: string }>(base: T[], mine: T[], theirs: T[]): T[] {
+/** Their list, with what I changed (field by field), added, removed and
+ * reordered. Where both did, `choose` says whose; mine without a choice. */
+function mergeList<T extends { id: string }>(
+  base: T[],
+  mine: T[],
+  theirs: T[],
+  choose: (id: string) => Choice | undefined,
+): T[] {
   if (mine === base) return theirs;
   const was = new Map(base.map((x) => [x.id, x]));
   const now = new Map(mine.map((x) => [x.id, x]));
-  const out = theirs
-    .filter((x) => !was.has(x.id) || now.has(x.id))
-    .map((x) => (now.has(x.id) && !same(now.get(x.id), was.get(x.id)) ? now.get(x.id)! : x));
+  const out = theirs.flatMap((x): T[] => {
+    const old = was.get(x.id);
+    if (!old) return [x];
+    const m = now.get(x.id);
+    if (!m) return choose(x.id) === "theirs" ? [x] : [];
+    const own = changedFields(old, m);
+    if (!own.length) return [x];
+    const kept = choose(x.id) === "theirs" ? new Set(clashingFields(old, m, x)) : undefined;
+    const merged = { ...x } as T & Entry & { hardware?: unknown; source?: unknown };
+    for (const key of own) {
+      if (kept?.has(key)) continue;
+      (merged as Entry)[key] = (m as unknown as Entry)[key];
+      if (key === "hardware_id") merged.hardware = (m as { hardware?: unknown }).hardware;
+      if (key === "source_id") merged.source = (m as { source?: unknown }).source;
+    }
+    return [merged];
+  });
   const listed = new Set(out.map((x) => x.id));
-  return [...out, ...mine.filter((x) => !was.has(x.id) && !listed.has(x.id))];
+  for (const x of mine) {
+    const old = was.get(x.id);
+    // Mine new, or one they deleted that I changed and keep.
+    if (!listed.has(x.id) && (!old || (choose(x.id) === "mine" && changedFields(old, x).length))) out.push(x);
+  }
+  const common = mine.map((x) => x.id).filter((id) => was.has(id));
+  if (inOrder(common, ranks(base.map((x) => x.id))).size < common.length) {
+    const rank = ranks(mine.map((x) => x.id));
+    out.sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity));
+  }
+  return out;
 }
 
 /** The draft made on `baseOutline`, carried over to `theirs`. */
@@ -225,7 +319,7 @@ export function rebase(
   const { added, deleted, moved } = stepChanges(base.sections, draft.sections);
   const out: Draft = { ...next, accept_changed: draft.accept_changed };
   for (const key of LISTS) {
-    const merged = mergeList<{ id: string }>(base[key], draft[key], next[key]);
+    const merged = mergeList<{ id: string }>(base[key], draft[key], next[key], (id) => choices[conflictId(key, id)]);
     Object.assign(out, { [key]: merged });
   }
 
@@ -240,18 +334,38 @@ export function rebase(
   }
   for (const id of moved) if (present.has(id) && choices[id] !== "theirs") place.add(id);
 
-  let sections = next.sections.map((s) => ({
-    ...s,
-    steps: s.steps.filter((id) => !(deleted.has(id) && choices[id] !== "theirs")),
-  }));
+  // The entries the kept steps use come back, unless left deleted by choice.
+  for (const [key, used] of [
+    ["parts", Object.values(steps).flatMap((s) => s.parts.map((u) => u.part))],
+    ["items", Object.values(steps).flatMap((s) => s.hardware.map((u) => u.item))],
+  ] as const) {
+    const has = new Set(out[key].map((x) => x.id));
+    const wanted = new Set(used.filter((id) => !has.has(id) && choices[conflictId(key, id)] !== "theirs"));
+    const back = (draft[key] as { id: string }[]).filter((x) => wanted.has(x.id));
+    if (back.length) Object.assign(out, { [key]: [...out[key], ...back] });
+  }
+
+  const sectionChoice = (id: string) => choices[conflictId("sections", id)];
   const oldTitles = new Map(base.sections.map((s) => [s.id, s.title]));
   const mine = new Map(draft.sections.map((s) => [s.id, s]));
-  sections = sections
+  const removed = (id: string) => oldTitles.has(id) && !mine.has(id);
+  const old = new Set(base.sections.flatMap((s) => s.steps));
+  let sections = next.sections
+    .map((s) => ({
+      ...s,
+      steps: s.steps.filter(
+        (id) =>
+          !(deleted.has(id) && choices[id] !== "theirs") &&
+          // Their new steps go with a section deleted by choice.
+          !(removed(s.id) && sectionChoice(s.id) === "mine" && !old.has(id)),
+      ),
+    }))
     // A section I removed stays while it holds their steps.
-    .filter((s) => !(oldTitles.has(s.id) && !mine.has(s.id) && !s.steps.length))
+    .filter((s) => !(removed(s.id) && !s.steps.length && sectionChoice(s.id) !== "theirs"))
     .map((s) => {
       const title = mine.get(s.id)?.title;
-      return title !== undefined && title !== oldTitles.get(s.id) ? { ...s, title } : s;
+      const mineWins = sectionChoice(s.id) !== "theirs";
+      return mineWins && title !== undefined && title !== oldTitles.get(s.id) ? { ...s, title } : s;
     });
   const mineOrder = draft.sections.map((s) => s.id);
   const known = mineOrder.filter((id) => oldTitles.has(id));
@@ -261,7 +375,11 @@ export function rebase(
   }
   mineOrder.forEach((id, i) => {
     const section = mine.get(id)!;
-    const needed = !oldTitles.has(id) || section.steps.some((step) => place.has(step));
+    const needed =
+      !oldTitles.has(id) ||
+      section.steps.some((step) => place.has(step)) ||
+      // They deleted it, and my title for it is kept.
+      (sectionChoice(id) === "mine" && section.title !== oldTitles.get(id));
     if (!needed || sections.some((s) => s.id === id)) return;
     const at = i ? sections.findIndex((s) => s.id === mineOrder[i - 1]) + 1 : 0;
     sections.splice(at, 0, { id, title: section.title, steps: [] });
@@ -323,7 +441,13 @@ export function carrySaved(
 /** A draft of the undo history, after someone else's version was taken. Only
  * what can no longer apply is dropped: changes to steps they changed, unless
  * they are kept as `mine`. */
-export function carryOver(draft: Draft, from: Base, to: Base, choices: Record<string, Choice> = {}): Draft {
+export function carryOver(
+  draft: Draft,
+  from: Base,
+  to: Base,
+  choices: Record<string, Choice> = {},
+  changed?: ReadonlySet<string>,
+): Draft {
   if (draft === from.draft) return to.draft;
   const was = summaries(from.outline);
   const now = summaries(to.outline);
@@ -331,7 +455,8 @@ export function carryOver(draft: Draft, from: Base, to: Base, choices: Record<st
   const steps = { ...draft.steps };
   const picked = { ...choices };
   for (const [id, step] of was) {
-    if (choices[id] === "mine" || now.get(id)?.version === step.version) continue;
+    const theirs = changed ? !now.has(id) || changed.has(id) : now.get(id)?.version !== step.version;
+    if (choices[id] === "mine" || !theirs) continue;
     delete steps[id];
     if (deleted.has(id)) picked[id] = "theirs";
   }

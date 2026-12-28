@@ -212,6 +212,11 @@ async def patch_batch(db: AsyncSession, batch_id: int, payload: BatchPatch) -> B
         batch.options = options
     _check_plate_sum(batch.quantity, batch.plate_targets or {})
     await db.commit()
+    await queue_service.announce(
+        await db.scalars(
+            select(PrintQueueEntry.model_id).where(PrintQueueEntry.batch_id == batch_id)
+        )
+    )
     await db.refresh(batch)
     return (await to_out(db, [batch]))[0]
 

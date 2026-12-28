@@ -228,16 +228,22 @@ def _end(mesh: _Mesh, order, faces_at, mine: np.ndarray, hole: dict, sign: int):
     return True, True, mouth * sign
 
 
-def find(vertices, faces, deadline: float | None = None) -> list[dict]:
+class Holes(list):
+    """``incomplete``: the search stopped before the end of the mesh."""
+
+    incomplete = False
+
+
+def find(vertices, faces, deadline: float | None = None) -> Holes:
     """``{at, axis, d, depth, through, countersunk?}`` in the mesh's frame.
-    ``deadline``: ``time.monotonic`` by which to give up (``TooLarge``)."""
+    ``deadline``: ``time.monotonic`` by which to stop with what was found."""
     mesh = _Mesh(vertices, faces)
     if not len(mesh.f):
-        return []
+        return Holes()
     order = np.argsort(mesh.f.reshape(-1), kind="stable")
     faces_at = np.searchsorted(mesh.f.reshape(-1)[order], np.arange(len(mesh.v) + 1))
     order = order // 3
-    found: list[dict] = []
+    found = Holes()
     seen: set[tuple] = set()
     free = np.ones(len(mesh.f), dtype=bool)
 
@@ -272,15 +278,19 @@ def find(vertices, faces, deadline: float | None = None) -> list[dict]:
     for sharp in _SHARP:
         for likely in axes:
             for mine in _walls(mesh, likely, sharp, free):
-                if deadline is not None and time.monotonic() > deadline:
-                    raise TooLarge("took too long to search")
-                if len(found) >= MAX_HOLES:
-                    return found[:MAX_HOLES]
+                late = deadline is not None and time.monotonic() > deadline
+                if late or len(found) >= MAX_HOLES:
+                    found.incomplete = True
+                    del found[MAX_HOLES:]
+                    return found
                 if (hole := _fit(mesh, mine, likely)) is not None:
                     take(mine, hole)
                     free[mine] = False
+    if len(found) > MAX_HOLES:
+        found.incomplete = True
+        del found[MAX_HOLES:]
     return found
 
 
-def find_in(mesh: trimesh.Trimesh, deadline: float | None = None) -> list[dict]:
+def find_in(mesh: trimesh.Trimesh, deadline: float | None = None) -> Holes:
     return find(mesh.vertices, mesh.faces, deadline)

@@ -7,6 +7,7 @@ import { MARKDOWN_CLASSNAME, renderMarkdown } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
 import { GuidePhoto } from "@/components/guide/GuidePhoto";
 import { stepNeeds } from "@/components/guide/guideParts";
+import { ROW_LINE } from "@/components/ui/row-line";
 import type { GuidePlayback } from "@/components/viewer/guide/playback";
 
 /** Header and rows of the step's parts share it. */
@@ -107,8 +108,8 @@ export function StepDetails({
             <span role="columnheader">{t("guidePage.forStep")}</span>
             <span role="columnheader" className="text-right">{t("guidePage.qty")}</span>
           </div>
-          {needs.map((need) => (
-            <div role="row" key={need.key} className={cn(COLUMNS, "border-b border-border/50 px-2 py-1.5 last:border-0")}>
+          {needs.map((need, i) => (
+            <div role="row" key={`${need.key}:${i}`} className={cn(COLUMNS, ROW_LINE, "px-2 py-1.5")}>
               <span role="cell" className="min-w-0">
                 {need.name}
                 {need.where && <span className="block text-muted-foreground">{need.where}</span>}
@@ -120,9 +121,9 @@ export function StepDetails({
       )}
       {step.photos.length > 0 && (
         <div className="grid grid-cols-2 gap-2">
-          {step.photos.map((photo) => {
+          {step.photos.map((photo, i) => {
             const file = files.find((f) => f.rel_path === photo.path);
-            return file ? <GuidePhoto key={photo.path} file={file} caption={photo.caption} /> : null;
+            return file ? <GuidePhoto key={`${i}:${photo.path}`} file={file} caption={photo.caption} /> : null;
           })}
         </div>
       )}

@@ -26,7 +26,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings
 from app.models import RevisionAssembly
 from app.pipeline import convert, hardware_cad, hardware_mesh
-from app.services import assemblies, assembly_views, blob_parts, guides, hardware_shapes
+from app.services import (
+    assemblies,
+    assembly_views,
+    blob_parts,
+    guides,
+    hardware,
+    hardware_shapes,
+)
 from app.services import guide_store as store
 from app.services.library import OpError
 from app.services.library_ops import Actor, readable_version
@@ -191,10 +198,11 @@ class Kit:
         return out
 
 
-def _drawn_form(entry) -> tuple[dict, int, float] | None:
-    """``(what the worker draws, its triangles, its length along z)``."""
-    if entry.cad_state == "ready":
-        pose = entry.cad_pose
+def _drawn_form(entry, holder) -> tuple[dict, int, float] | None:
+    """``(what the worker draws, its triangles, its length along z)``; ``holder``:
+    the entry or the named maker, whose file is drawn."""
+    if holder.cad_state == "ready":
+        pose = holder.cad_pose
         shape = {"cad": pose["blob"], "faces": pose["faces"]}
         shape["pose"] = {k: pose[k] for k in ("unit", "rotation", "seat")}
         corners = trimesh.bounds.corners(pose["box"])
@@ -216,9 +224,10 @@ async def _kit(db: AsyncSession, head, index: Index) -> Kit:
     for item in items:
         if (entry := catalogue.get(item["hardware_id"])) is None:
             continue
-        if entry.cad_state == "pending":
+        holder = hardware.drawn(entry, item.get("source_id"))
+        if holder.cad_state == "pending":
             kit.pending.add(item["id"])
-        if (drawn := _drawn_form(entry)) is None:
+        if (drawn := _drawn_form(entry, holder)) is None:
             continue
         shape, faces, length = drawn
         data = json.dumps([hardware_mesh.VERSION, shape], sort_keys=True).encode()

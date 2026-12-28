@@ -5,18 +5,28 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Callable
 from typing import Any
 
 import anyio
 import trimesh
 from fastapi import status
-from sqlalchemy import func, select
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy import BigInteger, String, func, literal, select
+from sqlalchemy.dialects.postgresql import ARRAY, insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.models import HardwareFile, HardwareItem, Model, Revision, RevisionGuide, User
+from app.models import (
+    HardwareFile,
+    HardwareItem,
+    HardwareSource,
+    HardwareStock,
+    Model,
+    Revision,
+    RevisionGuide,
+    User,
+)
 from app.pipeline import hardware_cad
 from app.schemas.hardware import (
     CadOut,
@@ -30,6 +40,8 @@ from app.schemas.hardware import (
     HardwarePage,
     HardwarePatchIn,
     HardwareResult,
+    HardwareSourceIn,
+    HardwareSourceOut,
     HardwareSuggestion,
     Spec,
 )
@@ -181,30 +193,43 @@ def shape_dict(row: HardwareItem) -> dict | None:
     return None if shape is None else shape.model_dump(mode="json")
 
 
-def _cad(row: HardwareItem, viewer: tuple[int, bool] | None, names: dict) -> CadOut | None:
-    if row.cad_file_id is None:
+def _cad(
+    row: HardwareItem, holder: Any, viewer: tuple[int, bool] | None, names: dict
+) -> CadOut | None:
+    """``holder``: the entry ``row``, or one of its sources."""
+    if holder.cad_file_id is None:
         return None
-    pose = row.cad_pose
+    pose = holder.cad_pose
     mesh_url = None
-    if row.cad_state == "ready":
+    if holder.cad_state == "ready":
         mesh_url = f"/api/hardware/{row.id}/cad/mesh?v={pose['blob'][:16]}"
+        if holder is not row:
+            mesh_url += f"&source_id={holder.id}"
     return CadOut(
-        file_id=row.cad_file_id,
-        name=row.cad_name,
-        state=row.cad_state,
-        error=row.cad_error,
+        file_id=holder.cad_file_id,
+        name=holder.cad_name,
+        state=holder.cad_state,
+        error=holder.cad_error,
         pose=pose and CadPose(**{k: pose[k] for k in ("unit", "rotation", "seat")}),
         pose_sure=bool(pose and pose["sure"]),
         size_differs=bool(pose and pose["size_differs"]),
         mesh_url=mesh_url,
-        by=names.get(row.cad_by_user_id),
-        can_edit=viewer is not None and may_edit(row, *viewer),
+        by=names.get(holder.cad_by_user_id),
+        can_edit=viewer is not None and may_edit(holder, *viewer),
     )
 
 
-def may_edit(row: HardwareItem, user_id: int, is_admin: bool) -> bool:
-    """Who added the entry, and admins."""
-    return is_admin or row.created_by_user_id == user_id
+def may_edit(holder: HardwareItem | HardwareSource, user_id: int, is_admin: bool) -> bool:
+    """Who added the entry, or the maker, and admins."""
+    return is_admin or holder.created_by_user_id == user_id
+
+
+def drawn(row: HardwareItem, source_id: int | None) -> HardwareItem | HardwareSource:
+    """Whose file is drawn where this maker is named: its own, else the entry's."""
+    for s in row.sources if source_id is not None else ():
+        if s.id == source_id and s.cad_state in ("ready", "pending"):
+            return s
+    return row
 
 
 def out(
@@ -214,11 +239,15 @@ def out(
     files: list[HardwareFileOut] | None = None,
 ) -> HardwareOut:
     """``viewer``: ``(user id, is admin)``."""
-    computed = ("shape", "cad", "files", "can_edit")
+    computed = ("shape", "cad", "files", "can_edit", "sources")
     fields = [f for f in HardwareOut.model_fields if f not in computed]
     found = HardwareOut(**{f: getattr(row, f) for f in fields})
     found.shape = hardware_shapes.shape(row.category, row.spec)
-    found.cad = _cad(row, viewer, names or {})
+    found.cad = _cad(row, row, viewer, names or {})
+    for source in row.sources:
+        entry = source_out(source)
+        entry.cad = _cad(row, source, viewer, names or {})
+        found.sources.append(entry)
     found.files = files or []
     found.can_edit = viewer is not None and may_edit(row, *viewer)
     return found
@@ -233,16 +262,19 @@ async def listed(
     files: dict[int, list[HardwareFileOut]] = {}
     stmt = (
         select(HardwareFile)
-        .where(HardwareFile.hardware_id.in_([r.id for r in rows]))
+        .where(_in(HardwareFile.hardware_id, [r.id for r in rows]))
         .order_by(func.lower(HardwareFile.name), HardwareFile.id)
     )
     for f in await db.scalars(stmt):
-        entry = HardwareFileOut(id=f.id, name=f.name, kind=f.kind, size=f.size)
+        entry = HardwareFileOut(
+            id=f.id, name=f.name, kind=f.kind, size=f.size, source_id=f.source_id
+        )
         files.setdefault(f.hardware_id, []).append(entry)
-    ids = {r.cad_by_user_id for r in rows if r.cad_by_user_id is not None}
+    holders = [*rows, *(s for r in rows for s in r.sources)]
+    ids = {h.cad_by_user_id for h in holders if h.cad_by_user_id is not None}
     names = {}
     if ids:
-        stmt = select(User.id, User.username).where(User.id.in_(ids))
+        stmt = select(User.id, User.username).where(_in(User.id, ids))
         names = dict((await db.execute(stmt)).all())
     return [out(r, viewer, names, files.get(r.id)) for r in rows]
 
@@ -256,11 +288,38 @@ async def get(db: AsyncSession, hardware_id: int, viewer: tuple[int, bool] | Non
     return (await listed(db, [row], viewer))[0]
 
 
-def _columns(row: HardwareItem) -> dict:
-    """What search reads of an entry: written with it."""
-    return hardware_search.columns(
-        row.category, row.spec, row.name, row.standard, row.brand, row.part_number
+def _columns(row: HardwareItem, sources: list[HardwareSource]) -> dict:
+    """What search reads of an entry: written with it and with its makers."""
+    makers = [t for s in sources for t in (s.brand, s.part_number)]
+    return hardware_search.columns(row.category, row.spec, row.name, row.standard, makers)
+
+
+def _in(column, values):
+    """``column IN values`` of any number of them."""
+    return column == func.any(literal(list(values), ARRAY(BigInteger)))
+
+
+async def _locked_all(db: AsyncSession, ids: set[int]) -> list[HardwareItem]:
+    """In id order, so that two changes cannot deadlock; their key stays shareable."""
+    stmt = (
+        select(HardwareItem)
+        .where(_in(HardwareItem.id, ids))
+        .order_by(HardwareItem.id)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
     )
+    return list(await db.scalars(stmt))
+
+
+async def _reindex(db: AsyncSession, rows: list[HardwareItem]) -> None:
+    """After their makers changed."""
+    stmt = select(HardwareSource).where(_in(HardwareSource.hardware_id, [r.id for r in rows]))
+    of: dict[int, list[HardwareSource]] = {}
+    for s in await db.scalars(stmt.order_by(HardwareSource.id)):
+        of.setdefault(s.hardware_id, []).append(s)
+    for row in rows:
+        for field, value in _columns(row, of.get(row.id, [])).items():
+            setattr(row, field, value)
 
 
 def _suggest(q: str) -> tuple[list[dict], dict]:
@@ -366,10 +425,56 @@ async def search(
     return pages[0]
 
 
+def maker_key(brand: str | None, part_number: str | None) -> str:
+    """What makes two makers' entries one: case and extra spaces do not count."""
+    return "|".join(" ".join((v or "").split()).lower() for v in (brand, part_number))
+
+
+def maker(source: Any) -> str:
+    """How a source is called; empty for none."""
+    if source is None:
+        return ""
+    return " ".join(t for t in (source.brand, source.part_number) if t)
+
+
+async def ensure_sources(
+    db: AsyncSession, user_id: int, wanted: list[tuple[int, dict]]
+) -> dict[tuple[int, str], int]:
+    """``(entry id, maker_key) -> source id`` of ``(entry id, fields)``, making
+    what is missing. The caller commits."""
+    if not wanted:
+        return {}
+    rows: dict[tuple[int, str], dict] = {}
+    for hardware_id, fields in wanted:
+        key = maker_key(fields.get("brand"), fields.get("part_number"))
+        row = {c: fields.get(c) for c in ("part_number", "hole_mm", "url", "notes")}
+        row |= {"hardware_id": hardware_id, "maker_key": key, "created_by_user_id": user_id}
+        rows.setdefault((hardware_id, key), row | {"brand": fields.get("brand") or ""})
+    entries = await _locked_all(db, {h for h, _ in rows})
+    ordered = [rows[k] for k in sorted(rows)]
+    for i in range(0, len(ordered), _BATCH):
+        stmt = insert(HardwareSource).values(ordered[i : i + _BATCH])
+        await db.execute(stmt.on_conflict_do_nothing(index_elements=["hardware_id", "maker_key"]))
+    found = await db.execute(
+        select(HardwareSource.hardware_id, HardwareSource.maker_key, HardwareSource.id).where(
+            _in(HardwareSource.hardware_id, {h for h, _ in rows})
+        )
+    )
+    made = {(h, k): i for h, k, i in found if (h, k) in rows}
+    await _reindex(db, entries)
+    return made
+
+
 def short(item: HardwareOut) -> dict[str, Any]:
     """What tells an entry apart; the name already carries the spec."""
-    keys = ("id", "name", "brand", "part_number", "hole_mm", "notes")
-    out = {k: v for k in keys if (v := getattr(item, k)) is not None}
+    out = {k: v for k in ("id", "name", "notes") if (v := getattr(item, k)) is not None}
+    keys = ("id", "brand", "part_number", "hole_mm")
+    if item.sources:
+        out["sources"] = [
+            {k: v for k in keys if (v := getattr(s, k)) not in (None, "")}
+            | ({"cad": s.cad.state} if s.cad else {})
+            for s in item.sources
+        ]
     if len(out.get("notes", "")) > 300:
         out["notes"] = out["notes"][:300] + "..."
     if item.cad:
@@ -439,14 +544,9 @@ async def add(
         claim[key] = index
         new[key] = {
             **built,
-            **entry.model_dump(exclude={"spec"}),
+            "notes": entry.notes,
             **hardware_search.columns(
-                built["category"],
-                built["spec"],
-                built["name"],
-                built["standard"],
-                entry.brand,
-                entry.part_number,
+                built["category"], built["spec"], built["name"], built["standard"]
             ),
             "created_by_user_id": user_id,
             "added_by_ai": added_by_ai,
@@ -461,19 +561,35 @@ async def add(
             .returning(HardwareItem.key)
         )
         added.update(await db.scalars(stmt))
-    if ordered:
-        await db.commit()
-    rows = {
-        r.key: r for r in await db.scalars(select(HardwareItem).where(HardwareItem.key.in_(keys)))
-    }
+    wanted_keys = HardwareItem.key == func.any(literal(list(keys), ARRAY(String)))
+    ids = dict(
+        (await db.execute(select(HardwareItem.key, HardwareItem.id).where(wanted_keys))).all()
+    )
+    makers = []
+    for index, (built, entry) in good.items():
+        fields = entry.model_dump(include={"brand", "part_number", "hole_mm"})
+        if index not in results and any(v not in (None, "") for v in fields.values()):
+            makers.append((ids[built["key"]], fields))
+    before = set()
+    if makers:
+        stmt = select(HardwareSource.id).where(
+            _in(HardwareSource.hardware_id, {i for i, _ in makers})
+        )
+        before = set(await db.scalars(stmt))
+    made = await ensure_sources(db, user_id, makers)
+    await db.commit()
+    stmt = select(HardwareItem).where(wanted_keys)
+    rows = {r.key: r for r in await db.scalars(stmt.execution_options(populate_existing=True))}
     for index, (built, _) in good.items():
         if index in results:
             continue
         key = built["key"]
         state = "added" if key in added and claim.get(key) == index else "exists"
         results[index] = HardwareResult(index=index, status=state, item=out(rows[key]))
-    if added:
-        await _announce(settings, sorted(rows[key].id for key in added))
+    changed = {rows[key].id for key in added}
+    changed |= {hardware_id for (hardware_id, _), i in made.items() if i not in before}
+    if changed:
+        await _announce(settings, sorted(changed))
     return HardwareAddOut(results=[results[i] for i in sorted(results)])
 
 
@@ -506,7 +622,13 @@ def _guides_with(hardware_id: int):
 
 
 async def _used_by_others(db: AsyncSession, hardware_id: int, user_id: int) -> bool:
-    """A guide of someone else's model, or last written by someone else, uses it."""
+    """Someone else has it in stock, or a guide of someone else's model or last
+    written by someone else uses it."""
+    theirs = select(HardwareStock.id).where(
+        HardwareStock.hardware_id == hardware_id, HardwareStock.user_id != user_id
+    )
+    if await db.scalar(theirs.limit(1)) is not None:
+        return True
     stmt = (
         _guides_with(hardware_id)
         .join(Revision, Revision.id == RevisionGuide.revision_id)
@@ -541,17 +663,19 @@ async def update(
             raise OpError(
                 status.HTTP_409_CONFLICT,
                 "in_use",
-                "someone else's guide uses this entry, so what it is cannot change; "
+                "someone else's guide or stock uses this entry, so what it is cannot change; "
                 "add the other part as its own entry",
             )
     elif "spec" in patch.model_fields_set:
         raise ValidationOpError("invalid", [(("spec",), "cannot be empty: leave it out")])
     for field, value in data.items():
         setattr(row, field, value)
-    for field, value in _columns(row).items():
+    for field, value in _columns(row, row.sources).items():
         setattr(row, field, value)
-    if "spec" in data and row.cad_state == "ready" and row.cad_pose["by"] == "auto":
-        await _fit_again(db, settings, row)
+    if "spec" in data:
+        for holder in (row, *row.sources):
+            if holder.cad_state == "ready" and holder.cad_pose["by"] == "auto":
+                await _fit_again(db, settings, row, holder)
     row.updated_at = func.now()
     try:
         await db.flush()
@@ -562,9 +686,11 @@ async def update(
     return await get(db, hardware_id, viewer)
 
 
-async def _fit_again(db: AsyncSession, settings: Settings, row: HardwareItem) -> None:
+async def _fit_again(
+    db: AsyncSession, settings: Settings, row: HardwareItem, holder: HardwareItem | HardwareSource
+) -> None:
     """A new size may sit another way. The mesh is small."""
-    blob_hash, fmt = row.cad_pose["blob"], layout.infer_blob_kind_format(row.cad_name)[1]
+    blob_hash, fmt = holder.cad_pose["blob"], layout.infer_blob_kind_format(holder.cad_name)[1]
     shape = shape_dict(row)
 
     def work() -> dict:
@@ -573,7 +699,7 @@ async def _fit_again(db: AsyncSession, settings: Settings, row: HardwareItem) ->
         return hardware_cad.fit(mesh, shape, fmt) | {"by": "auto", "faces": len(mesh.faces)}
 
     try:
-        row.cad_pose = {**row.cad_pose, **await anyio.to_thread.run_sync(work)}
+        holder.cad_pose = {**holder.cad_pose, **await anyio.to_thread.run_sync(work)}
     except OSError:
         logger.warning("could not fit the CAD file of entry %s again", row.id, exc_info=True)
 
@@ -588,6 +714,117 @@ async def delete(
     used = await db.scalar(_guides_with(row.id).limit(1))
     if used is not None:
         raise OpError(status.HTTP_409_CONFLICT, "in_use", "an assembly guide uses this entry")
+    stocked = select(HardwareStock.id).where(HardwareStock.hardware_id == row.id).limit(1)
+    if await db.scalar(stocked) is not None:
+        raise OpError(status.HTTP_409_CONFLICT, "in_use", "someone has this entry in stock")
     await db.delete(row)
+    await db.commit()
+    await _announce(settings, [hardware_id])
+
+
+# -- makers ---------------------------------------------------------------
+
+
+def source_out(row: HardwareSource) -> HardwareSourceOut:
+    return HardwareSourceOut.model_validate(row, from_attributes=True)
+
+
+def _same_maker() -> OpError:
+    return OpError(status.HTTP_409_CONFLICT, "exists", "this maker is listed already")
+
+
+def _named(brand: str | None, part_number: str | None) -> None:
+    if not maker_key(brand, part_number).strip("|"):
+        raise ValidationOpError("invalid", [(("brand",), "needs a brand or a part_number")])
+
+
+async def add_source(
+    db: AsyncSession, settings: Settings, user_id: int, hardware_id: int, body: bytes | dict
+) -> HardwareSourceOut:
+    fields = parse_body(HardwareSourceIn, body).model_dump()
+    _named(fields["brand"], fields["part_number"])
+    entry = await _locked(db, hardware_id)
+    row = HardwareSource(
+        **fields | {"brand": fields["brand"] or ""},
+        hardware_id=hardware_id,
+        maker_key=maker_key(fields["brand"], fields["part_number"]),
+        created_by_user_id=user_id,
+    )
+    db.add(row)
+    try:
+        await db.flush()
+    except IntegrityError:
+        raise _same_maker() from None
+    result = source_out(row)
+    await _reindex(db, [entry])
+    await db.commit()
+    await _announce(settings, [hardware_id])
+    return result
+
+
+async def _own_source(
+    db: AsyncSession, can_change: Callable[[int | None], bool], hardware_id: int, source_id: int
+) -> HardwareSource:
+    await _locked(db, hardware_id)
+    row = None
+    if 0 < source_id < 2**63:
+        row = await db.get(HardwareSource, source_id, with_for_update=True, populate_existing=True)
+    if row is None or row.hardware_id != hardware_id:
+        raise OpError(status.HTTP_404_NOT_FOUND, "not_found", "no such maker of this entry")
+    if not can_change(row.created_by_user_id):
+        message = "only the person who added this maker or an admin can change it"
+        raise OpError(status.HTTP_403_FORBIDDEN, "not_owner", message)
+    return row
+
+
+async def update_source(
+    db: AsyncSession,
+    settings: Settings,
+    can_change: Callable[[int | None], bool],
+    hardware_id: int,
+    source_id: int,
+    body: bytes | dict,
+) -> HardwareSourceOut:
+    patch = parse_body(HardwareSourceIn, body).model_dump(exclude_unset=True)
+    row = await _own_source(db, can_change, hardware_id, source_id)
+    if "brand" in patch:
+        patch["brand"] = patch["brand"] or ""
+    for field, value in patch.items():
+        setattr(row, field, value)
+    _named(row.brand, row.part_number)
+    row.maker_key = maker_key(row.brand, row.part_number)
+    try:
+        await db.flush()
+    except IntegrityError:
+        raise _same_maker() from None
+    result = source_out(row)
+    await _reindex(db, [await _locked(db, hardware_id)])
+    await db.commit()
+    await _announce(settings, [hardware_id])
+    return result
+
+
+async def delete_source(
+    db: AsyncSession,
+    settings: Settings,
+    can_change: Callable[[int | None], bool],
+    hardware_id: int,
+    source_id: int,
+) -> None:
+    deny_over_mcp()
+    row = await _own_source(db, can_change, hardware_id, source_id)
+    used = await db.scalar(
+        select(RevisionGuide.id)
+        .where(RevisionGuide.doc["items"].contains([{"source_id": row.id}]))
+        .limit(1)
+    )
+    if used is not None:
+        raise OpError(status.HTTP_409_CONFLICT, "in_use", "an assembly guide names this maker")
+    stocked = select(HardwareStock.id).where(HardwareStock.source_id == row.id).limit(1)
+    if await db.scalar(stocked) is not None:
+        raise OpError(status.HTTP_409_CONFLICT, "in_use", "someone has this maker's in stock")
+    await db.delete(row)  # its files go with it
+    await db.flush()
+    await _reindex(db, [await _locked(db, hardware_id)])
     await db.commit()
     await _announce(settings, [hardware_id])

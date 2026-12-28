@@ -24,6 +24,22 @@ PUT /api/revisions/{revision_id}/guide
 PATCH /api/guide-comments/{comment_id}
 DELETE /api/guide-comments/{comment_id}
 POST /api/projects/{project_id}/items/from-guide
+PATCH /api/hardware/{hardware_id}
+DELETE /api/hardware/{hardware_id}
+PUT /api/hardware/{hardware_id}/files
+DELETE /api/hardware/{hardware_id}/files/{file_id}
+PATCH /api/hardware/{hardware_id}/cad
+PATCH /api/ext/v2/library/hardware/{hardware_id}
+DELETE /api/ext/v2/library/hardware/{hardware_id}
+PUT /api/ext/v2/library/hardware/{hardware_id}/files
+PATCH /api/ext/v2/library/hardware/{hardware_id}/cad
+MCP update_hardware
+MCP get_hardware_cad_upload
+MCP set_hardware_cad_pose
+PATCH /api/hardware-stock/{stock_id}
+DELETE /api/hardware-stock/{stock_id}
+PATCH /api/hardware/{hardware_id}/sources/{source_id}
+DELETE /api/hardware/{hardware_id}/sources/{source_id}
 PATCH /api/revisions/{revision_id}/guide
 DELETE /api/files/{file_id}
 PATCH /api/files/{file_id}
@@ -136,8 +152,6 @@ MCP restore_version
 # Shared lists: anyone with the permission adds, only admins change or delete.
 SHARED_ADMIN = """
 PATCH /api/suppliers/{supplier_id}
-PATCH /api/hardware/{hardware_id}
-DELETE /api/hardware/{hardware_id}
 DELETE /api/suppliers/{supplier_id}
 PATCH /api/storage-locations/{location_id}
 DELETE /api/storage-locations/{location_id}
@@ -164,6 +178,10 @@ POST /api/materials
 POST /api/hardware
 POST /api/ext/v2/library/hardware
 MCP add_hardware
+POST /api/hardware/{hardware_id}/sources
+POST /api/hardware-stock
+POST /api/ext/v2/library/hardware-stock
+MCP save_hardware_stock
 POST /api/suppliers
 POST /api/storage-locations
 POST /api/storage-locations/{location_id}/sensors
@@ -219,7 +237,14 @@ MCP get_guide_step_image
 MCP get_assembly_guide
 PUT /api/revisions/{revision_id}/guide/progress
 DELETE /api/revisions/{revision_id}/guide/progress
+PUT /api/revisions/{revision_id}/guide/build
+POST /api/revisions/{revision_id}/guide/build/finish
+POST /api/guide-builds/{build_id}/undo
 MCP find_hardware
+MCP list_hardware_kinds
+MCP get_hardware_file
+MCP get_assembly_holes
+MCP list_hardware_stock
 MCP get_design_source
 MCP get_upload_instructions
 MCP get_download_url
@@ -494,6 +519,9 @@ _REFERS = "the new item only refers to it"
 FOREIGN = {
     ("PUT", "/api/revisions/{revision_id}/guide/progress"): "the caller's own tick",
     ("DELETE", "/api/revisions/{revision_id}/guide/progress"): "clears the caller's own ticks",
+    ("PUT", "/api/revisions/{revision_id}/guide/build"): "the caller's own build",
+    ("POST", "/api/revisions/{revision_id}/guide/build/finish"): "finishes the caller's own build",
+    ("POST", "/api/guide-builds/{build_id}/undo"): "another's build is not found",
     ("POST", "/api/files/{file_id}/slicer-link"): "a link that opens the file",
     ("POST", "/api/slicer-pipelines/{pipeline_id}/run"): "slicing into a model is owner-checked",
     ("POST", "/api/print/plan"): "works out a print, saves nothing",
@@ -509,6 +537,7 @@ FOREIGN = {
     ("POST", "/api/models/{model_id}/prints"): "adds the caller's own entry to the model's log",
     ("POST", "/api/notes"): "adds the caller's own note",
     ("POST", "/api/revisions/{revision_id}/guide/comments"): "adds the caller's own remark",
+    ("POST", "/api/hardware/{hardware_id}/sources"): "adds a maker to the shared catalogue",
     ("POST", "/api/recipes"): _REFERS,
     ("POST", "/api/slicer-pipelines"): _REFERS,
     ("POST", "/api/projects"): _REFERS,

@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.config import Settings, get_settings
-from app.models import HardwareFile, HardwareItem, PartHoles, Revision
+from app.models import HardwareFile, HardwareItem, HardwareSource, PartHoles, Revision
 from app.models.enums import BlobFormat, DerivativeKind
 from app.models.library import Blob
 from app.pipeline import convert, hardware_cad, hardware_mesh, holes, parts, step_picture
@@ -391,6 +391,7 @@ def _part_mesh(settings: Settings, blob_hash: str, node: str | None) -> trimesh.
 
 def _store_holes(blob_hash: str, part_key: str, found: list[dict] | None) -> None:
     values = {"blob_hash": blob_hash, "part_key": part_key, "v": holes.VERSION, "holes": found}
+    values["incomplete"] = getattr(found, "incomplete", False)
     with base.sync_session() as session:
         try:
             session.execute(insert(PartHoles).values(**values).on_conflict_do_nothing())
@@ -483,15 +484,18 @@ def convert_hardware_cad(hardware_id: int, file_id: int, blob_hash: str) -> None
     with base.sync_session() as session:
         row = session.get(HardwareItem, hardware_id, with_for_update=True)
         file = session.get(HardwareFile, file_id)
-        if row is None or row.cad_file_id != file_id or file.blob_hash != blob_hash:
+        holder = row
+        if row is not None and file is not None and file.source_id is not None:
+            holder = session.get(HardwareSource, file.source_id, with_for_update=True)
+        if holder is None or holder.cad_file_id != file_id or file.blob_hash != blob_hash:
             return  # replaced or removed meanwhile
         if error is None:
             pose = hardware_cad.fit(mesh, hardware.shape_dict(row), fmt)
             pose |= {"by": "auto", "faces": len(mesh.faces), "box": mesh.bounds.tolist()}
             pose["blob"] = blob_hash
-            row.cad_state, row.cad_pose, row.cad_error = "ready", pose, None
+            holder.cad_state, holder.cad_pose, holder.cad_error = "ready", pose, None
         else:
-            row.cad_state, row.cad_pose, row.cad_error = "failed", None, error
+            holder.cad_state, holder.cad_pose, holder.cad_error = "failed", None, error
         row.updated_at = func.now()
         session.commit()
     client.delete(attempts)

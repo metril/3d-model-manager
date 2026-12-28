@@ -6,18 +6,24 @@ import logging
 import posixpath
 import re
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from pathlib import Path
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session as SyncSession
 
 from app.models.library import File, FilePart
+from app.models.processing import BlobParts
+from app.pipeline import slicedmeta
 from app.schemas.library import FilePartOut
-from app.services import layout
+from app.services import blob_parts, layout
 from app.services.slicer_naming import strip_known_ext
+from app.virtual_printer import print_name
 
 log = logging.getLogger(__name__)
+
+PLATE_PARTS_V = 1  # what ``File.plate_parts_v`` says has been read
 
 _PLATE_SUFFIX = re.compile(r"_plate_\d+$", re.I)  # OrcaSlicer's, on a multi-plate project
 
@@ -52,6 +58,8 @@ def copy_rows(rows: Iterable[FilePart], mapping: dict[int, int]) -> list[FilePar
             name=r.name,
             count=r.count,
             position=r.position,
+            plate=r.plate,
+            part_key=r.part_key,
         )
         for r in rows
         if r.file_id in mapping
@@ -73,11 +81,17 @@ async def for_files(
     here = set(file_ids)
     parts: dict[int, list[FilePartOut]] = {}
     printed_in: dict[int, list[int]] = {}
+    listed: dict[tuple, FilePartOut] = {}  # one line per part, over all plates
     for r in rows:
         linked = r.part_file_id if r.part_file_id in here else None
-        parts.setdefault(r.file_id, []).append(
-            FilePartOut(file_id=linked, name=r.name, count=r.count)
-        )
+        line = listed.get((r.file_id, linked, r.name))
+        if line is None:
+            line = listed[r.file_id, linked, r.name] = FilePartOut(
+                file_id=linked, name=r.name, count=r.count
+            )
+            parts.setdefault(r.file_id, []).append(line)
+        else:
+            line.count += r.count
         if linked is not None and r.file_id not in printed_in.setdefault(linked, []):
             printed_in[linked].append(r.file_id)
     return parts, printed_in
@@ -88,6 +102,8 @@ class PartLink:
     name: str
     count: int
     file_id: int | None = None
+    plate: int | None = None
+    part_key: str | None = None
 
 
 def _folder(rel_paths: Iterable[str]) -> str | None:
@@ -138,9 +154,61 @@ def plan_sync(
     return links, folder or ""
 
 
+def _source_links(
+    session: SyncSession, source: File, counts: Sequence[tuple[str, int]]
+) -> list[PartLink] | None:
+    """``counts`` against the file they were sliced from; None while its parts
+    are still being found."""
+    whole = [PartLink(name, count, source.id) for name, count in counts]
+    if not blob_parts.is_multi_part_format(source.blob.format):
+        return whole
+    row = session.get(BlobParts, source.blob_hash)
+    if row is None or row.status.value == "pending":
+        return None
+    found = row.parts or []
+    if row.status.value == "single" or len(found) == 1:
+        return whole
+    keys: dict[str, list[str]] = {}
+    for part in found:
+        keys.setdefault(part["name"].casefold(), []).append(part["key"])
+    out = []
+    for name, count in counts:
+        named = keys.get(name.casefold(), [])
+        key = named[0] if len(named) == 1 else None
+        out.append(PartLink(name, count, source.id if key else None, part_key=key))
+    return out
+
+
+def plate_links_sync(
+    session: SyncSession, sliced: File, path: Path, source: File | None
+) -> list[PartLink] | None:
+    """What is on every plate of the sliced file at ``path``. Matched to the
+    file it was sliced from, else by name to the revision's files. None when
+    that cannot be told yet."""
+    out: list[PartLink] = []
+    for plate in sorted(p["index"] for p in slicedmeta.parse_gcode_3mf(path).plates):
+        found = print_name.plate_objects(path, plate)
+        counts = print_name.part_counts(found[0]) if found else []
+        if not counts:
+            continue
+        if source is None:
+            links, _ = plan_sync(session, sliced.revision_id, counts, [])
+        else:
+            links = _source_links(session, source, counts)
+            if links is None:
+                return None
+        out += [replace(link, plate=plate) for link in links]
+    return out
+
+
+def mark_read_sync(session: SyncSession, file_id: int) -> None:
+    session.execute(update(File).where(File.id == file_id).values(plate_parts_v=PLATE_PARTS_V))
+    session.commit()
+
+
 def record_sync(session: SyncSession, file_id: int, links: Sequence[PartLink]) -> None:
-    """Store ``links`` for the print ``file_id`` unless it already has some; never raises
-    (a failure only loses the links)."""
+    """Store ``links`` for the print ``file_id`` unless it already has some, and mark
+    its plates read; never raises (a failure only loses the links)."""
     if not links:
         return
     try:
@@ -154,10 +222,12 @@ def record_sync(session: SyncSession, file_id: int, links: Sequence[PartLink]) -
                     name=link.name,
                     count=link.count,
                     position=i,
+                    plate=link.plate,
+                    part_key=link.part_key,
                 )
                 for i, link in enumerate(links)
             )
-        session.commit()
+        mark_read_sync(session, file_id)
     except Exception:  # noqa: BLE001
         log.warning("could not record the parts of file %s", file_id, exc_info=True)
         session.rollback()

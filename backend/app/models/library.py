@@ -584,6 +584,8 @@ class File(Base):
     # Hash of the stored file an upload-replace takes the place of: the one
     # thing its store job may overwrite.
     replaces_hash: Mapped[str | None] = mapped_column(CHAR(64))
+    # ``file_parts.PLATE_PARTS_V`` once a sliced file's plates have been recorded
+    plate_parts_v: Mapped[int | None] = mapped_column(SmallInteger)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     # Importer-supplied provenance (e.g. MakerWorld profile metadata).
     source_meta: Mapped[dict | None] = mapped_column(JSONB)
@@ -618,3 +620,6 @@ class FilePart(Base):
     name: Mapped[str] = mapped_column(Text, nullable=False)
     count: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     position: Mapped[int] = mapped_column(Integer, nullable=False)
+    plate: Mapped[int | None] = mapped_column(Integer)  # NULL: any plate of the file
+    # the part inside ``part_file_id``, when that file holds several
+    part_key: Mapped[str | None] = mapped_column(String(500))

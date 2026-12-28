@@ -124,9 +124,9 @@ async def test_admin_only_change_and_delete(client, member, make_user, login_as)
     assert (await other.delete(url)).status_code == 403
     assert (await member.patch(url, json={"notes": "n"})).status_code == 200
     admin = await login_as(await make_user("admin"))
-    r = await admin.patch(url, json={"brand": "Acme", "spec": screw(12)["spec"]})
+    r = await admin.patch(url, json={"notes": "n", "spec": screw(12)["spec"]})
     assert r.status_code == 200, r.text
-    assert r.json()["name"] == "Screw, socket head, M3 x 12" and r.json()["brand"] == "Acme"
+    assert r.json()["name"] == "Screw, socket head, M3 x 12" and r.json()["notes"] == "n"
     r = await admin.patch(url, json={"spec": screw(10)["spec"]})
     assert r.status_code == 409
 
@@ -350,7 +350,7 @@ async def test_the_adder_changes_their_own_until_others_use_it(client, member, m
     assert r.status_code == 200, r.text
     r = await owner.patch(url, json={"spec": screw(20)["spec"]})
     assert r.status_code == 409 and r.json()["code"] == "in_use", r.text
-    assert (await owner.patch(url, json={"notes": "n", "brand": "B"})).status_code == 200
+    assert (await owner.patch(url, json={"notes": "n"})).status_code == 200
     assert (await owner.delete(url)).status_code == 409
 
     keys = await mint(owner, "library", "inventory")
@@ -368,3 +368,15 @@ async def test_the_adder_changes_their_own_until_others_use_it(client, member, m
     found = (await client.get("/api/ext/v2/library/hardware/kinds", headers=keys)).json()
     assert {"category": "custom", "kind": "Clip", "count": 3} in found, found
     assert (await owner.get("/api/hardware/kinds")).json() == found
+
+
+async def test_read_one_entry(client, member):
+    items = [{"spec": screw(8)["spec"], "brand": "Acme"}]
+    r = await member.post("/api/hardware", json={"items": items})
+    hid = r.json()["results"][0]["item"]["id"]
+    r = await member.get(f"/api/hardware/{hid}")
+    assert r.status_code == 200, r.text
+    assert [s["brand"] for s in r.json()["sources"]] == ["Acme"]
+    assert (await member.get("/api/hardware/999999")).status_code == 404
+    client.cookies.clear()
+    assert (await client.get(f"/api/hardware/{hid}")).status_code == 401

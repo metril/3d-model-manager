@@ -9,7 +9,7 @@ from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
-from app.schemas.assemblies import _In, _text
+from app.schemas.assemblies import _check_url, _In, _text
 
 Category = Literal[
     "screw", "nut", "washer", "insert", "standoff", "magnet", "bearing",
@@ -274,6 +274,9 @@ class CadPoseIn(_In):
     seat at 0, z out of the hole."""
 
     file_id: int | None = Field(None, gt=0, lt=2**63, description="File to draw in guides")
+    source_id: int | None = Field(
+        None, gt=0, lt=2**63, description="Of this maker's file; none: of the entry's"
+    )
     unit: Literal["mm", "inch"] | None = Field(None, description="Unit of the file")
     rotation: tuple[Offset, Offset, Offset, Offset] | None = Field(
         None, strict=False, description="Quaternion x, y, z, w"
@@ -301,6 +304,7 @@ class HardwareFileOut(BaseModel):
     name: str
     kind: Literal["cad", "document", "image", "other"]
     size: int
+    source_id: int | None = None  # of one maker only
 
 
 class CadOut(BaseModel):
@@ -319,20 +323,45 @@ class CadOut(BaseModel):
 
 
 class HardwarePatchIn(_In):
-    """Only the fields sent change."""
+    """Only the fields sent change. A maker's fields are its source's."""
 
     field_docs: ClassVar[dict[str, str]] = {
         "spec": "What the part is, in full; the name and standard follow from it.",
-        "brand": "Maker.",
-        "part_number": "The maker's number.",
-        "hole_mm": "Hole to model for it, mm.",
         "notes": "Anything else.",
     }
     spec: Spec | None = None
+    notes: Notes | None = None
+
+
+class HardwareUpdateIn(_In):
+    """``update_hardware`` over MCP: an entry, or with ``source_id`` one of its
+    makers. Only the fields sent change."""
+
+    field_docs: ClassVar[dict[str, str]] = {
+        "source_id": "To change this maker of the entry (sources[].id), not the entry.",
+        "spec": "What the part is, in full; not with source_id.",
+        "notes": "Anything else, of the entry or of the maker.",
+        "brand": "Maker; with source_id.",
+        "part_number": "The maker's number; with source_id.",
+        "hole_mm": "Hole to model for it, mm; with source_id.",
+        "url": "Where to buy (http/https); with source_id.",
+    }
+    source_id: int | None = Field(None, gt=0, lt=2**63)
+    spec: Spec | None = None
+    notes: Notes | None = None
     brand: Brand | None = None
     part_number: PartNumber | None = None
     hole_mm: Mm | None = None
-    notes: Notes | None = None
+    url: str | None = None
+
+    @model_validator(mode="after")
+    def _one_thing(self) -> HardwareUpdateIn:
+        of_maker = {"brand", "part_number", "hole_mm", "url"} & self.model_fields_set
+        if self.source_id is None and of_maker:
+            raise ValueError(f"{', '.join(sorted(of_maker))}: of a maker, so send source_id")
+        if self.source_id is not None and "spec" in self.model_fields_set:
+            raise ValueError("spec is the entry's: send it without source_id")
+        return self
 
 
 class LatheSolid(BaseModel):
@@ -358,19 +387,49 @@ class Shape(BaseModel):
     tone: Literal["steel", "dark", "brass", "magnet"]
 
 
+Url = Annotated[_text(2000), AfterValidator(_check_url)]
+
+
+class HardwareSourceIn(_In):
+    """One maker's version of an entry. Only the fields sent change."""
+
+    brand: Brand | None = Field(None, description="Maker")
+    part_number: PartNumber | None = Field(None, description="The maker's number")
+    hole_mm: Mm | None = Field(None, description="Hole to model for it, mm")
+    url: Url | None = Field(None, description="Where to buy (http/https)")
+    notes: Notes | None = Field(None, description="Anything else")
+
+
+class HardwareSourceOut(BaseModel):
+    id: int
+    brand: str
+    part_number: str | None
+    hole_mm: float | None
+    url: str | None
+    notes: str | None
+    created_by_user_id: int | None = None
+    cad: CadOut | None = None  # its own file, drawn for this maker
+
+
+class HardwareHave(BaseModel):
+    """Part of what a person has that fits a need: one maker and material."""
+
+    source: HardwareSourceOut | None = Field(description="None: maker not known")
+    material: str | None
+    quantity: float
+
+
 class HardwareOut(BaseModel):
     id: int
     category: Category
     spec: dict[str, Any]
     name: str
     standard: str | None
-    brand: str | None
-    part_number: str | None
-    hole_mm: float | None
     notes: str | None
     added_by_ai: bool
+    sources: list[HardwareSourceOut] = Field(default_factory=list, description="Its makers")
     shape: Shape | None = None  # how to draw it
-    cad: CadOut | None = None  # its own file, drawn in the shape's place
+    cad: CadOut | None = None  # its own file, drawn for every maker without one
     files: list[HardwareFileOut] = []
     can_edit: bool = False  # its files
 
@@ -390,6 +449,14 @@ class HardwarePage(BaseModel):
     next_cursor: str | None = None
     suggested: list[HardwareSuggestion] = []  # typed in ``q`` and not held yet
     understood: dict[str, Any] | None = None  # of a part typed only in part
+
+
+class HardwareListed(HardwareOut):
+    mine: float = 0
+
+
+class HardwareListedPage(HardwarePage):
+    items: list[HardwareListed]
 
 
 class HardwareResult(BaseModel):
