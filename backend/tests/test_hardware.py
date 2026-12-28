@@ -340,3 +340,15 @@ async def test_library_write_is_needed_too(
     async with connect(app, h) as mcp:
         _, error = await call(mcp, "add_hardware", hardware_list=body)
     assert error["status"] == 403, error
+
+
+async def test_read_one_entry(client, member):
+    items = [{"spec": screw(8)["spec"], "brand": "Acme"}]
+    r = await member.post("/api/hardware", json={"items": items})
+    hid = r.json()["results"][0]["item"]["id"]
+    r = await member.get(f"/api/hardware/{hid}")
+    assert r.status_code == 200, r.text
+    assert [s["brand"] for s in r.json()["sources"]] == ["Acme"]
+    assert (await member.get("/api/hardware/999999")).status_code == 404
+    client.cookies.clear()
+    assert (await client.get(f"/api/hardware/{hid}")).status_code == 401

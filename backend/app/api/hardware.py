@@ -41,6 +41,15 @@ async def list_hardware(
     return HardwareListedPage(items=items, total=found.total)
 
 
+@router.get("/hardware/{hardware_id}", response_model=HardwareOut)
+async def get_hardware(
+    hardware_id: int,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+):
+    return await hardware.get(db, hardware_id)
+
+
 @router.post("/hardware", response_model=HardwareAddOut, dependencies=_WRITE)
 async def add_hardware(
     request: Request,

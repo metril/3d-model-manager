@@ -256,6 +256,13 @@ async def ensure_sources(
     return {(h, k): i for h, k, i in found if (h, k) in rows}
 
 
+async def get(db: AsyncSession, hardware_id: int) -> HardwareOut:
+    row = await db.get(HardwareItem, hardware_id) if 0 < hardware_id < 2**63 else None
+    if row is None:
+        raise OpError(status.HTTP_404_NOT_FOUND, "not_found", "no such hardware")
+    return out(row)
+
+
 def short(item: HardwareOut) -> dict[str, Any]:
     """What tells an entry apart; the name already carries the spec."""
     out = {k: v for k in ("id", "name", "notes") if (v := getattr(item, k)) is not None}
