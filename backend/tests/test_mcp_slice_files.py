@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from app.mcp_tools import files as mcp_files
 from app.mcp_tools import inventory as mcp_inventory
 from app.models import File, Job, Model, PrintBatch, PrintQueueEntry, SliceJob
-from app.models.inventory import Spool, SpoolSlot
+from app.models.inventory import Spool, SpoolSlot, StorageLocation
 from app.services import file_ops, jobs, library, slice_jobs, spool
 from app.tasks import slicing
 from tests.assembly_helpers import BASE, file_id, make_model, upload
@@ -553,3 +553,24 @@ async def test_a_sliced_file_is_not_copied_whatever_its_name(
     async with connect(app, h) as client:
         _, err = await call(client, "copy_file", file_id=fid, path="y.3mf")
         assert err["code"] == "not_allowed", err
+
+
+async def test_printers_and_places_are_listed_without_addresses(
+    app,  # noqa: F811
+    person,
+    db_session,
+    printer_row,  # noqa: F811
+):
+    _, h = await person(scopes=["library", "slice", "inventory"])
+    db_session.add(StorageLocation(name="Shelf", name_key="shelf"))
+    await db_session.commit()
+    async with connect(app, h) as client:
+        spools, _ = await call(client, "list_spools")
+        assert [p["name"] for p in spools["locations"]] == ["Shelf"]
+        out, _ = await call(client, "list_recipes")
+        assert out["printers"] == []  # no access to any
+    _, admin = await person("admin", scopes=["library", "slice"])
+    async with connect(app, admin) as client:
+        out, _ = await call(client, "list_recipes")
+    for row in out["printers"]:
+        assert set(row) == {"id", "name", "model", "can_print"}

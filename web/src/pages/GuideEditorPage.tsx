@@ -496,7 +496,15 @@ function Editor({
       const find = (d: Draft) => (d[key] as { id: string }[]).find((x) => x.id === own);
       const bare = (x: ReturnType<typeof find>) =>
         key === "sections" && x ? { id: own, title: (x as DraftSection).title } : x;
-      return entryRows(bare(find(from.draft))!, bare(find(sent)), bare(find(next.draft)), t);
+      const rows = entryRows(bare(find(from.draft))!, bare(find(sent)), bare(find(next.draft)), t);
+      // Their new steps in a section deleted here.
+      const added = key === "sections" && !find(sent) ? (find(next.draft) as DraftSection | undefined)?.steps : undefined;
+      const old = summaries(from.outline);
+      const titles = summaries(theirs);
+      const steps = added?.filter((x) => !old.has(x)).map((x) => titles.get(x)?.title ?? "");
+      if (steps?.length)
+        rows.push({ key: "steps", label: t("guidePage.steps"), mine: t("guideEditor.diff.deleted"), theirs: steps.join("\n") });
+      return rows;
     };
     const changed = list.filter((c) => c.theirs === "edited" && !c.id.includes("\n")).map((c) => c.id);
     const read = new Map((await readSteps(next, changed)).map((s) => [s.id, contentOf(s)]));

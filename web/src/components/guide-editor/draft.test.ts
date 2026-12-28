@@ -359,3 +359,8 @@ describe("checks", () => {
     expect(draftProblems(draft)).toEqual([{ code: "actionText", where: { section: "s", step: "s1", action: "a9" } }]);
   });
 });
+
+it("keeps the direction of a part dragged to where it comes to rest", () => {
+  const out = moveStart(defaultPath("left", 4), [-4, 0, 0]);
+  expect(readSimple(out)).toEqual({ direction: "left", distance: 0.5 });
+});

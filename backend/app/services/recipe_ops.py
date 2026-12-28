@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import AuthContext
+from app.api.deps import AuthContext, visible_printer_ids
 from app.config import Settings
 from app.models import Printer, PrintRecipe, SlicerProfile, SlicerVersion
 from app.models.enums import Fanout, ProfileKind
@@ -33,6 +33,15 @@ BED_TYPES = (
     "textured_pei_plate",
     "supertack_plate",
 )
+# What the AI may clear, and what that leaves.
+_DEFAULTS: dict[str, Any] = {
+    "filament_profile_ids": [],
+    "bed_type": "textured_plate",
+    "options": {},
+    "target_printer_id": None,
+    "target_printer_model": None,
+}
+RESETTABLE = tuple(_DEFAULTS)
 _FIELDS = slicer_history._FIELDS[PrintRecipe]
 _TARGET = ("target_printer_id", "target_printer_model", "printer_profile_id")
 
@@ -284,14 +293,57 @@ async def _free_name(db: AsyncSession, wanted: str) -> str:
     return name
 
 
+async def ai_histories(db: AsyncSession, recipe_ids: Sequence[int]) -> dict[int, list[dict]]:
+    """Each recipe's last changes that can be undone, newest first."""
+    found = await slicer_history.recent_changes(db, recipe_ids, limit=5)
+    return {
+        recipe_id: [
+            {"version": v, "at": at, "by_ai": by_ai, "changed": sorted(keys)}
+            for v, at, by_ai, keys in changes
+        ]
+        for recipe_id, changes in found.items()
+    }
+
+
+async def ai_printers(db: AsyncSession, ctx: AuthContext) -> list[dict]:
+    """The printers ``ctx`` may see; nothing about how they are reached."""
+    stmt = select(Printer.id, Printer.name, Printer.model).order_by(Printer.id)
+    if (visible := visible_printer_ids(ctx)) is not None:
+        stmt = stmt.where(Printer.id.in_(visible))
+    return [
+        {
+            "id": i,
+            "name": name,
+            "model": model,
+            # As naming it in a recipe asks.
+            "can_print": "printers:print" in ctx.perms
+            and (acl := ctx.printer_acl.get(i)) is not None
+            and acl.can_print,
+        }
+        for i, name, model in await db.execute(stmt)
+    ]
+
+
 async def ai_save(
-    db: AsyncSession, ctx: AuthContext, source_id: int | None, fields: dict[str, Any]
+    db: AsyncSession,
+    ctx: AuthContext,
+    source_id: int | None,
+    fields: dict[str, Any],
+    reset: Sequence[str] = (),
 ) -> dict:
     """Create (no ``source_id``), copy (``name`` given) or edit a recipe."""
     fields = dict(fields)
     if "name" in fields:
         fields["name"] = profile_ops.check_new_name(fields["name"])
     _check_ai_fields(fields)
+    if both := sorted(fields.keys() & set(reset)):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"{', '.join(both)}: give a value or reset it, not both",
+        )
+    if reset and source_id is None:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "reset goes with source_id only")
+    cleared = {key: _DEFAULTS[key] for key in reset}
     user_id = ctx.user.id
     name = fields.pop("name", None)
     reason = None
@@ -315,6 +367,7 @@ async def ai_save(
             source = await profile_ops.lock_usage(db, PrintRecipe, source_id)
         if "options" in fields:
             fields["options"] = {**(source.options or {}), **fields["options"]}
+        fields |= cleared  # after the merge: a reset leaves nothing over
         if name is None:
             changes = {k: v for k, v in fields.items() if v != getattr(source, k)}
             if not changes:
