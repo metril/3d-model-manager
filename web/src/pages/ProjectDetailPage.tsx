@@ -4,7 +4,7 @@ import { Row } from "@/components/guide-editor/fields";
 import { HardwarePicker } from "@/components/guide-editor/HardwarePicker";
 import { MakerSelect } from "@/components/inventory/hardware/MakerSelect";
 import { makerName } from "@/lib/hardware";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { InStock } from "@/components/inventory/hardware/InStock";
 import { useTranslation } from "react-i18next";
 import { useRef, useState } from "react";
 import { EntityTags } from "@/components/tags/EntityTags";
@@ -273,44 +273,6 @@ function LineMaker({ item, canWrite, onChange }: { item: ProjectItem; canWrite: 
   );
 }
 
-/** The whole stock that fits a line; its makers on hover, focus or tap. */
-function InStock({ item }: { item: ProjectItem }) {
-  const { t } = useTranslation();
-  const [open, setOpen] = useState(false);
-  const text = t("projectDetail.inStock", { n: item.have_total });
-  const style = "block w-full text-right text-xs whitespace-nowrap text-muted-foreground";
-  if (!item.have.length) return <span className={style}>{text}</span>;
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button
-          type="button"
-          className={`${style} rounded-sm underline decoration-dotted underline-offset-2 focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:outline-none`}
-          onPointerEnter={(e) => e.pointerType === "mouse" && setOpen(true)}
-          onPointerLeave={(e) => e.pointerType === "mouse" && setOpen(false)}
-          onFocus={() => setOpen(true)}
-          onBlur={() => setOpen(false)}
-          onClick={(e) => {
-            // Opens, never toggles: focus or hover may have opened it already.
-            e.preventDefault();
-            setOpen(true);
-          }}
-        >
-          {text}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-auto max-w-72 gap-1" onOpenAutoFocus={(e) => e.preventDefault()} onCloseAutoFocus={(e) => e.preventDefault()}>
-        {item.have.map((h, n) => (
-          <span key={n} className="flex justify-between gap-4">
-            <span className="min-w-0 break-words">{[makerName(t, h.source), h.material].filter(Boolean).join(", ")}</span>
-            <span className="tabular-nums">{h.quantity}</span>
-          </span>
-        ))}
-      </PopoverContent>
-    </Popover>
-  );
-}
-
 function BomCard({ project, canWrite }: { project: ProjectDetail; canWrite: boolean }) {
   const { t } = useTranslation();
   const patch = usePatchItem(project.id);
@@ -398,7 +360,11 @@ function BomCard({ project, canWrite }: { project: ProjectDetail; canWrite: bool
                   </td>
                   <td className="pl-2 text-right tabular-nums">
                     {i.to_buy}
-                    {i.have_total !== null && <InStock item={i} />}
+                    {i.have_total !== null && (
+                      <InStock have={i.have} className="block w-full text-right text-xs">
+                        {t("projectDetail.inStock", { n: i.have_total })}
+                      </InStock>
+                    )}
                   </td>
                   <td className="text-right tabular-nums">{i.kind === "purchased" ? formatCost(i.line_cost) : ""}</td>
                   <td className="text-right">

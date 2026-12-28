@@ -1,4 +1,6 @@
 /** A catalogue entry and its makers. */
+import { cn } from "@/lib/utils";
+import { ROW_LINE } from "@/components/ui/row-line";
 import { useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -68,12 +70,12 @@ export function EntrySheet({
                   {hardware.sources.length === 0 ? (
                     <p className="text-muted-foreground">{t("hardwarePage.noMakers")}</p>
                   ) : (
-                    <ul className="divide-y divide-border border-y border-border">
+                    <ul className="border-y border-border">
                       {hardware.sources.map((s) => {
                         const name = makerName(t, s);
                         const own = can("inventory:write") && (isAdmin || s.created_by_user_id === user?.id);
                         return (
-                          <li key={s.id} className="flex items-center gap-2 py-2">
+                          <li key={s.id} className={cn(ROW_LINE, "flex items-center gap-2 py-2")}>
                             <div className="min-w-0 flex-1 break-words">
                               {s.url ? (
                                 <a href={s.url} target="_blank" rel="noreferrer" className="underline underline-offset-4">

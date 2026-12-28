@@ -8,6 +8,11 @@ import type { GuideBuild, GuideBuildFinishIn, GuideBuildFinishOut } from "@/api/
 
 export const buildKey = (modelId: number, revisionId: number) => ["guide-build", modelId, revisionId] as const;
 /** The build finished last in this session, for Undo. */
+export interface Finished {
+  id: number;
+  /** It took something from stock. */
+  stock: boolean;
+}
 const finishedKey = (revisionId: number) => ["guide-build-finished", revisionId] as const;
 const url = (revisionId: number) => `/revisions/${revisionId}/guide/build`;
 /** Saving, finishing and undoing reach the server in the order they were made. */
@@ -24,7 +29,7 @@ export function useGuideBuild(modelId: number, revisionId: number) {
 export function useBuildActions(modelId: number, revisionId: number) {
   const queryClient = useQueryClient();
   const key = buildKey(modelId, revisionId);
-  const finished = useQuery<number | null>({ queryKey: finishedKey(revisionId), queryFn: skipToken });
+  const finished = useQuery<Finished | null>({ queryKey: finishedKey(revisionId), queryFn: skipToken });
 
   const show = async (build: GuideBuild) => {
     await queryClient.cancelQueries({ queryKey: key });
@@ -41,19 +46,24 @@ export function useBuildActions(modelId: number, revisionId: number) {
   const finish = useMutation({
     mutationKey: key,
     scope: scope(revisionId),
-    mutationFn: () => {
+    mutationFn: (take: (build: GuideBuild) => GuideBuildFinishIn["take"]) => {
       // Read when sent: a change of copies saved just before counts.
       const build = queryClient.getQueryData<GuideBuild>(key)!;
-      const body: GuideBuildFinishIn = { build: build.id, started_at: build.started_at, copies: build.copies, take: [] };
+      const body: GuideBuildFinishIn = { build: build.id, started_at: build.started_at, copies: build.copies, take: take(build) };
       return api.post<GuideBuildFinishOut>(`${url(revisionId)}/finish`, body);
     },
     onSuccess: async (out) => {
-      queryClient.setQueryData(finishedKey(revisionId), out.id);
+      queryClient.setQueryData(finishedKey(revisionId), { id: out.id, stock: !!out.used?.length });
+      void queryClient.invalidateQueries({ queryKey: ["hardware-stock"] });
       await queryClient.cancelQueries({ queryKey: progressKey(revisionId) });
       queryClient.setQueryData(progressKey(revisionId), NO_PROGRESS);
       await reread();
     },
-    onError: reread,
+    // A short stock: what is there now is read again.
+    onError: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["hardware-stock"] });
+      await reread();
+    },
   });
   const undo = useMutation({
     mutationKey: key,
@@ -61,6 +71,7 @@ export function useBuildActions(modelId: number, revisionId: number) {
     mutationFn: (id: number) => api.post<GuideBuild>(`/guide-builds/${id}/undo`),
     onSuccess: async (build) => {
       await show(build);
+      void queryClient.invalidateQueries({ queryKey: ["hardware-stock"] });
       await queryClient.invalidateQueries({ queryKey: progressKey(revisionId) });
     },
     onError: reread,
@@ -68,15 +79,31 @@ export function useBuildActions(modelId: number, revisionId: number) {
   });
   // A repeat while one is under way is dropped: the page hears of it a tick later.
   const running = useRef(false);
-  const once = (send: (done: { onSettled: () => void }) => void) => {
+  const once = (send: (done: () => void) => void) => {
     if (running.current) return;
     running.current = true;
-    send({ onSettled: () => (running.current = false) });
+    send(() => (running.current = false));
   };
   return {
     setCopies,
-    finish: { isPending: finish.isPending, send: () => once((done) => finish.mutate(undefined, done)) },
-    undo: { isPending: undo.isPending, send: (id: number) => once((done) => undo.mutate(id, done)) },
+    finish: {
+      isPending: finish.isPending,
+      send: (
+        take: (build: GuideBuild) => GuideBuildFinishIn["take"],
+        then: { onSuccess: () => void; onError: (error: unknown) => void },
+      ) =>
+        once((done) =>
+          finish.mutate(take, {
+            onSuccess: then.onSuccess,
+            onError: then.onError,
+            onSettled: done,
+          }),
+        ),
+    },
+    undo: {
+      isPending: undo.isPending,
+      send: (id: number, onSuccess?: () => void) => once((done) => undo.mutate(id, { onSuccess, onSettled: done })),
+    },
     finished: finished.data ?? null,
   };
 }

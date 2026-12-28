@@ -1,3 +1,4 @@
+import { ROW_LINE } from "@/components/ui/row-line";
 import { useRef, useState } from "react";
 import { PlusIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -70,9 +71,9 @@ export function CatalogueList() {
             <span role="columnheader" className={cn(WIDE, "text-right")}>{t("hardwarePage.field.mine")}</span>
             <span role="columnheader" />
           </Heading>
-          <div className="divide-y divide-border">
+          <div>
             {items.map((hw) => (
-              <div role="row" key={hw.id} className={cn(COLUMNS, "min-h-12 py-1.5")}>
+              <div role="row" key={hw.id} className={cn(COLUMNS, ROW_LINE, "min-h-12 py-1.5")}>
                 <span role="cell" className="min-w-0">
                   <button
                     type="button"
