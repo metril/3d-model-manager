@@ -3,20 +3,22 @@
 
 from __future__ import annotations
 
+import math
 import re
 from typing import Annotated, Any, ClassVar, Literal
 
-from pydantic import AfterValidator, BaseModel, Field, model_validator
+from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
 
 from app.schemas.assemblies import _In, _text
 
-Category = Literal["screw", "nut", "washer", "insert", "standoff", "magnet", "bearing"]
-MAX_BATCH = 100
+Category = Literal[
+    "screw", "nut", "washer", "insert", "standoff", "magnet", "bearing",
+    "threaded_rod", "pin", "spring", "o_ring", "rivet", "spacer", "custom",
+]  # fmt: skip
 
-_THREAD = re.compile(
-    r"(M[0-9]{1,3}(\.[0-9]{1,2})?(x[0-9](\.[0-9]{1,3})?)?|ST[0-9](\.[0-9]{1,2})?"
-    r"|(#[0-9]{1,2}|[0-9]{1,2}(/[0-9]{1,2})?)-[0-9]{1,3})"
-)
+# Any way a size of thread is written (metric, UNC, UNF, wood, sheet metal, pipe):
+# only what would not fit a name is refused. What is not understood is not drawn.
+_THREAD = re.compile(r"[^\x00-\x1f|]*[0-9][^\x00-\x1f|]*")
 COARSE_PITCH = {"M2": 0.4, "M2.5": 0.45, "M3": 0.5, "M4": 0.7, "M5": 0.8}
 COARSE_PITCH |= {"M6": 1, "M8": 1.25, "M10": 1.5, "M12": 1.75}
 # A seal or shield written onto the number: 6002RS is 6002-RS, 6082RS is 608-2RS.
@@ -41,7 +43,7 @@ def thread_form(value: str) -> str:
 def _thread(value: str) -> str:
     out = thread_form(value)
     if not _THREAD.fullmatch(out):
-        raise ValueError("thread must be like M3, M3x0.35, ST2.2, #4-40 or 1/4-20")
+        raise ValueError("thread must give a size, like M3, M3x0.35, ST2.2, #4-40 or 1/4-20")
     return out
 
 
@@ -55,7 +57,9 @@ def _bearing_code(value: str) -> str:
 
 
 Thread = Annotated[
-    _text(30, 1), AfterValidator(_thread), Field(description="M3, M3x0.35, ST2.2 or #4-40")
+    _text(30, 1),
+    AfterValidator(_thread),
+    Field(description="M3, M3x0.35, ST2.2, #4-40, 1/4-20, ..."),
 ]
 Mm = Annotated[float, Field(ge=0.01, le=10_000, allow_inf_nan=False)]
 Word = _text(40, 1, strip=True)
@@ -68,15 +72,26 @@ class _Spec(_In):
 
 class ScrewSpec(_Spec):
     category: Literal["screw"]
-    head: Literal["socket", "button", "countersunk", "pan", "hex", "set"] = Field(
-        description="set: a grub screw"
-    )
+    head: Literal[
+        "socket", "button", "countersunk", "pan", "hex", "set",
+        "cheese", "low_profile", "flange", "button_flange", "thumb", "shoulder",
+    ] = Field(description="set: a grub screw")  # fmt: skip
     thread: Thread
     length: Mm = Field(description="mm")
     self_tapping: bool = Field(False, description="Cuts its own thread")
     drive: Literal["hex", "torx", "phillips", "slotted", "pozidriv"] | None = Field(
         None, description="Tool that turns it"
     )
+    shoulder_diameter: Mm | None = Field(None, description="Shoulder screws only, mm")
+    shoulder_length: Mm | None = Field(None, description="Shoulder screws only, mm")
+
+    @model_validator(mode="after")
+    def _shoulder(self) -> ScrewSpec:
+        if self.head != "shoulder":
+            self.shoulder_diameter = self.shoulder_length = None
+        elif self.shoulder_diameter is None or self.shoulder_length is None:
+            raise ValueError("a shoulder screw needs shoulder_diameter and shoulder_length")
+        return self
 
 
 class NutSpec(_Spec):
@@ -95,6 +110,7 @@ class WasherSpec(_Spec):
 
 class InsertSpec(_Spec):
     category: Literal["insert"]
+    style: Literal["heat_set", "wood"] = Field("heat_set", description="wood: screwed in")
     thread: Thread
     length: Mm = Field(description="mm")
     outside_diameter: Mm = Field(description="mm")
@@ -136,8 +152,87 @@ class BearingSpec(_Spec):
     width: Mm = Field(description="mm")
 
 
+class ThreadedRodSpec(_Spec):
+    category: Literal["threaded_rod"]
+    thread: Thread
+    length: Mm = Field(description="mm")
+
+
+class PinSpec(_Spec):
+    category: Literal["pin"]
+    diameter: Mm = Field(description="mm")
+    length: Mm = Field(description="mm")
+
+
+class SpringSpec(_Spec):
+    category: Literal["spring"]
+    outside_diameter: Mm = Field(description="mm")
+    wire: Mm = Field(description="Wire diameter, mm")
+    length: Mm = Field(description="Free length, mm")
+    rate: Mm | None = Field(None, description="N/mm; does not tell entries apart")
+
+
+class ORingSpec(_Spec):
+    category: Literal["o_ring"]
+    inside_diameter: Mm = Field(description="mm")
+    section: Mm = Field(description="Cross section, mm")
+
+
+class RivetSpec(_Spec):
+    category: Literal["rivet"]
+    head: Literal["dome", "countersunk", "large"] = Field(description="large: wide flange")
+    diameter: Mm = Field(description="mm")
+    length: Mm = Field(description="mm")
+
+
+class SpacerSpec(_Spec):
+    category: Literal["spacer"]
+    inside_diameter: Mm = Field(description="mm")
+    outside_diameter: Mm = Field(description="mm")
+    length: Mm = Field(description="mm")
+
+
+Offset = Annotated[float, Field(ge=-100_000, le=100_000, allow_inf_nan=False)]
+
+
+class CustomSpec(_Spec):
+    category: Literal["custom"]
+    kind: Annotated[_text(40, 1, strip=True), Field(min_length=1)] = Field(
+        description="What it is, in your words: Clip, Hinge"
+    )
+    label: Annotated[_text(80, 1, strip=True), Field(min_length=1)] | None = Field(
+        None, description="Which one"
+    )
+    size: tuple[Mm, Mm, Mm] | None = Field(
+        None, strict=False, description="x, y, z in mm; z out of the hole"
+    )
+    fields: dict[_text(40, 1, strip=True), Offset | _text(100, strip=True)] | None = Field(
+        None, description="Anything else worth keeping, by name"
+    )
+
+    @field_validator("fields")
+    @classmethod
+    def _distinct(cls, fields: dict | None) -> dict | None:
+        if fields and len({" ".join(k.lower().split()) for k in fields}) != len(fields):
+            raise ValueError("two names differ only in case or spaces")
+        return fields
+
+
 Spec = Annotated[
-    ScrewSpec | NutSpec | WasherSpec | InsertSpec | StandoffSpec | MagnetSpec | BearingSpec,
+    ScrewSpec
+    | NutSpec
+    | WasherSpec
+    | InsertSpec
+    | StandoffSpec
+    | MagnetSpec
+    | BearingSpec
+    | ThreadedRodSpec
+    | PinSpec
+    | SpringSpec
+    | ORingSpec
+    | RivetSpec
+    | SpacerSpec
+    | CustomSpec,
     Field(discriminator="category"),
 ]
 
@@ -156,27 +251,111 @@ class HardwareEntryIn(_In):
 
 class HardwareAddIn(_In):
     field_docs: ClassVar[dict[str, str]] = {
-        "items": "Up to 100 entries: a spec, and optionally brand, part_number, hole_mm, notes.",
+        "items": "Entries: a spec, and optionally brand, part_number, hole_mm, notes.",
     }
-    items: list[HardwareEntryIn] = Field(
-        min_length=1, max_length=MAX_BATCH, description="Parts to add"
-    )
+    items: list[HardwareEntryIn] = Field(min_length=1, description="Parts to add")
 
 
 class HardwareBatch(_In):
     """``HardwareAddIn`` with the entries unchecked: each is judged alone."""
 
-    items: list[Any] = Field(min_length=1, max_length=MAX_BATCH)
+    items: list[Any] = Field(min_length=1)
+
+
+class HardwareKind(BaseModel):
+    category: Category
+    kind: str | None = None  # of a custom one, as most often written
+    count: int
+
+
+class CadPoseIn(_In):
+    """Only the fields sent change; ``file_id`` draws that file of the entry instead.
+    A point p of the file is at ``rotation * (unit * p) + seat`` in the part's frame:
+    seat at 0, z out of the hole."""
+
+    file_id: int | None = Field(None, gt=0, lt=2**63, description="File to draw in guides")
+    unit: Literal["mm", "inch"] | None = Field(None, description="Unit of the file")
+    rotation: tuple[Offset, Offset, Offset, Offset] | None = Field(
+        None, strict=False, description="Quaternion x, y, z, w"
+    )
+    seat: tuple[Offset, Offset, Offset] | None = Field(None, strict=False, description="Shift, mm")
+
+    @model_validator(mode="after")
+    def _unit_quaternion(self) -> CadPoseIn:
+        if self.rotation is not None:
+            size = math.hypot(*self.rotation)
+            if not 0.5 < size < 2:
+                raise ValueError("rotation must be a unit quaternion")
+            self.rotation = tuple(v / size for v in self.rotation)
+        return self
+
+
+class CadPose(BaseModel):
+    unit: Literal["mm", "inch"]
+    rotation: tuple[float, float, float, float]
+    seat: tuple[float, float, float]
+
+
+class HardwareFileOut(BaseModel):
+    id: int
+    name: str
+    kind: Literal["cad", "document", "image", "other"]
+    size: int
+
+
+class CadOut(BaseModel):
+    """The file that is drawn."""
+
+    file_id: int
+    name: str
+    state: Literal["pending", "ready", "failed"]
+    error: str | None = None
+    pose: CadPose | None = None
+    pose_sure: bool = False
+    size_differs: bool = False
+    mesh_url: str | None = None
+    by: str | None = None
+    can_edit: bool = False
 
 
 class HardwarePatchIn(_In):
     """Only the fields sent change."""
 
+    field_docs: ClassVar[dict[str, str]] = {
+        "spec": "What the part is, in full; the name and standard follow from it.",
+        "brand": "Maker.",
+        "part_number": "The maker's number.",
+        "hole_mm": "Hole to model for it, mm.",
+        "notes": "Anything else.",
+    }
     spec: Spec | None = None
     brand: Brand | None = None
     part_number: PartNumber | None = None
     hole_mm: Mm | None = None
     notes: Notes | None = None
+
+
+class LatheSolid(BaseModel):
+    """A closed ``[r, z]`` outline, counter-clockwise, turned about z."""
+
+    kind: Literal["lathe"] = "lathe"
+    profile: list[tuple[float, float]]
+    sides: Literal[6, 4, 32] = 32
+    round: float | None = None  # points up to this radius stay on a circle
+
+
+class BoxSolid(BaseModel):
+    kind: Literal["box"] = "box"
+    size: tuple[float, float, float]
+    z: float  # of its middle
+
+
+class Shape(BaseModel):
+    """The nominal form of a part, mm; seat at 0, z out of the hole."""
+
+    length: float
+    solids: list[LatheSolid | BoxSolid]
+    tone: Literal["steel", "dark", "brass", "magnet"]
 
 
 class HardwareOut(BaseModel):
@@ -190,17 +369,32 @@ class HardwareOut(BaseModel):
     hole_mm: float | None
     notes: str | None
     added_by_ai: bool
-    builtin: bool
+    shape: Shape | None = None  # how to draw it
+    cad: CadOut | None = None  # its own file, drawn in the shape's place
+    files: list[HardwareFileOut] = []
+    can_edit: bool = False  # its files
+
+
+class HardwareSuggestion(BaseModel):
+    """A part read from the search text that no entry is; adding ``spec`` makes it."""
+
+    spec: dict[str, Any]
+    name: str
+    standard: str | None = None
+    shape: Shape | None = None
 
 
 class HardwarePage(BaseModel):
     items: list[HardwareOut]
     total: int
+    next_cursor: str | None = None
+    suggested: list[HardwareSuggestion] = []  # typed in ``q`` and not held yet
+    understood: dict[str, Any] | None = None  # of a part typed only in part
 
 
 class HardwareResult(BaseModel):
     index: int
-    status: Literal["added", "exists", "invalid", "limited"]
+    status: Literal["added", "exists", "invalid"]
     item: HardwareOut | None = None
     error: str | None = None
 

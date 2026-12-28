@@ -106,7 +106,7 @@ async def test_add_mixed_and_search(member):
     assert await names(member, "bhcs") == []
     assert len(await names(member, "screw")) == 2
     r = await member.post("/api/hardware", json={"items": [screw()] * 101})
-    assert r.status_code == 422
+    assert r.status_code == 200 and len(r.json()["results"]) == 101
 
 
 async def test_concurrent_duplicates(member):
@@ -115,19 +115,14 @@ async def test_concurrent_duplicates(member):
     assert states == ["added", "added", "exists", "exists"]
 
 
-async def test_hourly_limit(member, monkeypatch):
-    monkeypatch.setattr(hardware, "MAX_NEW_PER_HOUR", 1)
-    out = await add(member, screw(8), screw(10), screw(8))
-    assert [r["status"] for r in out] == ["added", "limited", "exists"]
-    assert "in an hour" in out[1]["error"]
-
-
 async def test_admin_only_change_and_delete(client, member, make_user, login_as):
     first, second = await add(member, screw(8), screw(10))
     hid = first["item"]["id"]
     url = f"/api/hardware/{hid}"
-    assert (await member.patch(url, json={"notes": "n"})).status_code == 403
-    assert (await member.delete(url)).status_code == 403
+    other = await login_as(await make_user("member"))
+    assert (await other.patch(url, json={"notes": "n"})).status_code == 403
+    assert (await other.delete(url)).status_code == 403
+    assert (await member.patch(url, json={"notes": "n"})).status_code == 200
     admin = await login_as(await make_user("admin"))
     r = await admin.patch(url, json={"brand": "Acme", "spec": screw(12)["spec"]})
     assert r.status_code == 200, r.text
@@ -259,14 +254,14 @@ def test_seed_equals_what_the_service_builds():
 
 async def test_upgrade_and_downgrade(scratch_db):
     sa_url, dsn = scratch_db
-    await _run_alembic(sa_url, command.upgrade, "head")
+    await _run_alembic(sa_url, command.upgrade, _REV)
     conn = await asyncpg.connect(dsn)
     try:
         count = await conn.fetchval("select count(*) from hardware_items where builtin")
         assert count == len(list(_migration().seed_rows()))
         await _run_alembic(sa_url, command.downgrade, _PREV)
         assert await conn.fetchval("select to_regclass('hardware_items')") is None
-        await _run_alembic(sa_url, command.upgrade, _REV)
+        await _run_alembic(sa_url, command.upgrade, "head")
     finally:
         await conn.close()
 
@@ -340,3 +335,36 @@ async def test_library_write_is_needed_too(
     async with connect(app, h) as mcp:
         _, error = await call(mcp, "add_hardware", hardware_list=body)
     assert error["status"] == 403, error
+
+
+async def test_the_adder_changes_their_own_until_others_use_it(client, member, make_user, login_as):
+    """Spec changes stop at someone else's guide; notes and files never do."""
+    owner = await login_as(await make_user("member"))
+    (first,) = await add(owner, screw(16))
+    url = f"/api/hardware/{first['item']['id']}"
+    assert (await owner.patch(url, json={"spec": screw(18)["spec"]})).status_code == 200
+    h = await mint(member, "library")
+    _, vid = await make_model(client, h)
+    doc = {"items": [{"id": "s", "hardware_id": first["item"]["id"], "quantity": 1}]}
+    r = await client.put(f"{BASE}/versions/{vid}/guide", json=doc, headers={**h, **NEW})
+    assert r.status_code == 200, r.text
+    r = await owner.patch(url, json={"spec": screw(20)["spec"]})
+    assert r.status_code == 409 and r.json()["code"] == "in_use", r.text
+    assert (await owner.patch(url, json={"notes": "n", "brand": "B"})).status_code == 200
+    assert (await owner.delete(url)).status_code == 409
+
+    keys = await mint(owner, "library", "inventory")
+    ext = f"/api/ext/v2/library/hardware/{first['item']['id']}"
+    assert (await client.patch(ext, json={"notes": "k"}, headers=keys)).status_code == 200
+    assert (await client.get(ext, headers=keys)).json()["notes"] == "k"
+    (second,) = await add(owner, screw(25))
+    mine = f"/api/ext/v2/library/hardware/{second['item']['id']}"
+    reader = await mint(owner, "library")
+    assert (await client.delete(mine, headers=reader)).status_code == 403
+    assert (await client.delete(mine, headers=keys)).status_code == 204
+    await add(owner, {"spec": {"category": "custom", "kind": "Clip", "label": "a"}},
+              {"spec": {"category": "custom", "kind": "clip", "label": "b"}},
+              {"spec": {"category": "custom", "kind": "Clip", "label": "c"}})  # fmt: skip
+    found = (await client.get("/api/ext/v2/library/hardware/kinds", headers=keys)).json()
+    assert {"category": "custom", "kind": "Clip", "count": 3} in found, found
+    assert (await owner.get("/api/hardware/kinds")).json() == found

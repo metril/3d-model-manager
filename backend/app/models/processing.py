@@ -142,3 +142,17 @@ class BlobParts(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class PartHoles(Base):
+    """The round holes of a part's mesh (``services.part_holes``)."""
+
+    __tablename__ = "part_holes"
+
+    blob_hash: Mapped[str] = mapped_column(
+        CHAR(64), ForeignKey("blobs.hash", ondelete="CASCADE"), primary_key=True
+    )
+    part_key: Mapped[str] = mapped_column(Text, primary_key=True)  # "": a whole file
+    v: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    # ``None``: the mesh could not be searched
+    holes: Mapped[list | None] = mapped_column(JSONB(none_as_null=True))

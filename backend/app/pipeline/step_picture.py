@@ -19,6 +19,7 @@ LIGHT_INTENSITY = 1.7  # f3d's own light leaves the highlight brown
 _MARGIN = 1.15  # what is fitted fills up to 87% of the frame
 _NEW = (1.0, 0.33, 0.02, 1.0)  # linear RGB
 _FITTED = (0.33, 0.34, 0.36, 1.0)
+_METAL = (0.11, 0.115, 0.13, 1.0)  # fitted hardware: apart from fitted parts
 _ARROW = (40, 170, 255)
 _OUTLINE = (10, 20, 35)
 _SS = 3  # supersampling of the arrows
@@ -32,12 +33,12 @@ class Pose:
     view_angle: float = VIEW_ANGLE
 
 
-def painted(mesh: trimesh.Trimesh, new: bool) -> trimesh.Trimesh:
+def painted(mesh: trimesh.Trimesh, new: bool, hardware: bool = False) -> trimesh.Trimesh:
     """A copy in one flat colour, whatever the file's own colours."""
     out = mesh.copy()
     out.visual = trimesh.visual.TextureVisuals(
         material=trimesh.visual.material.PBRMaterial(
-            baseColorFactor=_NEW if new else _FITTED,
+            baseColorFactor=_NEW if new else (_METAL if hardware else _FITTED),
             metallicFactor=0.0,
             roughnessFactor=0.6,
         )

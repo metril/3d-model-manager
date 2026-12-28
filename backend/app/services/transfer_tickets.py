@@ -29,6 +29,14 @@ def download_target(file_id: int) -> list:
     return ["GET", "download", file_id]
 
 
+def hardware_upload_target(hardware_id: int, name: str) -> list:
+    return ["PUT", "hardware_file", hardware_id, name]
+
+
+def hardware_download_target(hardware_id: int, file_id: int) -> list:
+    return ["GET", "hardware_file", hardware_id, file_id]
+
+
 def _sign(settings: Settings, grant_id: int, expires: int, target: list) -> str:
     return oauth.mac(settings, "ticket", grant_id, expires, *target)
 
@@ -44,9 +52,16 @@ def _target(request: Request) -> list | None:
         if request.method == "PUT" and "version_id" in request.path_params:
             path = request.query_params.get("path")
             return upload_target(int(request.path_params["version_id"]), path)
+        if "hardware_id" in request.path_params:
+            hardware_id = int(request.path_params["hardware_id"])
+            if request.method == "PUT":
+                name = request.query_params.get("name")
+                return hardware_upload_target(hardware_id, name)
+            file_id = int(request.path_params["file_id"])
+            return hardware_download_target(hardware_id, file_id)
         if request.method == "GET" and "file_id" in request.path_params:
             return download_target(int(request.path_params["file_id"]))
-    except ValueError:
+    except (KeyError, ValueError):
         pass
     return None
 

@@ -3,15 +3,25 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.background import BackgroundTask
 
 from app.api.deps import AuthContext, require_perm, require_session
 from app.api.ext_library import LibraryRoute
 from app.api.ext_library_assemblies import read_body
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.schemas.hardware import Category, HardwareAddOut, HardwareOut, HardwarePage
-from app.services import hardware
+from app.schemas.hardware import (
+    Category,
+    HardwareAddOut,
+    HardwareFileOut,
+    HardwareKind,
+    HardwareOut,
+    HardwarePage,
+)
+from app.services import hardware, hardware_cad
+from app.services.http_names import content_disposition_attachment
 from app.services.mcp_guard import deny_over_mcp
 
 router = APIRouter(tags=["hardware"], route_class=LibraryRoute)
@@ -23,12 +33,24 @@ _WRITE = [Depends(require_perm("inventory:write"))]
 async def list_hardware(
     q: str | None = None,
     category: Category | None = None,
+    kind: str | None = None,
     page: int = 1,
     page_size: int = 100,
+    cursor: str | None = None,
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ):
-    return await hardware.search(db, q=q, category=category, page=page, page_size=page_size)
+    viewer = (ctx.user.id, ctx.is_admin)
+    return await hardware.search(
+        db,
+        q=q,
+        category=category,
+        kind=kind,
+        page=page,
+        page_size=page_size,
+        cursor=cursor,
+        viewer=viewer,
+    )
 
 
 @router.post("/hardware", response_model=HardwareAddOut, dependencies=_WRITE)
@@ -51,9 +73,9 @@ async def update_hardware(
     settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_session),
 ):
-    admin = ctx.is_admin
+    viewer = (ctx.user.id, ctx.is_admin)
     await db.commit()
-    return await hardware.update(db, settings, admin, hardware_id, await read_body(request))
+    return await hardware.update(db, settings, viewer, hardware_id, await read_body(request))
 
 
 @router.delete(
@@ -66,5 +88,143 @@ async def delete_hardware(
     ctx: AuthContext = Depends(require_session),
 ):
     deny_over_mcp()
-    await hardware.delete(db, settings, ctx.is_admin, hardware_id)
+    await hardware.delete(db, settings, (ctx.user.id, ctx.is_admin), hardware_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/hardware/kinds", response_model=list[HardwareKind])
+async def list_hardware_kinds(
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+):
+    return await hardware.kinds(db)
+
+
+def download(path, name: str, *, temporary: bool = False) -> FileResponse:
+    """The file as it was uploaded, as an attachment; ranges work."""
+    return FileResponse(
+        path,
+        media_type="application/octet-stream",
+        headers={
+            "Cache-Control": "private, no-cache",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Disposition": content_disposition_attachment(name),
+        },
+        background=BackgroundTask(path.unlink, missing_ok=True) if temporary else None,
+    )
+
+
+def stl_response(found: tuple[bytes, str]) -> Response:
+    body, name = found
+    return Response(
+        body,
+        media_type="model/stl",
+        headers={"Content-Disposition": content_disposition_attachment(name)},
+    )
+
+
+def mesh_response(found: tuple, request: Request) -> Response:
+    path, blob_hash = found
+    headers = {"Cache-Control": "private, no-cache", "ETag": f'"{blob_hash}"'}
+    if request.headers.get("if-none-match") == headers["ETag"]:
+        return Response(status_code=status.HTTP_304_NOT_MODIFIED, headers=headers)
+    return FileResponse(path, media_type="model/gltf-binary", headers=headers)
+
+
+@router.get("/hardware/{hardware_id}", response_model=HardwareOut)
+async def get_hardware(
+    hardware_id: int,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+):
+    return await hardware.get(db, hardware_id, (ctx.user.id, ctx.is_admin))
+
+
+@router.get("/hardware/{hardware_id}/files", response_model=list[HardwareFileOut])
+async def list_hardware_files(
+    hardware_id: int,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+):
+    return (await hardware.get(db, hardware_id, None)).files
+
+
+@router.put("/hardware/{hardware_id}/files", response_model=HardwareOut, dependencies=_WRITE)
+async def put_hardware_file(
+    hardware_id: int,
+    name: str,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    viewer = (ctx.user.id, ctx.is_admin)
+    return await hardware_cad.upload(db, settings, viewer, hardware_id, name, request)
+
+
+@router.get("/hardware/{hardware_id}/files.zip")
+async def download_hardware_files(
+    hardware_id: int,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    return download(*await hardware_cad.archive(db, settings, hardware_id), temporary=True)
+
+
+@router.get("/hardware/{hardware_id}/files/{file_id}")
+async def download_hardware_file(
+    hardware_id: int,
+    file_id: int,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    return download(*await hardware_cad.stored(db, settings, hardware_id, file_id))
+
+
+@router.delete(
+    "/hardware/{hardware_id}/files/{file_id}", response_model=HardwareOut, dependencies=_WRITE
+)
+async def delete_hardware_file(
+    hardware_id: int,
+    file_id: int,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    viewer = (ctx.user.id, ctx.is_admin)
+    return await hardware_cad.remove(db, settings, viewer, hardware_id, file_id)
+
+
+@router.get("/hardware/{hardware_id}/shape.stl")
+async def get_hardware_shape(
+    hardware_id: int,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+):
+    return stl_response(await hardware_cad.shape_stl(db, hardware_id))
+
+
+@router.patch("/hardware/{hardware_id}/cad", response_model=HardwareOut, dependencies=_WRITE)
+async def patch_hardware_cad(
+    hardware_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    viewer = (ctx.user.id, ctx.is_admin)
+    body = await read_body(request)
+    return await hardware_cad.set_pose(db, settings, viewer, hardware_id, body)
+
+
+@router.get("/hardware/{hardware_id}/cad/mesh")
+async def get_hardware_cad_mesh(
+    hardware_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    return mesh_response(await hardware_cad.mesh(db, settings, hardware_id), request)

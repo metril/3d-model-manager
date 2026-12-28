@@ -36,6 +36,7 @@ from app.models.guides import (
     GuideProgress,
     GuideStep,
     GuideUse,
+    HardwareFile,
     HardwareItem,
     RevisionGuide,
 )
@@ -78,7 +79,7 @@ from app.models.oauth import OAuthGrant, OAuthToken
 from app.models.ops import BackupRun, MaintenanceLog, MaintenanceTask, SmartPlug
 from app.models.overlay_token import OverlayToken
 from app.models.printing import AmsLabel, PlateReference, PrintArchive, Printer, PrintJob
-from app.models.processing import AssemblyThumb, BlobMeta, BlobParts, Derivative
+from app.models.processing import AssemblyThumb, BlobMeta, BlobParts, Derivative, PartHoles
 from app.models.projects import Project, ProjectAttachment, ProjectEvent, ProjectItem
 from app.models.sensors import PrinterSensorSample
 from app.models.slicing import PrintRecipe, SliceJob, SlicerPipeline, SlicerProfile, SlicerVersion
@@ -105,6 +106,7 @@ __all__ = [
     "Blob",
     "BlobMeta",
     "BlobParts",
+    "PartHoles",
     "Category",
     "CostCenter",
     "Derivative",
@@ -119,6 +121,7 @@ __all__ = [
     "Group",
     "GroupMember",
     "HaLink",
+    "HardwareFile",
     "HardwareItem",
     "VirtualPrinter",
     "Import",

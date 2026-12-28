@@ -151,6 +151,7 @@ async def transfer_actor(
         auth = await transfer_tickets.authenticate(db, settings, request, token)
     else:
         auth = await require_key(request, response, authorization, x_api_key, db, settings)
+    request.state.key_auth = auth  # for routes that check a second scope
     async with _acting(request, auth, db) as actor:
         yield actor
 

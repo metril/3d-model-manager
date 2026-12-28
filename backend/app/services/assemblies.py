@@ -7,6 +7,7 @@ hold no rules.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from dataclasses import dataclass, field
@@ -354,6 +355,14 @@ async def get_assembly(
     return await _out(await version_targets(db, revision.id), settings, row)
 
 
+def layout_hash(components: list[dict]) -> str:
+    """Changes when a part is added, taken out or moved; names and views do not."""
+    layout = sorted(
+        (c["id"], c["ref"]["path"], c["ref"]["part"] or "", c["placements"]) for c in components
+    )
+    return hashlib.sha256(json.dumps(layout, sort_keys=True).encode()).hexdigest()
+
+
 async def put_assembly(
     db: AsyncSession,
     settings: Settings,
@@ -410,6 +419,7 @@ async def put_assembly(
         row.version += 1
         row.updated_at = func.now()
     row.updated_by_user_id = actor.user_id
+    row.layout_hash = layout_hash(data["components"])
     await db.flush()
     out = await _out(targets, settings, row)
     await db.commit()

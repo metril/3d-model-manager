@@ -57,7 +57,7 @@ from app.schemas.guides import (
     GuidePatchIn,
     GuideWarning,
 )
-from app.services import assemblies, hardware, library
+from app.services import assemblies, hardware, hardware_shapes, library
 from app.services import guide_store as store
 from app.services.assemblies import ValidationOpError, parse_body
 from app.services.guide_store import BATCH, dumps
@@ -184,6 +184,7 @@ async def head_row(db: AsyncSession, revision_id: int, *, lock: bool = False):
         RevisionGuide.size,
         RevisionGuide.warning_count,
         RevisionGuide.warning_inputs,
+        RevisionGuide.places_layout,
     ).where(RevisionGuide.revision_id == revision_id)
     if lock:
         stmt = stmt.with_for_update()
@@ -219,6 +220,32 @@ async def _components(db: AsyncSession, revision_id: int) -> dict[str, dict]:
         select(RevisionAssembly.doc).where(RevisionAssembly.revision_id == revision_id)
     )
     return {c["id"]: c for c in doc["components"]} if doc else {}
+
+
+async def _layout(db: AsyncSession, revision_id: int) -> str | None:
+    """Of the version's assembly as it is now."""
+    where = RevisionAssembly.revision_id == revision_id
+    row = (
+        await db.execute(select(RevisionAssembly.id, RevisionAssembly.layout_hash).where(where))
+    ).first()
+    if row is None or row.layout_hash is not None:
+        return row and row.layout_hash
+    # saved before the column was: nothing has moved it since
+    doc = await db.scalar(select(RevisionAssembly.doc).where(where))
+    return assemblies.layout_hash(doc["components"])
+
+
+async def _places_moved(db: AsyncSession, revision_id: int) -> bool:
+    """Whether the assembly changed its layout since a place was written."""
+    was = await db.scalar(
+        select(RevisionGuide.places_layout).where(RevisionGuide.revision_id == revision_id)
+    )
+    if was is None or was == await _layout(db, revision_id):
+        return False
+    stmt = select(GuideUse.step_id).where(
+        GuideUse.revision_id == revision_id, GuideUse.kind == "place"
+    )
+    return await db.scalar(stmt.limit(1)) is not None
 
 
 async def _catalogue(db: AsyncSession, items: list[dict], *, lock: bool) -> dict:
@@ -316,16 +343,28 @@ class Scope:
     components: set[str]
 
 
+# Rows of one step and item, for the two sides of ``place_count``.
+_OF_STEP = (
+    "from guide_uses x where x.revision_id = u.revision_id and x.step_id = u.step_id "
+    "and x.ref = u.ref and x.kind = "
+)
+_PLACED = f"(select sum(x.quantity) {_OF_STEP}'placed')"
+_LISTED = f"(select coalesce(sum(x.quantity), 0) {_OF_STEP}'item')"
 _STEP_WARNINGS = (
     "from guide_uses u join guide_steps s using (revision_id, step_id) "
     "join sec on sec.id = s.section_id "
     "left join unnest(cast(:files as text[])) f(path) on u.kind = 'photo' and f.path = u.ref "
     "left join unnest(cast(:cids as text[]), cast(:counts as int[])) c(id, n) "
     "on u.kind = 'component' and c.id = u.ref "
-    "where u.revision_id = :revision and u.kind in ('photo', 'component') and ("
+    "where u.revision_id = :revision and u.kind in ('photo', 'component', 'placed') and ("
     "(u.kind = 'photo' and f.path is null) or "
     "(u.kind = 'component' and cardinality(cast(:cids as text[])) > 0 "
-    "and (c.id is null or u.quantity >= c.n)))"
+    "and (c.id is null or u.quantity >= c.n) and not (c.id is null and exists ("
+    "select 1 from guide_uses p where p.revision_id = u.revision_id and p.kind = 'place' "
+    "and p.ref = u.ref))) or "
+    # once per step and item
+    f"(u.kind = 'placed' and not exists (select 1 {_OF_STEP}'placed' and x.seq < u.seq) "
+    f"and {_PLACED} <> {_LISTED}))"
 )
 
 
@@ -358,16 +397,28 @@ async def _step_warnings(
         params["ids"] = steps
     sql = (
         f"{store.WITH_SECTIONS}select sec.ord, s.position, u.seq, sec.id, u.step_id, "
-        "u.kind, u.ref, u.action_id "
+        "u.kind, u.ref, u.action_id, "
+        f"case when u.kind = 'placed' then {_PLACED} end, "
+        f"case when u.kind = 'placed' then {_LISTED} end "
         f"{_STEP_WARNINGS}{where} order by sec.ord, s.position, u.seq limit :limit"
     )
     out = []
-    for ord_, position, seq, section, step, kind, ref, action in await db.execute(
+    names = {i.id: i.name for i in ctx.items} or {
+        i["id"]: i["name"] or i.get("hardware_name") for i in ctx.head["items"]
+    }
+    for ord_, position, seq, section, step, kind, ref, action, placed, listed in await db.execute(
         text(sql), params
     ):
         where_ = {"section": section, "step": step}
         if kind == "photo":
             code, message = "photo_missing", f"photo {ref!r} is not in this version"
+        elif kind == "placed":
+            code = "place_count"
+            message = (
+                f"{names.get(ref) or ref!r}: {_plain(placed)} placed in this step, "
+                f"it uses {_plain(listed)}"
+            )
+            where_["item"] = ref
         else:
             code = "component_missing"
             message = f"component {ref!r} or a placement of it is not in the assembly"
@@ -440,6 +491,9 @@ async def _list_warnings(db: AsyncSession, ctx: Context, scope: Scope | None) ->
     for cid, component in ctx.components.items() if has_steps else []:
         if cid in mine and cid not in named:
             warn("component_unused", f"no action adds or moves {component['name']!r} ({cid})")
+    if await _places_moved(db, ctx.revision_id):
+        message = "the assembly has changed: check that the placed hardware still fits"
+        warn("places_moved", message)
     return out
 
 
@@ -870,6 +924,125 @@ def _check_document(doc: GuideIn, data: dict) -> None:
         raise ValidationOpError("invalid", errors[:_MAX_ERRORS])
 
 
+def _check_places(
+    steps: Iterable[tuple[tuple, dict]],
+    items: dict[str, int | None],
+    taken: set[str],
+    components: dict[str, dict],
+    old: set[str],
+    shapeless: set[int],
+) -> dict[str, int]:
+    """The pieces in each place of ``steps``. ``items``: hardware id by item;
+    ``taken``: places of other steps; ``old``: places before this save;
+    ``shapeless``: catalogue entries with nothing to draw them by."""
+    found: dict[str, int] = {}
+    errors: dict[str, list] = {}
+
+    def fail(code: str, loc: tuple, message: str) -> None:
+        errors.setdefault(code, []).append((loc, message))
+
+    for loc, step in steps:
+        for k, action in enumerate(step["actions"]):
+            for n, place in enumerate(action.get("places") or ()):
+                where = (*loc, "actions", k, "places", n)
+                pid, item = place["id"], place["item"]
+                if pid in found or pid in taken:
+                    fail("place_id_taken", (*where, "id"), f"another place is {pid!r}")
+                elif pid in components and pid not in old:
+                    fail("place_id_taken", (*where, "id"), f"a component is {pid!r}")
+                found[pid] = len(place["at"])
+                if items.get(item) is None:
+                    message = f"{item!r} is not a catalogue item of this guide"
+                    fail("place_needs_hardware", (*where, "item"), message)
+                elif items[item] in shapeless:
+                    message = f"{item!r} has no size and no CAD file to draw it by"
+                    fail("no_shape", (*where, "item"), message)
+                if not any(place["axis"]):
+                    fail("bad_axis", (*where, "axis"), "the axis must not be zero")
+    for code, found_errors in errors.items():
+        raise ValidationOpError(code, found_errors[:_MAX_ERRORS])
+    return found
+
+
+def _shapeless(catalogue: dict) -> set[int]:
+    return {
+        key
+        for key, row in catalogue.items()
+        if row.cad_state not in ("ready", "pending")
+        and hardware_shapes.shape(row.category, row.spec) is None
+    }
+
+
+_ORDER = (
+    # A move of a place, or another use of its id, before or in its own action.
+    "from guide_uses p "
+    "join guide_steps ps on ps.revision_id = p.revision_id and ps.step_id = p.step_id "
+    "join sec a on a.id = ps.section_id "
+    "join guide_uses c on c.revision_id = p.revision_id and c.kind = 'component' "
+    "and c.ref = p.ref "
+    "join guide_steps cs on cs.revision_id = c.revision_id and cs.step_id = c.step_id "
+    "join sec b on b.id = cs.section_id "
+    "where p.revision_id = :revision and p.kind = 'place' "
+    "and (b.ord, cs.position, c.seq) < (a.ord, ps.position, p.seq) "
+)
+
+
+async def _check_place_refs(
+    db: AsyncSession,
+    revision_id: int,
+    refs: set[str] | None,
+    lost: set[str],
+    components: dict[str, dict],
+) -> None:
+    """Once steps, uses and sections are written. ``lost``: places that were;
+    ``refs``: the ids whose order may have changed, ``None`` for all."""
+    if gone := lost - components.keys():
+        place = (
+            select(GuideUse.ref)
+            .where(GuideUse.revision_id == revision_id, GuideUse.kind == "place")
+            .where(store.among(GuideUse.ref, gone))
+        )
+        stmt = (
+            select(GuideUse.step_id, GuideUse.ref)
+            .where(GuideUse.revision_id == revision_id, GuideUse.kind == "component")
+            .where(store.among(GuideUse.ref, gone), GuideUse.ref.not_in(place))
+            .order_by(GuideUse.id)
+            .limit(_MAX_ERRORS)
+        )
+        if used := (await db.execute(stmt)).all():
+            raise ValidationOpError(
+                "place_in_use",
+                [(("steps", step), f"still moves the place {ref!r}") for step, ref in used],
+            )
+    if refs is not None and not refs:
+        return
+    sql = f"{store.WITH_SECTIONS}select distinct c.step_id, c.ref {_ORDER}"
+    params: dict = {"revision": revision_id}
+    if refs is not None:
+        sql += "and p.ref = any(:refs) "
+        params["refs"] = list(refs)
+    if early := (await db.execute(text(f"{sql}limit {_MAX_ERRORS}"), params)).all():
+        raise ValidationOpError(
+            "place_not_yet",
+            [
+                (("steps", step), f"moves {ref!r} before the action after the one placing it")
+                for step, ref in early
+            ],
+        )
+
+
+async def _place_counts(
+    db: AsyncSession, revision_id: int, refs: set[str] | None = None
+) -> dict[str, int]:
+    """Stored places: pieces by id."""
+    stmt = select(GuideUse.ref, GuideUse.quantity).where(
+        GuideUse.revision_id == revision_id, GuideUse.kind == "place"
+    )
+    if refs is not None:
+        stmt = stmt.where(store.among(GuideUse.ref, refs))
+    return {ref: int(n) for ref, n in (await db.execute(stmt)).all()}
+
+
 def _unknown_uses(loc: tuple, step: dict, ids: dict[str, set]) -> list:
     return [
         ((*loc, key, n, ref), f"unknown {ref} {use[ref]!r}")
@@ -921,6 +1094,7 @@ def _check_new_uses(
     components: dict[str, dict],
     files: dict,
     catalogue: dict[int, HardwareItem],
+    places: dict[str, int],
 ) -> None:
     """Components, placements, photos and hardware not stored before must exist."""
     errors: list[tuple[tuple, str]] = []
@@ -930,6 +1104,15 @@ def _check_new_uses(
                 where = (*loc, "actions", k, kind, n)
                 cid = entry["component"]
                 component = components.get(cid)
+                if component is None and cid in places:
+                    if kind == "adds":
+                        message = f"{cid!r} is a place: it is moved, not added"
+                        errors.append(((*where, "component"), message))
+                    for p in entry["placements"] or []:
+                        if p >= places[cid]:
+                            message = f"{cid!r} has no piece {p}"
+                            errors.append(((*where, "placements"), message))
+                    continue
                 if component is None and cid not in old.components:
                     errors.append(((*where, "component"), f"no component {cid!r}"))
                     continue
@@ -1036,8 +1219,15 @@ _EMPTY = {"notes": [], "parts": [], "items": [], "tools": [], "sections": []}
 
 
 async def _save_head(
-    db: AsyncSession, actor: Actor, revision_id: int, row, head: dict, size: int
+    db: AsyncSession,
+    actor: Actor,
+    revision_id: int,
+    row,
+    head: dict,
+    size: int,
+    placed: bool,
 ) -> int:
+    """``placed``: places were written, against the assembly as it is now."""
     if size + len(dumps(head).encode()) > GUIDE_MAX_BODY:
         raise _too_large()
     values = {
@@ -1046,6 +1236,9 @@ async def _save_head(
         "version": row.version + 1 if row else 1,
         "warning_count": None,
         "warning_inputs": None,
+        "places_layout": await _layout(db, revision_id)
+        if placed
+        else (row.places_layout if row else None),
         "updated_by_user_id": actor.user_id,
         "updated_at": func.now(),
     }
@@ -1094,14 +1287,26 @@ async def replace_guide(
         await _check_parts(targets, old, data["parts"])
         # The old entries too: their names may be what was read back.
         catalogue = await _catalogue(db, [*data["items"], *old["items"]], lock=True)
+        components = await _components(db, revision_id)
+        was_placed = set(await _place_counts(db, revision_id))
+        places = await anyio.to_thread.run_sync(
+            _check_places,
+            ((loc, step) for loc, _, step in _steps(data)),
+            {i["id"]: i["hardware_id"] for i in data["items"]},
+            set(),
+            components,
+            was_placed,
+            _shapeless(catalogue),
+        )
         await anyio.to_thread.run_sync(
             _check_new_uses,
             ((loc, step) for loc, _, step in _steps(data)),
             data["items"],
             await _stored_refs(db, revision_id, old),
-            await _components(db, revision_id),
+            components,
             targets.files,
             catalogue,
+            places,
         )
         sections = data.pop("sections")
         head = data | {"sections": [{"id": s["id"], "title": s["title"]} for s in sections]}
@@ -1118,14 +1323,17 @@ async def replace_guide(
         )
         await store.drop_uses(db, revision_id)
         size = done = 0
+        placed = doc.accept_changed
         while done < len(rows):
-            written, count = await _write_batch(db, revision_id, rows, done, version)
-            size, done = size + written, done + count
+            written, count, moved = await _write_batch(db, revision_id, rows, done, version)
+            size, done, placed = size + written, done + count, placed or moved
         gone = was - {step["id"] for _, _, step in rows}
         if gone:
             await store.drop_steps(db, revision_id, list(gone))
         head["removed"] = _removed(old, gone, (s["id"] for _, _, s in rows), version)
-        await _save_head(db, actor, revision_id, row, head, size)
+        await _save_head(db, actor, revision_id, row, head, size, placed)
+        if places or was_placed:
+            await _check_place_refs(db, revision_id, None, was_placed - places.keys(), components)
         await db.commit()
         await anyio.to_thread.run_sync(_free_step_by_step, doc, sections, rows)
         return version
@@ -1140,11 +1348,17 @@ def _free_step_by_step(doc: GuideIn, sections: list[dict], rows: list) -> None:
             del steps[-1]
 
 
+def _places_written(before: dict | None, step: dict) -> bool:
+    """Whether ``step`` has a place that ``before`` did not have just so."""
+    had = [p for _, p in store.places_of(before)] if before else []
+    return any(p not in had for _, p in store.places_of(step))
+
+
 async def _write_batch(
     db: AsyncSession, revision_id: int, rows: list, start: int, version: int
-) -> tuple[int, int]:
+) -> tuple[int, int, bool]:
     """Upsert the next steps of ``rows``; an unchanged one keeps its version.
-    Returns their size and number."""
+    Returns their size, number, and whether a place was added or changed."""
     ids = [step["id"] for _, _, step in rows[start : start + BATCH]]
     old = {
         r.step_id: r
@@ -1158,12 +1372,13 @@ async def _write_batch(
         )
     }
 
-    def build() -> tuple[list[dict], list[dict]]:
-        new, size = [], 0
+    def build() -> tuple[list[dict], list[dict], bool]:
+        new, size, placed = [], 0, False
         for section, position, step in rows[start : start + BATCH]:
             was = old.get(step["id"])
-            same = was is not None and was.section_id == section
-            same = same and json.loads(was.content) == step
+            before = None if was is None else json.loads(was.content)
+            placed = placed or _places_written(before, step)
+            same = was is not None and was.section_id == section and before == step
             row = store.step_row(
                 revision_id, section, position, step, was.version if same else version
             )
@@ -1172,13 +1387,13 @@ async def _write_batch(
             if size >= store.BATCH_BYTES:
                 break
         steps = [step for _, _, step in rows[start : start + len(new)]]
-        return new, store.use_rows(revision_id, steps)
+        return new, store.use_rows(revision_id, steps), placed
 
-    new, uses = await anyio.to_thread.run_sync(build)
+    new, uses, placed = await anyio.to_thread.run_sync(build)
     await store.drop_steps(db, revision_id, [r["step_id"] for r in new])
     await db.execute(store.insert_steps(), new)
     await store.add_uses(db, uses)
-    return sum(r["size"] for r in new), len(new)
+    return sum(r["size"] for r in new), len(new), placed
 
 
 # -- write: part of a guide -----------------------------------------------
@@ -1204,7 +1419,10 @@ class _Change:
         self.written: dict[str, tuple[int, dict]] = {}  # step id: operation, content
         self.moved: set[str] = set()
         self.removed: set[str] = set()
-        self.gained: dict[str, set[str]] = {"part": set(), "item": set(), "component": set()}
+        kinds = ("part", "item", "component", "place", "placed")
+        self.gained: dict[str, set[str]] = {kind: set() for kind in kinds}
+        self.placed = False  # a place was added or changed
+        self.reordered = False  # sections changed places
         self.replaced: set[str] = set()
         self.n = 0
 
@@ -1279,11 +1497,14 @@ class _Change:
         self.section(section)
         sid = step["id"]
         was = await self._step(sid, GuideStep.section_id, GuideStep.position, GuideStep.size)
+        before = None
         if was is not None:
             if was.section_id != section:
                 self.fail(f"step {sid!r} is in another section: move it first", "step")
-            if sid not in self.written:
-                await self.forget(GuideStep.step_id == sid)
+            before = (await self._step(sid, GuideStep.content)).content
+        self.placed = self.placed or _places_written(before, step)
+        if was is not None and sid not in self.written:
+            await self.forget(GuideStep.step_id == sid)
         row = await anyio.to_thread.run_sync(store.step_row, self.revision_id, section, 0, step, 0)
         self.size += row["size"] - (was.size if was else 0)
         if was is not None and position is None:
@@ -1339,12 +1560,14 @@ class _Change:
                 self.place(sections, new, op.position)
             else:
                 at = sections.index(found)
+                self.reordered |= op.position not in (None, at)
                 sections.remove(found)
                 self.place(sections, new, at if op.position is None else op.position)
         elif kind == "move_section":
             found = self.section(op.section)
             sections.remove(found)
             self.place(sections, found, op.position)
+            self.reordered = True
         elif kind == "delete_section":
             found = self.section(op.section)
             await self.delete_steps(GuideStep.section_id == op.section)
@@ -1366,7 +1589,15 @@ class _Change:
             self.by_id = {}
             self.replaced.update(_LISTS)
 
-    async def check(self, old: dict, old_refs: Stored, components: dict, files: dict, catalogue):
+    async def check(
+        self,
+        old: dict,
+        old_refs: Stored,
+        components: dict,
+        files: dict,
+        catalogue,
+        old_places: set[str],
+    ):
         """The rules of a whole save, on what was touched and nothing else."""
         errors: list[tuple[tuple, str]] = []
         ids = {"item": {i["id"] for i in self.head["items"]}}
@@ -1379,9 +1610,10 @@ class _Change:
             gone = {e["id"] for e in old[name]} - ids[key]
             if not gone:
                 continue
+            kinds = (key, "placed") if key == "item" else (key,)
             stmt = (
                 select(GuideUse.step_id, GuideUse.ref)
-                .where(GuideUse.revision_id == self.revision_id, GuideUse.kind == key)
+                .where(GuideUse.revision_id == self.revision_id, GuideUse.kind.in_(kinds))
                 .where(store.among(GuideUse.ref, gone))
                 .where(~store.among(GuideUse.step_id, self.written))
                 .limit(_MAX_ERRORS)
@@ -1394,9 +1626,43 @@ class _Change:
         if errors:
             raise ValidationOpError("invalid", errors[:_MAX_ERRORS])
         items = self.head["items"] if "items" in self.replaced else []
-        await anyio.to_thread.run_sync(
-            _check_new_uses, steps, items, old_refs, components, files, catalogue
+        hardware_ids = {i["id"]: i["hardware_id"] for i in self.head["items"]}
+        await self._still_hardware(items)
+        # Places of the steps left alone, that the written ones name.
+        named = {e["component"] for _, step in steps for a in step["actions"] for e in a["moves"]}
+        named |= {e["component"] for _, step in steps for a in step["actions"] for e in a["adds"]}
+        named |= {p["id"] for _, step in steps for _, p in store.places_of(step)}
+        others = await _place_counts(self.db, self.revision_id, named) if named else {}
+        mine = await anyio.to_thread.run_sync(
+            _check_places,
+            steps,
+            hardware_ids,
+            set(others),
+            components,
+            old_places,
+            _shapeless(catalogue),
         )
+        await anyio.to_thread.run_sync(
+            _check_new_uses, steps, items, old_refs, components, files, catalogue, others | mine
+        )
+
+    async def _still_hardware(self, items: list[dict]) -> None:
+        """An item made custom must not be placed in a step left alone."""
+        custom = {i["id"] for i in items if i["hardware_id"] is None}
+        if not custom:
+            return
+        stmt = (
+            select(GuideUse.step_id, GuideUse.ref)
+            .where(GuideUse.revision_id == self.revision_id, GuideUse.kind == "placed")
+            .where(store.among(GuideUse.ref, custom))
+            .where(~store.among(GuideUse.step_id, self.written))
+            .limit(_MAX_ERRORS)
+        )
+        if used := (await self.db.execute(stmt)).all():
+            raise ValidationOpError(
+                "place_needs_hardware",
+                [(("steps", step, "items"), f"{ref!r} is placed here") for step, ref in used],
+            )
 
     async def _action_ids(self) -> list[tuple[tuple, str]]:
         """Unique among the touched steps, then against the others' rows."""
@@ -1423,6 +1689,14 @@ class _Change:
         for row in rows:
             if row["kind"] in self.gained:
                 self.gained[row["kind"]].add(row["ref"])
+        if self.moved:  # their order changed, not what they refer to
+            stmt = select(GuideUse.kind, GuideUse.ref).where(
+                GuideUse.revision_id == self.revision_id,
+                GuideUse.kind.in_(("place", "component")),
+                store.among(GuideUse.step_id, self.moved),
+            )
+            for kind, ref in await self.db.execute(stmt):
+                self.gained[kind].add(ref)
         touched = [*self.written, *self.moved]
         if touched:
             where = (self._mine(), store.among(GuideStep.step_id, touched))
@@ -1448,6 +1722,11 @@ async def change_guide(
         old_refs = await _stored_refs(db, revision_id, old, incoming)
 
         change = _Change(db, revision_id, old, row.size if row else 0)
+        # Before the operations drop the uses of what they touch.
+        named = {
+            e["component"] for step in incoming for a in step["actions"] for e in a["moves"]
+        } | {p["id"] for step in incoming for _, p in store.places_of(step)}
+        old_places = set(await _place_counts(db, revision_id, named)) if named else set()
         for change.n, op in enumerate(patch.operations):
             await change.apply(op)
         head = change.head
@@ -1457,14 +1736,22 @@ async def change_guide(
             await _check_parts(targets, old, head["parts"])
         catalogue = await _catalogue(db, [*head["items"], *old["items"]], lock=True)
         components = await _components(db, revision_id)
-        await change.check(old, old_refs, components, targets.files, catalogue)
+        await change.check(old, old_refs, components, targets.files, catalogue, old_places)
         if change.replaced & {"parts", "items"} or patch.accept_changed:
             head["parts"] = [{k: v for k, v in p.items() if k != "seen"} for p in head["parts"]]
             head["items"] = [dict(i) for i in head["items"]]
             await _seal(db, targets, old, head, catalogue, patch.accept_changed)
         await change.finish(version)
         head["removed"] = _removed(old, change.removed, change.written, version)
-        await _save_head(db, actor, revision_id, row, head, change.size)
+        placed = change.placed or patch.accept_changed
+        await _save_head(db, actor, revision_id, row, head, change.size, placed)
+        await _check_place_refs(
+            db,
+            revision_id,
+            None if change.reordered else change.gained["place"] | change.gained["component"],
+            change.gained["place"],
+            components,
+        )
 
         touched = [*change.written, *change.moved]
         ctx = await _context(db, actor, model, revision_id, version, head, targets)
@@ -1475,7 +1762,7 @@ async def change_guide(
         scope = Scope(
             steps=touched,
             parts=changed_of["parts"] | change.gained["part"],
-            items=changed_of["items"] | change.gained["item"],
+            items=changed_of["items"] | change.gained["item"] | change.gained["placed"],
             components=change.gained["component"],
         )
         warnings = await capped_warnings(db, ctx, scope)

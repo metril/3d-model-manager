@@ -118,6 +118,7 @@ GUARDED = set(
         "services.drying_settings:set_drying_config",
         "services.ha_config:set_ha_config",
         "services.hardware:delete",
+        "services.hardware_cad:remove",
         "services.library:_hard_delete_file_row",
         "services.library:bulk_hard_delete_models",
         "services.library:delete_file",
@@ -215,6 +216,7 @@ _EXEMPT: dict[str, str] = {
         tasks.scan:schedule_scan_library
     """,
     "removes only its own temporary, staged or cached files": """
+        services.hardware_cad:archive
         api.archive_gcode:printer_file_gcode
         api.archives_extras:_slot_mutation
         api.archives_extras:_stage_upload
@@ -288,6 +290,8 @@ _EXEMPT: dict[str, str] = {
         tasks.slicing:queue_job_id
     """,
     "only calls a guarded service": """
+        api.ext_library_guides:delete_hardware
+        api.hardware:delete_hardware_file
         api.uploads:upload_file
         services.slicer_intake:resolve_and_attach
         api.archives_extras:put_confirm_settings
@@ -440,6 +444,9 @@ _EXEMPT: dict[str, str] = {
         tasks.relocate:relocate_all_models
     """,
     "processing a stored or new file: adds, and replaces only its own output": """
+        services.hardware_cad:queue
+        services.part_holes:_queue
+        tasks.assembly_views:render_step_hw
         tasks.relocate:copy_model_file
         api.combine:combine_files
         services.blob_parts:release

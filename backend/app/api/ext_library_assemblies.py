@@ -12,13 +12,14 @@ from fastapi import APIRouter, Query, Request, Response, status
 from app.api.ext_library import DB, Config, FileId, Key, LibraryRoute, VersionId
 from app.schemas.assemblies import (
     MAX_BODY,
+    AssemblyHolesOut,
     AssemblyIn,
     AssemblyOut,
     DesignSourceIn,
     DesignSourceOut,
     FilePartsOut,
 )
-from app.services import assemblies, assembly_views, design_sources
+from app.services import assemblies, assembly_views, design_sources, part_holes
 from app.services.ext_openapi import errors
 from app.services.library import OpError
 
@@ -183,6 +184,37 @@ async def put_assembly(
     )
     etag(response, out.version)
     return out
+
+
+@router.get(
+    "/versions/{version_id}/assembly/holes",
+    response_model=AssemblyHolesOut,
+    summary="Get an assembly's holes",
+    description="The round holes of the placed parts, in assembly coordinates, a page at a "
+    "time: where screws, inserts and magnets go. A through hole is listed from both ends. "
+    "Parts are searched on first use; those still being searched are in pending.",
+    response_description="The holes.",
+    responses=errors(
+        {
+            404: "No such version, or it has no assembly.",
+            409: "The assembly changed since the cursor was given.",
+        }
+    ),
+)
+async def get_assembly_holes(
+    version_id: VersionId,
+    db: DB,
+    settings: Config,
+    actor: Key,
+    component: Annotated[list[str] | None, Query(description="Only these components.")] = None,
+    min_d: Annotated[float | None, Query(description="Smallest diameter, mm.")] = None,
+    max_d: Annotated[float | None, Query(description="Largest diameter, mm.")] = None,
+    cursor: Annotated[str | None, Query(description="next_cursor of the page before.")] = None,
+    limit: Annotated[int | None, Query(description="Holes in a page, up to 500.")] = None,
+):
+    return await part_holes.page(
+        db, settings, actor, version_id, component, min_d, max_d, cursor, limit
+    )
 
 
 put_design_source.body_model = DesignSourceIn  # read by services.ext_openapi

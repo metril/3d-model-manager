@@ -8,9 +8,10 @@ from typing import Annotated
 
 import anyio
 from fastapi import APIRouter, Depends, Path, Query, Request, Response
+from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.ext_library import DB, Config, Key, LibraryRoute, VersionId
+from app.api.ext_library import DB, Config, Key, LibraryRoute, TransferKey, VersionId
 from app.api.ext_library_assemblies import (
     IMAGE_RESPONSES,
     _put,
@@ -19,6 +20,7 @@ from app.api.ext_library_assemblies import (
     picture_response,
     read_body,
 )
+from app.api.hardware import download, mesh_response, stl_response
 from app.schemas.guides import (
     GUIDE_MAX_BODY,
     GuideIn,
@@ -31,8 +33,18 @@ from app.schemas.guides import (
     GuideWarningsOut,
     OpenCommentPage,
 )
-from app.schemas.hardware import Category, HardwareAddIn, HardwareAddOut, HardwarePage
-from app.services import guide_comments, guides, hardware, step_views
+from app.schemas.hardware import (
+    CadPoseIn,
+    Category,
+    HardwareAddIn,
+    HardwareAddOut,
+    HardwareFileOut,
+    HardwareKind,
+    HardwareOut,
+    HardwarePage,
+    HardwarePatchIn,
+)
+from app.services import guide_comments, guides, hardware, hardware_cad, step_views
 from app.services.ext_openapi import errors
 from app.services.http_names import content_disposition_attachment
 from app.services.key_auth import KeyAuth, require_key
@@ -59,6 +71,16 @@ async def inventory_actor(actor: Key, auth: KeyAuth = Depends(require_key)):
 inventory_actor.x_scope = "inventory"  # read by services.ext_openapi
 
 InventoryKey = Annotated[tuple[Actor, KeyAuth], Depends(inventory_actor)]
+
+
+async def transfer_inventory_actor(request: Request, actor: TransferKey) -> tuple[Actor, KeyAuth]:
+    """``inventory_actor`` that also takes a transfer ticket."""
+    return actor, request.state.key_auth
+
+
+transfer_inventory_actor.x_scope = "inventory"
+
+TransferInventoryKey = Annotated[tuple[Actor, KeyAuth], Depends(transfer_inventory_actor)]
 
 
 async def ready(request: Request, tag: str | None, body: bytes | None) -> Response:
@@ -309,8 +331,8 @@ async def get_step_image(
     "/hardware",
     response_model=HardwarePage,
     summary="Search hardware",
-    description="The shared catalogue of screws, nuts, washers, inserts, standoffs, magnets and "
-    "bearings.",
+    description="The shared catalogue of bought parts, common sizes first. A typed size that no "
+    "entry is comes back in suggested: add its spec to use it.",
     response_description="One page of entries.",
 )
 async def list_hardware(
@@ -318,19 +340,255 @@ async def list_hardware(
     actor: Key,
     q: Annotated[str | None, Query(description="Search text, such as m3 8.")] = None,
     category: Annotated[Category | None, Query(description="Only this category.")] = None,
+    kind: Annotated[str | None, Query(description="Only this custom kind.")] = None,
     page: Annotated[int, Query(description="Page number, from 1.")] = 1,
     page_size: Annotated[int, Query(description="Entries per page, up to 200.")] = 100,
+    cursor: Annotated[str | None, Query(description="next_cursor of an earlier page.")] = None,
 ):
-    return await hardware.search(db, q=q, category=category, page=page, page_size=page_size)
+    found = await hardware.search(
+        db,
+        q=q,
+        category=category,
+        kind=kind,
+        page=page,
+        page_size=page_size,
+        cursor=cursor,
+        viewer=(actor.user_id, False),
+    )
+    for item in found.items:
+        _library_urls(item)
+    return found
+
+
+def _library_urls(item: HardwareOut) -> HardwareOut:
+    if item.cad and item.cad.mesh_url:
+        item.cad.mesh_url = item.cad.mesh_url.replace("/api/", "/api/ext/v2/library/", 1)
+    return item
+
+
+HardwareId = Annotated[int, Path(description="Catalogue entry id.")]
+HardwareFileId = Annotated[int, Path(description="File id.")]
+_CAD_ERRORS = errors(
+    {
+        403: "Not yours, or the key lacks the inventory scope.",
+        404: "No such entry or file.",
+        409: "There is no converted file yet.",
+        413: "The file is too large.",
+    }
+)
+_FILE = {
+    200: {"description": "The file.", "content": {"application/octet-stream": {}}},
+    **errors({404: "No such entry or file."}),
+}
+
+
+def _inventory(actor: Actor, auth: KeyAuth) -> tuple[int, bool]:
+    """A key changes what its owner added; there is no admin bypass."""
+    if "inventory" not in (auth.key.scopes or []):
+        raise OpError(403, "missing_scope", "missing scope: inventory")
+    if not auth.may_write("inventory"):
+        raise OpError(403, "no_permission", "key owner lacks the permission")
+    return actor.user_id, False
+
+
+@router.get(
+    "/hardware/kinds",
+    response_model=list[HardwareKind],
+    summary="List hardware kinds",
+    description="Each kind the catalogue holds with how many entries; reuse a free kind as "
+    "written before naming a new one.",
+    response_description="The kinds.",
+)
+async def list_hardware_kinds(db: DB, actor: Key):
+    return await hardware.kinds(db)
+
+
+@router.patch(
+    "/hardware/{hardware_id}",
+    response_model=HardwareOut,
+    summary="Change a catalogue entry",
+    description="Only the fields sent change. Only who added it (and needs the inventory "
+    "scope); what it is cannot change while someone else's guide uses it.",
+    response_description="The entry.",
+    responses=errors(
+        {403: "Not yours, or a scope is missing.", 404: "No such entry.", 409: "Taken or in use."}
+    ),
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": {}, "example": {"notes": "Zinc plated"}}},
+        }
+    },
+)
+async def update_hardware(
+    hardware_id: HardwareId, request: Request, db: DB, settings: Config, key: InventoryKey
+):
+    viewer = _inventory(*key)
+    await db.commit()
+    body = await read_body(request)
+    return _library_urls(await hardware.update(db, settings, viewer, hardware_id, body))
+
+
+@router.delete(
+    "/hardware/{hardware_id}",
+    status_code=204,
+    summary="Delete a catalogue entry",
+    description="Your own entry, while no guide uses it.",
+    responses=errors(
+        {403: "Not yours, or a scope is missing.", 404: "No such entry.", 409: "In use."}
+    ),
+)
+async def delete_hardware(hardware_id: HardwareId, db: DB, settings: Config, key: InventoryKey):
+    viewer = _inventory(*key)
+    await db.commit()
+    await hardware.delete(db, settings, viewer, hardware_id)
+    return Response(status_code=204)
+
+
+@router.get(
+    "/hardware/{hardware_id}",
+    response_model=HardwareOut,
+    summary="Get a catalogue entry",
+    description="With its spec, drawn shape, files and how its CAD file sits.",
+    response_description="The entry.",
+    responses=errors({404: "No such entry."}),
+)
+async def get_hardware(hardware_id: HardwareId, db: DB, actor: Key):
+    return _library_urls(await hardware.get(db, hardware_id, (actor.user_id, False)))
+
+
+@router.get(
+    "/hardware/{hardware_id}/files",
+    response_model=list[HardwareFileOut],
+    summary="List an entry's files",
+    description="CAD files, data sheets and pictures of a catalogue entry.",
+    response_description="The files.",
+    responses=errors({404: "No such entry."}),
+)
+async def list_hardware_files(hardware_id: HardwareId, db: DB, actor: Key):
+    return (await hardware.get(db, hardware_id, None)).files
+
+
+@router.put(
+    "/hardware/{hardware_id}/files",
+    response_model=HardwareOut,
+    summary="Give an entry a file",
+    description="Send the file as the raw body; the same name replaces. The first STL, 3MF, "
+    "OBJ, STEP or IGES file is converted and drawn in guides. Only files you have the right "
+    "to use.",
+    response_description="The entry.",
+    responses=_CAD_ERRORS,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"application/octet-stream": {"schema": {"format": "binary"}}},
+        }
+    },
+)
+async def put_hardware_file(
+    hardware_id: HardwareId,
+    name: Annotated[str, Query(description="File name, with its extension.")],
+    request: Request,
+    db: DB,
+    settings: Config,
+    key: TransferInventoryKey,
+):
+    actor, auth = key
+    viewer = _inventory(actor, auth)
+    await db.commit()
+    return _library_urls(
+        await hardware_cad.upload(db, settings, viewer, hardware_id, name, request)
+    )
+
+
+@router.get(
+    "/hardware/{hardware_id}/files.zip",
+    response_class=FileResponse,
+    summary="Download all of an entry's files",
+    description="A zip of the files as they were uploaded.",
+    responses=_FILE,
+)
+async def download_hardware_files(hardware_id: HardwareId, db: DB, settings: Config, actor: Key):
+    return download(*await hardware_cad.archive(db, settings, hardware_id), temporary=True)
+
+
+@router.get(
+    "/hardware/{hardware_id}/files/{file_id}",
+    response_class=FileResponse,
+    summary="Download an entry's file",
+    description="The file as it was uploaded. Range requests work.",
+    responses=_FILE,
+)
+async def download_hardware_file(
+    hardware_id: HardwareId,
+    file_id: HardwareFileId,
+    db: DB,
+    settings: Config,
+    actor: TransferKey,
+):
+    return download(*await hardware_cad.stored(db, settings, hardware_id, file_id))
+
+
+@router.get(
+    "/hardware/{hardware_id}/shape.stl",
+    response_class=Response,
+    summary="Download an entry's simple shape",
+    description="A stand-in for your own CAD: the drawn shape without threads, mm, seat at 0.",
+    responses={
+        200: {"description": "An STL.", "content": {"model/stl": {}}},
+        **errors({404: "No such entry, or it has no shape."}),
+    },
+)
+async def get_hardware_shape(hardware_id: HardwareId, db: DB, actor: Key):
+    return stl_response(await hardware_cad.shape_stl(db, hardware_id))
+
+
+@router.patch(
+    "/hardware/{hardware_id}/cad",
+    response_model=HardwareOut,
+    summary="Set what is drawn and how it sits",
+    description="Which file, its unit, rotation and seat; only the fields sent change.",
+    response_description="The entry.",
+    responses=_CAD_ERRORS,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {"application/json": {"schema": {}, "example": {"seat": [0, 0, 1]}}},
+        }
+    },
+)
+async def patch_hardware_cad(
+    hardware_id: HardwareId, request: Request, db: DB, settings: Config, key: InventoryKey
+):
+    viewer = _inventory(*key)
+    await db.commit()
+    body = await read_body(request)
+    return _library_urls(await hardware_cad.set_pose(db, settings, viewer, hardware_id, body))
+
+
+@router.get(
+    "/hardware/{hardware_id}/cad/mesh",
+    response_class=FileResponse,
+    summary="Get the mesh of an entry's drawn file",
+    description="A GLB of at most 5000 triangles in the file's own axes and unit; a point p of "
+    "it is at rotation * (unit * p) + seat.",
+    responses={
+        200: {"description": "The mesh.", "content": {"model/gltf-binary": {}}},
+        **errors({404: "No such file, or not converted."}),
+    },
+)
+async def get_hardware_cad_mesh(
+    hardware_id: HardwareId, request: Request, db: DB, settings: Config, actor: Key
+):
+    return mesh_response(await hardware_cad.mesh(db, settings, hardware_id), request)
 
 
 @router.post(
     "/hardware",
     response_model=HardwareAddOut,
     summary="Add hardware",
-    description="Adds common parts to the shared catalogue. Each entry answers added, exists or "
-    "invalid, or limited when over the hourly limit. The key needs both the library and the "
-    "inventory scope.",
+    description="Adds parts to the shared catalogue. Each entry answers added, exists or "
+    "invalid. The key needs both the library and the inventory scope.",
     response_description="One result per entry.",
     responses=errors({403: "The key needs the library and inventory scopes."}),
     openapi_extra={
@@ -358,11 +616,7 @@ async def list_hardware(
 )
 async def add_hardware(request: Request, db: DB, settings: Config, key: InventoryKey):
     actor, auth = key
-    if "inventory" not in (auth.key.scopes or []):
-        raise OpError(403, "missing_scope", "missing scope: inventory")
-    if not auth.may_write("inventory"):
-        raise OpError(403, "no_permission", "key owner lacks the permission")
-    user_id = actor.user_id
+    user_id, _ = _inventory(actor, auth)
     await db.commit()
     return await hardware.add(db, settings, user_id, await read_body(request))
 
@@ -370,3 +624,5 @@ async def add_hardware(request: Request, db: DB, settings: Config, key: Inventor
 put_guide.body_model = GuideIn  # read by services.ext_openapi
 patch_guide.body_model = GuidePatchIn
 add_hardware.body_model = HardwareAddIn
+update_hardware.body_model = HardwarePatchIn
+patch_hardware_cad.body_model = CadPoseIn

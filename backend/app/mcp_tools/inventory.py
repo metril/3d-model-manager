@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import FastAPI
 from mcp.server.mcpserver import Context
@@ -14,20 +15,22 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.mcp_tools.common import body_param, read, write
+from app.mcp_tools.common import UploadTransfer, body_param, read, request_state, write
 from app.models.inventory import Spool, SpoolSlot
 from app.models.library import Material
-from app.schemas.hardware import HardwareAddIn
+from app.schemas.hardware import CadPoseIn, HardwareAddIn, HardwarePatchIn
 from app.schemas.inventory import MAX_GRAMS, SpoolCreate
 from app.schemas.materials import MaterialCreate, MaterialOut
 from app.services import (
     assemblies,
     file_ops,
     hardware,
+    hardware_cad,
     library,
     materials,
     spool_ops,
     spoolman,
+    transfer_tickets,
 )
 from app.services.library_ops import Actor, OpError, require_write
 from app.services.spool_inventory import is_low_stock, remaining_g
@@ -243,10 +246,10 @@ def register(tool: Callable, app: FastAPI) -> None:
         return await write(app, ctx, "create_material", op)
 
     @tool(
-        "Add common parts to the shared hardware catalogue, up to 100 in one call; existing "
-        "entries are never changed. Each answers added, exists, invalid (say what to fix) or "
-        "limited (hourly limit: retry later), with the id to use in a guide. Names are built "
-        "from the spec. Lengths in mm.",
+        "Add parts to the shared hardware catalogue, any number in one call; existing entries "
+        "are never changed. Each answers added, exists or invalid (say what to fix), with the "
+        "id to use in a guide. Names are built from the spec. Lengths in mm. Anything without "
+        "its own category is category custom with a kind.",
         title="Add hardware",
         idempotent=True,
         structured=False,
@@ -268,3 +271,79 @@ def register(tool: Callable, app: FastAPI) -> None:
             return json.dumps({"results": results}, ensure_ascii=False, separators=(",", ":"))
 
         return await write(app, ctx, "add_hardware", op)
+
+    @tool(
+        "Change a catalogue entry you added: only the fields sent. What it is (spec) cannot "
+        "change while someone else's guide uses it.",
+        title="Update hardware",
+        idempotent=True,
+        structured=False,
+    )
+    async def update_hardware(
+        ctx: Context,
+        hardware_id: int,
+        changes: body_param(HardwarePatchIn, "What to change"),
+    ) -> str:
+        async def op(db: AsyncSession, settings: Settings, actor: Actor) -> str:
+            require_write(actor)
+            viewer = (actor.user_id, False)
+            item = await hardware.update(db, settings, viewer, hardware_id, changes)
+            return json.dumps(hardware.short(item), ensure_ascii=False, separators=(",", ":"))
+
+        return await write(app, ctx, "update_hardware", op)
+
+    @tool(
+        "How to give a catalogue entry a file (CAD, data sheet, picture); the first STL, 3MF, "
+        "OBJ, STEP or IGES one is drawn in guides: send the returned request with the file as the "
+        "raw body. Where Authorization says <your key>, put your API key there. Only a file the "
+        "user has or has asked you to send; never collect files from supplier sites. The server "
+        "does not download from addresses. Only the entry's adder can; the same name replaces.",
+        title="Get hardware CAD upload",
+        read_only=True,
+    )
+    async def get_hardware_cad_upload(
+        ctx: Context, hardware_id: int, filename: str
+    ) -> UploadTransfer:
+        state = request_state(ctx)
+
+        async def build(db: AsyncSession, settings: Settings, actor: Actor) -> UploadTransfer:
+            require_write(actor)
+            await hardware_cad.check(db, (actor.user_id, False), hardware_id, filename)
+            auth = state["mcp_auth"]
+            authorization = "Bearer <your key>"
+            if auth.kind != "key":
+                target = transfer_tickets.hardware_upload_target(hardware_id, filename)
+                authorization = f"Bearer {transfer_tickets.mint(settings, auth.key.id, target)}"
+            url = f"{state['mcp_origin']}/api/ext/v2/library/hardware/{hardware_id}/files"
+            return UploadTransfer(
+                method="PUT",
+                url=f"{url}?name={quote(filename)}",
+                headers={
+                    "Authorization": authorization,
+                    "Content-Type": "application/octet-stream",
+                },
+                max_bytes=state["mcp_max_upload"],
+            )
+
+        return await write(app, ctx, "get_hardware_cad_upload", build, audit=False)
+
+    @tool(
+        "How a hardware entry's CAD file sits, or which file is drawn (file_id): unit (mm or "
+        "inch), rotation (quaternion x, y, z, "
+        "w) and seat (shift, mm): a point p of the file is at rotation * (unit * p) + seat, "
+        "with the seat at 0 and z out of the hole. Only the fields sent change. For entries "
+        "whose pose_sure is false: check with get_guide_step_image.",
+        title="Set hardware CAD pose",
+        idempotent=True,
+        structured=False,
+    )
+    async def set_hardware_cad_pose(
+        ctx: Context, hardware_id: int, pose: body_param(CadPoseIn, "What to change")
+    ) -> str:
+        async def op(db: AsyncSession, settings: Settings, actor: Actor) -> str:
+            require_write(actor)
+            viewer = (actor.user_id, False)
+            item = await hardware_cad.set_pose(db, settings, viewer, hardware_id, pose)
+            return item.cad.model_dump_json(include={"state", "pose", "pose_sure", "size_differs"})
+
+        return await write(app, ctx, "set_hardware_cad_pose", op)

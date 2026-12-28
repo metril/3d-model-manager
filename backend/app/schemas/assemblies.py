@@ -249,3 +249,23 @@ class FilePartsOut(BaseModel):
     status: Literal["pending", "ok", "single", "too_large", "failed", "none"]
     error: str | None
     parts: list[PartOut]
+
+
+class AssemblyHole(BaseModel):
+    """A round hole of a placed part, in assembly coordinates."""
+
+    component: str
+    placement: int
+    at: list[float] = Field(description="Centre of the mouth, mm")
+    axis: list[float] = Field(description="Out of the mouth")
+    d: float = Field(description="Diameter, mm")
+    depth: float
+    through: bool = Field(description="Open at both ends; listed from each")
+    countersunk: bool | None = None
+
+
+class AssemblyHolesOut(BaseModel):
+    holes: list[AssemblyHole]
+    pending: list[str] = Field(description="Components still being searched: ask again")
+    failed: list[str] = Field(description="Components that cannot be searched")
+    next_cursor: str | None = None

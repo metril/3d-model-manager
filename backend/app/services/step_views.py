@@ -18,13 +18,15 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 import anyio
+import numpy as np
+import trimesh
 from fastapi import status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.models import RevisionAssembly
-from app.pipeline import convert
-from app.services import assemblies, assembly_views, blob_parts, guides
+from app.pipeline import convert, hardware_cad, hardware_mesh
+from app.services import assemblies, assembly_views, blob_parts, guides, hardware_shapes
 from app.services import guide_store as store
 from app.services.library import OpError
 from app.services.library_ops import Actor, readable_version
@@ -32,6 +34,8 @@ from app.services.library_ops import Actor, readable_version
 STEP_VERSION = 3  # of the colours, arrows, camera, background and key
 _HOME = (0.0, 0.0, 0.0)
 _CACHED = 8  # indexes per process
+_ONE_ARROW = 12  # pieces of a place above which it gets one arrow
+_SLIDE = 15.0  # mm a piece without a path slides in from, at least
 
 Target = tuple[str, int]  # component id, placement index
 
@@ -48,11 +52,25 @@ class Action:
     adds: list[dict]
     moves: list[dict]
     camera: dict
+    places: list[dict] = field(default_factory=list)
+
+
+@dataclass
+class Piece:
+    """One bought part of a place, drawn like a placement of a component."""
+
+    component: str  # the place's id
+    index: int
+    shape: str  # key of its mesh
+    seat: np.ndarray  # 4x4: where it rests
+    triangles: int
+    group: bool  # one arrow for all of its place
 
 
 @dataclass
 class Index:
-    counts: dict[str, int]  # placements per component
+    counts: dict[str, int]  # placements per component and pieces per place
+    places: dict[str, dict] = field(default_factory=dict)  # by id
     actions: list[Action] = field(default_factory=list)
     position: dict[str, int] = field(default_factory=dict)  # by action id
     first: dict[Target, int] = field(default_factory=dict)  # first action naming it
@@ -65,12 +83,19 @@ class Index:
         picked = range(count) if entry["placements"] is None else entry["placements"]
         return [(cid, p) for p in picked if p < count]
 
-    def here(self, action: Action) -> tuple[set[Target], dict[Target, list]]:
-        """What an action names, and the path of what it moves (the last wins)."""
+    def here(self, action: Action, slides: dict) -> tuple[set[Target], dict[Target, list]]:
+        """What an action names, and the path of what it moves (the last wins).
+        A place appears in its own action along its path, or along ``slides``."""
         paths = {t: e["path"] for e in action.moves for t in self.targets(e)}
+        for place in action.places:
+            entry = {"component": place["id"], "placements": None}
+            path = place.get("path") or slides.get(place["id"]) or [_HOME]
+            paths |= {t: path for t in self.targets(entry)}
         return {t for e in action.adds for t in self.targets(e)} | paths.keys(), paths
 
-    def state(self, i: int) -> tuple[dict[Target, Shown], dict[Target, Shown]]:
+    def state(
+        self, i: int, slides: dict | None = None
+    ) -> tuple[dict[Target, Shown], dict[Target, Shown]]:
         """What is visible ``(before, after)`` action ``i``. Placements no action
         names are there from the start; the others from the first that does."""
         shown: dict[Target, Shown] = {}
@@ -82,7 +107,7 @@ class Index:
                 moved, offsets = self.rests.get((cid, p), ((), ()))
                 n = bisect_left(moved, i)
                 shown[cid, p] = Shown(offsets[n - 1] if n else _HOME)
-        here, paths = self.here(self.actions[i])
+        here, paths = self.here(self.actions[i], slides or {})
         before, after = dict(shown), shown
         for target in here:
             rest = shown[target].offset if target in shown else _HOME
@@ -100,13 +125,18 @@ def _change(path: list | None, rest: tuple) -> tuple[Shown, Shown]:
 
 
 def build_index(actions: list[dict], components: list[dict]) -> Index:
-    """``actions``: ``id, adds, moves, camera`` in document order."""
+    """``actions``: ``id, adds, moves, places, camera`` in document order."""
     index = Index({c["id"]: len(c["placements"]) for c in components})
     for i, raw in enumerate(actions):
-        action = Action(raw["adds"], raw["moves"], raw["camera"] or {})
+        # A component added after a place took its id keeps the name.
+        places = [p for p in raw.get("places") or () if p["id"] not in index.counts]
+        for place in places:
+            index.places[place["id"]] = place
+            index.counts[place["id"]] = len(place["at"])
+        action = Action(raw["adds"], raw["moves"], raw["camera"] or {}, places)
         index.actions.append(action)
         index.position[raw["id"]] = i
-        here, paths = index.here(action)
+        here, paths = index.here(action, {})
         for target in here:
             index.first.setdefault(target, i)
         for target, path in paths.items():
@@ -118,11 +148,90 @@ def build_index(actions: list[dict], components: list[dict]) -> Index:
     return index
 
 
-def _instance(item, state: Shown, cache: dict, i: int) -> dict:
+def _instance(item, state: Shown, cache: dict, i) -> dict:
     base = cache.get((i, state.offset))
     if base is None:
-        base = cache[(i, state.offset)] = assembly_views._instance(item, state.offset)
+        if isinstance(item, Piece):
+            matrix = item.seat.copy()
+            matrix[:3, 3] += state.offset
+            values = [round(float(v), 6) + 0.0 for v in matrix.reshape(-1)]
+            base = {"shape": item.shape, "matrix": values}
+            if item.group:
+                base["group"] = item.component
+        else:
+            base = assembly_views._instance(item, state.offset)
+        cache[(i, state.offset)] = base
     return {**base, "new": state.new, "arrow": state.arrow}
+
+
+@dataclass
+class Kit:
+    """The meshes the places of a guide are drawn with, from the catalogue."""
+
+    shapes: dict[str, dict] = field(default_factory=dict)  # by key
+    of_item: dict[str, tuple[str, int]] = field(default_factory=dict)  # key, triangles
+    slides: dict[str, list] = field(default_factory=dict)  # default paths by place
+    pending: set[str] = field(default_factory=set)  # items whose file is being converted
+
+    def pieces(self, index: Index, targets) -> list[Piece]:
+        out = []
+        frames: dict[str, np.ndarray] = {}
+        for pid, k in targets:
+            place = index.places.get(pid)
+            if place is None or place["item"] not in self.of_item:
+                continue
+            key, triangles = self.of_item[place["item"]]
+            frame = frames.get(pid)
+            if frame is None:
+                frame = frames[pid] = hardware_mesh.frame(place["axis"], place.get("turn") or 0)
+            seat = frame.copy()
+            seat[:3, 3] = place["at"][k]
+            group = len(place["at"]) > _ONE_ARROW
+            out.append(Piece(pid, k, key, seat, triangles, group))
+        return out
+
+
+def _drawn_form(entry) -> tuple[dict, int, float] | None:
+    """``(what the worker draws, its triangles, its length along z)``."""
+    if entry.cad_state == "ready":
+        pose = entry.cad_pose
+        shape = {"cad": pose["blob"], "faces": pose["faces"]}
+        shape["pose"] = {k: pose[k] for k in ("unit", "rotation", "seat")}
+        corners = trimesh.bounds.corners(pose["box"])
+        length = float(np.ptp(hardware_cad.posed(corners, shape["pose"])[:, 2]))
+        return shape, pose["faces"], length
+    if (nominal := hardware_shapes.shape(entry.category, entry.spec)) is None:
+        return None
+    shape = nominal.model_dump(mode="json")
+    return shape, len(hardware_mesh.build(shape).faces), nominal.length
+
+
+async def _kit(db: AsyncSession, head, index: Index) -> Kit:
+    kit = Kit()
+    if not index.places:
+        return kit
+    items = head.doc["items"]
+    catalogue = await guides._catalogue(db, items, lock=False)
+    lengths: dict[str, float] = {}
+    for item in items:
+        if (entry := catalogue.get(item["hardware_id"])) is None:
+            continue
+        if entry.cad_state == "pending":
+            kit.pending.add(item["id"])
+        if (drawn := _drawn_form(entry)) is None:
+            continue
+        shape, faces, length = drawn
+        data = json.dumps([hardware_mesh.VERSION, shape], sort_keys=True).encode()
+        key = hashlib.sha256(data).hexdigest()[:16]
+        kit.shapes[key] = shape
+        kit.of_item[item["id"]] = key, faces
+        lengths[item["id"]] = length
+    for pid, place in index.places.items():
+        if place["item"] in lengths:
+            reach = max(1.5 * lengths[place["item"]], _SLIDE)
+            start = [round(float(v) * reach, 6) + 0.0 for v in place["axis"]]
+            kit.slides[pid] = [start, [0.0, 0.0, 0.0]]
+    return kit
 
 
 def _digest(instance: dict) -> int:
@@ -143,7 +252,7 @@ def _key(total: int, count: int, camera: dict) -> str:
     return assembly_views.STEP_PREFIX + hashlib.sha256(data.encode()).hexdigest()
 
 
-def all_keys(index: Index, drawn: list) -> Iterator[str]:
+def all_keys(index: Index, drawn: list, slides: dict | None = None) -> Iterator[str]:
     """The keys of every action, before and after, in one pass."""
     at = {(d.component, d.index): i for i, d in enumerate(drawn)}
     matrices: dict = {}
@@ -161,7 +270,7 @@ def all_keys(index: Index, drawn: list) -> Iterator[str]:
     count = len(unnamed)
     rest: dict[Target, tuple] = {}  # named so far
     for action in index.actions:
-        here, paths = index.here(action)
+        here, paths = index.here(action, slides or {})
         before, after, shown = total, total, count
         for target in here:
             i = at.get(target)
@@ -254,26 +363,35 @@ async def lookup(
         )
     drawn, missing, pending = await assembly_views._resolve_drawn(db, revision.id, components)
     camera = index.actions[position].camera
+    kit = await _kit(db, head, index)
 
     def compose() -> tuple[str, list[dict], set[str]]:
-        shown = index.state(position)[end]
+        shown = index.state(position, kit.slides)[end]
         visible = {cid for cid, _ in shown}
         if pending & visible:
             raise assembly_views._pending()
         cache: dict = {}
         picked = [(i, d) for i, d in enumerate(drawn) if (d.component, d.index) in shown]
+        placed = sorted(t for t in shown if t[0] in index.places)
+        if any(index.places[pid]["item"] in kit.pending for pid, _ in placed):
+            raise assembly_views._pending()
+        pieces = kit.pieces(index, placed)
+        picked += [((p.component, p.index), p) for p in pieces]
         assembly_views._check_drawable([d for _, d in picked])
         instances = [_instance(d, shown[d.component, d.index], cache, i) for i, d in picked]
         key = _key(sum(map(_digest, instances)), len(instances), camera)
         return key, instances, visible
 
     key, instances, visible = await anyio.to_thread.run_sync(compose)
+    used = {i["shape"] for i in instances if "shape" in i}
+
+    def args() -> list:
+        out = [instances, camera]
+        # More arguments are another task, which an older worker refuses.
+        return out + [{k: kit.shapes[k] for k in used}] if used else out
+
     return await assembly_views._cached(
-        settings,
-        revision.id,
-        key,
-        [cid for cid in missing if cid in visible],
-        lambda: [instances, camera],
+        settings, revision.id, key, [cid for cid in missing if cid in visible], args
     )
 
 
@@ -288,8 +406,12 @@ async def unwanted(db: AsyncSession, revision_id: int, keys: set[str]) -> set[st
     if pending:
         return set()
     left = set(keys)
+    head = await guides.head_row(db, revision_id)
     index = build_index(_decode(await _motion(db, revision_id)), components)
-    for key in all_keys(index, drawn):
+    kit = Kit() if head is None else await _kit(db, head, index)
+    every = [(p, k) for p in index.places for k in range(index.counts[p])]
+    drawn = [*drawn, *kit.pieces(index, every)]
+    for key in all_keys(index, drawn, kit.slides):
         left.discard(key)
         if not left:
             break

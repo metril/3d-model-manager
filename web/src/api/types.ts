@@ -1338,6 +1338,34 @@ export interface OrcaSlicerPrintersChangedEvent {
   type: "orcaslicer.printers_changed";
 }
 
+/** A round hole of a placed part, assembly coordinates, mm. */
+export interface AssemblyHole {
+  component: string;
+  placement: number;
+  /** Centre of the mouth. */
+  at: GuideVector;
+  /** Out of the mouth. */
+  axis: GuideVector;
+  d: number;
+  depth: number;
+  /** Listed from both ends. */
+  through: boolean;
+  countersunk?: boolean;
+}
+export interface AssemblyHolesPage {
+  holes: AssemblyHole[];
+  /** Components still being searched; event `assembly.holes` follows. */
+  pending: string[];
+  failed: string[];
+  next_cursor: string | null;
+}
+
+/** Holes of a part of this version's assembly were found. */
+export interface AssemblyHolesEvent {
+  type: "assembly.holes";
+  revision_id: number;
+}
+
 export type AppEvent =
   | JobUpdatedEvent
   | PrintJobUpdatedEvent
@@ -1349,7 +1377,8 @@ export type AppEvent =
   | GuideProgressEvent
   | GuideWarningsEvent
   | GuideCommentsEvent
-  | HardwareUpdatedEvent;
+  | HardwareUpdatedEvent
+  | AssemblyHolesEvent;
 
 /** A comment on a guide was added, changed or removed. */
 export interface GuideCommentsEvent {
@@ -3372,7 +3401,9 @@ export interface ScheduleJobIn {
 }
 
 // Assembly guides and the hardware catalogue. Lengths are mm, Z-up.
-export type HardwareCategory = "screw" | "nut" | "washer" | "insert" | "standoff" | "magnet" | "bearing";
+export type HardwareCategory =
+  | "screw" | "nut" | "washer" | "insert" | "standoff" | "magnet" | "bearing"
+  | "threaded_rod" | "pin" | "spring" | "o_ring" | "rivet" | "spacer" | "custom";
 interface HardwareFinish {
   material?: string | null;
   finish?: string | null;
@@ -3381,7 +3412,12 @@ export type HardwareSpec = HardwareFinish &
   (
     | {
         category: "screw";
-        head: "socket" | "button" | "countersunk" | "pan" | "hex" | "set";
+        head:
+          | "socket" | "button" | "countersunk" | "pan" | "hex" | "set"
+          | "cheese" | "low_profile" | "flange" | "button_flange" | "thumb" | "shoulder";
+        /** Shoulder screws only. */
+        shoulder_diameter?: number | null;
+        shoulder_length?: number | null;
         thread: string;
         length: number;
         self_tapping?: boolean;
@@ -3389,7 +3425,20 @@ export type HardwareSpec = HardwareFinish &
       }
     | { category: "nut"; style: "hex" | "lock" | "square" | "square_thin" | "flange" | "t_slot"; thread: string }
     | { category: "washer"; style: "flat" | "large" | "spring"; thread: string }
-    | { category: "insert"; thread: string; length: number; outside_diameter: number }
+    | {
+        category: "insert";
+        /** Absent: heat-set. */
+        style?: "heat_set" | "wood";
+        thread: string;
+        length: number;
+        outside_diameter: number;
+      }
+    | { category: "threaded_rod"; thread: string; length: number }
+    | { category: "pin"; diameter: number; length: number }
+    | { category: "spring"; outside_diameter: number; wire: number; length: number; rate?: number | null }
+    | { category: "o_ring"; inside_diameter: number; section: number }
+    | { category: "rivet"; head: "dome" | "countersunk" | "large"; diameter: number; length: number }
+    | { category: "spacer"; inside_diameter: number; outside_diameter: number; length: number }
     | { category: "standoff"; ends: "male_female" | "female_female"; thread: string; length: number }
     | {
         category: "magnet";
@@ -3401,6 +3450,14 @@ export type HardwareSpec = HardwareFinish &
         grade?: string | null;
       }
     | { category: "bearing"; code: string; bore: number; outside_diameter: number; width: number }
+    | {
+        category: "custom";
+        kind: string;
+        label?: string | null;
+        /** x, y, z; z out of the hole. Without it there is no shape and no places. */
+        size?: GuideVector | null;
+        fields?: Record<string, number | string> | null;
+      }
   );
 export interface HardwareOut {
   id: number;
@@ -3413,8 +3470,90 @@ export interface HardwareOut {
   hole_mm: number | null;
   notes: string | null;
   added_by_ai: boolean;
-  builtin: boolean;
+  /** How to draw it. */
+  shape?: HardwareShape;
+  /** The file drawn in the shape's place. */
+  cad?: HardwareCad | null;
+  files: HardwareFile[];
+  /** Whether the caller may change the entry's files and the entry. */
+  can_edit: boolean;
 }
+
+export interface HardwareFile {
+  id: number;
+  name: string;
+  kind: "cad" | "document" | "image" | "other";
+  size: number;
+}
+/** `p` of the file is at `rotation * (unit * p) + seat`. */
+export interface HardwareCadPose {
+  unit: "mm" | "inch";
+  rotation: [number, number, number, number];
+  seat: GuideVector;
+}
+export interface HardwareCad {
+  file_id: number;
+  name: string;
+  state: "pending" | "ready" | "failed";
+  error: string | null;
+  pose: HardwareCadPose | null;
+  /** False: the guessed pose wants a look. */
+  pose_sure: boolean;
+  size_differs: boolean;
+  /** GLB in the file's own axes and unit. */
+  mesh_url: string | null;
+  by: string | null;
+  can_edit: boolean;
+}
+/** `PATCH /api/hardware/{id}/cad`; only what is sent changes. */
+export type HardwareCadPatch = Partial<HardwareCadPose> & { file_id?: number };
+
+/** A part typed in `q` that no entry is; adding `spec` makes it. */
+export interface HardwareSuggestion {
+  spec: HardwareSpec;
+  name: string;
+  standard: string | null;
+  shape: HardwareShape | null;
+}
+/** `GET /api/hardware?q=&category=&kind=&cursor=&page_size=`, common sizes first. */
+export interface HardwarePage {
+  items: HardwareOut[];
+  total: number;
+  next_cursor: string | null;
+  suggested: HardwareSuggestion[];
+  /** Fields made out of a part typed only in part, to fill the form in. */
+  understood: Record<string, string | number | boolean> | null;
+}
+
+/** `GET /api/hardware/kinds`. */
+export interface HardwareKindCount {
+  category: HardwareCategory;
+  /** Of a custom one. */
+  kind: string | null;
+  count: number;
+}
+
+/**
+ * The nominal form of a bought part, mm. Frame: the seat is at 0 and z runs along a
+ * place's `axis`, out of the hole. z turns onto `axis` by the shortest arc (axis -z: 180
+ * degrees about y), after `turn` degrees about z. 4 sides start at 45 degrees, 6 at 0.
+ */
+export interface HardwareShape {
+  length: number;
+  solids: HardwareSolid[];
+  tone: "steel" | "dark" | "brass" | "magnet";
+}
+export type HardwareSolid =
+  /** A closed `[r, z]` outline turned about z; `sides` 6: hexagon, r to its corners; 4: square. */
+  | {
+      kind: "lathe";
+      profile: [number, number][];
+      sides: 6 | 4 | 32;
+      /** Points with r up to this stay on a circle: a nut's round hole. */
+      round?: number;
+    }
+  /** Centred on the axis; `z` is the middle of its height. */
+  | { kind: "box"; size: GuideVector; z: number };
 
 export type GuideVector = [number, number, number];
 export interface GuideCamera {
@@ -3433,11 +3572,27 @@ export interface GuideMove extends GuideAdd {
   /** Offsets from the assembled place; first = start, last = rest. */
   path: GuideVector[];
 }
+/** The pieces of one bought item that appear in an action. */
+export interface GuidePlace {
+  /** Unique in the guide, and no component's id; moves name it as `component`. */
+  id: string;
+  /** id of a catalogue item of the guide. */
+  item: string;
+  /** One seat point per piece, assembly coordinates, mm. */
+  at: GuideVector[];
+  /** Out of the hole, towards where the piece comes from; unit length. */
+  axis: GuideVector;
+  /** Degrees about the axis. */
+  turn?: number | null;
+  /** Offsets from the seat, last = 0; absent: slides in along `axis`. */
+  path?: GuideVector[] | null;
+}
 export interface GuideAction {
   id: string;
   text: string;
   adds: GuideAdd[];
   moves: GuideMove[];
+  places?: GuidePlace[];
   camera?: GuideCamera | null;
 }
 export interface GuideStep {
@@ -3507,6 +3662,8 @@ export interface GuideWarning {
     | "photo_missing"
     | "component_missing"
     | "component_unused"
+    | "places_moved"
+    | "place_count"
     | "more";
   message: string;
   where: Partial<Record<"section" | "step" | "action" | "part" | "item", string | null>>;
@@ -3541,6 +3698,8 @@ export interface GuideStepSummary {
   photos: string[];
   /** Placements named by component id; `null`: all. */
   components: Record<string, number[] | null>;
+  /** Pieces placed in the step's actions, by item id. */
+  placed?: { item: string; count: number }[];
   open_comments?: number;
 }
 export interface GuideOutlineSection {
@@ -3595,6 +3754,7 @@ export interface GuideMotionAction {
   step: string;
   adds: GuideAdd[];
   moves: GuideMove[];
+  places?: GuidePlace[];
   camera?: GuideCamera | null;
 }
 export interface GuideMotionPage extends GuidePage {

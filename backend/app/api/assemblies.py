@@ -4,15 +4,17 @@ by ``app.api.blobs``.)"""
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthContext, require_perm, require_session
 from app.api.ext_library_assemblies import etag, expected, read_body
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.schemas.assemblies import AssemblyOut, DesignSourceOut
-from app.services import assemblies, design_sources
+from app.schemas.assemblies import AssemblyHolesOut, AssemblyOut, DesignSourceOut
+from app.services import assemblies, design_sources, part_holes
 from app.services.library import OpError
 from app.services.library_ops import session_actor
 
@@ -38,6 +40,23 @@ async def get_assembly(
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     etag(response, out.version)
     return out
+
+
+@router.get("/revisions/{revision_id}/assembly/holes", response_model=AssemblyHolesOut)
+async def get_assembly_holes(
+    revision_id: int,
+    component: Annotated[list[str] | None, Query()] = None,
+    min_d: float | None = None,
+    max_d: float | None = None,
+    cursor: str | None = None,
+    limit: int | None = None,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    return await part_holes.page(
+        db, settings, session_actor(ctx), revision_id, component, min_d, max_d, cursor, limit
+    )
 
 
 @router.get("/files/{file_id}/design-source", response_model=DesignSourceOut)
