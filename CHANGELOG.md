@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.50.0](https://github.com/metril/3d-model-manager/compare/v0.49.0...v0.50.0) (2026-12-28)
+
+
+### Features
+
+* browse the hardware catalogue by kind and size, and export any part of it ([#511](https://github.com/metril/3d-model-manager/issues/511)) ([3322f03](https://github.com/metril/3d-model-manager/commit/3322f03a60b308aa522987e0dcca8f4b7831f903))
+* find hardware without CAD, and keep each file's source and licence ([#513](https://github.com/metril/3d-model-manager/issues/513)) ([4deb126](https://github.com/metril/3d-model-manager/commit/4deb126ff7d099c01317b08773544503ead4aab2))
+
+
+### Bug Fixes
+
+* give countersunk and pan head screws the standard and sizes of their drive ([#512](https://github.com/metril/3d-model-manager/issues/512)) ([9c71220](https://github.com/metril/3d-model-manager/commit/9c71220a4d24b483b9bbe3e2508231f37110e3cd))
+* hardware CAD files sit on their seat, and import keeps every maker ([#515](https://github.com/metril/3d-model-manager/issues/515)) ([7ebd242](https://github.com/metril/3d-model-manager/commit/7ebd242269394b9c6789af8e83f78a9871d0e898))
+
 ## [0.49.0](https://github.com/metril/3d-model-manager/compare/v0.48.0...v0.49.0) (2026-12-28)
 
 
