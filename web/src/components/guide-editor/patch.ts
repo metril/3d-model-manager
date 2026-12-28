@@ -3,7 +3,7 @@
  * outline they leave, and carrying it over to someone else's newer version.
  */
 import type { GuideOperation, GuideOutline, GuidePatchOut, GuideStep, GuideStepSummary } from "@/api/types";
-import { fromOutline, itemName, itemsIn, stepIn, summaries, type Draft, type DraftItem, type DraftSection, type ListKey } from "./draft";
+import { fromOutline, gonePlaces, itemName, itemsIn, stepIn, summaries, type Draft, type DraftItem, type DraftSection, type ListKey } from "./draft";
 
 const LISTS: ListKey[] = ["notes", "parts", "items", "tools"];
 
@@ -64,14 +64,22 @@ export function stepsToRewrite(base: Draft, draft: Draft, known: GuideOutline | 
   };
   const parts = gone("parts");
   const items = gone("items");
-  if (!parts.size && !items.size) return [];
+  const removed = !!draft.removedPlaces?.length;
+  if (!parts.size && !items.size && !removed) return [];
   const kept = new Set(draft.sections.flatMap((s) => s.steps));
-  return [...summaries(known).values()]
+  const all = [...summaries(known).values()];
+  // Which steps move a lost place is not in the summaries: read all that move
+  // or add anything.
+  const places = removed || all.some((s) => s.placed?.some((u) => items.has(u.item)));
+  return all
     .filter(
       (s) =>
         kept.has(s.id) &&
         !draft.steps[s.id] &&
-        (s.parts.some((u) => parts.has(u.part)) || s.hardware.some((u) => items.has(u.item))),
+        (s.parts.some((u) => parts.has(u.part)) ||
+          s.hardware.some((u) => items.has(u.item)) ||
+          !!s.placed?.some((u) => items.has(u.item)) ||
+          (places && Object.keys(s.components).length > 0)),
     )
     .map((s) => s.id);
 }
@@ -88,7 +96,13 @@ export function buildOps(base: Draft, draft: Draft, others: GuideStep[] = []): G
   if (changed("tools")) ops.push({ op: "replace_tools", tools: draft.tools });
 
   const edited = new Map<string, GuideStep>();
-  for (const step of [...others, ...Object.values(draft.steps)]) edited.set(step.id, stepIn(draft, step));
+  const gone = gonePlaces(draft, [...others, ...Object.values(draft.steps)]);
+  for (const step of others) {
+    const content = stepIn(draft, step, gone);
+    // Read in case it moved a lost place: untouched ones are not sent.
+    if (JSON.stringify(content) !== JSON.stringify(step)) edited.set(step.id, content);
+  }
+  for (const step of Object.values(draft.steps)) edited.set(step.id, stepIn(draft, step, gone));
   const { added, deleted } = stepChanges(base.sections, draft.sections);
 
   const oldSections = new Map(base.sections.map((s) => [s.id, s]));
@@ -398,6 +412,7 @@ export function rebase(
   // Unchanged parts of theirs keep their identity, so nothing is sent for them.
   out.sections = same(sections, next.sections) ? next.sections : sections;
   out.steps = steps;
+  if (draft.removedPlaces) out.removedPlaces = draft.removedPlaces;
   for (const key of LISTS) if (same(out[key], next[key])) Object.assign(out, { [key]: next[key] });
   const unchanged =
     !Object.keys(steps).length && !out.accept_changed && out.sections === next.sections && LISTS.every((k) => out[k] === next[k]);

@@ -533,21 +533,8 @@ def store_imported_file_sync(
             blob = lock_existing_blob(
                 session, staged.blob_hash
             )  # concurrent insert of same content
-    elif blob.format == BlobFormat.OTHER and staged.format_ != BlobFormat.OTHER:
-        # Same bytes landed before under a name `infer_blob_kind_format`
-        # couldn't classify (e.g. a MakerWorld print-profile `.zip` that's
-        # actually a 3MF container) and got stuck as `other`/`other` --
-        # PIPELINE_STEPS[OTHER] is empty, so that blob has never produced a
-        # glb/thumb for ANY file sharing its hash. A later import/re-download
-        # of the IDENTICAL content under a real extension now knows better;
-        # upgrade the stored row in place so `start_pipeline_sync` below
-        # (keyed off THIS row, not `staged`) finds a real step chain.
-        # Never downgrades (guarded by the `== OTHER` check above) and never
-        # clobbers one already-specific format with a different specific one
-        # -- which of two disagreeing specific formats is "right" is
-        # genuinely ambiguous, so that case is deliberately left untouched.
-        blob.kind = staged.kind
-        blob.format = staged.format_
+    else:
+        layout.learn_format(blob, staged.kind, staged.format_)
     taken_paths = session.scalars(select(File.rel_path).where(File.revision_id == revision.id))
     taken = list(taken_paths)
     for _ in range(_FREE_NAME_TRIES):
@@ -2002,6 +1989,7 @@ async def create_revision(
             backend_id=old_file_backend_id[old_file.id],
             created_by_user_id=created_by_user_id,
             plate_parts_v=old_file.plate_parts_v,
+            plate_parts_error=old_file.plate_parts_error,
         )
         db.add(new_file)
         new_files.append(new_file)
@@ -2281,6 +2269,8 @@ async def finalize_upload(
             select(Blob).where(Blob.hash == blob_hash).with_for_update(read=True, key_share=True)
         )
     ).scalar_one_or_none()
+    if blob is not None:
+        layout.learn_format(blob, kind, format_)
     if blob is None:
         blob = Blob(hash=blob_hash, size=size, kind=kind, format=format_)
         db.add(blob)

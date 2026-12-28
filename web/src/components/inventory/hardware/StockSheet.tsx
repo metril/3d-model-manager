@@ -22,6 +22,7 @@ function Part({ row, part }: { row: HardwareStockOut; part: HardwareStockPart })
   const { t } = useTranslation();
   const patch = usePatchStock(part.id);
   const remove = useDeleteStock();
+  const { data: user } = useAuth();
   const locations = useLocations();
   const [asking, setAsking] = useState(false);
   const [refused, setRefused] = useState(0);
@@ -109,7 +110,11 @@ function Part({ row, part }: { row: HardwareStockOut; part: HardwareStockPart })
         open={asking}
         onOpenChange={setAsking}
         title={t("hardwarePage.removeTitle", { name: maker })}
-        description={t("hardwarePage.removeBody", { count: part.quantity })}
+        description={
+          row.owner.id === user?.id
+            ? t("hardwarePage.removeBody", { count: part.quantity })
+            : t("hardwarePage.removeBodyOf", { count: part.quantity, name: row.owner.name })
+        }
         confirmLabel={t("common.remove")}
         cancelLabel={t("common.cancel")}
         destructive
@@ -152,7 +157,14 @@ export function StockSheet({
               <SheetHeader>
                 <SheetTitle className="break-words">{row.hardware.name}</SheetTitle>
                 <SheetDescription>
-                  {[row.hardware.standard, t("hardwarePage.total", { count: row.total })].filter(Boolean).join(" · ")}
+                  {[
+                    row.hardware.standard,
+                    // With a place chosen the parts listed are that place's only.
+                    row.total_everywhere !== row.total && t("hardwarePage.here", { count: row.total }),
+                    t("hardwarePage.total", { count: row.total_everywhere }),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </SheetDescription>
               </SheetHeader>
               <div className="flex flex-col gap-4 overflow-y-auto px-4 pb-4">

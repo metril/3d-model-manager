@@ -10,6 +10,7 @@ import type { AssemblySceneModel } from "@/components/viewer/assembly/useAssembl
 import { attachPartDrag } from "@/components/viewer/guide/dragStart";
 import { createGuideDriver } from "@/components/viewer/guide/driver";
 import { isShown } from "@/components/viewer/isShown";
+import { attachPlacing } from "@/components/viewer/guide/placing";
 import type { GuidePlayback } from "@/components/viewer/guide/playback";
 
 export function GuideDriver({
@@ -71,6 +72,7 @@ export function GuideDriver({
     latest.current = model;
   });
   useEffect(() => attachPartDrag(get, frame, playback, () => latest.current), [get, frame, playback]);
+  useEffect(() => attachPlacing(get, frame, playback, () => latest.current), [get, frame, playback]);
 
   // A click picks the part under it (not a drag). A listener rather than R3F
   // events, which would raycast on every pointer move.
@@ -96,13 +98,21 @@ export function GuideDriver({
       pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointer, get().camera);
-      let hit: THREE.Object3D | null =
-        raycaster.intersectObjects(group.children, true).find((h) => isShown(h.object))?.object ?? null;
+      // Placing: a click is the editor's.
+      if (playback.placer) return;
+      const found = raycaster.intersectObjects(group.children, true).find((h) => isShown(h.object));
+      let hit: THREE.Object3D | null = found?.object ?? null;
       while (hit && hit.parent !== group) hit = hit.parent;
-      const id = hit ? componentOf.current.get(hit.name) : undefined;
-      const { selected } = playback.getSnapshot();
+      // A bought part names its place.
+      const id: string | undefined =
+        found?.instanceId !== undefined
+          ? (found.object.userData.places as string[] | undefined)?.[found.instanceId]
+          : hit
+            ? componentOf.current.get(hit.name)
+            : undefined;
+      const { selected, pinned } = playback.getSnapshot();
       if (id !== undefined && !selected.includes(id)) playback.select([id]);
-      else if (selected.length) playback.select([]);
+      else if (selected.length || pinned.length) playback.select([]);
     };
     element.addEventListener("pointerdown", onDown);
     element.addEventListener("pointerup", onUp);

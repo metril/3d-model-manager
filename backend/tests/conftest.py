@@ -69,6 +69,11 @@ if _GLTFPACK_BIN_DIR.is_dir():
     os.environ["PATH"] = f"{_GLTFPACK_BIN_DIR}{os.pathsep}{os.environ.get('PATH', '')}"
 
 
+# Conversions run in the test process, where they can be patched;
+# tests/test_sandbox.py sets the limit it needs.
+os.environ.setdefault("CONVERT_MEM_LIMIT", "0")
+
+
 def pytest_configure(config: pytest.Config) -> None:
     """xdist controller: start the shared Postgres once, before workers."""
     config.tdmm_infra = None  # type: ignore[attr-defined]

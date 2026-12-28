@@ -1214,6 +1214,8 @@ class BambuLanAdapter(PrinterAdapter):
         self._handler: ReportHandler | None = None
         self._dump_sig: str | None = None
         self._report_at: str | None = None
+        # The skipped-objects list of a message not yet handed to printerd.
+        self._s_obj: list[int] | None = None
         self._opt_holds: dict[tuple[str, str], tuple[object, float]] = {}
         # One-shot deadline per control hold: when it passes, wake printerd so a
         # rejected command reverts even if the printer stays silent.
@@ -1489,6 +1491,8 @@ class BambuLanAdapter(PrinterAdapter):
             ):
                 self._reply_handler(pr)
             if isinstance(pr, dict):
+                if isinstance(listed := pr.get("s_obj"), list):
+                    self._s_obj = [int(i) for i in listed if str(i).isdigit()]
                 self._count_reports(pr)
                 self._signal_push()  # state arrived: printerd writes it now
         except Exception:  # noqa: BLE001
@@ -1521,7 +1525,12 @@ class BambuLanAdapter(PrinterAdapter):
         # the lib runs pushall on (re)connect and keeps state current). It is
         # called on arrival of a report (push signal), never on a timer.
         if self._handler is not None:
-            self._handler(self._snapshot())
+            snap = self._snapshot()
+            if snap["connected"] and self._s_obj is not None:
+                # Handed over once: the lib's merged dump keeps the field
+                # across prints, so only a message that carried it counts.
+                snap["s_obj"], self._s_obj = self._s_obj, None
+            self._handler(snap)
 
     # -- commands ------------------------------------------------------
     def pause(self) -> None:

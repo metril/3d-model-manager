@@ -212,6 +212,12 @@ _EXEMPT: dict[str, str] = {
     "works out a price; changes nothing": """
         services.guide_builds:_run_price
     """,
+    "forgets what a sliced file's plates held once the scanner finds it changed": """
+        services.file_parts:forget_sync
+    """,
+    "resets a count of readings that never ended; nothing is deleted": """
+        services.file_parts:retry
+    """,
     "a project's bill of materials, filled from a guide; session only": """
         services.projects:add_from_guide
     """,
@@ -457,6 +463,7 @@ _EXEMPT: dict[str, str] = {
         services.hardware_cad:queue
         services.part_holes:_queue
         tasks.assembly_views:render_step_hw
+        tasks.assembly_views:requeue_hardware_cad
         tasks.relocate:copy_model_file
         api.combine:combine_files
         services.blob_parts:release

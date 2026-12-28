@@ -245,12 +245,18 @@ class HardwareFile(Base):
     added_by_user_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL")
     )
+    # of its own conversion, while chosen to be drawn: pending, failed
+    cad_state: Mapped[str | None] = mapped_column(String(10))
+    cad_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
 
 
-HardwareItem.sources = relationship(HardwareSource, lazy="selectin", order_by=HardwareSource.id)
+# The database removes an entry's makers with it (ON DELETE CASCADE).
+HardwareItem.sources = relationship(
+    HardwareSource, lazy="selectin", order_by=HardwareSource.id, passive_deletes="all"
+)
 
 
 class HardwareStock(Base):

@@ -41,6 +41,22 @@ def redis_keys(blob_hash: str, part_key: str) -> tuple[str, str, str]:
     return f"{base}:lock", f"{base}:attempts", f"{base}:waiting"
 
 
+def failed_key(blob_hash: str, part_key: str) -> str:
+    """Set while a part that could not be read is not asked for again."""
+    return f"part_holes:{finder.VERSION}:{blob_hash}:{part_key}:failed"
+
+
+async def _gave_up(settings: Settings, wanted: list[tuple]) -> set[tuple]:
+    if not wanted:
+        return set()
+    client = get_async_redis(settings.redis_url)
+    try:
+        found = await client.mget([failed_key(k[0], k[1]) for k in wanted])
+    finally:
+        await client.aclose()
+    return {(k[0], k[1]) for k, value in zip(wanted, found, strict=True) if value}
+
+
 async def _queue(settings: Settings, revision_id: int, wanted: list[tuple]) -> None:
     """``wanted``: ``(blob hash, part key, GLB node)``."""
     from app.tasks.assembly_views import find_part_holes  # imports this module
@@ -163,16 +179,18 @@ async def page(
     wanted = sorted((k for k in keys if (k[0], k[1]) not in stored), key=lambda k: k[:2])
     version = row.version
     await db.commit()  # the queue needs no connection
+    gone = await _gave_up(settings, wanted)
+    wanted = [k for k in wanted if (k[0], k[1]) not in gone]
     if wanted:
         await _queue(settings, revision.id, wanted)
 
     pending, failed = [], []
     for _, component, key, waiting in resolved:
-        if key and (key[0], key[1]) not in stored:
+        if key and (key[0], key[1]) not in stored and (key[0], key[1]) not in gone:
             waiting = True
         if waiting:
             pending.append(component["id"])
-        elif key is None or stored[key[0], key[1]] is None:
+        elif key is None or stored.get((key[0], key[1])) is None:
             failed.append(component["id"])
 
     def collect() -> tuple[list[dict], str | None]:

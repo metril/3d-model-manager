@@ -9,7 +9,16 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.models import File, HardwareFile, Model, Print, PrintArchive, PrintJob
+from app.models import (
+    File,
+    HardwareFile,
+    HardwareItem,
+    HardwareSource,
+    Model,
+    Print,
+    PrintArchive,
+    PrintJob,
+)
 from app.models.enums import BlobFormat
 from app.models.library import Blob
 from app.pipeline import hardware_cad
@@ -61,6 +70,8 @@ def referenced_hashes(session: Session, hashes: set[str] | list[str]) -> set[str
     for col in (
         Model.cover_blob_hash,
         HardwareFile.blob_hash,
+        HardwareItem.cad_pose["blob"].astext,
+        HardwareSource.cad_pose["blob"].astext,
         PrintArchive.archive_blob,
         PrintArchive.thumbnail_blob,
         PrintArchive.snapshot_blob,

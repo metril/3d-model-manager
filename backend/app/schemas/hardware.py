@@ -313,6 +313,9 @@ class HardwareFileOut(BaseModel):
     size: int
     source_id: int | None = None  # of one maker only
     drawn: bool = False  # the one guides draw
+    # Chosen to be drawn: converting, or it could not be and the drawn one stayed.
+    cad_state: Literal["pending", "failed"] | None = None
+    cad_error: str | None = None
 
 
 class CadOut(BaseModel):
@@ -326,6 +329,7 @@ class CadOut(BaseModel):
     pose_sure: bool = False
     size_differs: bool = False
     mesh_url: str | None = None
+    length: float | None = None  # mm, z extent of the posed box; None until ready
     by: str | None = None
     can_edit: bool = False
 

@@ -1,6 +1,6 @@
 /** One action of a step: closed, its text; open, text, moving and added
  * parts, where they start and the camera. */
-import { useState, useSyncExternalStore } from "react";
+import { useMemo, useState, useSyncExternalStore } from "react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { CameraIcon, GripVerticalIcon, PlusIcon, XIcon } from "lucide-react";
@@ -17,8 +17,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { useEditor } from "./context";
-import { moveAction, newId, removeAction, updateAction, updateStep } from "./draft";
+import { itemName, moveAction, newId, removeAction, updateAction, updateStep } from "./draft";
 import { COMPACT, NumberInput, Row } from "./fields";
+import { HardwareRow } from "./PlaceChips";
+import { Points } from "./Points";
 import { DEFAULT_DISTANCE, DIRECTIONS, defaultPath, readSimple, samePath, setSimple, type Direction } from "./paths";
 
 export function ActionCard({
@@ -106,7 +108,8 @@ export function ActionCard({
                     edit((d) =>
                       updateStep(d, step, (s) => ({
                         ...s,
-                        actions: [...s.actions.slice(0, index + 1), { ...action, id }, ...s.actions.slice(index + 1)],
+                        // Without its places: the same pieces twice would sit in one spot.
+                        actions: [...s.actions.slice(0, index + 1), { ...action, id, places: [] }, ...s.actions.slice(index + 1)],
                       })),
                     );
                     onOpen(id);
@@ -134,8 +137,25 @@ export function ActionCard({
 
 function Body({ step, action }: { step: GuideStep; action: GuideAction }) {
   const { t } = useTranslation();
-  const { edit, components } = useEditor();
-  const { playback } = useViewerState();
+  const { edit, components: parts3d, draft, view } = useEditor();
+  const { playback, actions } = useViewerState();
+  // Bought parts placed by earlier actions move like parts.
+  const components = useMemo(() => {
+    const at = actions.findIndex((a) => a.action.id === action.id);
+    const earlier = actions.slice(0, Math.max(0, at)).flatMap((a) => a.action.places ?? []);
+    return [
+      ...parts3d,
+      ...earlier.map((p) => {
+        const item = draft.items.find((i) => i.id === p.item);
+        const number = view.byId.get(actions.find((a) => a.action.places?.some((x) => x.id === p.id))!.step.id);
+        return {
+          id: p.id,
+          name: `${item ? itemName(item) : p.item} × ${p.at.length}${number ? ` (${number.title})` : ""}`,
+          placements: p.at,
+        };
+      }),
+    ];
+  }, [parts3d, actions, action.id, draft.items, view]);
   const { selected } = useSyncExternalStore(playback.subscribe, playback.getSnapshot);
   const change = (next: Partial<GuideAction>, merge?: string) =>
     edit((d) => updateAction(d, step, action.id, (a) => ({ ...a, ...next })), merge && `${merge}:${action.id}`);
@@ -154,12 +174,13 @@ function Body({ step, action }: { step: GuideStep; action: GuideAction }) {
     change({ moves: action.moves.map((m) => (targets.includes(m) ? { ...m, path: fn(m.path) } : m)) }, merge);
 
   function parts(kind: "adds" | "moves") {
+    const known = kind === "moves" ? components : parts3d;
     const list: GuideAdd[] = action[kind];
     const set = (next: GuideAdd[]) => change({ [kind]: next });
     return (
       <Row label={t(`guideEditor.${kind}`)}>
         {list.map((entry, i) => {
-          const component = components.find((c) => c.id === entry.component);
+          const component = known.find((c) => c.id === entry.component);
           const name = component?.name ?? entry.component;
           const copies = component?.placements?.length ?? 0;
           const marked = selected.includes(entry.component);
@@ -188,11 +209,13 @@ function Body({ step, action }: { step: GuideStep; action: GuideAction }) {
           );
         })}
         <ComponentPicker
+          components={known}
           label={t(kind === "moves" ? "guideEditor.addMoving" : "guideEditor.addAdded")}
           taken={list.map((e) => e.component)}
           onPick={(component) => {
             if (kind === "adds") return set([...list, { component }]);
-            const path = action.moves[0]?.path ?? defaultPath();
+            const place = components.find((c) => c.id === component && !parts3d.includes(c as never));
+            const path = action.moves[0]?.path ?? (place ? defaultPath("down", 10) : defaultPath());
             change({ moves: [...action.moves, { component, path } as GuideMove] });
           }}
         />
@@ -211,6 +234,7 @@ function Body({ step, action }: { step: GuideStep; action: GuideAction }) {
       />
       {parts("moves")}
       {parts("adds")}
+      <HardwareRow step={step} action={action} />
       <Row label={t("guideEditor.direction")}>
         <select
           aria-label={t("guideEditor.direction")}
@@ -284,65 +308,6 @@ function Body({ step, action }: { step: GuideStep; action: GuideAction }) {
 
 const midpoint = (a: GuideVector, b: GuideVector) => a.map((v, i) => (v + b[i]) / 2) as GuideVector;
 
-function Points({ path, disabled, onChange }: { path: GuideVector[]; disabled: boolean; onChange: (path: GuideVector[]) => void }) {
-  const { t } = useTranslation();
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <Button type="button" variant="outline" className={COMPACT} disabled={disabled} title={disabled ? t("guideEditor.pickOne") : undefined}>
-          {t("guideEditor.pointCount", { count: path.length })}
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="max-h-80 w-80 max-w-[calc(100vw-1rem)] overflow-y-auto">
-        <div className="grid grid-cols-[1rem_repeat(3,minmax(0,1fr))_1.75rem] items-center gap-1 text-xs text-muted-foreground">
-          <span />
-          <span>X</span>
-          <span>Y</span>
-          <span>Z</span>
-          <span />
-          {path.map((point, i) => (
-            <div key={i} className="contents">
-              <span>{i + 1}</span>
-              {point.map((v, axis) => (
-                <NumberInput
-                  key={axis}
-                  className="w-full"
-                  aria-label={t("guideEditor.pointAxis", { n: i + 1, axis: "XYZ"[axis] })}
-                  min={-100000}
-                  max={100000}
-                  value={v}
-                  onValue={(n) =>
-                    n !== null && onChange(path.map((p, k) => (k === i ? (p.map((c, a) => (a === axis ? n : c)) as GuideVector) : p)))
-                  }
-                />
-              ))}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                disabled={path.length <= 2}
-                aria-label={t("guideEditor.removePoint", { n: i + 1 })}
-                onClick={() => onChange(path.filter((_, k) => k !== i))}
-              >
-                <XIcon />
-              </Button>
-            </div>
-          ))}
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={path.length >= 10}
-          onClick={() => onChange([...path.slice(0, -1), midpoint(path[path.length - 2], path[path.length - 1]), path[path.length - 1]])}
-        >
-          <PlusIcon />
-          {t("guideEditor.addPoint")}
-        </Button>
-      </PopoverContent>
-    </Popover>
-  );
-}
-
 /** Which of the assembly's copies an entry means; none unticked means all. */
 function Copies({ entry, count, onChange }: { entry: GuideAdd; count: number; onChange: (entry: GuideAdd) => void }) {
   const { t } = useTranslation();
@@ -374,9 +339,18 @@ function Copies({ entry, count, onChange }: { entry: GuideAdd; count: number; on
   );
 }
 
-function ComponentPicker({ label, taken, onPick }: { label: string; taken: string[]; onPick: (id: string) => void }) {
+function ComponentPicker({
+  components,
+  label,
+  taken,
+  onPick,
+}: {
+  components: { id: string; name: string }[];
+  label: string;
+  taken: string[];
+  onPick: (id: string) => void;
+}) {
   const { t } = useTranslation();
-  const { components } = useEditor();
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>

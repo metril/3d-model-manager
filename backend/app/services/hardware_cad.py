@@ -10,6 +10,7 @@ import logging
 import os
 import shutil
 import tempfile
+import uuid
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,11 +18,11 @@ from pathlib import Path
 import anyio
 import trimesh
 from fastapi import HTTPException, Request, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.models import HardwareFile, HardwareItem, HardwareSource
 from app.models.enums import BlobKind
 from app.models.library import Blob
@@ -38,6 +39,7 @@ from app.services import (
 from app.services.assemblies import parse_body
 from app.services.library import OpError
 from app.services.mcp_guard import deny_over_mcp
+from app.services.redis_pool import get_async_redis
 from app.services.server_config import get_server_config
 
 logger = logging.getLogger(__name__)
@@ -106,17 +108,64 @@ def _draw(row: Holder, file: HardwareFile | None) -> None:
     row.cad_by_user_id = file and file.added_by_user_id
     row.cad_state = None if file is None else "pending"
     row.cad_error = row.cad_pose = None
+    if file is not None:
+        file.cad_state, file.cad_error = "pending", None
+
+
+async def _choose(db: AsyncSession, holder: Holder, file: HardwareFile) -> None:
+    """``file`` is to be drawn. What is drawn stays until it is converted
+    (``convert_hardware_cad`` switches); with nothing drawn it takes the place
+    at once. An earlier choice still converting is dropped."""
+    where = (*_of(file.hardware_id, file.source_id), HardwareFile.id != file.id)
+    await _forget(db, *where)
+    if holder.cad_state == "ready" and holder.cad_file_id != file.id:
+        file.cad_state, file.cad_error = "pending", None
+    else:
+        _draw(holder, file)
+
+
+async def draw_again(db: AsyncSession, holder: Holder) -> HardwareFile:
+    """The drawn file is to be converted anew: its mesh is gone."""
+    file = await db.get(HardwareFile, holder.cad_file_id, populate_existing=True)
+    _draw(holder, file)
+    return file
+
+
+async def _forget(db: AsyncSession, *where) -> None:
+    stmt = update(HardwareFile).where(*where, HardwareFile.cad_state == "pending")
+    await db.execute(stmt.values(cad_state=None))
+
+
+QUEUED_TTL_S = 20 * 60  # longer than a conversion may take
+
+
+def redis_keys(file_id: int, blob_hash: str) -> tuple[str, str]:
+    """``(queued, attempts)`` of one conversion."""
+    base = f"hardware_cad:{file_id}:{blob_hash}"
+    return f"{base}:queued", f"{base}:attempts"
 
 
 async def queue(hardware_id: int, file_id: int, blob_hash: str) -> None:
+    """Ask for a conversion. One that could not be asked for is asked for again
+    by ``tasks.assembly_views.requeue_hardware_cad``."""
     from app.tasks.assembly_views import convert_hardware_cad  # imports this module
 
+    queued, attempts = redis_keys(file_id, blob_hash)
     args = [hardware_id, file_id, blob_hash]
     send = functools.partial(convert_hardware_cad.apply_async, args=args)
+    client = get_async_redis(get_settings().redis_url)
     try:
-        await anyio.to_thread.run_sync(send)
+        await client.delete(attempts)  # a person asked: it may try again
+        await client.set(queued, "1", ex=QUEUED_TTL_S)
+        try:
+            await anyio.to_thread.run_sync(send)
+        except Exception:
+            await client.delete(queued)
+            raise
     except Exception:
         logger.warning("could not queue a CAD conversion", exc_info=True)
+    finally:
+        await client.aclose()
 
 
 async def _commit(
@@ -157,7 +206,8 @@ async def upload(
     except HTTPException as exc:
         if exc.status_code != status.HTTP_413_CONTENT_TOO_LARGE:
             raise
-        raise OpError(exc.status_code, "too_large", "the file is too large") from None
+        detail = f"the file is too large: at most {round(limit / 2**20, 1):.10g} MB"
+        raise OpError(exc.status_code, "too_large", detail) from None
     try:
         if not size:
             raise OpError(status.HTTP_400_BAD_REQUEST, "bad_request", "the body is empty")
@@ -174,7 +224,7 @@ async def upload(
 
         def keep() -> None:
             dest.parent.mkdir(parents=True, exist_ok=True)
-            tmp = dest.with_name(f".{dest.name}.{os.getpid()}")
+            tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}")
             shutil.move(spooled, tmp)
             tmp.replace(dest)
 
@@ -186,12 +236,19 @@ async def upload(
             db.add(file)
         file.blob_hash, file.size, file.added_by_user_id = blob_hash, size, viewer[0]
         file.kind = _KINDS.get(kind, "other")
+        # New bytes: what was said of the old ones is gone, a choice of it stays.
+        chosen = file.cad_state == "pending"
+        file.cad_state = file.cad_error = None
         await db.flush()
         draw = _drawable(name) and (
-            holder.cad_file_id in (None, file.id) or holder.cad_state == "failed"
+            chosen or holder.cad_file_id in (None, file.id) or holder.cad_state == "failed"
         )
-        if draw:
+        if draw and holder.cad_file_id == file.id and holder.cad_state == "ready":
+            file.cad_state = "pending"  # new bytes: the old mesh is drawn meanwhile
+        elif draw and holder.cad_file_id == file.id:
             _draw(holder, file)
+        elif draw:
+            await _choose(db, holder, file)
         return await _commit(db, settings, row, viewer, file if draw else None)
     finally:
         await anyio.to_thread.run_sync(functools.partial(spooled.unlink, missing_ok=True))
@@ -234,13 +291,23 @@ async def set_pose(
             raise OpError(422, "unsupported_format", f"{file.name!r} cannot be drawn")
         if pose_fields:
             raise OpError(422, "invalid", "set the pose once the new file is converted")
+        await _choose(db, holder, file)
+        return await _commit(db, settings, row, viewer, file)
+    if wanted.file_id is not None and holder.cad_state != "ready" and not pose_fields:
+        file = await _file(db, hardware_id, wanted.file_id)  # try it again
         _draw(holder, file)
         return await _commit(db, settings, row, viewer, file)
+    if wanted.file_id is not None:  # the drawn one after all
+        await _forget(db, *_of(hardware_id, source_id))
     if holder.cad_state != "ready":
         raise OpError(status.HTTP_409_CONFLICT, "not_ready", "there is no converted CAD file")
     pose = {**holder.cad_pose, **pose_fields}
     shape = hardware.shape_dict(row)
     path = cad.mesh_path(settings, pose["blob"])
+    if not await anyio.to_thread.run_sync(path.is_file):  # make it once more
+        file = await _file(db, hardware_id, holder.cad_file_id)
+        _draw(holder, file)
+        return await _commit(db, settings, row, viewer, file)
 
     def differs() -> bool:
         mesh = trimesh.load(path, force="mesh", process=False)
@@ -270,9 +337,11 @@ async def remove(
         stmt = (
             select(HardwareFile)
             .where(*_of(hardware_id, source_id), HardwareFile.kind == "cad")
-            .order_by(HardwareFile.id)
+            # one that was being converted first
+            .order_by((HardwareFile.cad_state == "pending").desc().nulls_last(), HardwareFile.id)
         )
-        follow = next((f for f in await db.scalars(stmt) if _drawable(f.name)), None)
+        found = [f for f in await db.scalars(stmt) if _drawable(f.name)]
+        follow = next((f for f in found if f.cad_state != "failed"), None)
         if follow:
             _draw(holder, follow)
     return await _commit(db, settings, row, viewer, follow)

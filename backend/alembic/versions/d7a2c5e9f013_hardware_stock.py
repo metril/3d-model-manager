@@ -7,6 +7,7 @@ Revises: c3e8f1a6b924
 from collections.abc import Sequence
 
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
@@ -17,6 +18,9 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
+    # objects skipped during a print, and which of a plate's objects a row is
+    op.add_column("print_jobs", sa.Column("skipped_objects", postgresql.JSONB))
+    op.add_column("file_parts", sa.Column("object_ids", postgresql.JSONB))
     # Generated, so the rows there are get it now and no writer has to set it.
     op.add_column(
         "hardware_items",
@@ -132,7 +136,24 @@ def upgrade() -> None:
     )
 
 
+# Guides name makers by ``source_id``, which the older schema refuses.
+_STRIP_MAKERS = sa.text(
+    """
+    UPDATE revision_guides SET doc = jsonb_set(doc, '{items}', (
+        SELECT jsonb_agg(e - 'source_id' ORDER BY n)
+        FROM jsonb_array_elements(doc->'items') WITH ORDINALITY AS t(e, n)))
+    WHERE id IN (
+        SELECT id FROM revision_guides
+        WHERE jsonb_path_exists(doc, '$.items[*].source_id') LIMIT 200)
+    """
+)
+
+
 def downgrade() -> None:
+    while op.get_bind().execute(_STRIP_MAKERS).rowcount:
+        pass
+    op.drop_column("file_parts", "object_ids")
+    op.drop_column("print_jobs", "skipped_objects")
     op.drop_column("project_items", "source_id")
     op.drop_column("project_items", "hardware_id")
     op.drop_table("hardware_stock")

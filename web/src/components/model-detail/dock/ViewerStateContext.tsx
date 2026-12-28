@@ -10,6 +10,7 @@ import { flattenOutline } from "@/components/viewer/guide/guideMath";
 import type { FileOut, ModelDetail } from "@/api/types";
 import { createGuidePlayback } from "@/components/viewer/guide/playback";
 import { useGuideScene } from "@/components/viewer/guide/useGuideScene";
+import { drawnKit } from "@/components/viewer/guide/hardware";
 import { GuideStateContext, ViewerStateContext, type GuideStateValue } from "./viewerState";
 
 
@@ -45,7 +46,9 @@ export function ViewerStateProvider({
     [draft, outline, motion.actions],
   );
   useEffect(() => playback.setRetry(motion.retry), [playback, motion.retry]);
-  const assembly = useGuideScene(base, actions, playback, snapshot);
+  const items = draft ? snapshot.draftItems : outline?.items;
+  const kit = useMemo(() => drawnKit(items ?? undefined), [items]);
+  const assembly = useGuideScene(base, actions, playback, snapshot, kit);
 
   // Playing an action brings the saved assembly on stage.
   useEffect(() => {

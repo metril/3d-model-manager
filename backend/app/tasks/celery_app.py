@@ -65,6 +65,8 @@ celery_app.conf.update(
         "app.tasks.media.*": {"queue": "cpu"},
         # P6 Task 5: slicing is CPU-heavy like the two entries above, same
         # reason it needs its own entry ahead of the general catch-all.
+        # reading old sliced files must not keep a person's slice waiting
+        "app.tasks.slicing.read_plate_parts": {"queue": "io"},
         "app.tasks.slicing.*": {"queue": "cpu"},
         "app.tasks.*": {"queue": "io"},
     },
@@ -329,6 +331,12 @@ from app.tasks import location_sensors as _location_sensors  # noqa: E402
 celery_app.conf.beat_schedule["location-sensors-poll"] = {
     "task": "location_sensors.poll",
     "schedule": _location_sensors.POLL_INTERVAL_S,
+}
+
+# CAD files of catalogue items whose conversion was never queued, or lost.
+celery_app.conf.beat_schedule["hardware-cad-requeue"] = {
+    "task": "app.tasks.assembly_views.requeue_hardware_cad",
+    "schedule": 60,
 }
 
 # Beat re-fires every interval whether or not a worker is up: without an

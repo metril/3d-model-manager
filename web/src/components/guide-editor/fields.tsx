@@ -80,6 +80,9 @@ export function NumberInput({
 }
 
 export interface Field {
+  placeholder?: string;
+  /** Words offered while typing. */
+  list?: string[];
   key: string;
   label: string;
   type?: "text" | "textarea" | "number" | "select";
@@ -98,7 +101,10 @@ export function EditDialog({
   onSubmit,
   onClose,
   busy,
+  extra,
 }: {
+  /** Below the fields, inside the form. */
+  extra?: ReactNode;
   title: string;
   description?: string;
   fields: Field[] | ((values: Record<string, string>) => Field[]);
@@ -161,13 +167,23 @@ export function EditDialog({
                   <Input
                     {...common}
                     maxLength={field.maxLength}
+                    placeholder={field.placeholder}
+                    list={field.list ? `${id}-list` : undefined}
                     className={field.type === "number" ? COMPACT : undefined}
                     inputMode={field.type === "number" ? "decimal" : undefined}
                   />
                 )}
+                {field.list && (
+                  <datalist id={`${id}-list`}>
+                    {field.list.map((v) => (
+                      <option key={v} value={v} />
+                    ))}
+                  </datalist>
+                )}
               </Row>
             );
           })}
+          {extra}
         </div>
         {error && (
           <p role="alert" className="text-destructive">

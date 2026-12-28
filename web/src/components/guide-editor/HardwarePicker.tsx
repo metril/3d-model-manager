@@ -1,17 +1,23 @@
 /** "Add" that opens a catalogue search, with a new-entry form and a custom
- * item underneath. */
+ * item underneath. A typed size that no entry is comes first. */
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { PlusIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { useHardwareSearch } from "@/api/hardware";
+import { useAuth } from "@/api/auth";
+import { useHardwareSearch, type KindFilterValue } from "@/api/hardware";
 import type { HardwareOut } from "@/api/types";
+import { KindSelect } from "@/components/inventory/hardware/filters";
+import { LoadMore } from "@/components/inventory/hardware/shared";
+import { EXAMPLES, useAddSuggestion } from "@/components/inventory/hardware/typed";
 import { Button } from "@/components/ui/button";
-import { Command, CommandEmpty, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
+import { Command, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useDebouncedValue } from "@/lib/format";
 import { brands } from "@/lib/hardware";
 import { NewHardwareDialog } from "./NewHardwareDialog";
+
+const ITEM = "justify-between data-[selected=true]:bg-primary/15";
 
 export function HardwarePicker({
   onPick,
@@ -27,15 +33,23 @@ export function HardwarePicker({
   label?: ReactNode;
 }) {
   const { t } = useTranslation();
+  const { can } = useAuth();
+  const canAdd = can("inventory:write");
   const [open, setOpen] = useState(false);
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<{ start: object | null } | null>(null);
   const [text, setText] = useState("");
+  const [filter, setFilter] = useState<KindFilterValue>();
   const q = useDebouncedValue(text.trim(), 250);
-  const search = useHardwareSearch(q, open);
+  const search = useHardwareSearch(q, open, filter);
+  const items = search.data?.pages.flatMap((p) => p.items) ?? [];
+  const page = search.data?.pages[0];
+  const suggested = canAdd ? (page?.suggested ?? []) : [];
   const wanted = text.trim().toLowerCase();
   const mine = extra?.filter((e) => e.name.toLowerCase().includes(wanted)) ?? [];
+  const empty = !items.length && !suggested.length && !mine.length;
+  const examples = empty && !q && !filter && !search.isFetching && !search.isError;
   // cmdk doesn't select results that arrive later: keep the first one picked.
-  const first = mine[0] ? `own:${mine[0].id}` : search.data?.items[0] ? `hw:${search.data.items[0].id}` : "";
+  const first = suggested.length ? "s:0" : mine[0] ? `own:${mine[0].id}` : items[0] ? `hw:${items[0].id}` : "";
   const [selected, setSelected] = useState(first);
   const [seen, setSeen] = useState(first);
   if (seen !== first) {
@@ -43,14 +57,22 @@ export function HardwarePicker({
     setSelected(first);
   }
   const trigger = useRef<HTMLButtonElement>(null);
-  const pick = (fn: () => void) => () => {
+  const close = () => {
     setOpen(false);
-    // Where a dialog that `fn` opens gives the focus back to.
+    // Where a dialog that opens next gives the focus back to.
     trigger.current?.focus();
+  };
+  const pick = (fn: () => void) => () => {
+    close();
     fn();
   };
-  // Else cmdk takes Enter from these buttons and picks the highlighted entry.
-  const own = (event: KeyboardEvent) => event.key === "Enter" && event.stopPropagation();
+  const typed = useAddSuggestion((hardware) => {
+    close();
+    onPick(hardware);
+  });
+  // Else cmdk takes these keys from the controls below and picks an entry.
+  const own = (event: KeyboardEvent) => event.key !== "Escape" && event.stopPropagation();
+  const create = () => setCreating({ start: page?.understood ?? null });
 
   return (
     <>
@@ -70,33 +92,59 @@ export function HardwarePicker({
         <PopoverContent align="end" collisionPadding={8} className="w-[25rem] max-w-[calc(100vw-1rem)] p-0">
           <Command shouldFilter={false} value={selected} onValueChange={setSelected}>
             <CommandInput value={text} onValueChange={setText} placeholder={t("guideEditor.searchHardware")} />
+            <div className="px-1 pt-1">
+              <KindSelect aria-label={t("guideEditor.spec.category")} value={filter} onChange={setFilter} onKeyDown={own} />
+            </div>
             <CommandList className="max-h-64 p-1">
+              {suggested.map((s, i) => (
+                <CommandItem key={`s:${s.name}`} value={`s:${i}`} disabled={typed.isPending} onSelect={() => typed.add(s)} className={ITEM}>
+                  <span className="min-w-0 break-words">{s.name}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{t("hardwarePage.addsIt")}</span>
+                </CommandItem>
+              ))}
               {mine.map((e) => (
-                <CommandItem key={e.id} value={`own:${e.id}`} onSelect={pick(e.onPick)} className="justify-between data-[selected=true]:bg-primary/15">
+                <CommandItem key={e.id} value={`own:${e.id}`} onSelect={pick(e.onPick)} className={ITEM}>
                   <span className="min-w-0 break-words">{e.name}</span>
                   <span className="shrink-0 text-xs text-muted-foreground">{e.detail}</span>
                 </CommandItem>
               ))}
-              {search.data?.items.map((hw) => (
-                <CommandItem key={hw.id} value={`hw:${hw.id}`} onSelect={pick(() => onPick(hw))} className="justify-between data-[selected=true]:bg-primary/15">
+              {items.map((hw) => (
+                <CommandItem key={hw.id} value={`hw:${hw.id}`} onSelect={pick(() => onPick(hw))} className={ITEM}>
                   <span className="min-w-0 break-words">{hw.name}</span>
                   <span className="shrink-0 text-xs text-muted-foreground">
                     {[hw.standard, brands(hw)].filter(Boolean).join(" · ")}
                   </span>
                 </CommandItem>
               ))}
+              {examples && (
+                <>
+                  <p className="px-2 py-1.5 text-muted-foreground">{t("hardwarePage.typeASize")}</p>
+                  {EXAMPLES.map((x) => (
+                    <CommandItem key={x} value={`ex:${x}`} onSelect={() => setText(x)} className={ITEM}>
+                      {x}
+                    </CommandItem>
+                  ))}
+                </>
+              )}
               {search.isError ? (
                 <p className="p-3 text-destructive">{t("guideEditor.searchFailed")}</p>
               ) : (
-                <CommandEmpty>{search.isFetching ? t("guideEditor.searching") : t("guideEditor.noMatch")}</CommandEmpty>
+                empty && !examples && (
+                  <p className="py-6 text-center">{search.isFetching ? t("guideEditor.searching") : t("guideEditor.noMatch")}</p>
+                )
               )}
+              <div onKeyDown={own}>
+                <LoadMore more={search.hasNextPage} loading={search.isFetching} failed={search.isError} onMore={() => void search.fetchNextPage()} />
+              </div>
             </CommandList>
             <CommandSeparator alwaysRender />
             <div className="p-1">
-              <Button type="button" variant="ghost" className="w-full justify-start" onClick={pick(() => setCreating(true))} onKeyDown={own}>
-                <PlusIcon />
-                {t("guideEditor.newEntry")}
-              </Button>
+              {canAdd && (
+                <Button type="button" variant="ghost" className="w-full justify-start" onClick={pick(create)} onKeyDown={own}>
+                  <PlusIcon />
+                  {t("guideEditor.newEntry")}
+                </Button>
+              )}
               {onCustom && (
                 <Button type="button" variant="ghost" className="w-full justify-start" onClick={pick(onCustom)} onKeyDown={own}>
                   <PlusIcon />
@@ -107,7 +155,7 @@ export function HardwarePicker({
           </Command>
         </PopoverContent>
       </Popover>
-      {creating && <NewHardwareDialog onClose={() => setCreating(false)} onAdded={onPick} />}
+      {creating && <NewHardwareDialog start={creating.start} onClose={() => setCreating(null)} onAdded={onPick} />}
     </>
   );
 }

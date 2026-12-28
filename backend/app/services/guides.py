@@ -941,7 +941,8 @@ def _check_places(
 ) -> dict[str, int]:
     """The pieces in each place of ``steps``. ``items``: hardware id by item;
     ``taken``: places of other steps; ``old``: places before this save;
-    ``shapeless``: items with nothing to draw them by."""
+    ``shapeless``: items with nothing to draw them by; only new places of them
+    are refused, so that a guide whose file was removed can still be saved."""
     found: dict[str, int] = {}
     errors: dict[str, list] = {}
 
@@ -961,7 +962,7 @@ def _check_places(
                 if items.get(item) is None:
                     message = f"{item!r} is not a catalogue item of this guide"
                     fail("place_needs_hardware", (*where, "item"), message)
-                elif item in shapeless:
+                elif item in shapeless and pid not in old:
                     message = f"{item!r} has no size and no CAD file to draw it by"
                     fail("no_shape", (*where, "item"), message)
                 if not any(place["axis"]):
@@ -1682,7 +1683,7 @@ class _Change:
             set(others),
             components,
             old_places,
-            _shapeless(catalogue, items),
+            _shapeless(catalogue, self.head["items"]),
         )
         await anyio.to_thread.run_sync(
             _check_new_uses, steps, items, old_refs, components, files, catalogue, others | mine

@@ -6,7 +6,9 @@ import type { FileOut, GuideOutline, GuideStep } from "@/api/types";
 import { MARKDOWN_CLASSNAME, renderMarkdown } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
 import { GuidePhoto } from "@/components/guide/GuidePhoto";
-import { stepNeeds } from "@/components/guide/guideParts";
+import { shownItems, stepNeeds } from "@/components/guide/guideParts";
+import { NamedPart } from "@/components/guide/naming";
+import { naming } from "@/components/guide/namingProps";
 import { ROW_LINE } from "@/components/ui/row-line";
 import type { GuidePlayback } from "@/components/viewer/guide/playback";
 
@@ -18,10 +20,13 @@ function ActionButton({
   playback,
   id,
   className,
+  named,
   children,
 }: {
   playback: GuidePlayback;
   id: string;
+  /** The places it makes. */
+  named: readonly string[];
   className: string;
   children: ReactNode;
 }) {
@@ -30,7 +35,8 @@ function ActionButton({
     <button
       type="button"
       aria-current={current ? "step" : undefined}
-      onClick={() => playback.show(id)}
+      onClick={() => playback.show(id, { only: true })}
+      {...(named.length ? naming(playback, named) : {})}
       className={cn(className, "outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50", current && "bg-muted")}
     >
       {children}
@@ -46,7 +52,7 @@ export function StepDetails({
   playback,
   large = false,
 }: {
-  guide: Pick<GuideOutline, "parts" | "items">;
+  guide: Pick<GuideOutline, "parts" | "items"> & Partial<Pick<GuideOutline, "sections">>;
   step: GuideStep;
   /** The version's files, for the photos. */
   files: FileOut[];
@@ -62,6 +68,7 @@ export function StepDetails({
     step.difficulty && t(`guidePage.difficulty.${step.difficulty}`),
   ].filter(Boolean);
   const needs = stepNeeds(guide, step);
+  const shown = shownItems(guide, step);
   const actionClass = cn(
     "flex w-full items-start gap-2 rounded-md px-2 text-left",
     large ? "min-h-11 py-2.5" : "min-h-8 py-1.5",
@@ -91,7 +98,12 @@ export function StepDetails({
             return (
               <li key={action.id}>
                 {playback ? (
-                  <ActionButton playback={playback} id={action.id} className={actionClass}>
+                  <ActionButton
+                    playback={playback}
+                    id={action.id}
+                    named={action.places?.map((p) => p.id) ?? []}
+                    className={actionClass}
+                  >
                     {body}
                   </ActionButton>
                 ) : (
@@ -111,7 +123,13 @@ export function StepDetails({
           {needs.map((need, i) => (
             <div role="row" key={`${need.key}:${i}`} className={cn(COLUMNS, ROW_LINE, "px-2 py-1.5")}>
               <span role="cell" className="min-w-0">
-                {need.name}
+                {playback && need.item && shown.has(need.item) ? (
+                  <NamedPart playback={playback} item={need.item}>
+                    {need.name}
+                  </NamedPart>
+                ) : (
+                  need.name
+                )}
                 {need.where && <span className="block text-muted-foreground">{need.where}</span>}
               </span>
               <span role="cell" className="text-right tabular-nums">{need.quantity}</span>

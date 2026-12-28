@@ -71,16 +71,25 @@ export function attachPartDrag(
 
   function down(event: PointerEvent) {
     const group = frame.current;
-    if (active || event.button !== 0 || !playback.dragger || !group) return;
+    if (active || event.button !== 0 || !playback.dragger || playback.placer || !group) return;
     const hit = ray(event.clientX, event.clientY)
       .intersectObjects(group.children, true)
       .find((h) => isShown(h.object));
     let node: THREE.Object3D | null = hit?.object ?? null;
     while (node && node.parent !== group) node = node.parent;
     const current = model();
-    const instance = node && current.instances.find((i) => String(i.id) === node!.name);
-    if (!hit || !instance || current.guide?.motions.get(instance.id)?.phase !== "new") return;
-    const drag = playback.dragger(instance.componentId);
+    let target: string | undefined;
+    if (hit?.instanceId !== undefined) {
+      // A bought part, while it is being fitted.
+      const id = (hit.object.userData.places as string[] | undefined)?.[hit.instanceId];
+      const shown = current.guide?.hardware.find((h) => h.place.id === id);
+      if (shown?.motions.some((m) => m.phase === "new")) target = id;
+    } else {
+      const instance = node && current.instances.find((i) => String(i.id) === node!.name);
+      if (instance && current.guide?.motions.get(instance.id)?.phase === "new") target = instance.componentId;
+    }
+    if (!hit || !target) return;
+    const drag = playback.dragger(target);
     if (!drag) return;
     // Before the orbit controls, which would turn the view.
     event.stopImmediatePropagation();

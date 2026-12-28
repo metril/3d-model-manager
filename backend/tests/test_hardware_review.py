@@ -159,3 +159,18 @@ async def test_a_ticket_is_said_to_end():
     links = SimpleNamespace(auth=SimpleNamespace(kind="oauth"))
     out = json.loads(await hardware_answers.get(None, [], None, links))
     assert "10 minutes" in out["download"]["expires"]
+
+
+async def test_the_typed_entry_keeps_to_the_filters(client, member):  # noqa: F811
+    held = (await add(member, screw(8)))[0]["item"]["id"]
+    key = await mint(member, "library", "inventory")
+    for extra, ids in (
+        ({}, [held]),
+        ({"thread": "m3", "length_to": 10}, [held]),
+        ({"thread": "m4"}, []),
+        ({"length_from": 9}, []),
+        ({"mine": True}, []),
+    ):
+        r = await client.get(LIB, params={"q": "m3x8 shcs"} | extra, headers=key)
+        assert [i["id"] for i in r.json()["items"]] == ids, extra
+        assert r.json()["suggested"] == [], extra

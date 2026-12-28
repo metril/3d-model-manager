@@ -4,6 +4,7 @@
  * outline); a step's content is held only once it has been changed.
  */
 import { withMaker } from "@/lib/hardware";
+import { placedCounts as placedInStep } from "./places";
 import type {
   GuideAction,
   GuideIn,
@@ -34,6 +35,8 @@ export interface Draft {
   /** Changed and new steps, whole. */
   steps: Record<string, GuideStep>;
   /** Ids the saved guide already uses, also in steps never opened. */
+  /** Places taken out: moves of them go when saving. */
+  removedPlaces?: string[];
   reserved: ReadonlySet<string>;
   /** Accept referenced files that changed, at the next save. */
   accept_changed?: boolean;
@@ -63,21 +66,48 @@ export function fromOutline(outline: GuideOutline | null | undefined): Draft {
 export type ItemsIn = GuideIn["items"];
 export const itemsIn = (items: DraftItem[]): ItemsIn => items.map(({ hardware: _hardware, source: _source, ...item }) => item);
 
-/** A step's content, without what a removed entry left behind. */
-export function liveStep(draft: Draft, step: GuideStep & { section?: string; version?: number }): GuideStep {
+/** The ids of places of items the draft no longer has, and of those removed. */
+export function gonePlaces(draft: Draft, steps: Iterable<GuideStep>): Set<string> {
+  const items = new Set(draft.items.map((i) => i.id));
+  const gone = new Set(draft.removedPlaces);
+  for (const step of steps)
+    for (const a of step.actions) for (const p of a.places ?? []) if (!items.has(p.item)) gone.add(p.id);
+  return gone;
+}
+
+/** A step's content, without what a removed entry left behind. `gone`: places
+ * of other steps that are no more. */
+export function liveStep(
+  draft: Draft,
+  step: GuideStep & { section?: string; version?: number },
+  gone: ReadonlySet<string> = gonePlaces(draft, [step]),
+): GuideStep {
   const { section: _section, version: _version, ...content } = step;
   const parts = new Set(draft.parts.map((p) => p.id));
   const items = new Set(draft.items.map((i) => i.id));
+  const left = (a: GuideStep["actions"][number]) =>
+    a.places?.some((p) => !items.has(p.item)) || a.moves.some((m) => gone.has(m.component));
   return {
     ...content,
+    actions: content.actions.some(left)
+      ? content.actions.map((a) =>
+          left(a)
+            ? {
+                ...a,
+                ...(a.places && { places: a.places.filter((p) => items.has(p.item)) }),
+                moves: a.moves.filter((m) => !gone.has(m.component)),
+              }
+            : a,
+        )
+      : content.actions,
     parts: content.parts.filter((u) => parts.has(u.part)),
     hardware: content.hardware.filter((u) => items.has(u.item)),
   };
 }
 
 /** A step as the server takes it. */
-export function stepIn(draft: Draft, step: GuideStep): GuideStep {
-  const live = liveStep(draft, step);
+export function stepIn(draft: Draft, step: GuideStep, gone?: ReadonlySet<string>): GuideStep {
+  const live = liveStep(draft, step, gone);
   return { ...live, warnings: live.warnings.filter((w) => w.trim()) };
 }
 
@@ -103,6 +133,7 @@ export function summaryOf(step: GuideStep): GuideStepSummary {
     hardware: step.hardware.map(({ item, quantity }) => ({ item, quantity })),
     photos: step.photos.map((p) => p.path),
     components,
+    placed: placedInStep(step),
   };
 }
 
@@ -139,11 +170,16 @@ export function viewOf(draft: Draft, base: ReadonlyMap<string, GuideStepSummary>
       const edited = draft.steps[id];
       let summary = edited ? cachedSummary(edited) : base.get(id);
       if (!summary) return [];
-      if (summary.parts.some((u) => !parts.has(u.part)) || summary.hardware.some((u) => !items.has(u.item))) {
+      if (
+        summary.parts.some((u) => !parts.has(u.part)) ||
+        summary.hardware.some((u) => !items.has(u.item)) ||
+        summary.placed?.some((u) => !items.has(u.item))
+      ) {
         summary = {
           ...summary,
           parts: summary.parts.filter((u) => parts.has(u.part)),
           hardware: summary.hardware.filter((u) => items.has(u.item)),
+          placed: summary.placed?.filter((u) => items.has(u.item)),
         };
       }
       byId.set(id, summary);
@@ -162,7 +198,11 @@ function usedIds(draft: Draft): Set<string> {
   const out = new Set(draft.reserved);
   for (const x of [...draft.notes, ...draft.parts, ...draft.items, ...draft.tools, ...draft.sections]) out.add(x.id);
   for (const id of draft.sections.flatMap((s) => s.steps)) out.add(id);
-  for (const step of Object.values(draft.steps)) for (const a of step.actions) out.add(a.id);
+  for (const step of Object.values(draft.steps))
+    for (const a of step.actions) {
+      out.add(a.id);
+      for (const p of a.places ?? []) out.add(p.id);
+    }
   return out;
 }
 
@@ -258,11 +298,20 @@ export function duplicateStep(draft: Draft, step: GuideStep, newStepId: string):
   if (!has(draft, step.id)) return draft;
   const source = draft.steps[step.id] ?? step;
   const taken = usedIds(draft).add(newStepId);
-  const actions = source.actions.map((a) => {
-    const actionId = newId(draft, "action", taken);
-    taken.add(actionId);
-    return { ...a, id: actionId };
-  });
+  // The copy's places are new ones, and its moves follow them.
+  const renamed = new Map<string, string>();
+  const fresh = (prefix: string) => {
+    const id = newId(draft, prefix, taken);
+    taken.add(id);
+    return id;
+  };
+  for (const a of source.actions) for (const p of a.places ?? []) renamed.set(p.id, fresh("place"));
+  const actions = source.actions.map((a) => ({
+    ...a,
+    id: fresh("action"),
+    places: a.places?.map((p) => ({ ...p, id: renamed.get(p.id)! })),
+    moves: a.moves.map((m) => ({ ...m, component: renamed.get(m.component) ?? m.component })),
+  }));
   const next = mapOrder(draft, (ids) => {
     const at = ids.indexOf(step.id);
     return at < 0 ? ids : [...ids.slice(0, at + 1), newStepId, ...ids.slice(at + 1)];
@@ -296,15 +345,38 @@ export function upsert<K extends ListKey>(draft: Draft, key: K, entry: Draft[K][
 export function removeEntry(draft: Draft, key: ListKey, id: string): Draft {
   const out = { ...draft, [key]: (draft[key] as { id: string }[]).filter((x) => x.id !== id) } as Draft;
   if (key !== "parts" && key !== "items") return out;
-  const steps = Object.fromEntries(
-    Object.entries(out.steps).map(([stepId, s]) => [
-      stepId,
-      key === "parts"
-        ? { ...s, parts: s.parts.filter((u) => u.part !== id) }
-        : { ...s, hardware: s.hardware.filter((u) => u.item !== id) },
-    ]),
+  if (key === "parts") {
+    const steps = Object.entries(out.steps).map(([stepId, s]) => [stepId, { ...s, parts: s.parts.filter((u) => u.part !== id) }]);
+    return { ...out, steps: Object.fromEntries(steps) };
+  }
+  const places = Object.values(out.steps).flatMap((s) =>
+    s.actions.flatMap((a) => (a.places ?? []).flatMap((p) => (p.item === id ? [p.id] : []))),
   );
-  return { ...out, steps };
+  const steps = Object.entries(out.steps).map(([stepId, s]) => [stepId, { ...s, hardware: s.hardware.filter((u) => u.item !== id) }]);
+  return withoutPlaces({ ...out, steps: Object.fromEntries(steps) }, places);
+}
+
+/** The draft's steps without these places and what moves them; the others
+ * follow when saving. */
+export function withoutPlaces(draft: Draft, ids: string[]): Draft {
+  if (!ids.length) return draft;
+  const gone = new Set(ids);
+  const steps = Object.entries(draft.steps).map(([stepId, s]) => [
+    stepId,
+    {
+      ...s,
+      actions: s.actions.map((a) =>
+        a.places?.some((p) => gone.has(p.id)) || a.moves.some((m) => gone.has(m.component))
+          ? {
+              ...a,
+              ...(a.places && { places: a.places.filter((p) => !gone.has(p.id)) }),
+              moves: a.moves.filter((m) => !gone.has(m.component)),
+            }
+          : a,
+      ),
+    },
+  ]);
+  return { ...draft, steps: Object.fromEntries(steps), removedPlaces: [...(draft.removedPlaces ?? []), ...ids] };
 }
 
 export interface FillComponent {

@@ -16,7 +16,7 @@ import numpy as np
 import trimesh
 
 from app.models.enums import BlobFormat
-from app.pipeline import cad, meshload, plates3mf, threemf_colour
+from app.pipeline import cad, meshload, plates3mf, sandbox, threemf_colour
 from app.services import derivatives
 
 logger = logging.getLogger(__name__)
@@ -70,6 +70,7 @@ def to_z_up(mesh: trimesh.Trimesh) -> trimesh.Trimesh:
     return out
 
 
+@sandbox.bounded
 def convert_to_glb_file(
     src: Path,
     fmt: BlobFormat,

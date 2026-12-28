@@ -58,7 +58,10 @@ function forEachMesh(object: THREE.Object3D, fn: (mesh: THREE.Mesh) => void) {
 // error rather than a placeholder card -- there's no per-part slot in the
 // canvas layout to put one, and the part simply not appearing is enough of a
 // signal alongside the still-working parts around it.
-export class PartErrorBoundary extends Component<{ children: ReactNode; onError?: () => void }, { hasError: boolean }> {
+export class PartErrorBoundary extends Component<
+  { children: ReactNode; onError?: () => void; fallback?: ReactNode },
+  { hasError: boolean }
+> {
   state = { hasError: false };
 
   static getDerivedStateFromError() {
@@ -70,7 +73,7 @@ export class PartErrorBoundary extends Component<{ children: ReactNode; onError?
   }
 
   render() {
-    if (this.state.hasError) return null;
+    if (this.state.hasError) return this.props.fallback ?? null;
     return this.props.children;
   }
 }
