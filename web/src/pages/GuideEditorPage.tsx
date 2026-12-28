@@ -37,6 +37,7 @@ import { EditorContext, type EditorValue } from "@/components/guide-editor/conte
 import {
   fromOutline,
   historyReducer,
+  itemName,
   liveStep,
   newHistory,
   stepIn,
@@ -48,6 +49,7 @@ import { EditorStage } from "@/components/guide-editor/EditorStage";
 import { Inspector } from "@/components/guide-editor/Inspector";
 import { NotesTab } from "@/components/guide-editor/NotesTab";
 import { PartsTab } from "@/components/guide-editor/PartsTab";
+import { guideRows, stepRows, type DiffRow, type Names } from "@/components/guide-editor/conflictDiff";
 import {
   applied,
   buildOps,
@@ -136,6 +138,8 @@ function memo(map: (draft: Draft) => Draft) {
 const contentOf = ({ section: _section, version: _version, ...step }: GuideStepFull): GuideStep => step;
 
 interface Clash {
+  /** What differs, by conflict id. */
+  rows: Record<string, DiffRow[]>;
   from: Base;
   theirs: GuideOutline | null;
   list: Conflict[];
@@ -400,6 +404,43 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
     toast.success(t("guideEditor.saved"));
   }
 
+  /** Both versions of everything to choose between. */
+  async function conflictRows(from: Base, sent: Draft, theirs: GuideOutline | null, list: Conflict[]) {
+    const next = baseOf(theirs);
+    if (!from.outline && theirs) {
+      const sides = (d: Draft, title: (id: string) => string) => ({
+        sections: d.sections.map((s) => s.title),
+        steps: d.sections.flatMap((s) => s.steps.map(title)),
+        parts: d.parts.map((p) => p.name),
+        items: d.items.map(itemName),
+        tools: d.tools.map((x) => x.name),
+        notes: d.notes.map((n) => n.title),
+      });
+      const titles = summaries(theirs);
+      const mine = sides(sent, (id) => sent.steps[id]?.title ?? "");
+      return { "": guideRows(mine, sides(next.draft, (id) => titles.get(id)?.title ?? ""), t) };
+    }
+    const changed = list.filter((c) => c.theirs === "edited").map((c) => c.id);
+    const read = new Map((await readSteps(next, changed)).map((s) => [s.id, contentOf(s)]));
+    const old = summaries(from.outline);
+    const namesOf = (d: Draft): Names => ({
+      part: (id) => d.parts.find((p) => p.id === id)?.name ?? id,
+      item: (id) => {
+        const item = d.items.find((i) => i.id === id);
+        return item ? itemName(item) : id;
+      },
+      component: (id) => components.find((c) => c.id === id)?.name ?? id,
+    });
+    const names = { mine: namesOf(sent), theirs: namesOf(next.draft) };
+    return Object.fromEntries(
+      list.map((c) => {
+        const mine = c.mine === "deleted" ? null : stepIn(sent, sent.steps[c.id]);
+        const base = queryClient.getQueryData<GuideStepFull>(stepKey(revisionId, c.id, old.get(c.id)?.version));
+        return [c.id, stepRows(mine, read.get(c.id) ?? null, base && contentOf(base), names, t)];
+      }),
+    );
+  }
+
   async function submit(start = base, sending = draft) {
     const bad = draftProblems(sending)[0];
     if (bad) {
@@ -418,7 +459,7 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
           if (!(error instanceof ApiError && error.status === 412) || tries >= 2) throw error;
           const theirs = await fetchGuideOutline(revisionId);
           const list = conflicts(from.outline, sent, theirs);
-          if (list.length) return setClash({ from, theirs, list, choices: {} });
+          if (list.length) return setClash({ from, theirs, list, choices: {}, rows: await conflictRows(from, sent, theirs, list) });
           // None of my steps changed there: theirs is taken and mine saved again.
           const next = baseOf(theirs);
           const before = from;
@@ -626,6 +667,9 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
   );
 }
 
+/** Label, mine, theirs: the lines and the buttons share the columns. */
+const SIDES = "grid grid-cols-[4.75rem_minmax(0,1fr)_minmax(0,1fr)] gap-x-2";
+
 function ConflictDialog({
   clash,
   onChoose,
@@ -640,23 +684,41 @@ function ConflictDialog({
   const { t } = useTranslation();
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>{t("guideEditor.conflictTitle")}</DialogTitle>
           <DialogDescription>{t("guideEditor.conflictBody")}</DialogDescription>
         </DialogHeader>
-        <ul className="max-h-[50svh] divide-y divide-border overflow-y-auto">
+        <ul className="max-h-[55svh] min-w-0 divide-y divide-border overflow-y-auto">
           {clash.list.map((c) => {
             const what = c.theirs === "deleted" ? "theyDeleted" : c.mine === "deleted" ? "youDeleted" : "theyChanged";
             const mine = c.theirs === "deleted" ? "addBack" : c.mine === "deleted" ? "deleteIt" : "keepMine";
             const theirs = c.theirs === "deleted" ? "leaveDeleted" : "takeTheirs";
+            const rows = clash.rows[c.id] ?? [];
+            const name = c.title || t(c.id ? "guideEditor.untitled" : "guideEditor.wholeGuide");
             return (
-              <li key={c.id} aria-label={c.title} className="space-y-2 py-2.5">
+              <li key={c.id} aria-label={name} className="space-y-2 py-2.5">
                 <p className="break-words">
-                  {c.title || t(c.id ? "guideEditor.untitled" : "guideEditor.wholeGuide")}
+                  {name}
                   <span className="block text-xs text-muted-foreground">{t(`guideEditor.conflict.${what}`)}</span>
                 </p>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1.5 text-xs">
+                  <div className={cn(SIDES, "font-medium text-muted-foreground")}>
+                    <span />
+                    <span>{t("guideEditor.diff.mine")}</span>
+                    <span>{t("guideEditor.diff.theirs")}</span>
+                  </div>
+                  {rows.map((row) => (
+                    <div key={row.key} className={SIDES}>
+                      <span className="break-words text-muted-foreground">{row.label}</span>
+                      <Side value={row.mine} label={`${row.label}, ${t("guideEditor.diff.mine")}`} />
+                      <Side value={row.theirs} label={`${row.label}, ${t("guideEditor.diff.theirs")}`} />
+                    </div>
+                  ))}
+                  {!rows.length && <p className="text-muted-foreground">{t("guideEditor.diff.same")}</p>}
+                </div>
+                <div className={SIDES}>
+                  <span />
                   {(
                     [
                       ["mine", mine],
@@ -666,6 +728,7 @@ function ConflictDialog({
                     <Button
                       key={choice}
                       type="button"
+                      className="min-w-0 px-1"
                       variant={clash.choices[c.id] === choice ? "default" : "outline"}
                       aria-pressed={clash.choices[c.id] === choice}
                       onClick={() => onChoose(c.id, choice)}
@@ -688,6 +751,27 @@ function ConflictDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** One side of a line; a long one is cut and opens. */
+function Side({ value, label }: { value: string; label: string }) {
+  if (value.length <= 24 && !value.includes("\n")) return <span className="min-w-0 break-words">{value}</span>;
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          aria-label={label}
+          className="min-w-0 cursor-pointer rounded-sm text-left underline decoration-dotted underline-offset-2 outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          <span className="line-clamp-2 break-words whitespace-pre-line">{value}</span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent collisionPadding={8} className="max-h-[50svh] max-w-[calc(100vw-1rem)] overflow-y-auto break-words whitespace-pre-wrap">
+        {value}
+      </PopoverContent>
+    </Popover>
   );
 }
 

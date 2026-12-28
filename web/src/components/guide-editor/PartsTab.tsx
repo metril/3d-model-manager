@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import type { GuidePart, GuideTool } from "@/api/types";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { stepsUsing } from "@/components/guide/guideParts";
 import { Button } from "@/components/ui/button";
 import { OverflowMenu } from "@/components/ui/overflow-menu";
@@ -38,6 +39,7 @@ export function PartsTab({ warnings, focus }: { warnings: Count[]; focus: string
   const { t } = useTranslation();
   const { draft, edit, components, files, view } = useEditor();
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [removing, setRemoving] = useState<{ kind: "part" | "item"; id: string; name: string; steps: string[] } | null>(null);
   const order = new Map(view.steps.map((s, i) => [s.id, i + 1]));
   const numbers = (ids: string[]) => ids.map((id) => order.get(id)).join(", ");
 
@@ -59,6 +61,18 @@ export function PartsTab({ warnings, focus }: { warnings: Count[]; focus: string
     );
   };
 
+  /** Asks first when steps would lose it. */
+  function remove(kind: Dialog["kind"], id: string, name: string) {
+    const steps =
+      kind === "tool"
+        ? []
+        : view.steps.filter((s) =>
+            kind === "part" ? s.parts.some((u) => u.part === id) : s.hardware.some((u) => u.item === id),
+          );
+    if (kind === "tool" || !steps.length) return edit((d) => removeEntry(d, `${kind}s`, id));
+    setRemoving({ kind, id, name, steps: steps.map((s) => `${order.get(s.id)} ${s.title || t("guideEditor.untitled")}`) });
+  }
+
   const menu = (kind: Dialog["kind"], id: string, name: string) => (
     <OverflowMenu
       ariaLabel={t("common.moreActionsFor", { name })}
@@ -70,7 +84,7 @@ export function PartsTab({ warnings, focus }: { warnings: Count[]; focus: string
               id: "delete",
               label: t("common.delete"),
               destructive: true,
-              onSelect: () => edit((d) => removeEntry(d, `${kind}s`, id)),
+              onSelect: () => remove(kind, id, name),
             },
           ],
         },
@@ -243,6 +257,22 @@ export function PartsTab({ warnings, focus }: { warnings: Count[]; focus: string
           </Line>
         ))}
       </Group>
+
+      {removing && (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => !open && setRemoving(null)}
+          title={t("guideEditor.removeTitle", { name: removing.name })}
+          description={[
+            t("guideEditor.usedBy", { count: removing.steps.length, steps: removing.steps.slice(0, 3).join(", ") }),
+            removing.steps.length > 3 ? t("guideEditor.andMore", { n: removing.steps.length - 3 }) : "",
+          ].join(" ")}
+          confirmLabel={t("common.delete")}
+          cancelLabel={t("common.cancel")}
+          destructive
+          onConfirm={() => edit((d) => removeEntry(d, `${removing.kind}s`, removing.id))}
+        />
+      )}
 
       {dialog && <EntryDialog {...dialog} files={files.map((f) => f.rel_path)} onClose={() => setDialog(null)} />}
     </div>
