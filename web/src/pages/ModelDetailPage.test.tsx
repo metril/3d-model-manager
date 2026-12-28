@@ -89,6 +89,8 @@ vi.mock("@/components/model-detail/cards/NotesCard", () => ({
 vi.mock("@/components/model-detail/cards/PrintTipsCard", () => ({
   PrintTipsCard: () => <div data-testid="card-print-tips" />,
 }));
+vi.mock("@/components/model-detail/cards/AssemblyGuideCard", () => ({ AssemblyGuideCard: () => <div /> }));
+vi.mock("@/components/model-detail/cards/BillOfMaterialsCard", () => ({ BillOfMaterialsCard: () => <div /> }));
 vi.mock("@/components/model-detail/cards/SpecsCard", () => ({
   SpecsCard: () => <div data-testid="card-specs" />,
 }));

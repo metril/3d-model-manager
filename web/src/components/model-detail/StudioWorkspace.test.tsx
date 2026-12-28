@@ -4,7 +4,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { assembly } from "@/components/viewer/assembly/fixtures.test-util";
-import { StudioWorkspace } from "@/components/model-detail/StudioWorkspace";
+import { StudioWorkspace as Workspace } from "@/components/model-detail/StudioWorkspace";
+import { ModelDetailProvider, type ModelDetailContextValue } from "@/components/model-detail/dock/ModelDetailContext";
+import { ViewerStateProvider } from "@/components/model-detail/dock/ViewerStateContext";
 import { useStudioSelection } from "@/components/model-detail/studioSelection";
 import type { FileOut, ModelDetail } from "@/api/types";
 
@@ -134,6 +136,18 @@ function Harness({ model }: { model: ModelDetail }) {
  * action needs it to invalidate the model/gallery caches on capture) -- a
  * `QueryClientProvider` ancestor is required even though these tests never
  * trigger a capture. */
+/** As on the model page, which holds the viewer state. */
+function StudioWorkspace(props: React.ComponentProps<typeof Workspace>) {
+  const context = { model: props.model, studio: props } as unknown as ModelDetailContextValue;
+  return (
+    <ModelDetailProvider value={context}>
+      <ViewerStateProvider model={props.model} glbable={props.glbable} onShow={props.onSelectSaved}>
+        <Workspace {...props} />
+      </ViewerStateProvider>
+    </ModelDetailProvider>
+  );
+}
+
 function renderWorkspace(model: ModelDetail) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(

@@ -14,6 +14,7 @@ import type { Shading } from "@/components/viewer/tools";
 import { ZERO_OFFSET } from "@/components/viewer/viewable";
 
 const HIGHLIGHT = "#2563eb";
+const FITTED = "#8b9099";
 
 /** One assembly copy: the part's node (its transform is part-to-file, Z-up mm),
  * or the whole-file GLB turned back from Y-up; then the placement. */
@@ -104,6 +105,8 @@ export function GltfPart({
   instance,
   onMeasured,
   highlight = false,
+  glow,
+  fitted = false,
 }: {
   id: number;
   url: string;
@@ -137,6 +140,10 @@ export function GltfPart({
   instance?: Instance;
   onMeasured?: (url: string, box: FileBox) => void;
   highlight?: boolean;
+  /** Guide playback: the accent of a part being fitted now. */
+  glow?: string;
+  /** Guide playback: already in place, so greyed. */
+  fitted?: boolean;
 }) {
   const { scene } = useGLTF(url);
   // Refcounted: the last part using this url evicts + disposes the cached glTF.
@@ -227,7 +234,7 @@ export function GltfPart({
       ownedMaterialsOf(mesh).forEach((material) => {
         const std = material as THREE.MeshStandardMaterial;
         const source = material.userData.__source as THREE.MeshStandardMaterial | undefined;
-        applyColorOverride(std, source, color);
+        applyColorOverride(std, source, highlight ? color : fitted ? FITTED : (glow ?? color));
         std.wireframe = shading === "wireframe";
         if (shading === "xray") {
           material.transparent = true;
@@ -242,14 +249,15 @@ export function GltfPart({
         }
         material.clippingPlanes = plane ? [plane] : null;
         if (std.emissive) {
-          if (highlight) std.emissive.set(HIGHLIGHT);
+          const lit = highlight ? HIGHLIGHT : glow;
+          if (lit) std.emissive.set(lit);
           else if (source?.emissive) std.emissive.copy(source.emissive);
-          std.emissiveIntensity = highlight ? 0.6 : (source?.emissiveIntensity ?? 1);
+          std.emissiveIntensity = lit ? (highlight ? 0.6 : 0.25) : (source?.emissiveIntensity ?? 1);
         }
       });
     });
     invalidate();
-  }, [object, color, shading, plane, highlight, invalidate]);
+  }, [object, color, shading, plane, highlight, glow, fitted, invalidate]);
 
   return (
     <group ref={handleGroupRef} visible={visible} position={offset ?? ZERO_OFFSET}>

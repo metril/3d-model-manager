@@ -244,7 +244,10 @@ function BoundsRefitter({
   userFitSignal,
   memory,
   spreadKey,
+  owner,
 }: {
+  /** Guide playback, while an action's camera may own the view. */
+  owner?: { cameraOwned: boolean; setCameraOwned: (owned: boolean) => void };
   /** Changes when parts are moved apart or back (explode): the camera follows. */
   spreadKey: unknown;
   /** "Fit view" alone: pressing it drops a pending restore. */
@@ -279,9 +282,21 @@ function BoundsRefitter({
   // the aspect itself); only load / selection / explicit Fit refit.
   const viewState = useRef(createViewState());
   const presetRef = useRef(cameraPreset);
+  const fitSeen = useRef(userFitSignal);
   const run = (kind: "now" | "debounced") => {
     const { size: sz, camera, controls: ctl, invalidate } = get();
     const pending = memory.pending(userFitSignal);
+    const asked = fitSeen.current !== userFitSignal;
+    fitSeen.current = userFitSignal;
+    if (!pending && owner?.cameraOwned) {
+      if (!asked) {
+        invalidate();
+        return;
+      }
+      // "Fit view" takes the camera back.
+      owner.setCameraOwned(false);
+      camera.up.set(0, 1, 0);
+    }
     if (!pending && kind === "debounced" && viewState.current.interacted) {
       invalidate();
       return;
@@ -677,7 +692,10 @@ export default function ModelViewer({
   onPartLoaded,
   onExplodeModeChange,
   onCameraPresetClear,
+  viewCube = true,
 }: {
+  /** The orientation cube in the corner. */
+  viewCube?: boolean;
   parts: ViewerPart[];
   background: string;
   lighting: LightingRig;
@@ -1163,6 +1181,7 @@ export default function ModelViewer({
           userFitSignal={fitSignal}
           memory={memory}
           spreadKey={assembly ? assembly.offsets : tools.explode}
+          owner={assembly?.playback}
         />
       </Bounds>
 
@@ -1241,9 +1260,7 @@ export default function ModelViewer({
           around the default controls' target and call `invalidate()` per
           step, so this works under `frameloop="demand"` unmodified. */}
       <GizmoHelper alignment="bottom-left" margin={[64, 112]} renderPriority={2}>
-        <group ref={gizmoRef}>
-          <GizmoViewcube />
-        </group>
+        <group ref={gizmoRef}>{viewCube && <GizmoViewcube />}</group>
         <CameraPresetTween preset={tools.cameraPreset} onSettled={handlePresetSettled} />
       </GizmoHelper>
 

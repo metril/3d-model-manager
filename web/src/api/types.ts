@@ -1343,7 +1343,29 @@ export type AppEvent =
   | OrcaSlicerFileReturnedEvent
   | OrcaSlicerSessionStartedEvent
   | OrcaSlicerSessionUpdatedEvent
-  | OrcaSlicerPrintersChangedEvent;
+  | OrcaSlicerPrintersChangedEvent
+  | GuideProgressEvent
+  | GuideWarningsEvent
+  | HardwareUpdatedEvent;
+
+/** Catalogue entries were added, changed or deleted. */
+export interface HardwareUpdatedEvent {
+  type: "hardware.updated";
+  ids: number[];
+}
+
+/** A guide's warnings were counted again. */
+export interface GuideWarningsEvent {
+  type: "guide.warnings_counted";
+  revision_id: number;
+}
+
+/** The signed-in user's own guide ticks changed (another device). */
+export interface GuideProgressEvent {
+  type: "guide_progress.updated";
+  revision_id: number;
+  user_id: number;
+}
 
 // -- imports (backend/app/schemas/imports.py, app/models/enums.py) --------
 
@@ -3338,4 +3360,236 @@ export interface ScheduleJobIn {
   time?: string;
   every_min?: number;
   extra?: Record<string, number>;
+}
+
+// Assembly guides and the hardware catalogue. Lengths are mm, Z-up.
+export type HardwareCategory = "screw" | "nut" | "washer" | "insert" | "standoff" | "magnet" | "bearing";
+interface HardwareFinish {
+  material?: string | null;
+  finish?: string | null;
+}
+export type HardwareSpec = HardwareFinish &
+  (
+    | {
+        category: "screw";
+        head: "socket" | "button" | "countersunk" | "pan" | "hex" | "set";
+        thread: string;
+        length: number;
+        self_tapping?: boolean;
+        drive?: "hex" | "torx" | "phillips" | "slotted" | "pozidriv" | null;
+      }
+    | { category: "nut"; style: "hex" | "lock" | "square" | "square_thin" | "flange" | "t_slot"; thread: string }
+    | { category: "washer"; style: "flat" | "large" | "spring"; thread: string }
+    | { category: "insert"; thread: string; length: number; outside_diameter: number }
+    | { category: "standoff"; ends: "male_female" | "female_female"; thread: string; length: number }
+    | {
+        category: "magnet";
+        shape: "disc" | "block";
+        thickness: number;
+        diameter?: number | null;
+        length?: number | null;
+        width?: number | null;
+        grade?: string | null;
+      }
+    | { category: "bearing"; code: string; bore: number; outside_diameter: number; width: number }
+  );
+export interface HardwareOut {
+  id: number;
+  category: HardwareCategory;
+  spec: HardwareSpec;
+  name: string;
+  standard: string | null;
+  brand: string | null;
+  part_number: string | null;
+  hole_mm: number | null;
+  notes: string | null;
+  added_by_ai: boolean;
+  builtin: boolean;
+}
+
+export type GuideVector = [number, number, number];
+export interface GuideCamera {
+  /** From the target towards the camera. */
+  direction: GuideVector;
+  up?: GuideVector | null;
+  target?: GuideVector | null;
+  distance?: number | null;
+}
+export interface GuideAdd {
+  component: string;
+  /** 0-based placement indices; absent = all. */
+  placements?: number[] | null;
+}
+export interface GuideMove extends GuideAdd {
+  /** Offsets from the assembled place; first = start, last = rest. */
+  path: GuideVector[];
+}
+export interface GuideAction {
+  id: string;
+  text: string;
+  adds: GuideAdd[];
+  moves: GuideMove[];
+  camera?: GuideCamera | null;
+}
+export interface GuideStep {
+  id: string;
+  title: string;
+  text?: string | null;
+  minutes?: number | null;
+  difficulty?: "easy" | "medium" | "hard" | null;
+  warnings: string[];
+  photos: { path: string; caption?: string | null }[];
+  hardware: { item: string; quantity: number; where?: string | null }[];
+  parts: { part: string; quantity: number }[];
+  actions: GuideAction[];
+}
+export interface GuideSection {
+  id: string;
+  title: string;
+  steps: GuideStep[];
+}
+export interface GuideNote {
+  id: string;
+  title: string;
+  text: string;
+}
+export interface GuidePart {
+  id: string;
+  name: string;
+  ref: { path: string; part?: string | null };
+  quantity: number;
+  material?: string | null;
+  color?: string | null;
+  print_notes?: string | null;
+}
+export interface GuideItem {
+  id: string;
+  hardware_id?: number | null;
+  name?: string | null;
+  details?: string | null;
+  quantity: number;
+  unit?: string | null;
+  unit_cost?: number | null;
+  url?: string | null;
+  notes?: string | null;
+}
+export interface GuideTool {
+  id: string;
+  name: string;
+  used_for?: string | null;
+}
+export interface GuideIn {
+  notes: GuideNote[];
+  parts: GuidePart[];
+  items: GuideItem[];
+  tools: GuideTool[];
+  sections: GuideSection[];
+  /** On save: take referenced files that changed as the new ones. */
+  accept_changed?: boolean;
+}
+export interface GuideWarning {
+  code:
+    | "part_unused"
+    | "part_count"
+    | "item_unused"
+    | "item_count"
+    | "file_missing"
+    | "file_changed"
+    | "photo_missing"
+    | "component_missing"
+    | "component_unused"
+    | "more";
+  message: string;
+  where: Partial<Record<"section" | "step" | "action" | "part" | "item", string | null>>;
+}
+export type GuideTickKind = "step" | "part" | "item" | "tool";
+/** The signed-in user's ticks, ids by kind. */
+export type GuideProgress = Record<GuideTickKind, string[]>;
+
+export interface GuideOut extends Omit<GuideIn, "parts" | "items" | "accept_changed"> {
+  version: number;
+  revision_id: number;
+  parts: (GuidePart & { status: "ok" | "changed" | "missing" | "pending"; file_id: number | null })[];
+  items: (GuideItem & { name: string; hardware: HardwareOut | null })[];
+  warnings: GuideWarning[];
+  can_edit: boolean;
+}
+
+/** A step without its texts and movements. */
+export interface GuideStepSummary {
+  id: string;
+  title: string;
+  /** The guide version that last changed the step. */
+  version: number;
+  minutes?: number | null;
+  difficulty?: GuideStep["difficulty"];
+  action_count: number;
+  /** Action ids, in order. */
+  actions: string[];
+  parts: GuideStep["parts"];
+  hardware: { item: string; quantity: number }[];
+  /** Paths. */
+  photos: string[];
+  /** Placements named by component id; `null`: all. */
+  components: Record<string, number[] | null>;
+}
+export interface GuideOutlineSection {
+  id: string;
+  title: string;
+  steps: GuideStepSummary[];
+}
+export interface GuideOutline extends Omit<GuideOut, "sections" | "warnings"> {
+  sections: GuideOutlineSection[];
+  /** `null` while being worked out. */
+  warning_count: number | null;
+}
+export interface GuideStepFull extends GuideStep {
+  section: string;
+  version: number;
+}
+interface GuidePage {
+  version: number;
+  revision_id: number;
+  next_cursor: string | null;
+}
+export interface GuideStepsPage extends GuidePage {
+  steps: GuideStepFull[];
+}
+export interface GuideMotionAction {
+  id: string;
+  step: string;
+  adds: GuideAdd[];
+  moves: GuideMove[];
+  camera?: GuideCamera | null;
+}
+export interface GuideMotionPage extends GuidePage {
+  actions: GuideMotionAction[];
+}
+export interface GuideWarningsPage extends GuidePage {
+  warnings: GuideWarning[];
+}
+export type GuideOperation =
+  | { op: "replace_notes"; notes: GuideNote[] }
+  | { op: "replace_parts"; parts: GuidePart[] }
+  | { op: "replace_items"; items: GuideItem[] }
+  | { op: "replace_tools"; tools: GuideTool[] }
+  | { op: "put_section"; section: { id: string; title: string }; position?: number | null }
+  | { op: "move_section"; section: string; position: number }
+  | { op: "delete_section"; section: string }
+  | { op: "put_step"; section: string; step: GuideStep; position?: number | null }
+  | { op: "move_step"; step: string; section: string; position?: number | null }
+  | { op: "delete_step"; step: string }
+  | { op: "clear" };
+export interface GuidePatchIn {
+  operations: GuideOperation[];
+  accept_changed?: boolean;
+}
+export interface GuidePatchOut {
+  version: number;
+  revision_id: number;
+  /** Written by this change. */
+  steps: (GuideStepSummary & { section: string })[];
+  removed: string[];
+  /** About what the change touched. */
+  warnings: GuideWarning[];
 }

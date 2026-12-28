@@ -10,6 +10,7 @@ import { useEffect } from "react";
 import * as THREE from "three";
 import { useFrame, useThree } from "@react-three/fiber";
 import type { ViewerApi } from "@/components/viewer/tools";
+import { isShown } from "@/components/viewer/isShown";
 
 /** The minimal shape this module needs from `useThree`'s `controls` --
  * drei's `OrbitControls` (a `three-stdlib` `OrbitControls` under a
@@ -130,7 +131,8 @@ export function DoubleClickTarget() {
       pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
       raycaster.setFromCamera(pointer, camera);
-      const [hit] = raycaster.intersectObjects(scene.children, true);
+      // The raycaster hits hidden objects too.
+      const hit = raycaster.intersectObjects(scene.children, true).find((h) => isShown(h.object));
       if (!hit) return;
 
       activeControls.target.copy(hit.point);

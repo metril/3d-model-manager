@@ -12,6 +12,8 @@ export const PANEL_IDS = [
   "notes",
   "printTips",
   "specs",
+  "assemblyGuide",
+  "billOfMaterials",
 ] as const;
 
 export type PanelId = (typeof PANEL_IDS)[number];
@@ -28,6 +30,8 @@ export const PANEL_TITLE_KEYS: Record<PanelId, string> = {
   notes: "mdPanels.notes",
   printTips: "mdPanels.printTips",
   specs: "mdPanels.specs",
+  assemblyGuide: "mdPanels.assemblyGuide",
+  billOfMaterials: "mdPanels.billOfMaterials",
 };
 
 /** Panels whose DOM must survive tab switches (a WebGL canvas would lose its context). */
@@ -43,6 +47,8 @@ export const RIGHT_PANELS: readonly PanelId[] = [
   "notes",
   "printTips",
   "specs",
+  "assemblyGuide",
+  "billOfMaterials",
 ];
 
 /** Default dock groups. Tabs within a group keep today's card order; the
@@ -51,7 +57,7 @@ export const RIGHT_PANELS: readonly PanelId[] = [
 export const DEFAULT_GROUPS = {
   leftTop: ["viewer"],
   leftBottom: ["description", "tagsLinks", "related"],
-  rightTop: ["gcodeProfiles", "printHistory", "filesDocs"],
+  rightTop: ["gcodeProfiles", "printHistory", "filesDocs", "assemblyGuide", "billOfMaterials"],
   rightBottom: ["revisions", "notes", "printTips", "specs"],
 } as const satisfies Record<string, readonly PanelId[]>;
 export type DefaultGroup = keyof typeof DEFAULT_GROUPS;
