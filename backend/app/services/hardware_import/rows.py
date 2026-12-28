@@ -462,8 +462,9 @@ class Reader:
             built["key"] = kind.key(values)
             built["name"] = kind.name(values)
             built["standard"] = kind.standard(values)
-        if built["standard"] is None and (standard := take("standard")):
-            built["standard"] = standard[:40]
+        stated = (take("standard") or "")[:40] or None
+        if stated:  # what the file states wins over a guess
+            built["standard"] = stated
         source = None
         if any(v is not None for v in (entry.brand, entry.part_number, entry.hole_mm, url)):
             source = {
@@ -477,6 +478,7 @@ class Reader:
             extra["maker_notes"] = maker_notes
         out.candidate = {
             **built,
+            "stated_standard": stated,
             "pack_kind": pack_kind,
             "notes": entry.notes,
             "source": source,
