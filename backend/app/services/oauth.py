@@ -31,7 +31,6 @@ from app.models import AuditLog, OAuthGrant, OAuthToken, Session, User
 from app.services import api_key_limit, api_tokens, key_auth
 from app.services.mcp_guard import deny_over_mcp
 from app.services.oauth_clients import LOOPBACK_HOSTS
-from app.services.permissions import load_grants
 from app.services.redis_pool import get_async_redis
 from app.services.server_config import ServerConfig
 
@@ -522,8 +521,8 @@ async def grant_auth(
     if grant.last_used_at is None or now - grant.last_used_at > LAST_USED_THROTTLE:
         grant.last_used_at = now
         await db.commit()
-    groups, perms, acl = await load_grants(db, owner)
-    return key_auth.build_auth("connection", grant, owner, groups, perms, acl)
+    grants = await key_auth.owner_grants(db, owner)
+    return key_auth.build_auth("connection", grant, owner, *grants)
 
 
 async def authenticate(

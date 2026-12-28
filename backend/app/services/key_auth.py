@@ -7,7 +7,7 @@ imports the routers, which import this module.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC
 from typing import TYPE_CHECKING, Literal
 
@@ -45,6 +45,12 @@ class KeyAuth:
         ``library`` tools stay for reading; ``may_write`` closes its writes."""
         return scope in (self.key.scopes or []) and (scope == "library" or self.may_write(scope))
 
+    def recipe_ctx(self) -> AuthContext:
+        """``ctx`` for naming a printer in a recipe, which sends nothing to it:
+        with the owner's ``printers:print``, that no MCP key is given. The
+        owner's and the key's printer limits stay. Use it for nothing else."""
+        return replace(self.ctx, perms=self.ctx.perms | (self.owner_perms & {"printers:print"}))
+
     def allowed_printer(self, printer_id: int) -> bool:
         return not self.key.printer_ids or printer_id in self.key.printer_ids
 
@@ -77,11 +83,7 @@ async def authenticate(
             headers={"Retry-After": str(retry), "X-RateLimit-Limit": str(limit)},
         )
 
-    groups, owner_perms, acl = await load_grants(db, owner)
-    if "admin" in owner_perms:  # admins have no PrinterAccess rows; materialise full access
-        ids = (await db.execute(select(Printer.id))).scalars().all()
-        acl = dict.fromkeys(ids, FULL_ACL)
-    return build_auth("key", key, owner, groups, owner_perms, acl)
+    return build_auth("key", key, owner, *await owner_grants(db, owner))
 
 
 async def _expired(db: AsyncSession, token: str) -> HTTPException | None:
@@ -101,6 +103,16 @@ async def _expired(db: AsyncSession, token: str) -> HTTPException | None:
             "X-API-Key-Expired": key.expires_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         },
     )
+
+
+async def owner_grants(db: AsyncSession, owner: User):
+    """``load_grants``, with every printer for an admin, who has no
+    ``PrinterAccess`` rows."""
+    groups, perms, acl = await load_grants(db, owner)
+    if "admin" in perms:
+        ids = (await db.execute(select(Printer.id))).scalars().all()
+        acl = dict.fromkeys(ids, FULL_ACL)
+    return groups, perms, acl
 
 
 def build_auth(kind, key, owner, groups, owner_perms, acl) -> KeyAuth:

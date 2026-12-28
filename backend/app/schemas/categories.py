@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from pydantic import BaseModel, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.schemas.library import NonEmptyStr, TagColor
 
@@ -16,8 +16,8 @@ _Name = Annotated[NonEmptyStr, StringConstraints(max_length=100)]
 
 
 class CategoryCreate(BaseModel):
-    name: _Name
-    color: TagColor | None = None
+    name: _Name = Field(description="Category name.")
+    color: TagColor | None = Field(None, description="Color of its label.")
 
 
 class CategoryUpdate(BaseModel):

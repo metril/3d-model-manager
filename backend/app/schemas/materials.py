@@ -26,11 +26,11 @@ _Name = Annotated[NonEmptyStr, StringConstraints(max_length=128)]
 
 
 class MaterialCreate(BaseModel):
-    name: _Name
-    kind: str | None = Field(default=None, max_length=64)
-    color: str | None = None
-    vendor: str | None = Field(default=None, max_length=128)
-    notes: str | None = Field(default=None, max_length=4000)
+    name: _Name = Field(description="Material name, unique in any letter case.")
+    kind: str | None = Field(default=None, max_length=64, description="Such as PLA or PETG.")
+    color: str | None = Field(default=None, description="Color as #RRGGBB.")
+    vendor: str | None = Field(default=None, max_length=128, description="Maker or seller.")
+    notes: str | None = Field(default=None, max_length=4000, description="Free text.")
 
     @field_validator("color")
     @classmethod

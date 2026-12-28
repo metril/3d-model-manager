@@ -16,11 +16,13 @@ import pytest
 import redis as redis_lib
 from mcp.client.client import Client
 from mcp.client.streamable_http import streamable_http_client
+from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image as PILImage
 from sqlalchemy import select
 
 from app.config import get_settings
 from app.main import create_app
+from app.mcp_tools import answers
 from app.mcp_tools import library as mcp_library
 from app.models import ApiToken, AuditLog
 from app.models.enums import DerivativeStatus
@@ -70,6 +72,8 @@ WRITE_TOOLS = {
     "set_design_source": True,
     "update_assembly_guide": False,
 }
+# Those that can change or remove what is there.
+DESTRUCTIVE = {"update_model", "set_assembly", "set_design_source", "update_assembly_guide"}
 
 
 @pytest.fixture
@@ -118,14 +122,12 @@ async def connect(app, h, mode="auto"):
 
 
 async def call(client, tool: str, **args):
-    """``(structured result, None)`` or ``(None, error)``."""
+    """``(result, None)`` or ``(None, error)``; every answer is one text."""
     result = await client.call_tool(tool, args)
-    if not result.is_error:
-        data = result.structured_content
-        if data is None:  # a tool without an output schema: compact JSON text
-            return json.loads(result.content[0].text), None
-        return data.get("result", data) if set(data) == {"result"} else data, None
+    assert result.structured_content is None
     text = result.content[0].text
+    if not result.is_error:
+        return json.loads(text), None
     return None, json.loads(text[text.index("{") :])
 
 
@@ -157,7 +159,7 @@ async def test_protocol_versions(app, rest, make_key, version):
         return
     async with connect(app, h, "legacy" if version == "2025-11-25" else version) as client:
         assert client.protocol_version == version
-        assert await call(client, "list_tags") == ([], None)
+        assert await call(client, "list_tags") == ({"items": []}, None)
 
 
 async def test_tool_list_and_hints(app, make_key):
@@ -168,7 +170,8 @@ async def test_tool_list_and_hints(app, make_key):
     assert set(tools) == READ_TOOLS | set(WRITE_TOOLS)
     for name, t in tools.items():
         hints = t.annotations
-        assert hints.destructive_hint is (name == "update_assembly_guide"), name
+        assert hints.destructive_hint is (name in DESTRUCTIVE), name
+        assert t.output_schema is None, name
         assert hints.open_world_hint is False and t.title, name
         assert hints.read_only_hint is (name in READ_TOOLS), name
         assert hints.idempotent_hint is WRITE_TOOLS.get(name, True), name
@@ -262,7 +265,12 @@ async def test_parity_with_rest(app, rest, make_key):
         ]:
             data, error = await call(client, tool, **args)
             assert error is None, (tool, error)
-            assert data == (await rest.get(BASE + url, headers=h)).json(), tool
+            expected = (await rest.get(BASE + url, headers=h)).json()
+            if isinstance(expected, list):
+                expected = {"items": expected}
+            # The same, without what is empty.
+            keep = ("items", "files", "components", "views", "groups")
+            assert data == answers.shape(expected, keep), tool
 
         bad = {"components": [component("a", "nope.scad")]}
         for tool, args, request in [
@@ -394,6 +402,76 @@ async def test_unexpected_error_is_generic(app, make_key, monkeypatch):
         result = await client.call_tool("list_tags", {})
     assert result.is_error
     assert result.content[0].text == "Error executing tool list_tags"
+
+
+# -- long answers, errors and descriptions --------------------------------------
+
+
+def test_long_answers_come_in_pages_that_lose_nothing():
+    data = {
+        "version": 3,
+        "notes": "n" * 10_000,
+        "links": [{"path": f"{i}" * 900} for i in range(40)],
+        "extra": {"huge": '"' * 60_000, "empty": ""},
+        "parameters": {},
+    }
+    keys = ("parameters", "extra", "links")
+    cursor, links, pieces, pages = None, [], "", 0
+    while True:
+        out = answers.paged(data, keys, cursor)
+        assert len(out) <= 50_000
+        page, pages = json.loads(out), pages + 1
+        links += page.get("links", [])
+        if piece := page.get("piece"):
+            pieces += piece["json"]
+        elif "extra" in page:
+            pieces += json.dumps(page["extra"])
+        if not (cursor := page.get("next_cursor")):
+            break
+        assert pages < 20
+    assert links == data["links"]
+    assert '\\"' * 60_000 in pieces and '"empty"' in pieces
+    first = json.loads(answers.paged(data, keys, None))["next_cursor"]
+    with pytest.raises(ToolError, match="changed"):
+        answers.paged(data | {"version": 4}, keys, first)
+    with pytest.raises(ToolError, match="next_cursor"):
+        answers.paged(data, keys, "nonsense")
+
+
+async def test_pages_errors_and_descriptions(app, rest, make_key):
+    _, h = await make_key()
+    for i in range(4):
+        body = {"name": f"m{i}", "description": "d" * 20_000}
+        assert (await rest.post(f"{BASE}/models", json=body, headers=h)).status_code == 201
+    async with connect(app, h) as client:
+        first, _ = await call(client, "search_models")
+        rest_of, _ = await call(client, "search_models", cursor=first["next_cursor"])
+        assert first["total"] == rest_of["total"] == 4
+        names = [m["name"] for m in first["items"] + rest_of["items"]]
+        assert names == ["m3", "m2", "m1", "m0"]
+
+        _, error = await call(client, "get_model", model_id=999)
+        assert "search_models" in error["next"]
+        _, error = await call(client, "get_assembly", version_id=first["items"][0]["id"] + 999)
+        assert error["next"].startswith("ids come from get_model")
+        tools = (await client.list_tools()).tools
+
+    def undescribed(node, tool):
+        if isinstance(node, dict):
+            for name, sub in node.get("properties", {}).items():
+                if "description" not in sub:
+                    yield f"{tool}.{name}"
+            for value in node.values():
+                yield from undescribed(value, tool)
+        elif isinstance(node, list):
+            for value in node:
+                yield from undescribed(value, tool)
+
+    # The guide tools' own section schema has two without one.
+    skip = {"update_assembly_guide"}
+    assert [
+        x for t in tools if t.name not in skip for x in undescribed(t.input_schema, t.name)
+    ] == []
 
 
 # -- the endpoint ---------------------------------------------------------------
@@ -533,3 +611,24 @@ async def test_lifespan_can_run_twice():
     for _ in range(2):
         async with endpoint.run():
             pass
+
+
+def test_a_long_list_of_an_answer_is_cut_with_its_total():
+    paths = [f"{i}" + "x" * 1000 for i in range(100)]
+    out = json.loads(answers.first_of({"id": 1, "awaiting_paths": paths}, "awaiting_paths"))
+    kept = out["awaiting_paths"]
+    assert kept == paths[: len(kept)] and 0 < len(kept) < 100
+    assert out["awaiting_paths_total"] == 100 and len(json.dumps(out)) <= 50_000
+
+
+async def test_guide_errors_say_what_to_do(app, rest, make_key):
+    _, h = await make_key()
+    _, vid = await make_model(rest, h)
+    async with connect(app, h) as client:
+        _, error = await call(client, "get_assembly_guide", version_id=vid)
+        assert "update_assembly_guide" in error["next"]
+        bad = {"operations": [{"op": "nope"}]}
+        _, error = await call(
+            client, "update_assembly_guide", version_id=vid, changes=bad, expected_version=0
+        )
+        assert error["next"].startswith("nothing was saved")

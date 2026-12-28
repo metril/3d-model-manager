@@ -81,7 +81,8 @@ def _processing(file: File) -> None:
         raise OpError(
             status.HTTP_409_CONFLICT,
             "processing",
-            f"{file.rel_path!r} is waiting to be stored: try again once get_version shows it ready",
+            f"{file.rel_path!r} is not stored yet: try once more in a minute; if it is still "
+            "refused, tell the person, as storing it may be stuck or have failed",
         )
 
 
