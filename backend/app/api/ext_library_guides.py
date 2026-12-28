@@ -128,7 +128,8 @@ async def list_hardware(
     response_model=HardwareAddOut,
     summary="Add hardware",
     description="Adds common parts to the shared catalogue. Each entry answers added, exists or "
-    "invalid. The key needs both the library and the inventory scope.",
+    "invalid, or limited when over the hourly limit. The key needs both the library and the "
+    "inventory scope.",
     response_description="One result per entry.",
     responses=errors({403: "The key needs the library and inventory scopes."}),
     openapi_extra={

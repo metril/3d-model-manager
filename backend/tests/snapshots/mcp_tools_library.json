@@ -1154,14 +1154,10 @@
   "name": "get_assembly_image"
  },
  {
-  "annotations": {
-   "destructiveHint": false,
-   "idempotentHint": true,
-   "openWorldHint": false,
-   "readOnlyHint": true
-  },
+  "name": "get_assembly_guide",
   "description": "A version's assembly guide: notes, printed and bought parts, tools, steps, warnings, and its version number for set_assembly_guide. Error code no_guide means there is none yet.",
   "inputSchema": {
+   "type": "object",
    "properties": {
     "version_id": {
      "type": "integer"
@@ -1169,18 +1165,32 @@
    },
    "required": [
     "version_id"
-   ],
-   "type": "object"
+   ]
   },
-  "name": "get_assembly_guide",
   "outputSchema": {
    "$defs": {
     "GuideAction": {
      "additionalProperties": false,
      "properties": {
+      "id": {
+       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+       "type": "string"
+      },
+      "text": {
+       "maxLength": 5000,
+       "minLength": 1,
+       "type": "string"
+      },
       "adds": {
        "items": {
         "$ref": "#/$defs/GuideAdd"
+       },
+       "maxItems": 100,
+       "type": "array"
+      },
+      "moves": {
+       "items": {
+        "$ref": "#/$defs/GuideMove"
        },
        "maxItems": 100,
        "type": "array"
@@ -1195,22 +1205,6 @@
         }
        ],
        "default": null
-      },
-      "id": {
-       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-       "type": "string"
-      },
-      "moves": {
-       "items": {
-        "$ref": "#/$defs/GuideMove"
-       },
-       "maxItems": 100,
-       "type": "array"
-      },
-      "text": {
-       "maxLength": 5000,
-       "minLength": 1,
-       "type": "string"
       }
      },
      "required": [
@@ -1265,12 +1259,17 @@
        "minItems": 3,
        "type": "array"
       },
-      "distance": {
+      "up": {
        "anyOf": [
         {
-         "exclusiveMinimum": 0,
-         "maximum": 10000000.0,
-         "type": "number"
+         "items": {
+          "maximum": 100000,
+          "minimum": -100000,
+          "type": "number"
+         },
+         "maxItems": 3,
+         "minItems": 3,
+         "type": "array"
         },
         {
          "type": "null"
@@ -1296,17 +1295,12 @@
        ],
        "default": null
       },
-      "up": {
+      "distance": {
        "anyOf": [
         {
-         "items": {
-          "maximum": 100000,
-          "minimum": -100000,
-          "type": "number"
-         },
-         "maxItems": 3,
-         "minItems": 3,
-         "type": "array"
+         "exclusiveMinimum": 0,
+         "maximum": 10000000.0,
+         "type": "number"
         },
         {
          "type": "null"
@@ -1357,29 +1351,9 @@
     "GuideItemOut": {
      "additionalProperties": false,
      "properties": {
-      "details": {
-       "anyOf": [
-        {
-         "maxLength": 500,
-         "minLength": 0,
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "hardware": {
-       "anyOf": [
-        {
-         "$ref": "#/$defs/HardwareOut"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
+      "id": {
+       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+       "type": "string"
       },
       "hardware_id": {
        "anyOf": [
@@ -1394,10 +1368,6 @@
        ],
        "default": null
       },
-      "id": {
-       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-       "type": "string"
-      },
       "name": {
        "anyOf": [
         {
@@ -1411,10 +1381,10 @@
        ],
        "default": null
       },
-      "notes": {
+      "details": {
        "anyOf": [
         {
-         "maxLength": 2000,
+         "maxLength": 500,
          "minLength": 0,
          "type": "string"
         },
@@ -1467,6 +1437,30 @@
         }
        ],
        "default": null
+      },
+      "notes": {
+       "anyOf": [
+        {
+         "maxLength": 2000,
+         "minLength": 0,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "hardware": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/HardwareOut"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
       }
      },
      "required": [
@@ -1482,21 +1476,6 @@
       "component": {
        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
        "type": "string"
-      },
-      "path": {
-       "items": {
-        "items": {
-         "maximum": 100000,
-         "minimum": -100000,
-         "type": "number"
-        },
-        "maxItems": 3,
-        "minItems": 3,
-        "type": "array"
-       },
-       "maxItems": 10,
-       "minItems": 2,
-       "type": "array"
       },
       "placements": {
        "anyOf": [
@@ -1515,6 +1494,21 @@
         }
        ],
        "default": null
+      },
+      "path": {
+       "items": {
+        "items": {
+         "maximum": 100000,
+         "minimum": -100000,
+         "type": "number"
+        },
+        "maxItems": 3,
+        "minItems": 3,
+        "type": "array"
+       },
+       "maxItems": 10,
+       "minItems": 2,
+       "type": "array"
       }
      },
      "required": [
@@ -1531,15 +1525,15 @@
        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
        "type": "string"
       },
+      "title": {
+       "maxLength": 200,
+       "minLength": 1,
+       "type": "string"
+      },
       "text": {
        "default": "",
        "maxLength": 10000,
        "minLength": 0,
-       "type": "string"
-      },
-      "title": {
-       "maxLength": 200,
-       "minLength": 1,
        "type": "string"
       }
      },
@@ -1553,33 +1547,22 @@
     "GuidePartOut": {
      "additionalProperties": false,
      "properties": {
-      "color": {
-       "anyOf": [
-        {
-         "maxLength": 100,
-         "minLength": 0,
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "file_id": {
-       "anyOf": [
-        {
-         "type": "integer"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
       "id": {
        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
        "type": "string"
+      },
+      "name": {
+       "maxLength": 200,
+       "minLength": 1,
+       "type": "string"
+      },
+      "ref": {
+       "$ref": "#/$defs/Ref"
+      },
+      "quantity": {
+       "maximum": 10000,
+       "minimum": 1,
+       "type": "integer"
       },
       "material": {
        "anyOf": [
@@ -1594,10 +1577,18 @@
        ],
        "default": null
       },
-      "name": {
-       "maxLength": 200,
-       "minLength": 1,
-       "type": "string"
+      "color": {
+       "anyOf": [
+        {
+         "maxLength": 100,
+         "minLength": 0,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
       },
       "print_notes": {
        "anyOf": [
@@ -1612,14 +1603,6 @@
        ],
        "default": null
       },
-      "quantity": {
-       "maximum": 10000,
-       "minimum": 1,
-       "type": "integer"
-      },
-      "ref": {
-       "$ref": "#/$defs/Ref"
-      },
       "status": {
        "enum": [
         "ok",
@@ -1628,6 +1611,17 @@
         "pending"
        ],
        "type": "string"
+      },
+      "file_id": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
       }
      },
      "required": [
@@ -1663,6 +1657,11 @@
     "GuidePhoto": {
      "additionalProperties": false,
      "properties": {
+      "path": {
+       "maxLength": 1024,
+       "minLength": 1,
+       "type": "string"
+      },
       "caption": {
        "anyOf": [
         {
@@ -1675,11 +1674,6 @@
         }
        ],
        "default": null
-      },
-      "path": {
-       "maxLength": 1024,
-       "minLength": 1,
-       "type": "string"
       }
      },
      "required": [
@@ -1695,17 +1689,17 @@
        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
        "type": "string"
       },
+      "title": {
+       "maxLength": 200,
+       "minLength": 1,
+       "type": "string"
+      },
       "steps": {
        "items": {
         "$ref": "#/$defs/GuideStep"
        },
        "maxItems": 300,
        "type": "array"
-      },
-      "title": {
-       "maxLength": 200,
-       "minLength": 1,
-       "type": "string"
       }
      },
      "required": [
@@ -1718,12 +1712,40 @@
     "GuideStep": {
      "additionalProperties": false,
      "properties": {
-      "actions": {
-       "items": {
-        "$ref": "#/$defs/GuideAction"
-       },
-       "maxItems": 50,
-       "type": "array"
+      "id": {
+       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+       "type": "string"
+      },
+      "title": {
+       "maxLength": 200,
+       "minLength": 1,
+       "type": "string"
+      },
+      "text": {
+       "anyOf": [
+        {
+         "maxLength": 10000,
+         "minLength": 0,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "minutes": {
+       "anyOf": [
+        {
+         "maximum": 10000,
+         "minimum": 0,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
       },
       "difficulty": {
        "anyOf": [
@@ -1741,35 +1763,13 @@
        ],
        "default": null
       },
-      "hardware": {
+      "warnings": {
        "items": {
-        "$ref": "#/$defs/GuideHardwareUse"
+        "maxLength": 1000,
+        "minLength": 1,
+        "type": "string"
        },
-       "maxItems": 100,
-       "type": "array"
-      },
-      "id": {
-       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-       "type": "string"
-      },
-      "minutes": {
-       "anyOf": [
-        {
-         "maximum": 10000,
-         "minimum": 0,
-         "type": "integer"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "parts": {
-       "items": {
-        "$ref": "#/$defs/GuidePartUse"
-       },
-       "maxItems": 100,
+       "maxItems": 20,
        "type": "array"
       },
       "photos": {
@@ -1779,31 +1779,25 @@
        "maxItems": 20,
        "type": "array"
       },
-      "text": {
-       "anyOf": [
-        {
-         "maxLength": 10000,
-         "minLength": 0,
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "title": {
-       "maxLength": 200,
-       "minLength": 1,
-       "type": "string"
-      },
-      "warnings": {
+      "hardware": {
        "items": {
-        "maxLength": 1000,
-        "minLength": 1,
-        "type": "string"
+        "$ref": "#/$defs/GuideHardwareUse"
        },
-       "maxItems": 20,
+       "maxItems": 100,
+       "type": "array"
+      },
+      "parts": {
+       "items": {
+        "$ref": "#/$defs/GuidePartUse"
+       },
+       "maxItems": 100,
+       "type": "array"
+      },
+      "actions": {
+       "items": {
+        "$ref": "#/$defs/GuideAction"
+       },
+       "maxItems": 50,
        "type": "array"
       }
      },
@@ -1859,7 +1853,8 @@
         "file_changed",
         "photo_missing",
         "component_missing",
-        "component_unused"
+        "component_unused",
+        "more"
        ],
        "type": "string"
       },
@@ -1880,21 +1875,8 @@
     },
     "HardwareOut": {
      "properties": {
-      "added_by_ai": {
-       "type": "boolean"
-      },
-      "brand": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ]
-      },
-      "builtin": {
-       "type": "boolean"
+      "id": {
+       "type": "integer"
       },
       "category": {
        "enum": [
@@ -1908,23 +1890,24 @@
        ],
        "type": "string"
       },
-      "hole_mm": {
+      "spec": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "name": {
+       "type": "string"
+      },
+      "standard": {
        "anyOf": [
         {
-         "type": "number"
+         "type": "string"
         },
         {
          "type": "null"
         }
        ]
       },
-      "id": {
-       "type": "integer"
-      },
-      "name": {
-       "type": "string"
-      },
-      "notes": {
+      "brand": {
        "anyOf": [
         {
          "type": "string"
@@ -1944,11 +1927,17 @@
         }
        ]
       },
-      "spec": {
-       "additionalProperties": true,
-       "type": "object"
+      "hole_mm": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
       },
-      "standard": {
+      "notes": {
        "anyOf": [
         {
          "type": "string"
@@ -1957,6 +1946,12 @@
          "type": "null"
         }
        ]
+      },
+      "added_by_ai": {
+       "type": "boolean"
+      },
+      "builtin": {
+       "type": "boolean"
       }
      },
      "required": [
@@ -1978,6 +1973,11 @@
     "Ref": {
      "additionalProperties": false,
      "properties": {
+      "path": {
+       "maxLength": 1024,
+       "minLength": 1,
+       "type": "string"
+      },
       "part": {
        "anyOf": [
         {
@@ -1990,11 +1990,6 @@
         }
        ],
        "default": null
-      },
-      "path": {
-       "maxLength": 1024,
-       "minLength": 1,
-       "type": "string"
       }
      },
      "required": [
@@ -2005,39 +2000,6 @@
     },
     "WarningWhere": {
      "properties": {
-      "action": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "item": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "part": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
       "section": {
        "anyOf": [
         {
@@ -2059,6 +2021,39 @@
         }
        ],
        "default": null
+      },
+      "action": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "part": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "item": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
       }
      },
      "title": "WarningWhere",
@@ -2066,14 +2061,11 @@
     }
    },
    "properties": {
-    "can_edit": {
-     "type": "boolean"
+    "version": {
+     "type": "integer"
     },
-    "items": {
-     "items": {
-      "$ref": "#/$defs/GuideItemOut"
-     },
-     "type": "array"
+    "revision_id": {
+     "type": "integer"
     },
     "notes": {
      "items": {
@@ -2087,12 +2079,9 @@
      },
      "type": "array"
     },
-    "revision_id": {
-     "type": "integer"
-    },
-    "sections": {
+    "items": {
      "items": {
-      "$ref": "#/$defs/GuideSection"
+      "$ref": "#/$defs/GuideItemOut"
      },
      "type": "array"
     },
@@ -2102,14 +2091,20 @@
      },
      "type": "array"
     },
-    "version": {
-     "type": "integer"
+    "sections": {
+     "items": {
+      "$ref": "#/$defs/GuideSection"
+     },
+     "type": "array"
     },
     "warnings": {
      "items": {
       "$ref": "#/$defs/GuideWarning"
      },
      "type": "array"
+    },
+    "can_edit": {
+     "type": "boolean"
     }
    },
    "required": [
@@ -2125,6 +2120,12 @@
    ],
    "title": "GuideOut",
    "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": true,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
   }
  },
  {
@@ -3646,34 +3647,106 @@
   }
  },
  {
-  "annotations": {
-   "destructiveHint": false,
-   "idempotentHint": true,
-   "openWorldHint": false,
-   "readOnlyHint": false
-  },
+  "name": "set_assembly_guide",
   "description": "Save an assembly guide with its parts list, replacing the whole guide of the current version: call get_assembly_guide first. expected_version is the version you read, 0 to create. Parts point at files; actions name components of the assembly. Fix the returned warnings.",
   "inputSchema": {
+   "type": "object",
    "properties": {
-    "expected_version": {
+    "version_id": {
      "type": "integer"
     },
     "guide": {
      "additionalProperties": false,
      "properties": {
-      "accept_changed": {
-       "default": false,
-       "title": "Accept Changed",
-       "type": "boolean"
-      },
-      "items": {
+      "notes": {
        "items": {
         "additionalProperties": false,
         "properties": {
-         "details": {
+         "id": {
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+         },
+         "title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+         },
+         "text": {
+          "default": "",
+          "maxLength": 10000,
+          "minLength": 0,
+          "title": "Text",
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "title"
+        ],
+        "title": "GuideNote",
+        "type": "object"
+       },
+       "maxItems": 30,
+       "title": "Notes",
+       "type": "array"
+      },
+      "parts": {
+       "items": {
+        "additionalProperties": false,
+        "properties": {
+         "id": {
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+         },
+         "name": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+         },
+         "ref": {
+          "additionalProperties": false,
+          "properties": {
+           "path": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+           },
+           "part": {
+            "anyOf": [
+             {
+              "maxLength": 500,
+              "minLength": 1,
+              "type": "string"
+             },
+             {
+              "type": "null"
+             }
+            ],
+            "default": null,
+            "title": "Part"
+           }
+          },
+          "required": [
+           "path"
+          ],
+          "title": "Ref",
+          "type": "object"
+         },
+         "quantity": {
+          "maximum": 10000,
+          "minimum": 1,
+          "title": "Quantity",
+          "type": "integer"
+         },
+         "material": {
           "anyOf": [
            {
-            "maxLength": 500,
+            "maxLength": 100,
             "minLength": 0,
             "type": "string"
            },
@@ -3682,7 +3755,58 @@
            }
           ],
           "default": null,
-          "title": "Details"
+          "title": "Material"
+         },
+         "color": {
+          "anyOf": [
+           {
+            "maxLength": 100,
+            "minLength": 0,
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "title": "Color"
+         },
+         "print_notes": {
+          "anyOf": [
+           {
+            "maxLength": 2000,
+            "minLength": 0,
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "title": "Print Notes"
+         }
+        },
+        "required": [
+         "id",
+         "name",
+         "ref",
+         "quantity"
+        ],
+        "title": "GuidePart",
+        "type": "object"
+       },
+       "maxItems": 500,
+       "title": "Parts",
+       "type": "array"
+      },
+      "items": {
+       "items": {
+        "additionalProperties": false,
+        "properties": {
+         "id": {
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
          },
          "hardware_id": {
           "anyOf": [
@@ -3698,11 +3822,6 @@
           "default": null,
           "title": "Hardware Id"
          },
-         "id": {
-          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-          "title": "Id",
-          "type": "string"
-         },
          "name": {
           "anyOf": [
            {
@@ -3717,10 +3836,10 @@
           "default": null,
           "title": "Name"
          },
-         "notes": {
+         "details": {
           "anyOf": [
            {
-            "maxLength": 2000,
+            "maxLength": 500,
             "minLength": 0,
             "type": "string"
            },
@@ -3729,7 +3848,7 @@
            }
           ],
           "default": null,
-          "title": "Notes"
+          "title": "Details"
          },
          "quantity": {
           "exclusiveMinimum": 0,
@@ -3778,97 +3897,8 @@
           ],
           "default": null,
           "title": "Url"
-         }
-        },
-        "required": [
-         "id",
-         "quantity"
-        ],
-        "title": "GuideItem",
-        "type": "object"
-       },
-       "maxItems": 500,
-       "title": "Items",
-       "type": "array"
-      },
-      "notes": {
-       "items": {
-        "additionalProperties": false,
-        "properties": {
-         "id": {
-          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-          "title": "Id",
-          "type": "string"
          },
-         "text": {
-          "default": "",
-          "maxLength": 10000,
-          "minLength": 0,
-          "title": "Text",
-          "type": "string"
-         },
-         "title": {
-          "maxLength": 200,
-          "minLength": 1,
-          "title": "Title",
-          "type": "string"
-         }
-        },
-        "required": [
-         "id",
-         "title"
-        ],
-        "title": "GuideNote",
-        "type": "object"
-       },
-       "maxItems": 30,
-       "title": "Notes",
-       "type": "array"
-      },
-      "parts": {
-       "items": {
-        "additionalProperties": false,
-        "properties": {
-         "color": {
-          "anyOf": [
-           {
-            "maxLength": 100,
-            "minLength": 0,
-            "type": "string"
-           },
-           {
-            "type": "null"
-           }
-          ],
-          "default": null,
-          "title": "Color"
-         },
-         "id": {
-          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-          "title": "Id",
-          "type": "string"
-         },
-         "material": {
-          "anyOf": [
-           {
-            "maxLength": 100,
-            "minLength": 0,
-            "type": "string"
-           },
-           {
-            "type": "null"
-           }
-          ],
-          "default": null,
-          "title": "Material"
-         },
-         "name": {
-          "maxLength": 200,
-          "minLength": 1,
-          "title": "Name",
-          "type": "string"
-         },
-         "print_notes": {
+         "notes": {
           "anyOf": [
            {
             "maxLength": 2000,
@@ -3880,471 +3910,18 @@
            }
           ],
           "default": null,
-          "title": "Print Notes"
-         },
-         "quantity": {
-          "maximum": 10000,
-          "minimum": 1,
-          "title": "Quantity",
-          "type": "integer"
-         },
-         "ref": {
-          "additionalProperties": false,
-          "properties": {
-           "part": {
-            "anyOf": [
-             {
-              "maxLength": 500,
-              "minLength": 1,
-              "type": "string"
-             },
-             {
-              "type": "null"
-             }
-            ],
-            "default": null,
-            "title": "Part"
-           },
-           "path": {
-            "maxLength": 1024,
-            "minLength": 1,
-            "title": "Path",
-            "type": "string"
-           }
-          },
-          "required": [
-           "path"
-          ],
-          "title": "Ref",
-          "type": "object"
+          "title": "Notes"
          }
         },
         "required": [
          "id",
-         "name",
-         "ref",
          "quantity"
         ],
-        "title": "GuidePart",
+        "title": "GuideItem",
         "type": "object"
        },
        "maxItems": 500,
-       "title": "Parts",
-       "type": "array"
-      },
-      "sections": {
-       "items": {
-        "additionalProperties": false,
-        "properties": {
-         "id": {
-          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-          "title": "Id",
-          "type": "string"
-         },
-         "steps": {
-          "items": {
-           "additionalProperties": false,
-           "properties": {
-            "actions": {
-             "items": {
-              "additionalProperties": false,
-              "properties": {
-               "adds": {
-                "items": {
-                 "additionalProperties": false,
-                 "properties": {
-                  "component": {
-                   "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-                   "title": "Component",
-                   "type": "string"
-                  },
-                  "placements": {
-                   "anyOf": [
-                    {
-                     "items": {
-                      "exclusiveMaximum": 2000,
-                      "minimum": 0,
-                      "type": "integer"
-                     },
-                     "maxItems": 2000,
-                     "minItems": 1,
-                     "type": "array"
-                    },
-                    {
-                     "type": "null"
-                    }
-                   ],
-                   "default": null,
-                   "title": "Placements"
-                  }
-                 },
-                 "required": [
-                  "component"
-                 ],
-                 "title": "GuideAdd",
-                 "type": "object"
-                },
-                "maxItems": 100,
-                "title": "Adds",
-                "type": "array"
-               },
-               "camera": {
-                "anyOf": [
-                 {
-                  "additionalProperties": false,
-                  "properties": {
-                   "direction": {
-                    "items": {
-                     "maximum": 100000,
-                     "minimum": -100000,
-                     "type": "number"
-                    },
-                    "maxItems": 3,
-                    "minItems": 3,
-                    "title": "Direction",
-                    "type": "array"
-                   },
-                   "distance": {
-                    "anyOf": [
-                     {
-                      "exclusiveMinimum": 0,
-                      "maximum": 10000000.0,
-                      "type": "number"
-                     },
-                     {
-                      "type": "null"
-                     }
-                    ],
-                    "default": null,
-                    "title": "Distance"
-                   },
-                   "target": {
-                    "anyOf": [
-                     {
-                      "items": {
-                       "maximum": 100000,
-                       "minimum": -100000,
-                       "type": "number"
-                      },
-                      "maxItems": 3,
-                      "minItems": 3,
-                      "type": "array"
-                     },
-                     {
-                      "type": "null"
-                     }
-                    ],
-                    "default": null,
-                    "title": "Target"
-                   },
-                   "up": {
-                    "anyOf": [
-                     {
-                      "items": {
-                       "maximum": 100000,
-                       "minimum": -100000,
-                       "type": "number"
-                      },
-                      "maxItems": 3,
-                      "minItems": 3,
-                      "type": "array"
-                     },
-                     {
-                      "type": "null"
-                     }
-                    ],
-                    "default": null,
-                    "title": "Up"
-                   }
-                  },
-                  "required": [
-                   "direction"
-                  ],
-                  "title": "GuideCamera",
-                  "type": "object"
-                 },
-                 {
-                  "type": "null"
-                 }
-                ],
-                "default": null
-               },
-               "id": {
-                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-                "title": "Id",
-                "type": "string"
-               },
-               "moves": {
-                "items": {
-                 "additionalProperties": false,
-                 "properties": {
-                  "component": {
-                   "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-                   "title": "Component",
-                   "type": "string"
-                  },
-                  "path": {
-                   "items": {
-                    "items": {
-                     "maximum": 100000,
-                     "minimum": -100000,
-                     "type": "number"
-                    },
-                    "maxItems": 3,
-                    "minItems": 3,
-                    "type": "array"
-                   },
-                   "maxItems": 10,
-                   "minItems": 2,
-                   "title": "Path",
-                   "type": "array"
-                  },
-                  "placements": {
-                   "anyOf": [
-                    {
-                     "items": {
-                      "exclusiveMaximum": 2000,
-                      "minimum": 0,
-                      "type": "integer"
-                     },
-                     "maxItems": 2000,
-                     "minItems": 1,
-                     "type": "array"
-                    },
-                    {
-                     "type": "null"
-                    }
-                   ],
-                   "default": null,
-                   "title": "Placements"
-                  }
-                 },
-                 "required": [
-                  "component",
-                  "path"
-                 ],
-                 "title": "GuideMove",
-                 "type": "object"
-                },
-                "maxItems": 100,
-                "title": "Moves",
-                "type": "array"
-               },
-               "text": {
-                "maxLength": 5000,
-                "minLength": 1,
-                "title": "Text",
-                "type": "string"
-               }
-              },
-              "required": [
-               "id",
-               "text"
-              ],
-              "title": "GuideAction",
-              "type": "object"
-             },
-             "maxItems": 50,
-             "title": "Actions",
-             "type": "array"
-            },
-            "difficulty": {
-             "anyOf": [
-              {
-               "enum": [
-                "easy",
-                "medium",
-                "hard"
-               ],
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
-             ],
-             "default": null,
-             "title": "Difficulty"
-            },
-            "hardware": {
-             "items": {
-              "additionalProperties": false,
-              "properties": {
-               "item": {
-                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-                "title": "Item",
-                "type": "string"
-               },
-               "quantity": {
-                "exclusiveMinimum": 0,
-                "maximum": 100000,
-                "title": "Quantity",
-                "type": "number"
-               },
-               "where": {
-                "anyOf": [
-                 {
-                  "maxLength": 500,
-                  "minLength": 0,
-                  "type": "string"
-                 },
-                 {
-                  "type": "null"
-                 }
-                ],
-                "default": null,
-                "title": "Where"
-               }
-              },
-              "required": [
-               "item",
-               "quantity"
-              ],
-              "title": "GuideHardwareUse",
-              "type": "object"
-             },
-             "maxItems": 100,
-             "title": "Hardware",
-             "type": "array"
-            },
-            "id": {
-             "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-             "title": "Id",
-             "type": "string"
-            },
-            "minutes": {
-             "anyOf": [
-              {
-               "maximum": 10000,
-               "minimum": 0,
-               "type": "integer"
-              },
-              {
-               "type": "null"
-              }
-             ],
-             "default": null,
-             "title": "Minutes"
-            },
-            "parts": {
-             "items": {
-              "additionalProperties": false,
-              "properties": {
-               "part": {
-                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-                "title": "Part",
-                "type": "string"
-               },
-               "quantity": {
-                "maximum": 10000,
-                "minimum": 1,
-                "title": "Quantity",
-                "type": "integer"
-               }
-              },
-              "required": [
-               "part",
-               "quantity"
-              ],
-              "title": "GuidePartUse",
-              "type": "object"
-             },
-             "maxItems": 100,
-             "title": "Parts",
-             "type": "array"
-            },
-            "photos": {
-             "items": {
-              "additionalProperties": false,
-              "properties": {
-               "caption": {
-                "anyOf": [
-                 {
-                  "maxLength": 500,
-                  "minLength": 0,
-                  "type": "string"
-                 },
-                 {
-                  "type": "null"
-                 }
-                ],
-                "default": null,
-                "title": "Caption"
-               },
-               "path": {
-                "maxLength": 1024,
-                "minLength": 1,
-                "title": "Path",
-                "type": "string"
-               }
-              },
-              "required": [
-               "path"
-              ],
-              "title": "GuidePhoto",
-              "type": "object"
-             },
-             "maxItems": 20,
-             "title": "Photos",
-             "type": "array"
-            },
-            "text": {
-             "anyOf": [
-              {
-               "maxLength": 10000,
-               "minLength": 0,
-               "type": "string"
-              },
-              {
-               "type": "null"
-              }
-             ],
-             "default": null,
-             "title": "Text"
-            },
-            "title": {
-             "maxLength": 200,
-             "minLength": 1,
-             "title": "Title",
-             "type": "string"
-            },
-            "warnings": {
-             "items": {
-              "maxLength": 1000,
-              "minLength": 1,
-              "type": "string"
-             },
-             "maxItems": 20,
-             "title": "Warnings",
-             "type": "array"
-            }
-           },
-           "required": [
-            "id",
-            "title"
-           ],
-           "title": "GuideStep",
-           "type": "object"
-          },
-          "maxItems": 300,
-          "title": "Steps",
-          "type": "array"
-         },
-         "title": {
-          "maxLength": 200,
-          "minLength": 1,
-          "title": "Title",
-          "type": "string"
-         }
-        },
-        "required": [
-         "id",
-         "title"
-        ],
-        "title": "GuideSection",
-        "type": "object"
-       },
-       "maxItems": 50,
-       "title": "Sections",
+       "title": "Items",
        "type": "array"
       },
       "tools": {
@@ -4387,12 +3964,432 @@
        "maxItems": 100,
        "title": "Tools",
        "type": "array"
+      },
+      "sections": {
+       "items": {
+        "additionalProperties": false,
+        "properties": {
+         "id": {
+          "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+         },
+         "title": {
+          "maxLength": 200,
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+         },
+         "steps": {
+          "items": {
+           "additionalProperties": false,
+           "properties": {
+            "id": {
+             "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+             "title": "Id",
+             "type": "string"
+            },
+            "title": {
+             "maxLength": 200,
+             "minLength": 1,
+             "title": "Title",
+             "type": "string"
+            },
+            "text": {
+             "anyOf": [
+              {
+               "maxLength": 10000,
+               "minLength": 0,
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null,
+             "title": "Text"
+            },
+            "minutes": {
+             "anyOf": [
+              {
+               "maximum": 10000,
+               "minimum": 0,
+               "type": "integer"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null,
+             "title": "Minutes"
+            },
+            "difficulty": {
+             "anyOf": [
+              {
+               "enum": [
+                "easy",
+                "medium",
+                "hard"
+               ],
+               "type": "string"
+              },
+              {
+               "type": "null"
+              }
+             ],
+             "default": null,
+             "title": "Difficulty"
+            },
+            "warnings": {
+             "items": {
+              "maxLength": 1000,
+              "minLength": 1,
+              "type": "string"
+             },
+             "maxItems": 20,
+             "title": "Warnings",
+             "type": "array"
+            },
+            "photos": {
+             "items": {
+              "additionalProperties": false,
+              "properties": {
+               "path": {
+                "maxLength": 1024,
+                "minLength": 1,
+                "title": "Path",
+                "type": "string"
+               },
+               "caption": {
+                "anyOf": [
+                 {
+                  "maxLength": 500,
+                  "minLength": 0,
+                  "type": "string"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ],
+                "default": null,
+                "title": "Caption"
+               }
+              },
+              "required": [
+               "path"
+              ],
+              "title": "GuidePhoto",
+              "type": "object"
+             },
+             "maxItems": 20,
+             "title": "Photos",
+             "type": "array"
+            },
+            "hardware": {
+             "items": {
+              "additionalProperties": false,
+              "properties": {
+               "item": {
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                "title": "Item",
+                "type": "string"
+               },
+               "quantity": {
+                "exclusiveMinimum": 0,
+                "maximum": 100000,
+                "title": "Quantity",
+                "type": "number"
+               },
+               "where": {
+                "anyOf": [
+                 {
+                  "maxLength": 500,
+                  "minLength": 0,
+                  "type": "string"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ],
+                "default": null,
+                "title": "Where"
+               }
+              },
+              "required": [
+               "item",
+               "quantity"
+              ],
+              "title": "GuideHardwareUse",
+              "type": "object"
+             },
+             "maxItems": 100,
+             "title": "Hardware",
+             "type": "array"
+            },
+            "parts": {
+             "items": {
+              "additionalProperties": false,
+              "properties": {
+               "part": {
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                "title": "Part",
+                "type": "string"
+               },
+               "quantity": {
+                "maximum": 10000,
+                "minimum": 1,
+                "title": "Quantity",
+                "type": "integer"
+               }
+              },
+              "required": [
+               "part",
+               "quantity"
+              ],
+              "title": "GuidePartUse",
+              "type": "object"
+             },
+             "maxItems": 100,
+             "title": "Parts",
+             "type": "array"
+            },
+            "actions": {
+             "items": {
+              "additionalProperties": false,
+              "properties": {
+               "id": {
+                "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                "title": "Id",
+                "type": "string"
+               },
+               "text": {
+                "maxLength": 5000,
+                "minLength": 1,
+                "title": "Text",
+                "type": "string"
+               },
+               "adds": {
+                "items": {
+                 "additionalProperties": false,
+                 "properties": {
+                  "component": {
+                   "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                   "title": "Component",
+                   "type": "string"
+                  },
+                  "placements": {
+                   "anyOf": [
+                    {
+                     "items": {
+                      "exclusiveMaximum": 2000,
+                      "minimum": 0,
+                      "type": "integer"
+                     },
+                     "maxItems": 2000,
+                     "minItems": 1,
+                     "type": "array"
+                    },
+                    {
+                     "type": "null"
+                    }
+                   ],
+                   "default": null,
+                   "title": "Placements"
+                  }
+                 },
+                 "required": [
+                  "component"
+                 ],
+                 "title": "GuideAdd",
+                 "type": "object"
+                },
+                "maxItems": 100,
+                "title": "Adds",
+                "type": "array"
+               },
+               "moves": {
+                "items": {
+                 "additionalProperties": false,
+                 "properties": {
+                  "component": {
+                   "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                   "title": "Component",
+                   "type": "string"
+                  },
+                  "placements": {
+                   "anyOf": [
+                    {
+                     "items": {
+                      "exclusiveMaximum": 2000,
+                      "minimum": 0,
+                      "type": "integer"
+                     },
+                     "maxItems": 2000,
+                     "minItems": 1,
+                     "type": "array"
+                    },
+                    {
+                     "type": "null"
+                    }
+                   ],
+                   "default": null,
+                   "title": "Placements"
+                  },
+                  "path": {
+                   "items": {
+                    "items": {
+                     "maximum": 100000,
+                     "minimum": -100000,
+                     "type": "number"
+                    },
+                    "maxItems": 3,
+                    "minItems": 3,
+                    "type": "array"
+                   },
+                   "maxItems": 10,
+                   "minItems": 2,
+                   "title": "Path",
+                   "type": "array"
+                  }
+                 },
+                 "required": [
+                  "component",
+                  "path"
+                 ],
+                 "title": "GuideMove",
+                 "type": "object"
+                },
+                "maxItems": 100,
+                "title": "Moves",
+                "type": "array"
+               },
+               "camera": {
+                "anyOf": [
+                 {
+                  "additionalProperties": false,
+                  "properties": {
+                   "direction": {
+                    "items": {
+                     "maximum": 100000,
+                     "minimum": -100000,
+                     "type": "number"
+                    },
+                    "maxItems": 3,
+                    "minItems": 3,
+                    "title": "Direction",
+                    "type": "array"
+                   },
+                   "up": {
+                    "anyOf": [
+                     {
+                      "items": {
+                       "maximum": 100000,
+                       "minimum": -100000,
+                       "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                     },
+                     {
+                      "type": "null"
+                     }
+                    ],
+                    "default": null,
+                    "title": "Up"
+                   },
+                   "target": {
+                    "anyOf": [
+                     {
+                      "items": {
+                       "maximum": 100000,
+                       "minimum": -100000,
+                       "type": "number"
+                      },
+                      "maxItems": 3,
+                      "minItems": 3,
+                      "type": "array"
+                     },
+                     {
+                      "type": "null"
+                     }
+                    ],
+                    "default": null,
+                    "title": "Target"
+                   },
+                   "distance": {
+                    "anyOf": [
+                     {
+                      "exclusiveMinimum": 0,
+                      "maximum": 10000000.0,
+                      "type": "number"
+                     },
+                     {
+                      "type": "null"
+                     }
+                    ],
+                    "default": null,
+                    "title": "Distance"
+                   }
+                  },
+                  "required": [
+                   "direction"
+                  ],
+                  "title": "GuideCamera",
+                  "type": "object"
+                 },
+                 {
+                  "type": "null"
+                 }
+                ],
+                "default": null
+               }
+              },
+              "required": [
+               "id",
+               "text"
+              ],
+              "title": "GuideAction",
+              "type": "object"
+             },
+             "maxItems": 50,
+             "title": "Actions",
+             "type": "array"
+            }
+           },
+           "required": [
+            "id",
+            "title"
+           ],
+           "title": "GuideStep",
+           "type": "object"
+          },
+          "maxItems": 300,
+          "title": "Steps",
+          "type": "array"
+         }
+        },
+        "required": [
+         "id",
+         "title"
+        ],
+        "title": "GuideSection",
+        "type": "object"
+       },
+       "maxItems": 50,
+       "title": "Sections",
+       "type": "array"
+      },
+      "accept_changed": {
+       "default": false,
+       "title": "Accept Changed",
+       "type": "boolean"
       }
      },
      "title": "GuideIn",
      "type": "object"
     },
-    "version_id": {
+    "expected_version": {
      "type": "integer"
     }
    },
@@ -4400,18 +4397,32 @@
     "version_id",
     "guide",
     "expected_version"
-   ],
-   "type": "object"
+   ]
   },
-  "name": "set_assembly_guide",
   "outputSchema": {
    "$defs": {
     "GuideAction": {
      "additionalProperties": false,
      "properties": {
+      "id": {
+       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+       "type": "string"
+      },
+      "text": {
+       "maxLength": 5000,
+       "minLength": 1,
+       "type": "string"
+      },
       "adds": {
        "items": {
         "$ref": "#/$defs/GuideAdd"
+       },
+       "maxItems": 100,
+       "type": "array"
+      },
+      "moves": {
+       "items": {
+        "$ref": "#/$defs/GuideMove"
        },
        "maxItems": 100,
        "type": "array"
@@ -4426,22 +4437,6 @@
         }
        ],
        "default": null
-      },
-      "id": {
-       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-       "type": "string"
-      },
-      "moves": {
-       "items": {
-        "$ref": "#/$defs/GuideMove"
-       },
-       "maxItems": 100,
-       "type": "array"
-      },
-      "text": {
-       "maxLength": 5000,
-       "minLength": 1,
-       "type": "string"
       }
      },
      "required": [
@@ -4496,12 +4491,17 @@
        "minItems": 3,
        "type": "array"
       },
-      "distance": {
+      "up": {
        "anyOf": [
         {
-         "exclusiveMinimum": 0,
-         "maximum": 10000000.0,
-         "type": "number"
+         "items": {
+          "maximum": 100000,
+          "minimum": -100000,
+          "type": "number"
+         },
+         "maxItems": 3,
+         "minItems": 3,
+         "type": "array"
         },
         {
          "type": "null"
@@ -4527,17 +4527,12 @@
        ],
        "default": null
       },
-      "up": {
+      "distance": {
        "anyOf": [
         {
-         "items": {
-          "maximum": 100000,
-          "minimum": -100000,
-          "type": "number"
-         },
-         "maxItems": 3,
-         "minItems": 3,
-         "type": "array"
+         "exclusiveMinimum": 0,
+         "maximum": 10000000.0,
+         "type": "number"
         },
         {
          "type": "null"
@@ -4588,29 +4583,9 @@
     "GuideItemOut": {
      "additionalProperties": false,
      "properties": {
-      "details": {
-       "anyOf": [
-        {
-         "maxLength": 500,
-         "minLength": 0,
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "hardware": {
-       "anyOf": [
-        {
-         "$ref": "#/$defs/HardwareOut"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
+      "id": {
+       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+       "type": "string"
       },
       "hardware_id": {
        "anyOf": [
@@ -4625,10 +4600,6 @@
        ],
        "default": null
       },
-      "id": {
-       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-       "type": "string"
-      },
       "name": {
        "anyOf": [
         {
@@ -4642,10 +4613,10 @@
        ],
        "default": null
       },
-      "notes": {
+      "details": {
        "anyOf": [
         {
-         "maxLength": 2000,
+         "maxLength": 500,
          "minLength": 0,
          "type": "string"
         },
@@ -4698,6 +4669,30 @@
         }
        ],
        "default": null
+      },
+      "notes": {
+       "anyOf": [
+        {
+         "maxLength": 2000,
+         "minLength": 0,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "hardware": {
+       "anyOf": [
+        {
+         "$ref": "#/$defs/HardwareOut"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
       }
      },
      "required": [
@@ -4713,21 +4708,6 @@
       "component": {
        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
        "type": "string"
-      },
-      "path": {
-       "items": {
-        "items": {
-         "maximum": 100000,
-         "minimum": -100000,
-         "type": "number"
-        },
-        "maxItems": 3,
-        "minItems": 3,
-        "type": "array"
-       },
-       "maxItems": 10,
-       "minItems": 2,
-       "type": "array"
       },
       "placements": {
        "anyOf": [
@@ -4746,6 +4726,21 @@
         }
        ],
        "default": null
+      },
+      "path": {
+       "items": {
+        "items": {
+         "maximum": 100000,
+         "minimum": -100000,
+         "type": "number"
+        },
+        "maxItems": 3,
+        "minItems": 3,
+        "type": "array"
+       },
+       "maxItems": 10,
+       "minItems": 2,
+       "type": "array"
       }
      },
      "required": [
@@ -4762,15 +4757,15 @@
        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
        "type": "string"
       },
+      "title": {
+       "maxLength": 200,
+       "minLength": 1,
+       "type": "string"
+      },
       "text": {
        "default": "",
        "maxLength": 10000,
        "minLength": 0,
-       "type": "string"
-      },
-      "title": {
-       "maxLength": 200,
-       "minLength": 1,
        "type": "string"
       }
      },
@@ -4784,33 +4779,22 @@
     "GuidePartOut": {
      "additionalProperties": false,
      "properties": {
-      "color": {
-       "anyOf": [
-        {
-         "maxLength": 100,
-         "minLength": 0,
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "file_id": {
-       "anyOf": [
-        {
-         "type": "integer"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
       "id": {
        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
        "type": "string"
+      },
+      "name": {
+       "maxLength": 200,
+       "minLength": 1,
+       "type": "string"
+      },
+      "ref": {
+       "$ref": "#/$defs/Ref"
+      },
+      "quantity": {
+       "maximum": 10000,
+       "minimum": 1,
+       "type": "integer"
       },
       "material": {
        "anyOf": [
@@ -4825,10 +4809,18 @@
        ],
        "default": null
       },
-      "name": {
-       "maxLength": 200,
-       "minLength": 1,
-       "type": "string"
+      "color": {
+       "anyOf": [
+        {
+         "maxLength": 100,
+         "minLength": 0,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
       },
       "print_notes": {
        "anyOf": [
@@ -4843,14 +4835,6 @@
        ],
        "default": null
       },
-      "quantity": {
-       "maximum": 10000,
-       "minimum": 1,
-       "type": "integer"
-      },
-      "ref": {
-       "$ref": "#/$defs/Ref"
-      },
       "status": {
        "enum": [
         "ok",
@@ -4859,6 +4843,17 @@
         "pending"
        ],
        "type": "string"
+      },
+      "file_id": {
+       "anyOf": [
+        {
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
       }
      },
      "required": [
@@ -4894,6 +4889,11 @@
     "GuidePhoto": {
      "additionalProperties": false,
      "properties": {
+      "path": {
+       "maxLength": 1024,
+       "minLength": 1,
+       "type": "string"
+      },
       "caption": {
        "anyOf": [
         {
@@ -4906,11 +4906,6 @@
         }
        ],
        "default": null
-      },
-      "path": {
-       "maxLength": 1024,
-       "minLength": 1,
-       "type": "string"
       }
      },
      "required": [
@@ -4926,17 +4921,17 @@
        "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
        "type": "string"
       },
+      "title": {
+       "maxLength": 200,
+       "minLength": 1,
+       "type": "string"
+      },
       "steps": {
        "items": {
         "$ref": "#/$defs/GuideStep"
        },
        "maxItems": 300,
        "type": "array"
-      },
-      "title": {
-       "maxLength": 200,
-       "minLength": 1,
-       "type": "string"
       }
      },
      "required": [
@@ -4949,12 +4944,40 @@
     "GuideStep": {
      "additionalProperties": false,
      "properties": {
-      "actions": {
-       "items": {
-        "$ref": "#/$defs/GuideAction"
-       },
-       "maxItems": 50,
-       "type": "array"
+      "id": {
+       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+       "type": "string"
+      },
+      "title": {
+       "maxLength": 200,
+       "minLength": 1,
+       "type": "string"
+      },
+      "text": {
+       "anyOf": [
+        {
+         "maxLength": 10000,
+         "minLength": 0,
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "minutes": {
+       "anyOf": [
+        {
+         "maximum": 10000,
+         "minimum": 0,
+         "type": "integer"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
       },
       "difficulty": {
        "anyOf": [
@@ -4972,35 +4995,13 @@
        ],
        "default": null
       },
-      "hardware": {
+      "warnings": {
        "items": {
-        "$ref": "#/$defs/GuideHardwareUse"
+        "maxLength": 1000,
+        "minLength": 1,
+        "type": "string"
        },
-       "maxItems": 100,
-       "type": "array"
-      },
-      "id": {
-       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-       "type": "string"
-      },
-      "minutes": {
-       "anyOf": [
-        {
-         "maximum": 10000,
-         "minimum": 0,
-         "type": "integer"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "parts": {
-       "items": {
-        "$ref": "#/$defs/GuidePartUse"
-       },
-       "maxItems": 100,
+       "maxItems": 20,
        "type": "array"
       },
       "photos": {
@@ -5010,31 +5011,25 @@
        "maxItems": 20,
        "type": "array"
       },
-      "text": {
-       "anyOf": [
-        {
-         "maxLength": 10000,
-         "minLength": 0,
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "title": {
-       "maxLength": 200,
-       "minLength": 1,
-       "type": "string"
-      },
-      "warnings": {
+      "hardware": {
        "items": {
-        "maxLength": 1000,
-        "minLength": 1,
-        "type": "string"
+        "$ref": "#/$defs/GuideHardwareUse"
        },
-       "maxItems": 20,
+       "maxItems": 100,
+       "type": "array"
+      },
+      "parts": {
+       "items": {
+        "$ref": "#/$defs/GuidePartUse"
+       },
+       "maxItems": 100,
+       "type": "array"
+      },
+      "actions": {
+       "items": {
+        "$ref": "#/$defs/GuideAction"
+       },
+       "maxItems": 50,
        "type": "array"
       }
      },
@@ -5090,7 +5085,8 @@
         "file_changed",
         "photo_missing",
         "component_missing",
-        "component_unused"
+        "component_unused",
+        "more"
        ],
        "type": "string"
       },
@@ -5111,21 +5107,8 @@
     },
     "HardwareOut": {
      "properties": {
-      "added_by_ai": {
-       "type": "boolean"
-      },
-      "brand": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ]
-      },
-      "builtin": {
-       "type": "boolean"
+      "id": {
+       "type": "integer"
       },
       "category": {
        "enum": [
@@ -5139,23 +5122,24 @@
        ],
        "type": "string"
       },
-      "hole_mm": {
+      "spec": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "name": {
+       "type": "string"
+      },
+      "standard": {
        "anyOf": [
         {
-         "type": "number"
+         "type": "string"
         },
         {
          "type": "null"
         }
        ]
       },
-      "id": {
-       "type": "integer"
-      },
-      "name": {
-       "type": "string"
-      },
-      "notes": {
+      "brand": {
        "anyOf": [
         {
          "type": "string"
@@ -5175,11 +5159,17 @@
         }
        ]
       },
-      "spec": {
-       "additionalProperties": true,
-       "type": "object"
+      "hole_mm": {
+       "anyOf": [
+        {
+         "type": "number"
+        },
+        {
+         "type": "null"
+        }
+       ]
       },
-      "standard": {
+      "notes": {
        "anyOf": [
         {
          "type": "string"
@@ -5188,6 +5178,12 @@
          "type": "null"
         }
        ]
+      },
+      "added_by_ai": {
+       "type": "boolean"
+      },
+      "builtin": {
+       "type": "boolean"
       }
      },
      "required": [
@@ -5209,6 +5205,11 @@
     "Ref": {
      "additionalProperties": false,
      "properties": {
+      "path": {
+       "maxLength": 1024,
+       "minLength": 1,
+       "type": "string"
+      },
       "part": {
        "anyOf": [
         {
@@ -5221,11 +5222,6 @@
         }
        ],
        "default": null
-      },
-      "path": {
-       "maxLength": 1024,
-       "minLength": 1,
-       "type": "string"
       }
      },
      "required": [
@@ -5236,39 +5232,6 @@
     },
     "WarningWhere": {
      "properties": {
-      "action": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "item": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "part": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
       "section": {
        "anyOf": [
         {
@@ -5290,6 +5253,39 @@
         }
        ],
        "default": null
+      },
+      "action": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "part": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
+      },
+      "item": {
+       "anyOf": [
+        {
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ],
+       "default": null
       }
      },
      "title": "WarningWhere",
@@ -5297,14 +5293,11 @@
     }
    },
    "properties": {
-    "can_edit": {
-     "type": "boolean"
+    "version": {
+     "type": "integer"
     },
-    "items": {
-     "items": {
-      "$ref": "#/$defs/GuideItemOut"
-     },
-     "type": "array"
+    "revision_id": {
+     "type": "integer"
     },
     "notes": {
      "items": {
@@ -5318,12 +5311,9 @@
      },
      "type": "array"
     },
-    "revision_id": {
-     "type": "integer"
-    },
-    "sections": {
+    "items": {
      "items": {
-      "$ref": "#/$defs/GuideSection"
+      "$ref": "#/$defs/GuideItemOut"
      },
      "type": "array"
     },
@@ -5333,14 +5323,20 @@
      },
      "type": "array"
     },
-    "version": {
-     "type": "integer"
+    "sections": {
+     "items": {
+      "$ref": "#/$defs/GuideSection"
+     },
+     "type": "array"
     },
     "warnings": {
      "items": {
       "$ref": "#/$defs/GuideWarning"
      },
      "type": "array"
+    },
+    "can_edit": {
+     "type": "boolean"
     }
    },
    "required": [
@@ -5356,6 +5352,12 @@
    ],
    "title": "GuideOut",
    "type": "object"
+  },
+  "annotations": {
+   "readOnlyHint": false,
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false
   }
  },
  {

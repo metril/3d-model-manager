@@ -116,7 +116,8 @@ async def test_concurrent_duplicates(member):
 async def test_hourly_limit(member, monkeypatch):
     monkeypatch.setattr(hardware, "MAX_NEW_PER_HOUR", 1)
     out = await add(member, screw(8), screw(10), screw(8))
-    assert [r["status"] for r in out] == ["added", "invalid", "exists"]
+    assert [r["status"] for r in out] == ["added", "limited", "exists"]
+    assert "in an hour" in out[1]["error"]
 
 
 async def test_admin_only_change_and_delete(client, member, make_user, login_as):
@@ -210,3 +211,74 @@ async def test_upgrade_and_downgrade(scratch_db):
         await _run_alembic(sa_url, command.upgrade, _REV)
     finally:
         await conn.close()
+
+
+def test_one_item_one_entry():
+    def key(e):
+        return built(e)["key"]
+
+    for a, b in (("M03", "M3"), ("#04-40", "#4-40"), ("4-40", "#4-40"), ("m3x0.50", "M3")):
+        assert key(screw(thread=a)) == key(screw(thread=b)), a
+    assert built(screw(thread="M10x1.5"))["spec"]["thread"] == "M10"
+    for thread in ("M3x0.35", "M10x1.25", "1/4-20", "#00-90"):
+        assert built(screw(thread=thread))["spec"]["thread"] == thread
+
+    def block(length, width):
+        return entry(category="magnet", shape="block", length=length, width=width, thickness=2)
+
+    assert key(block(5, 10)) == key(block(10, 5))
+    assert built(block(5, 10))["name"] == "Magnet, 10 x 5 x 2"
+
+    def bearing(code):
+        return built(entry(category="bearing", code=code, bore=8, outside_diameter=22, width=7))
+
+    sealed = {bearing(c)["spec"]["code"] for c in ("608-2RS", "608 2RS", "608-2rs", "6082rs")}
+    assert sealed == {"608-2RS"}
+    assert bearing("608")["spec"]["code"] == "608" and bearing("MR 105")["spec"]["code"] == "MR105"
+    assert bearing("6002RS")["spec"]["code"] == "6002-RS"
+    for bad in (screw(thread="M\u0663"), screw(length=0.001)):
+        with pytest.raises(ValueError):
+            HardwareEntryIn.model_validate(bad)
+
+
+async def test_search_spellings(member):
+    await add(
+        member,
+        screw(8),
+        screw(18),
+        entry(category="nut", style="hex", thread="M3"),
+        entry(category="nut", style="lock", thread="M3"),
+        entry(category="insert", thread="M3", length=4, outside_diameter=4.6),
+        entry(category="bearing", code="608-2RS", bore=8, outside_diameter=22, width=7),
+    )
+    screws = ["Screw, socket head, M3 x 8", "Screw, socket head, M3 x 18"]
+    for q in ("screws", "m3 screws", "din 912", "iso4762", "4762", "m3x0.5 screw"):
+        assert await names(member, q) == screws, q
+    assert await names(member, "din 985") == ["Nut, lock, M3"]
+    assert await names(member, "iso 4032") == ["Nut, hex, M3"]
+    for q in ("OD4.6", "od 4.6", "inserts"):
+        assert await names(member, q) == ["Heat-set insert, M3 x 4, OD 4.6"], q
+    for q in ("608 2rs", "608-2RS", "bearings"):
+        assert await names(member, q) == ["Bearing 608-2RS"], q
+    assert await names(member, "m3 8 screws") == screws[:1]
+
+
+async def test_library_write_is_needed_too(
+    app,  # noqa: F811
+    client,
+    make_user,
+    make_group,
+    login_as,
+    db_session,
+):
+    user = await make_user("member")
+    h = await mint(await login_as(user), "library", "inventory")
+    user.role = "viewer"
+    await db_session.commit()
+    await make_group("inv", permissions=["inventory:write"], members=[user])
+    body = {"items": [screw()]}
+    r = await client.post(f"{BASE}/hardware", json=body, headers=h)
+    assert r.status_code == 403 and r.json()["code"] == "no_permission", r.text
+    async with connect(app, h) as mcp:
+        _, error = await call(mcp, "add_hardware", hardware_list=body)
+    assert error["status"] == 403, error

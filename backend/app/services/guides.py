@@ -7,6 +7,7 @@ from __future__ import annotations
 import csv
 import io
 from collections.abc import Iterator
+from decimal import Decimal
 
 from fastapi import status
 from sqlalchemy import func, select
@@ -21,6 +22,7 @@ from app.services.library import OpError
 from app.services.library_ops import Actor, readable_version, writable_version
 
 MAX_STEPS = 300
+MAX_WARNINGS = 200
 _MAX_ERRORS = 20
 
 
@@ -41,6 +43,16 @@ def _named(action: dict) -> Iterator[tuple[str, int, dict]]:
     for kind in ("adds", "moves"):
         for n, entry in enumerate(action[kind]):
             yield kind, n, entry
+
+
+def _exact(value: float) -> Decimal:
+    """The number as written, so that sums carry no float noise."""
+    return Decimal(repr(value))
+
+
+def _plain(value: Decimal) -> str:
+    """Unrounded, never in exponent form."""
+    return format(value.normalize(), "f")
 
 
 # -- document rules -------------------------------------------------------
@@ -170,32 +182,41 @@ def _warnings(
     doc: dict, parts: list[GuidePartOut], components: dict[str, dict], files: dict
 ) -> list[GuideWarning]:
     out: list[GuideWarning] = []
+    left_out = 0
 
     def warn(code: str, message: str, **where: str) -> None:
-        out.append(GuideWarning(code=code, message=message, where=where))
+        nonlocal left_out
+        if len(out) < MAX_WARNINGS:
+            out.append(GuideWarning(code=code, message=message, where=where))
+        else:
+            left_out += 1
 
     has_steps = any(True for _ in _steps(doc))
     listed: dict[str, int] = {}
-    used: dict[str, float] = {}
+    used: dict[str, Decimal] = {}
     named: set[str] = set()
     for i, _, section, step in _steps(doc):
         where = {"section": doc["sections"][i]["id"], "step": step["id"]}
         for use in step["parts"]:
             listed[use["part"]] = listed.get(use["part"], 0) + use["quantity"]
         for use in step["hardware"]:
-            used[use["item"]] = used.get(use["item"], 0) + use["quantity"]
+            used[use["item"]] = used.get(use["item"], 0) + _exact(use["quantity"])
         for photo in step["photos"]:
             if photo["path"] not in files:
                 warn("photo_missing", f"photo {photo['path']!r} is not in this version", **where)
         for action in step["actions"]:
+            reported: set[str] = set()
             for _, _, entry in _named(action):
                 cid = entry["component"]
                 named.add(cid)
                 component = components.get(cid)
                 count = len(component["placements"]) if component else 0
-                if components and (
-                    component is None or any(p >= count for p in entry["placements"] or [])
+                if (
+                    components
+                    and cid not in reported
+                    and (component is None or any(p >= count for p in entry["placements"] or []))
                 ):
+                    reported.add(cid)
                     warn(
                         "component_missing",
                         f"component {cid!r} or a placement of it is not in the assembly",
@@ -224,19 +245,21 @@ def _warnings(
         if total is not None and placed.get(key, total) != total:
             message = f"{part.name!r}: {total} listed, the assembly places {placed[key]}"
             warn("part_count", message, part=part.id)
-    if not has_steps:
-        return out
-    for item in doc["items"]:
+    for item in doc["items"] if has_steps else []:
         total = used.get(item["id"])
         label = item["name"] or item.get("hardware_name") or item["id"]
         if total is None:
             warn("item_unused", f"no step uses {label!r}", item=item["id"])
-        elif abs(total - item["quantity"]) > 1e-9:
-            message = f"{label!r}: {item['quantity']:g} listed, steps use {total:g}"
+        elif total != _exact(item["quantity"]):
+            listed_n = _plain(_exact(item["quantity"]))
+            message = f"{label!r}: {listed_n} listed, steps use {_plain(total)}"
             warn("item_count", message, item=item["id"])
-    for cid, component in components.items():
+    for cid, component in components.items() if has_steps else []:
         if cid not in named:
             warn("component_unused", f"no action adds or moves {component['name']!r} ({cid})")
+    if left_out:
+        more = f"{left_out + 1} more warnings are not shown"
+        out[-1] = GuideWarning(code="more", message=more, where={})
     return out
 
 
@@ -347,7 +370,9 @@ async def put_guide(
             if (p.ref.path, p.ref.part) not in by_ref
         ],
     )
-    catalogue = await _catalogue(db, data, lock=True)
+    # The old entries too: their names may be what was read back.
+    both = {"items": [*data["items"], *stored["items"]]}
+    catalogue = await _catalogue(db, both, lock=True)
     components = await _components(db, revision.id)
     _check_new_uses(data, stored, components, targets.files, catalogue)
 
@@ -362,12 +387,17 @@ async def put_guide(
                 seen = await assemblies._snapshot(targets, ref)
         part["seen"] = seen
     names = {i["hardware_id"]: i.get("hardware_name") for i in stored["items"]}
+    before = {i["id"]: i for i in stored["items"]}
     for item in data["items"]:
         entry = catalogue.get(item["hardware_id"])
         old_name = names.get(item["hardware_id"])
         item["hardware_name"] = entry.name if entry else old_name
         # A name read back unchanged is not a custom name.
-        if item["hardware_id"] is not None and item["name"] in (item["hardware_name"], old_name):
+        shown = {item["hardware_name"], old_name}
+        if was := before.get(item["id"]):
+            old_entry = catalogue.get(was["hardware_id"])
+            shown |= {was.get("hardware_name"), old_entry.name if old_entry else None}
+        if item["hardware_id"] is not None and item["name"] in shown:
             item["name"] = None
 
     if row is None:
@@ -433,13 +463,13 @@ async def parts_csv(
             {
                 "type": "bought",
                 "name": i.name,
-                "quantity": f"{i.quantity:g}",
+                "quantity": _plain(_exact(i.quantity)),
                 "unit": i.unit,
                 "details": i.details,
                 "brand": i.hardware.brand if i.hardware else None,
                 "part_number": i.hardware.part_number if i.hardware else None,
-                "unit_cost": cost,
-                "line_cost": None if cost is None else round(cost * i.quantity, 4),
+                "unit_cost": None if cost is None else _plain(_exact(cost)),
+                "line_cost": None if cost is None else _plain(_exact(cost) * _exact(i.quantity)),
                 "url": i.url,
                 "notes": i.notes,
             }

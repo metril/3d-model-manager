@@ -92,7 +92,7 @@ curl -H "X-API-Key: $KEY" -T lid.stl \
   "https://models.example.com/api/ext/v2/library/versions/13/files?path=lid.stl"
 ```
 
-`/versions/{version_id}/guide` reads and replaces a version's assembly guide, and `.../guide/parts.csv` downloads its parts list. `/hardware` searches the shared hardware catalogue; adding to it also needs the `inventory` scope.
+`/versions/{version_id}/guide` reads and replaces a version's assembly guide, and `.../guide/parts.csv` downloads its parts list. `/hardware` searches the shared hardware catalogue; adding to it also needs the `inventory` scope. Each entry answers `added`, `exists`, `invalid` or `limited`; you can add 1000 new entries an hour, and a `limited` one can be sent again an hour later.
 
 The `PUT` routes for details, assemblies and guides replace the whole record. Send `If-None-Match: *` to create one, or `If-Match: "v3"` with the version you read to update it. You get `428` if the header is missing and `412` if someone else changed the record first.
 

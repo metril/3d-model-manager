@@ -186,6 +186,7 @@ class GuideWarning(BaseModel):
         "photo_missing",
         "component_missing",
         "component_unused",
+        "more",
     ]
     message: str
     where: WarningWhere

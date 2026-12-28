@@ -352,7 +352,7 @@ Areas add these:
 | Area | Tools |
 |---|---|
 | Change print settings | `find_profiles`, `get_profile`, `compare_profiles`, `save_profile`, `list_recipes`, `save_recipe`, `restore_version` |
-| Edit your spools | `list_spools`, `save_spool`, `list_materials`, `create_material`, `add_hardware` |
+| Edit your spools | `list_spools`, `save_spool`, `list_materials`, `create_material`, `add_hardware` (also needs the right to change your models; at most 1000 new entries an hour) |
 | Slice your models | `start_slice`, `get_slice`, `cancel_slice`, `compare_slices`, `list_recipes` |
 | Rename, move and copy your files | `move_files`, `copy_file`, `set_cover`, `create_category` |
 

@@ -354,3 +354,58 @@ async def test_mcp(app, env):  # noqa: F811
         found, error = await call(client, "find_hardware", q="m3 8")
         assert error is None and found["total"] == 0
         assert "set_assembly_guide" in client.instructions
+
+
+async def test_a_new_hardware_id_drops_the_name_read_back(env):
+    items = [
+        {"spec": {"category": "screw", "head": "socket", "thread": "M3", "length": n}}
+        for n in (8, 10)
+    ]
+    r = await env.session.post("/api/hardware", json={"items": items})
+    eight, ten = (x["item"]["id"] for x in r.json()["results"])
+    item = {"id": "s", "hardware_id": eight, "quantity": 1}
+    r = await env.put({"items": [item]})
+    name = r.json()["items"][0]["name"]
+    r = await env.put({"items": [{**item, "name": name, "hardware_id": ten}]}, match(1))
+    assert r.json()["items"][0]["name"] == "Screw, socket head, M3 x 10", r.text
+
+
+async def test_quantities_are_not_rounded(env):
+    uses = [{"item": "a", "quantity": 0.1}, {"item": "a", "quantity": 0.2}]
+    doc = {
+        "items": [
+            {"id": "a", "name": "a", "quantity": 1234.567},
+            {"id": "b", "name": "b", "quantity": 0.3, "unit_cost": 0.00001},
+        ],
+        "sections": sections(
+            {"id": "one", "title": "t", "hardware": uses + [{"item": "b", "quantity": 0.3}]}
+        ),
+    }
+    r = await env.put(doc)
+    assert [w["message"] for w in r.json()["warnings"]] == [
+        "'a': 1234.567 listed, steps use 0.3"
+    ], r.text
+    r = await env.client.get(env.url(kind="guide/parts.csv"), headers=env.h)
+    assert "bought,a,1234.567," in r.text and "0.00001,0.000003" in r.text
+
+
+async def test_warnings_are_deduplicated_and_capped(env):
+    await env.put(ASSEMBLY, kind="assembly")
+    named = [{"component": "knob"}]
+    action = {
+        "id": "x",
+        "text": "t",
+        "adds": named,
+        "moves": [{"component": "knob", "path": [[0, 0, 1], [0, 0, 0]]}],
+    }
+    doc = {
+        "items": [{"id": f"i{n}", "name": "n", "quantity": 1} for n in range(250)],
+        "sections": sections({"id": "one", "title": "t", "actions": [action]}),
+    }
+    assert (await env.put(doc)).status_code == 200
+    await env.put({"components": [ASSEMBLY["components"][0]]}, match(1), kind="assembly")
+    warnings = (await env.get()).json()["warnings"]
+    assert len(warnings) == 200 and warnings[-1]["code"] == "more"
+    assert [w["code"] for w in warnings].count("component_missing") == 1
+    # 1 missing, 250 unused items, 1 unused component; 199 are shown
+    assert warnings[-1]["message"] == "53 more warnings are not shown"

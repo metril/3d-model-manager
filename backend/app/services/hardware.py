@@ -23,6 +23,7 @@ from app.schemas.hardware import (
     HardwarePatchIn,
     HardwareResult,
     Spec,
+    thread_form,
 )
 from app.services import file_ops
 from app.services.assemblies import ValidationOpError, parse_body
@@ -126,16 +127,27 @@ def build(spec: Spec) -> dict[str, Any]:
 
 
 def _words(text: str) -> list[str]:
-    """``M3x8mm`` and ``m3 x 8`` both become ``m3``, ``8``."""
+    """Query and entry alike: ``M3x8mm`` and ``m3 x 8`` both become ``m3``, ``8``."""
     text = text.lower().replace("×", "x")
+    text = re.sub(r"\bm[0-9.]+x[0-9.]+", lambda m: thread_form(m[0]).lower(), text)
     text = re.sub(r"(?<=[\d\s])x(?=[\d\s])", " ", text)
     text = re.sub(r"(?<=\d)\s*mm\b", "", text)
-    text = re.sub(r"(?<=[a-z])-(?=[a-z])", " ", text)
-    return [
-        _num(float(w)) if re.fullmatch(r"\d+\.\d+", w) else w
-        for w in re.split(r"[\s,()]+", text)
-        if w
-    ]
+    text = re.sub(r"\b(din|iso)[\s-]*(?=\d)", r"\1", text)
+    text = re.sub(r"\bod(?=\d)", "od ", text)
+    # Not the hyphen of 4-40.
+    text = re.sub(r"(?<=[a-z])-(?=[a-z])|-(?=\d*[a-z])", " ", text)
+    return [_word(w) for w in re.split(r"[\s,()]+", text) if w]
+
+
+def _word(word: str) -> str:
+    if re.fullmatch(r"\d+\.\d+", word):
+        return _num(float(word))
+    if re.match(r"(m|st)\d|#?\d+(/\d+)?-\d+$", word):
+        return thread_form(word).lower()
+    # "screws" finds "screw"; "brass" stays.
+    if len(word) > 3 and word.isalpha() and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
 
 
 def _matches(row: HardwareItem, query: list[str]) -> bool:
@@ -143,6 +155,7 @@ def _matches(row: HardwareItem, query: list[str]) -> bool:
     alias = _ALIASES.get((row.category, spec.get("head") or spec.get("style")), "")
     text = (row.name, row.standard, row.brand, row.part_number, spec.get("code"), alias)
     words = _words(" ".join(t for t in text if t))
+    words += [w[3:] for w in words if re.match(r"(din|iso)\d", w)]  # "4762" alone
     return all(
         # A number is a size: whole words only, so "m3 8" never finds M3 x 18.
         token in words
@@ -212,7 +225,7 @@ async def add(
                     "hardware",
                     user_id,
                     MAX_NEW_PER_HOUR,
-                    f"at most {MAX_NEW_PER_HOUR} new entries an hour: try again later",
+                    f"at most {MAX_NEW_PER_HOUR} new entries an hour: try again in an hour",
                 )
                 new_id = await db.scalar(
                     insert(HardwareItem)
@@ -229,7 +242,8 @@ async def add(
                 row = await _by_key(db, built["key"])
                 state = "exists" if new_id is None else "added"
         except OpError as exc:
-            results.append(HardwareResult(index=index, status="invalid", error=str(exc.detail)))
+            state = "limited" if exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS else "invalid"
+            results.append(HardwareResult(index=index, status=state, error=str(exc.detail)))
         else:
             results.append(HardwareResult(index=index, status=state, item=out(row)))
     return HardwareAddOut(results=results)

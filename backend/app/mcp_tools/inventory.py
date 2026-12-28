@@ -28,7 +28,7 @@ from app.services import (
     spool_ops,
     spoolman,
 )
-from app.services.library_ops import Actor, OpError
+from app.services.library_ops import Actor, OpError, require_write
 from app.services.spool_inventory import is_low_stock, remaining_g
 
 SCOPE = "inventory"
@@ -240,16 +240,16 @@ def register(tool: Callable, app: FastAPI) -> None:
 
     @tool(
         "Add common parts to the shared hardware catalogue, up to 100 at once. Check "
-        "find_hardware first. Each entry answers added, exists or invalid; key and name are "
-        "built from the spec. Entries are never changed here. Lengths are millimetres.",
+        "find_hardware first. Each entry answers added, exists, invalid or limited (the hourly "
+        "limit: retry later); key and name are built from the spec. Entries are never changed "
+        "here. Lengths are millimetres.",
         idempotent=True,
     )
     async def add_hardware(
         ctx: Context, hardware_list: body_param(HardwareAddIn)
     ) -> HardwareAddOut:
-        return await write(
-            app,
-            ctx,
-            "add_hardware",
-            lambda db, s, a: hardware.add(db, s, a.user_id, hardware_list, added_by_ai=True),
-        )
+        async def op(db: AsyncSession, settings: Settings, actor: Actor) -> HardwareAddOut:
+            require_write(actor)  # the REST route asks for library:write too
+            return await hardware.add(db, settings, actor.user_id, hardware_list, added_by_ai=True)
+
+        return await write(app, ctx, "add_hardware", op)
