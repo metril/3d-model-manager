@@ -8,6 +8,7 @@ from decimal import Decimal
 from sqlalchemy import (
     BigInteger,
     Boolean,
+    CheckConstraint,
     DateTime,
     Float,
     ForeignKey,
@@ -181,4 +182,38 @@ class GuideComment(Base):
             "step_id",
             postgresql_where=text("resolved_at IS NULL"),
         ),
+    )
+
+
+class GuideBuild(Base):
+    """One person's making of ``copies`` of a model; open while ``finished_at`` is null."""
+
+    __tablename__ = "guide_builds"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    model_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("models.id", ondelete="CASCADE"), nullable=False
+    )
+    revision_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("revisions.id", ondelete="SET NULL")
+    )
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    copies: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    # prints after this count; NULL: every print so far
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    taken: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))  # what Finish took
+
+    __table_args__ = (
+        CheckConstraint("copies BETWEEN 1 AND 999", name="copies"),
+        Index(
+            "uq_guide_builds_open",
+            "model_id",
+            "user_id",
+            unique=True,
+            postgresql_where=text("finished_at IS NULL"),
+        ),
+        Index("ix_guide_builds_mine", "model_id", "user_id", "finished_at"),
     )

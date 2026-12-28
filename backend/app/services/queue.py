@@ -11,6 +11,8 @@ contiguous list, rather than tracking gaps.
 from __future__ import annotations
 
 import json
+import logging
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -23,7 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import AuthContext, visible_printer_ids
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.models import CostCenter, GroupMember, User
 from app.models.audit_log import AuditLog
 from app.models.enums import BlobFormat, QueueState, ReviewState
@@ -42,7 +44,7 @@ from app.schemas.queue import (
     SlicedPlateOut,
 )
 from app.schemas.slice_overrides import resolve_base, slice_options_for
-from app.services import billing, ha_state, library, review
+from app.services import billing, events, ha_state, library, review
 from app.services import file_settings as file_settings_service
 from app.services.app_config import get_app_config
 from app.services.bed_fit import guard_plate_index, guard_recipe_fit
@@ -63,6 +65,8 @@ from app.services.server_config import get_server_config
 # `app.services.library._GLB_FORMATS` -- the mesh/cad formats the pipeline
 # already knows how to hand a slicer-shaped tool). As-sliced (no-recipe)
 # enqueues skip this entirely -- they must already be `GCODE_3MF`.
+logger = logging.getLogger(__name__)
+
 SLICEABLE_FORMATS = (
     BlobFormat.STL,
     BlobFormat.OBJ,
@@ -86,6 +90,18 @@ def _require_printer_chosen(entry: PrintQueueEntry) -> None:
 # terminal-ish failure state -- anything else (waiting/slicing/ready/
 # dispatched/done) already has its own forward path.
 RETRYABLE_STATES = (QueueState.FAILED, QueueState.HELD)
+
+
+async def announce(model_ids: Iterable[int]) -> None:
+    """After a commit: entries of these models changed. Never fails the change."""
+    ids = sorted(set(model_ids))
+    if not ids:
+        return
+    try:
+        payload = {"type": "queue.updated", "model_ids": ids}
+        await events.publish_event(get_settings().redis_url, payload)
+    except Exception:  # noqa: BLE001
+        logger.warning("could not announce a queue change", exc_info=True)
 
 
 async def _ordered_entries(db: AsyncSession, limit: int | None = None) -> list[PrintQueueEntry]:
@@ -522,6 +538,7 @@ async def enqueue_model(
     db.add(entry)
     try:
         await db.commit()
+        await announce([model_id])
     except IntegrityError:
         # Lost the race on the partial unique index: return the winner's entry.
         await db.rollback()
@@ -694,6 +711,7 @@ async def enqueue_file(
         await _front_of_own(db, entry, ctx)
 
     await db.commit()
+    await announce([entry.model_id])
     await db.refresh(entry)
     out = await _to_out(db, settings, [entry])
     return out[0]
@@ -736,6 +754,7 @@ async def retry_entry(db: AsyncSession, settings: Settings, entry_id: int) -> Qu
 
         await db.run_sync(_retry_reserve)
         await db.commit()
+        await announce([entry.model_id])
         await db.refresh(entry)
         out = await _to_out(db, settings, [entry])
         return out[0]
@@ -783,6 +802,7 @@ async def retry_entry(db: AsyncSession, settings: Settings, entry_id: int) -> Qu
 
         await db.run_sync(_reserve_clone)
         await db.commit()
+        await announce([entry.model_id])
         await db.refresh(clone)
         out = await _to_out(db, settings, [clone])
         return out[0]
@@ -801,6 +821,7 @@ async def retry_entry(db: AsyncSession, settings: Settings, entry_id: int) -> Qu
     entry.stage = None
     entry.released_at = None
     await db.commit()
+    await announce([entry.model_id])
     await db.refresh(entry)
     out = await _to_out(db, settings, [entry])
     return out[0]
@@ -830,6 +851,7 @@ async def cancel_slicing(db: AsyncSession, settings: Settings, entry_id: int) ->
         )
     )
     await db.commit()
+    await announce([entry.model_id])
     if not res.rowcount:  # lost a race (finished/cancelled meanwhile)
         raise HTTPException(status.HTTP_409_CONFLICT, "entry is not slicing")
     await slice_jobs.stop_slice(db, settings, queue_job_id(entry_id), task_id)
@@ -859,7 +881,7 @@ async def remove_entry(db: AsyncSession, entry_id: int) -> None:
 
     await db.run_sync(_release)
 
-    removed_position = entry.position
+    removed_position, model_id = entry.position, entry.model_id
     await db.delete(entry)
     await db.flush()
 
@@ -870,6 +892,7 @@ async def remove_entry(db: AsyncSession, entry_id: int) -> None:
         execution_options={"synchronize_session": "fetch"},
     )
     await db.commit()
+    await announce([model_id])
 
 
 async def move_entry(
@@ -893,6 +916,7 @@ async def move_entry(
     old = entry.position
     if clamped < old and not _may_jump(ctx) and await _move_among_own(db, entry, clamped, ctx):
         await db.commit()
+        await announce([entry.model_id])
         return await list_queue(db, settings, ctx)
     # Shift only the rows between the old and new slot by one (dense order kept).
     pos = PrintQueueEntry.position
@@ -906,6 +930,7 @@ async def move_entry(
         await db.execute(shift, execution_options={"synchronize_session": "fetch"})
         entry.position = clamped
     await db.commit()
+    await announce([entry.model_id])
 
     return await list_queue(db, settings, ctx)
 
@@ -1111,6 +1136,7 @@ async def update_entry(
     if payload.position is not None:
         return await move_entry(db, settings, entry_id, payload.position, ctx)
     await db.commit()
+    await announce([entry.model_id])
     return await list_queue(db, settings, ctx)
 
 
@@ -1177,6 +1203,7 @@ async def start_entry(
     entry.released_at = datetime.now(UTC)
     entry.released_by_user_id = ctx.user.id
     await db.commit()
+    await announce([entry.model_id])
     await db.refresh(entry)
     return (await _to_out(db, settings, [entry]))[0]
 
@@ -1186,6 +1213,7 @@ async def cancel_schedule(db: AsyncSession, settings: Settings, entry_id: int) -
     entry = await _get_entry_or_404(db, entry_id)
     entry.scheduled_at = None
     await db.commit()
+    await announce([entry.model_id])
     await db.refresh(entry)
     return (await _to_out(db, settings, [entry]))[0]
 
@@ -1223,6 +1251,7 @@ async def resume_printer_queue(db: AsyncSession, printer_id: int, ctx: AuthConte
         )
     )
     await db.commit()
+    await announce([e.model_id for e in rows])
     return len(rows)
 
 
@@ -1306,6 +1335,7 @@ async def review_entry(
 
     await db.run_sync(_apply)
     await db.commit()
+    await announce([entry.model_id])
     await db.refresh(entry)
     out = await _to_out(db, settings, [entry])
     return out[0]

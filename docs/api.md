@@ -102,6 +102,8 @@ A long guide is read in parts. `.../guide/outline` has everything but the conten
 
 `.../guide/actions/{action_id}/image` draws one action as a PNG with a transparent background (`end=true` for the state after it); it answers `202` with `Retry-After` while drawing. `/hardware` searches the shared hardware catalogue; adding to it also needs the `inventory` scope. Each entry answers `added`, `exists`, `invalid` or `limited`; you can add 1000 new entries an hour, and a `limited` one can be sent again an hour later.
 
+`.../guide/build` is read only: the key owner's own progress and cost for that guide, the same as the web app shows. Each printed part has `needed`, `done`, `printing`, `queued`, `missing` and, once something is sliced, `print` (`file_id`, `plate`, `gives`, `runs`); each bought item has `needed` and `cost`. `cost` has `print`, `bought`, `total` and `unpriced` (`not_sliced`, `no_cost`, `no_price`); what is unpriced is left out of the total and `complete` is `false`. While `reading` is `true`, older sliced files are still being read. It answers `304` to a matching `If-None-Match`. Changing copies, finishing and printing are not offered.
+
 The `PUT` routes for details, assemblies and guides replace the whole record (the guide's `PATCH` takes the same headers). Send `If-None-Match: *` to create one, or `If-Match: "v3"` with the version you read to update it. You get `428` if the header is missing and `412` if someone else changed the record first.
 
 ## Events from the app

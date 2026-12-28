@@ -38,11 +38,11 @@ from app.config import get_settings
 from app.importers.download import StagedFile
 from app.models import PrintRecipe, SliceJob, SlicerProfile
 from app.models.enums import BlobFormat, BlobKind, ProfileKind, QueueState
-from app.models.library import Blob, File, Model, PrintQueueEntry, Revision
+from app.models.library import Blob, File, FilePart, Model, PrintQueueEntry, Revision
 from app.models.printing import Printer
 from app.pipeline import plates3mf, slicedmeta
 from app.schemas.slice_overrides import filament_overrides, layer_height_problem, process_patch
-from app.services import billing, derivatives, events, library, pending_deletes, spool
+from app.services import billing, derivatives, events, file_parts, library, pending_deletes, spool
 from app.services import file_settings as file_settings_service
 from app.services.app_config import get_app_config_sync
 from app.services.bed_fit import parse_printable_area, will_arrange
@@ -765,6 +765,7 @@ def slice_source(
                 }
                 existing.source_meta = {**old_meta, **truth}
                 session.commit()
+            _record_plates(session, existing.id, out_path, src_id)
             return SliceOutcome(existing.id, _meta_summary(meta), log_tail=run_log)
 
         # A retried entry re-slices to the same name; that earlier File must
@@ -791,7 +792,80 @@ def slice_source(
         new_file = library.store_imported_file_sync(
             session, model=model, revision=revision, staged=staged, source_meta=truth or None
         )
+        _record_plates(session, new_file.id, out_path, src_id)
         return SliceOutcome(new_file.id, _meta_summary(meta), created=True, log_tail=run_log)
+
+
+def _record_plates(session: Session, file_id: int, path: Path, source_id: int | None) -> None:
+    """Record what is on each plate of the sliced file ``file_id``; never raises.
+    Left unread, for ``read_plate_parts``, while the source's parts are pending."""
+    try:
+        sliced = session.get(File, file_id)
+        source = session.get(File, source_id) if source_id is not None else None
+        links = file_parts.plate_links_sync(session, sliced, path, source)
+        if links:
+            file_parts.record_sync(session, file_id, links)
+        elif links is not None:
+            file_parts.mark_read_sync(session, file_id)
+    except Exception:  # noqa: BLE001
+        logger.warning("could not record the plates of file %s", file_id, exc_info=True)
+        session.rollback()
+
+
+def _read_one(session: Session, settings, file_id: int) -> None:
+    file = session.get(File, file_id)
+    if file is None:
+        return
+    if session.scalar(select(FilePart.id).where(FilePart.file_id == file_id).limit(1)):
+        file_parts.mark_read_sync(session, file_id)
+        return
+    wanted = (file.source_meta or {}).get("sliced_from") or {}
+    source = session.get(File, wanted["file_id"]) if wanted.get("file_id") else None
+    if source is not None and source.blob_hash != wanted.get("blob_hash"):
+        file_parts.mark_read_sync(session, file_id)  # replaced since: not what was sliced
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        path = derivatives.fetch_blob_to_temp(
+            session, settings, file.blob_hash, Path(tmp), ".gcode.3mf"
+        )
+        _record_plates(session, file_id, path, source.id if source else None)
+
+
+@celery_app.task(
+    name="app.tasks.slicing.read_plate_parts",
+    soft_time_limit=SLICE_TASK_SOFT_LIMIT_S,
+    time_limit=SLICE_TASK_HARD_LIMIT_S,
+)
+def read_plate_parts(revision_id: int) -> None:
+    """Once per sliced file made before plates were recorded."""
+    settings = get_settings()
+    with base.sync_session() as session:
+        revision = session.get(Revision, revision_id)
+        if revision is None:
+            return
+        model_id = revision.model_id
+        ids = list(
+            session.scalars(
+                select(File.id)
+                .join(Blob, Blob.hash == File.blob_hash)
+                .where(
+                    File.revision_id == revision_id,
+                    Blob.format == BlobFormat.GCODE_3MF,
+                    File.plate_parts_v.is_(None),
+                )
+                .order_by(File.id)
+            )
+        )
+        for file_id in ids:
+            try:
+                _read_one(session, settings, file_id)
+            except Exception:  # noqa: BLE001 -- one bad file must not block the rest
+                logger.warning("could not read the plates of file %s", file_id, exc_info=True)
+                session.rollback()
+                file_parts.mark_read_sync(session, file_id)
+    events.publish_event_sync(
+        settings.redis_url, {"type": "plate_parts.read", "model_id": model_id}
+    )
 
 
 def _file_filament_profiles(

@@ -32,6 +32,7 @@ from app.models.detection import FailureDetection
 from app.models.drying import ScheduledDrying
 from app.models.external_link import ExternalLink
 from app.models.guides import (
+    GuideBuild,
     GuideComment,
     GuideProgress,
     GuideStep,
@@ -164,6 +165,7 @@ __all__ = [
     "RevisionGuide",
     "GuideProgress",
     "GuideStep",
+    "GuideBuild",
     "GuideComment",
     "GuideUse",
     "ScanRun",

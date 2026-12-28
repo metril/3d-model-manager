@@ -19,6 +19,7 @@ from app.api.ext_library_assemblies import (
     picture_response,
     read_body,
 )
+from app.schemas.builds import BuildOut
 from app.schemas.guides import (
     GUIDE_MAX_BODY,
     GuideIn,
@@ -32,7 +33,7 @@ from app.schemas.guides import (
     OpenCommentPage,
 )
 from app.schemas.hardware import Category, HardwareAddIn, HardwareAddOut, HardwarePage
-from app.services import guide_comments, guides, hardware, step_views
+from app.services import guide_builds, guide_comments, guides, hardware, step_views
 from app.services.ext_openapi import errors
 from app.services.http_names import content_disposition_attachment
 from app.services.key_auth import KeyAuth, require_key
@@ -370,3 +371,19 @@ async def add_hardware(request: Request, db: DB, settings: Config, key: Inventor
 put_guide.body_model = GuideIn  # read by services.ext_openapi
 patch_guide.body_model = GuidePatchIn
 add_hardware.body_model = HardwareAddIn
+
+
+@router.get(
+    "/versions/{version_id}/guide/build",
+    response_model=BuildOut,
+    summary="Get your build of a guide",
+    description="The key owner's own progress and cost: what is printed, printing, queued "
+    "and missing, and what the whole costs. It cannot be changed here.",
+    response_description="The build.",
+    responses=_READ_ERRORS,
+)
+async def get_guide_build(
+    version_id: VersionId, request: Request, db: DB, settings: Config, actor: Key
+):
+    out = await guide_builds.read(db, settings, actor, version_id)
+    return await ready(request, *guide_builds.answer(out, _unmodified(request)))

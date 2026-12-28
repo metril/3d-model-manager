@@ -1349,7 +1349,29 @@ export type AppEvent =
   | GuideProgressEvent
   | GuideWarningsEvent
   | GuideCommentsEvent
-  | HardwareUpdatedEvent;
+  | HardwareUpdatedEvent
+  | GuideBuildEvent
+  | QueueUpdatedEvent
+  | PlatePartsReadEvent;
+
+/** One's own build of a model changed (another device). */
+export interface GuideBuildEvent {
+  type: "guide_build.updated";
+  model_id: number;
+  user_id: number;
+}
+
+/** Queue entries of these models were added, changed or removed. */
+export interface QueueUpdatedEvent {
+  type: "queue.updated";
+  model_ids: number[];
+}
+
+/** The plates of a model's older sliced files have been read. */
+export interface PlatePartsReadEvent {
+  type: "plate_parts.read";
+  model_id: number;
+}
 
 /** A comment on a guide was added, changed or removed. */
 export interface GuideCommentsEvent {
@@ -3627,4 +3649,84 @@ export interface GuidePatchOut {
   removed: string[];
   /** About what the change touched. */
   warnings: GuideWarning[];
+}
+
+// -- print progress and total cost (backend/app/schemas/builds.py) ---------
+
+/** What to print for the missing ones: a sliced file and one of its plates. */
+export interface GuideBuildPrint {
+  file_id: number;
+  plate: number;
+  /** How many of this part one run gives. */
+  gives: number;
+  runs: number;
+}
+
+export interface GuideBuildPart {
+  /** The guide part's id. */
+  id: string;
+  needed: number;
+  /** Not cut at `needed`. */
+  done: number;
+  printing: number;
+  queued: number;
+  missing: number;
+  ticked: boolean;
+  /** `null`: nothing sliced yet. Given with `runs: 0` when nothing is missing. */
+  print: GuideBuildPrint | null;
+}
+
+export interface GuideBuildItem {
+  id: string;
+  needed: number;
+  ticked: boolean;
+  /** `null`: no price. */
+  cost: number | null;
+}
+
+export type UnpricedReason = "not_sliced" | "no_cost" | "no_price";
+
+/** A line the total leaves out. `Id` is a string in a guide, a number in a project. */
+export interface Unpriced<Id = string> {
+  kind: "part" | "item";
+  id: Id;
+  name: string;
+  reason: UnpricedReason;
+}
+
+export interface GuideBuildCost {
+  print: number;
+  bought: number;
+  total: number;
+  /** Nothing is `unpriced`. */
+  complete: boolean;
+  currency: string;
+  unpriced: Unpriced[];
+}
+
+export interface GuideBuild {
+  /** `null`: no build row yet. */
+  id: number | null;
+  copies: number;
+  started_at: string | null;
+  /** Older plates are still being read; counts may rise. */
+  reading: boolean;
+  parts: GuideBuildPart[];
+  items: GuideBuildItem[];
+  cost: GuideBuildCost;
+}
+
+export interface GuideBuildPutIn {
+  copies: number;
+}
+
+export interface GuideBuildFinishIn {
+  build: number | null;
+  copies: number;
+  take: never[];
+}
+
+export interface GuideBuildFinishOut {
+  id: number;
+  finished_at: string;
 }
