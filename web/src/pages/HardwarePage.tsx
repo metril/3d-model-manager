@@ -47,7 +47,15 @@ export function HardwarePage() {
           ))}
         </TabsList>
       </Tabs>
-      {tab === "catalogue" ? <CatalogueList part={search.part} /> : <StockList key={tab} all={tab === "all"} />}
+      {tab === "catalogue" ? (
+        <CatalogueList
+          part={search.part}
+          search={search}
+          onSearch={(patch) => void navigate({ to: "/inventory/hardware", search: (old) => ({ ...old, ...patch }), replace: true })}
+        />
+      ) : (
+        <StockList key={tab} all={tab === "all"} />
+      )}
       {adding && <AddStockDialog hardware={adding} onClose={() => setAdding(null)} />}
     </PageContainer>
   );

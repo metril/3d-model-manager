@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +18,7 @@ from app.schemas.hardware import (
     Category,
     HardwareAddOut,
     HardwareFileOut,
+    HardwareGroupPage,
     HardwareKind,
     HardwareListed,
     HardwareListedPage,
@@ -23,12 +26,47 @@ from app.schemas.hardware import (
     HardwareSourceOut,
 )
 from app.services import hardware, hardware_cad, hardware_stock
+from app.services.hardware import Filters as Filtered
 from app.services.http_names import content_disposition_attachment
 from app.services.mcp_guard import deny_over_mcp
 
 router = APIRouter(tags=["hardware"], route_class=LibraryRoute)
 
 _WRITE = [Depends(require_perm("inventory:write"))]
+
+
+def _filters(
+    thread: str | None = None,
+    head: str | None = None,
+    length_from: float | None = None,
+    length_to: float | None = None,
+    max_outside_diameter: float | None = None,
+    mine: bool = False,
+    ctx: AuthContext = Depends(require_session),
+) -> Filtered:
+    stock_of = ctx.user.id if mine else None
+    return Filtered(thread, head, length_from, length_to, max_outside_diameter, stock_of)
+
+
+@router.get("/hardware/groups", response_model=HardwareGroupPage)
+async def list_hardware_groups(
+    q: str | None = None,
+    category: Category | None = None,
+    kind: str | None = None,
+    page_size: int = 100,
+    cursor: str | None = None,
+    filters: Filtered = Depends(_filters),
+    db: AsyncSession = Depends(get_db),
+):
+    return await hardware.groups(
+        db,
+        q=q,
+        category=category,
+        kind=kind,
+        filters=filters,
+        page_size=page_size,
+        cursor=cursor,
+    )
 
 
 @router.get("/hardware", response_model=HardwareListedPage)
@@ -39,6 +77,9 @@ async def list_hardware(
     page: int = 1,
     page_size: int = 100,
     cursor: str | None = None,
+    group: str | None = None,
+    sort: Literal["length"] | None = None,
+    filters: Filtered = Depends(_filters),
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ):
@@ -52,6 +93,9 @@ async def list_hardware(
         page_size=page_size,
         cursor=cursor,
         viewer=viewer,
+        filters=filters,
+        group=group,
+        sort=sort,
     )
     mine = await hardware_stock.own_exact(db, ctx.user.id, [i.id for i in found.items])
     items = [HardwareListed(**i.model_dump(), mine=mine.get(i.id, 0)) for i in found.items]

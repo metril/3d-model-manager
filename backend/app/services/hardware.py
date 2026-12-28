@@ -5,9 +5,10 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, replace
+from typing import Any, get_args
 
 import anyio
 import trimesh
@@ -17,6 +18,7 @@ from sqlalchemy import (
     Float,
     String,
     and_,
+    case,
     cast,
     func,
     literal,
@@ -45,10 +47,13 @@ from app.pipeline import hardware_cad
 from app.schemas.hardware import (
     CadOut,
     CadPose,
+    Category,
     HardwareAddOut,
     HardwareBatch,
     HardwareEntryIn,
     HardwareFileOut,
+    HardwareGroup,
+    HardwareGroupPage,
     HardwareKind,
     HardwareOut,
     HardwarePage,
@@ -555,9 +560,10 @@ class Filters:
         if self.thread:
             out.append(spec["thread"].astext == thread_form(self.thread))
         if self.head:
-            out.append(
-                func.coalesce(spec["head"].astext, spec["style"].astext) == self.head.lower()
-            )
+            # an insert's usual style, heat-set, is left out of its spec
+            usual = case((HardwareItem.category == "insert", "heat_set"))
+            variant = func.coalesce(spec["head"].astext, spec["style"].astext, usual)
+            out.append(variant == self.head.lower())
         if self.length_from is not None:
             out.append(length >= self.length_from)
         if self.length_to is not None:
@@ -572,6 +578,180 @@ class Filters:
         return out
 
 
+def _normal(column):
+    """``_text_key`` in SQL, for text stored stripped."""
+    return func.lower(func.regexp_replace(column, r"\s+", " ", "g"))
+
+
+def matching(
+    q: str | None, category: str | None, kind: str | None, filters: Filters
+) -> tuple[list, list]:
+    """``(where, order)`` of what a search matches. The list, the group counts and
+    an export all narrow by this, so they cannot disagree."""
+    query = hardware_search.words(q or "")
+    words = [HardwareItem.search.like(hardware_search.like(w), escape="\\") for w in query]
+    narrow = filters.where()
+    if category:
+        narrow.append(HardwareItem.category == category)
+    if kind:
+        narrow.append(_normal(HardwareItem.spec["kind"].astext) == _text_key(kind))
+    order = [HardwareItem.rank, HardwareItem.category, HardwareItem.sort_key, HardwareItem.id]
+    if filters.length_to is not None:  # "the longest that fits"
+        order.insert(0, cast(HardwareItem.spec["length"].astext, Float).desc())
+    if pattern := hardware_search.exact(query):
+        order.insert(0, HardwareItem.search.like(pattern, escape="\\").desc())
+    # The entry that is the typed part comes first, whatever words it was said in.
+    found, _ = _in_tables(q) if q else ([], {})
+    if found and found[0][1] is None:
+        held = HardwareItem.key == found[0][0]["key"]
+        words = [or_(and_(*words), held)]
+        order.insert(0, held.desc())
+    return words + narrow, order
+
+
+# -- groups ---------------------------------------------------------------
+
+_THREADED = ("screw", "nut", "washer", "insert", "standoff", "threaded_rod")
+
+
+def _grouped() -> dict[str, Any]:
+    """What makes a group, as columns: ``None`` is a part without it."""
+    category = HardwareItem.category
+    text = lambda name: HardwareItem.spec[name].astext  # noqa: E731
+    return {
+        "category": category,
+        "kind": case((category == "custom", _normal(text("kind")))),
+        "variant": case(
+            (category == "screw", text("head")),
+            (category.in_(("nut", "washer")), text("style")),
+            (category == "insert", func.coalesce(text("style"), "heat_set")),
+            (category == "standoff", text("ends")),
+            (category == "magnet", text("shape")),
+        ),
+        "size": case(
+            (category.in_(_THREADED), text("thread")),
+            (category == "bearing", text("bore")),
+            (category.in_(("pin", "rivet")), text("diameter")),
+            (category.in_(("o_ring", "spacer")), text("inside_diameter")),
+            (category == "spring", text("outside_diameter")),
+            (category == "custom", _normal(text("label"))),
+        ),
+    }
+
+
+def group_identity():
+    """One text per group; ``group_of`` writes the same."""
+    of = _grouped()
+    sep = "\x1f"
+    return func.concat(of["category"], sep, of["kind"], sep, of["variant"], "|", of["size"])
+
+
+def group_of(category: str, kind: str | None, key: str) -> str:
+    return "\x1f".join((category, _text_key(kind or ""), key))
+
+
+def _size_key(size: str | None) -> tuple:
+    """M2, M2.5, M3, M10; inch threads by diameter; none last."""
+    if size is None:
+        return (2,)
+    if not hardware_search.is_inch(size):
+        return (0, 0.0, hardware_search.natural(size))
+    if gauge := re.match(r"#(\d+)", size):
+        inches = 0.06 + 0.013 * int(gauge[1])
+    else:
+        parts = re.match(r"(?:(\d+)-(?=\d+/))?(\d+)(?:/(\d+))?", size)
+        whole, top, bottom = parts.groups() if parts else (None, "0", None)
+        inches = int(whole or 0) + int(top) / int(bottom or 1)
+    return (1, inches, hardware_search.natural(size))
+
+
+def _group_order(group: HardwareGroup) -> tuple:
+    return (
+        get_args(Category).index(group.category),
+        (group.kind or "").lower(),
+        group.variant is None,
+        group.variant or "",
+        _size_key(group.size),
+    )
+
+
+def _check(q: str | None, category: str | None, kind: str | None, filters: Filters) -> None:
+    texts = (q, category, kind)
+    if any("\x00" in v or len(v) > 200 for v in texts if v is not None):
+        raise OpError(422, "invalid", "q, category and kind must be plain text of at most 200")
+    if filters.head is not None and len(filters.head) > 40:
+        raise OpError(422, "invalid", "head must be plain text of at most 40")
+    if "\x00" in (filters.thread or "") + (filters.head or ""):
+        raise OpError(422, "invalid", "thread and head must be plain text")
+
+
+async def groups(
+    db: AsyncSession,
+    *,
+    q: str | None = None,
+    category: str | None = None,
+    kind: str | None = None,
+    filters: Filters = Filters(),
+    page_size: int = 100,
+    cursor: str | None = None,
+) -> HardwareGroupPage:
+    """How many parts of each kind and size the same search and filters match."""
+    _check(q, category, kind, filters)
+    if not 1 <= page_size <= 200:
+        raise OpError(422, "invalid", "page_size must be 1-200")
+    if cursor is not None and not (cursor.isdecimal() and len(cursor) <= 9):
+        raise OpError(422, "invalid", "cursor: a next_cursor")
+    start = int(cursor or 0)
+    where, _ = matching(q, category, kind, filters)
+    spec = HardwareItem.spec
+    columns = [column.label(name) for name, column in _grouped().items()]
+    columns += [spec["kind"].astext.label("spelled"), spec["label"].astext.label("label")]
+    rows = select(*columns).where(*where).subquery()
+    by = [rows.c[name] for name in _grouped()]
+    stmt = select(
+        *by,
+        func.mode().within_group(rows.c.spelled),
+        func.mode().within_group(rows.c.label),
+        func.count(),
+    ).group_by(*by)
+    found = [
+        HardwareGroup(
+            category=of,
+            kind=spelled if same is not None else None,
+            key=f"{variant or ''}|{size or ''}",
+            variant=variant,
+            size=label if of == "custom" else size,
+            count=count,
+        )
+        for of, same, variant, size, spelled, label, count in await db.execute(stmt)
+    ]
+    found.sort(key=_group_order)
+    page = HardwareGroupPage(
+        groups=found[start : start + page_size], total=sum(g.count for g in found)
+    )
+    if start + page_size < len(found):
+        page.next_cursor = str(start + page_size)
+    if start == 0:
+        anywhere, _ = matching(q, category, kind, replace(filters, thread=None))
+        thread = spec["thread"].astext
+        held = await db.scalars(select(thread).where(*anywhere, thread.is_not(None)).distinct())
+        page.threads = sorted(held, key=_size_key)
+        page.suggested, page.understood = await _offered(db, q, page.total, category, filters)
+    return page
+
+
+async def _offered(
+    db: AsyncSession, q: str | None, total: int, category: str | None, filters: Filters
+) -> tuple[list[HardwareSuggestion], dict | None]:
+    """``suggested`` and ``understood`` of a first page."""
+    if q and filters.in_stock_of is None:
+        found, understood = _in_tables(q)
+        return await _unheld(db, found), None if found else understood or None
+    if not (q or total or filters.in_stock_of) and category == "insert" and filters.thread:
+        return (await suggestions(db, f"insert {filters.thread}"))[0], None
+    return [], None
+
+
 async def _page(
     db: AsyncSession,
     q: str | None,
@@ -581,28 +761,15 @@ async def _page(
     start: int,
     page_size: int,
     viewer: tuple[int, bool] | None,
+    group: str | None = None,
+    sort: str | None = None,
 ) -> HardwarePage:
-    query = hardware_search.words(q or "")
-    words = [HardwareItem.search.like(hardware_search.like(w), escape="\\") for w in query]
-    narrow = filters.where()
-    if category:
-        narrow.append(HardwareItem.category == category)
-    if kind:
-        same = func.lower(func.regexp_replace(HardwareItem.spec["kind"].astext, r"\s+", " ", "g"))
-        narrow.append(same == _text_key(kind))
-    order = [HardwareItem.rank, HardwareItem.category, HardwareItem.sort_key, HardwareItem.id]
-    if filters.length_to is not None:  # "the longest that fits"
-        order.insert(0, cast(HardwareItem.spec["length"].astext, Float).desc())
-    if pattern := hardware_search.exact(query):
-        order.insert(0, HardwareItem.search.like(pattern, escape="\\").desc())
-    # The entry that is the typed part comes first, whatever words it was said in.
-    found, understood = _in_tables(q) if q else ([], {})
-    exact = found[0][0] if found and found[0][1] is None else None
-    held = await _by_key(db, exact["key"]) if exact else None
-    if held is not None:
-        words = [or_(and_(*words), HardwareItem.id == held.id)]
-        order.insert(0, (HardwareItem.id == held.id).desc())
-    where = words + narrow
+    where, order = matching(q, category, kind, filters)
+    if group is not None:
+        where.append(group_identity() == group_of(category, kind, group))
+    if sort == "length":
+        length = cast(HardwareItem.spec["length"].astext, Float)
+        order = [length, HardwareItem.sort_key, HardwareItem.id]
     total = await db.scalar(select(func.count()).select_from(HardwareItem).where(*where))
     stmt = select(HardwareItem).where(*where).order_by(*order).offset(start).limit(page_size)
     rows = list(await db.scalars(stmt))
@@ -613,11 +780,8 @@ async def _page(
     )
     if start + len(rows) < total:
         page.next_cursor = str(start + len(rows))
-    if q and start == 0 and filters.in_stock_of is None:
-        page.suggested = await _unheld(db, found)
-        page.understood = None if found else understood or None
-    elif not (q or total or filters.in_stock_of) and category == "insert" and filters.thread:
-        page.suggested, _ = await suggestions(db, f"insert {filters.thread}")
+    if start == 0 and group is None:
+        page.suggested, page.understood = await _offered(db, q, total, category, filters)
     if not total and not page.suggested:
         narrowed = filters.where() or category or kind
         page.hint = _FILTERED if narrowed else _NOTHING
@@ -635,25 +799,29 @@ async def search_many(
     page_size: int = 100,
     cursor: str | None = None,
     viewer: tuple[int, bool] | None = None,
+    group: str | None = None,
+    sort: str | None = None,
 ) -> list[HardwarePage]:
     """One page per query; ``cursor`` (with one query) is an earlier ``next_cursor``."""
     if not (1 <= page <= 1_000_000 and 1 <= page_size <= 200):
         raise OpError(422, "invalid", "page must be 1-1000000 and page_size 1-200")
     if not 1 <= len(queries) <= 20:
         raise OpError(422, "invalid", "q takes 1 to 20 searches")
-    texts = (*queries, category, kind)
-    if any("\x00" in v or len(v) > 200 for v in texts if v is not None):
-        raise OpError(422, "invalid", "q, category and kind must be plain text of at most 200")
+    for q in queries:
+        _check(q, category, kind, filters)
+    if group is not None and not (category and "|" in group and len(group) <= 200):
+        raise OpError(422, "invalid", "group: a group's key, with its category")
+    if group is not None and "\x00" in group:
+        raise OpError(422, "invalid", "group must be plain text")
     start = (page - 1) * page_size
     if cursor is not None:
         if len(queries) != 1 or not (cursor.isdecimal() and len(cursor) <= 9):
             raise OpError(422, "invalid", "cursor: a next_cursor, with its one q")
         start = int(cursor)
-    if filters.head is not None and len(filters.head) > 40:
-        raise OpError(422, "invalid", "head must be plain text of at most 40")
-    if "\x00" in (filters.thread or "") + (filters.head or ""):
-        raise OpError(422, "invalid", "thread and head must be plain text")
-    return [await _page(db, q, category, kind, filters, start, page_size, viewer) for q in queries]
+    return [
+        await _page(db, q, category, kind, filters, start, page_size, viewer, group, sort)
+        for q in queries
+    ]
 
 
 async def search(
@@ -667,6 +835,8 @@ async def search(
     page_size: int = 100,
     cursor: str | None = None,
     viewer: tuple[int, bool] | None = None,
+    group: str | None = None,
+    sort: str | None = None,
 ) -> HardwarePage:
     pages = await search_many(
         db,
@@ -678,6 +848,8 @@ async def search(
         page_size=page_size,
         cursor=cursor,
         viewer=viewer,
+        group=group,
+        sort=sort,
     )
     return pages[0]
 

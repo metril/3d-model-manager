@@ -5,13 +5,19 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Path, Query, Request
+from fastapi import APIRouter, Depends, Path, Query, Request
 
 from app.api.ext_library import DB, Config, Key, LibraryRoute
 from app.api.ext_library_assemblies import read_body
 from app.api.ext_library_guides import InventoryKey, TransferInventoryKey, _inventory
-from app.api.hardware_import import export_response, schema_response
+from app.api.hardware_import import (
+    export_response,
+    export_selection,
+    only,
+    schema_response,
+)
 from app.schemas.hardware_import import (
+    ExportFiles,
     ExportIn,
     ImportOut,
     ImportRowPage,
@@ -24,6 +30,7 @@ from app.schemas.hardware_import import (
 from app.services import hardware_imports as imports
 from app.services.assemblies import parse_body
 from app.services.ext_openapi import errors
+from app.services.key_auth import KeyAuth, require_key
 
 router = APIRouter(prefix="/ext/v2/library", tags=["Library"], route_class=LibraryRoute)
 
@@ -59,15 +66,35 @@ async def get_pack_schema(actor: Key):
 @router.post(
     "/hardware/export",
     summary="Export the hardware named",
-    description="As GET, with the ids in the body, for more than a query string holds.",
-    response_description="The pack.",
+    description="As GET, with the choice in the body: ids, whole groups (category and group "
+    "key, with the search and filters they were picked under), all a search matches "
+    "(match), and ids left out of groups and match. With count the answer is "
+    "{parts, files, bytes} and no pack. mine needs the inventory scope.",
+    response_description="The pack, or the counts.",
     responses={200: {"content": {"application/zip": {}}}},
-    openapi_extra=_body({"ids": [1, 2], "files": True}),
+    openapi_extra=_body(
+        {
+            "ids": [1, 2],
+            "groups": [{"category": "screw", "key": "socket|M3", "length_to": 20}],
+            "exclude": [3],
+            "files": "cad",
+        }
+    ),
+    response_model=None,
 )
-async def export_ticked(request: Request, actor: Key, db: DB, settings: Config):
+async def export_ticked(
+    request: Request,
+    actor: Key,
+    db: DB,
+    settings: Config,
+    auth: Annotated[KeyAuth, Depends(require_key)],
+):
     await db.commit()
     wanted = parse_body(ExportIn, await read_body(request))
-    return await export_response(settings, wanted.ids, wanted.files)
+    of = [*(wanted.groups or ()), *([wanted.match] if wanted.match else ())]
+    if any(x.mine for x in of):  # one's own stock is inventory
+        _inventory(actor, auth)
+    return await export_selection(db, settings, wanted, actor.user_id)
 
 
 @router.get(
@@ -82,9 +109,11 @@ async def export_hardware(
     actor: Key,
     settings: Config,
     ids: Annotated[list[int] | None, Query(description="Only these entries.")] = None,
-    files: Annotated[bool, Query(description="With their files.")] = True,
+    files: Annotated[
+        bool | ExportFiles, Query(description="Their files: none, cad or all (true).")
+    ] = True,
 ):
-    return await export_response(settings, ids, files)
+    return await export_response(settings, only(ids), files)
 
 
 @router.get(

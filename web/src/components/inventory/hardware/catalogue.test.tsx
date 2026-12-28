@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiError } from "@/api/client";
@@ -9,18 +9,25 @@ import { HardwarePicker } from "@/components/guide-editor/HardwarePicker";
 import { NewHardwareDialog } from "@/components/guide-editor/NewHardwareDialog";
 import { CATEGORIES } from "@/lib/hardware";
 import "@/i18n";
+import type { HardwareSearch } from "@/pages/hardwareSearch";
 import { CatalogueList } from "./CatalogueList";
 import { HardwareFiles } from "./HardwareFiles";
 import { useUploads } from "./uploads";
 
-const server = vi.hoisted(() => ({ suggested: [] as unknown[], posted: [] as unknown[], uploads: [] as string[], refuse: "" }));
+const server = vi.hoisted(() => ({ groups: [] as unknown[], parts: [] as unknown[], got: [] as string[], suggested: [] as unknown[], posted: [] as unknown[], uploads: [] as string[], refuse: "" }));
 
 vi.mock("@/api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/client")>()),
   api: {
-    get: async (url: string) =>
-      url === "/hardware/kinds" || url === "/hardware/imports" ? [] : { items: [], total: 0, next_cursor: null, suggested: server.suggested, understood: null },
-    post: async (_url: string, body: unknown) => {
+    get: async (url: string) => {
+      server.got.push(url);
+      if (url === "/hardware/kinds" || url === "/hardware/imports") return [];
+      if (url.startsWith("/hardware/groups")) return { groups: server.groups, total: server.parts.length, next_cursor: null, threads: ["M3"], suggested: server.suggested, understood: null };
+      if (/^\/hardware\/\d+$/.test(url)) return server.parts[0];
+      return { items: server.parts, total: server.parts.length, next_cursor: null, suggested: server.suggested, understood: null };
+    },
+    post: async (url: string, body: unknown) => {
+      if (url === "/hardware/export") return { parts: 1, files: 0, bytes: 0 };
       server.posted.push(body);
       return { results: [{ index: 0, status: "added", item: { id: 4, name: "Bearing 608", files: [], sources: [] }, error: null }] };
     },
@@ -43,19 +50,58 @@ const file = (name: string) => new File(["x"], name);
 const entry = (more: Partial<HardwareOut>): HardwareOut =>
   ({ id: 1, name: "Clip", category: "custom", spec: { category: "custom", kind: "Clip" }, files: [], sources: [], can_edit: false, ...more }) as unknown as HardwareOut;
 
+function Catalogue({ start = {} }: { start?: HardwareSearch }) {
+  const [search, setSearch] = useState<HardwareSearch>(start);
+  return <CatalogueList search={search} onSearch={(patch) => setSearch((old) => ({ ...old, ...patch }))} />;
+}
+
 function Files({ hardware }: { hardware: HardwareOut }) {
   return <HardwareFiles hardware={hardware} uploads={useUploads()} onView={() => {}} />;
 }
 
 describe("catalogue", () => {
   beforeEach(() => {
-    Object.assign(server, { suggested: [], posted: [], uploads: [], refuse: "" });
+    Object.assign(server, { groups: [], parts: [], got: [], suggested: [], posted: [], uploads: [], refuse: "" });
   });
 
-  it("says what to do when empty, with examples to search", async () => {
-    wrap(<CatalogueList />);
-    fireEvent.click(await screen.findByRole("button", { name: "608 bearing" }));
-    expect((screen.getByLabelText("Search") as HTMLInputElement).value).toBe("608 bearing");
+  const M3 = { category: "screw", kind: null, key: "socket|M3", variant: "socket", size: "M3", count: 1 };
+  const bolt = entry({ id: 7, name: "Screw, socket head, M3 x 8", category: "screw", spec: { category: "screw" } as HardwareOut["spec"] });
+
+  it("says what to do when empty, with no examples", async () => {
+    wrap(<Catalogue />);
+    expect(await screen.findByText(/The catalogue is empty/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "608 bearing" })).toBeNull();
+  });
+
+  it("shows groups closed, and loads a group's parts on opening it", async () => {
+    Object.assign(server, { groups: [M3], parts: [bolt] });
+    wrap(<Catalogue />);
+    const line = await screen.findByRole("button", { name: "Screw · Socket · M3" });
+    expect(line.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByText(bolt.name)).toBeNull();
+    fireEvent.click(line);
+    expect(await screen.findByRole("button", { name: bolt.name })).toBeTruthy();
+    expect(server.got.find((u) => u.startsWith("/hardware?"))).toContain("group=socket%7CM3&sort=length");
+  });
+
+  it("opens the groups of a short search, and a part by its row but not by its tick box", async () => {
+    Object.assign(server, { groups: [M3], parts: [bolt] });
+    wrap(<Catalogue start={{ q: "m3" }} />);
+    const name = await screen.findByRole("button", { name: bolt.name });
+    fireEvent.click(screen.getByRole("checkbox", { name: `Tick ${bolt.name} for export` }));
+    fireEvent.click(screen.getByRole("button", { name: `Add stock of ${bolt.name}` }));
+    expect(server.got).not.toContain("/hardware/7");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(name.closest('[role="row"]')!);
+    await waitFor(() => expect(server.got).toContain("/hardware/7"));
+  });
+
+  it("ticks a whole group without loading it, and counts it", async () => {
+    Object.assign(server, { groups: [M3] });
+    wrap(<Catalogue />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Tick all of Screw · Socket · M3 for export" }));
+    expect(await screen.findByRole("button", { name: "1 ticked, clear" })).toBeTruthy();
+    expect(server.got.some((u) => u.startsWith("/hardware?"))).toBe(false);
   });
 
   it("offers a typed part first, and choosing it adds it", async () => {

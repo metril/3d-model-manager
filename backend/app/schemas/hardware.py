@@ -512,6 +512,26 @@ class HardwareListedPage(HardwarePage):
     items: list[HardwareListed]
 
 
+class HardwareGroup(BaseModel):
+    """Parts of one kind and size; ``key`` opens it, ``variant|size``."""
+
+    category: Category
+    kind: str | None = None  # of a custom one, as most often written
+    key: str
+    variant: str | None = None  # head, style, ends or shape
+    size: str | None = None  # thread, a diameter in mm, or a custom label
+    count: int
+
+
+class HardwareGroupPage(BaseModel):
+    groups: list[HardwareGroup]
+    total: int  # parts in all groups
+    next_cursor: str | None = None
+    threads: list[str] = []  # held, of this kind and search, any thread
+    suggested: list[HardwareSuggestion] = []
+    understood: dict[str, Any] | None = None
+
+
 class HardwareResult(BaseModel):
     index: int
     status: Literal["added", "exists", "invalid"]

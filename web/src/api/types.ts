@@ -3647,10 +3647,58 @@ export interface HardwareImportRow {
 }
 
 /** `GET /api/hardware/imports/{id}/entries?status=&kind=&q=&cursor=&limit=`. */
+export type HardwareExportFiles = "none" | "cad" | "all";
+
+/** What a search and its filters match, as the list does. */
+export interface HardwareExportMatch {
+  q?: string;
+  category?: HardwareCategory;
+  kind?: string;
+  thread?: string;
+  head?: string;
+  length_from?: number;
+  length_to?: number;
+  mine?: boolean;
+}
+
+/** A whole group, under the search and filters it was picked with. */
+export interface HardwareExportGroup extends HardwareExportMatch {
+  category: HardwareCategory;
+  key: string;
+}
+
+/** `POST /api/hardware/export`: ids, groups and match together; none: all. */
 export interface HardwareExportIn {
-  /** `POST /api/hardware/export`: these entries; null: all. */
   ids?: number[] | null;
-  files?: boolean;
+  groups?: HardwareExportGroup[];
+  match?: HardwareExportMatch;
+  exclude?: number[];
+  files?: HardwareExportFiles;
+}
+
+export interface HardwareExportCount {
+  parts: number;
+  files: number;
+  bytes: number;
+}
+
+/** `GET /api/hardware/groups`: parts of one kind and size. */
+export interface HardwareGroup {
+  category: HardwareCategory;
+  kind: string | null;
+  key: string;
+  variant: string | null;
+  size: string | null;
+  count: number;
+}
+
+export interface HardwareGroupPage {
+  groups: HardwareGroup[];
+  total: number;
+  next_cursor: string | null;
+  threads: string[];
+  suggested: HardwareSuggestion[];
+  understood: Record<string, unknown> | null;
 }
 
 export interface HardwareImportRowPage {

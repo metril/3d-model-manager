@@ -7,6 +7,7 @@ import { Label } from "@/components/ui/label";
 import { nativeSelectClass } from "@/components/ui/native-select";
 import { CATEGORIES } from "@/lib/hardware";
 import { cn } from "@/lib/utils";
+import { kindKey } from "./kindKey";
 
 export function SearchFilter({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const { t } = useTranslation();
@@ -40,8 +41,6 @@ export function CategoryFilter({ value, onChange }: { value: HardwareCategory | 
   );
 }
 
-const key = (v: { category: string; kind?: string | null }) => (v.kind ? `${v.category}:${v.kind}` : v.category);
-
 /** The kinds the catalogue holds, own ones too, each with its count. */
 export function KindSelect({
   value,
@@ -59,17 +58,17 @@ export function KindSelect({
   const { t } = useTranslation();
   const kinds = useHardwareKinds().data ?? [];
   // The chosen one stays offered when its last entry goes.
-  const shown = value && !kinds.some((k) => key(k) === key(value)) ? [...kinds, { ...value, kind: value.kind ?? null, count: 0 }] : kinds;
+  const shown = value && !kinds.some((k) => kindKey(k) === kindKey(value)) ? [...kinds, { ...value, kind: value.kind ?? null, count: 0 }] : kinds;
   return (
     <select
       {...props}
       className={cn(nativeSelectClass, "w-full", className)}
-      value={value ? key(value) : ""}
-      onChange={(e) => onChange(shown.find((k) => key(k) === e.target.value))}
+      value={value ? kindKey(value) : ""}
+      onChange={(e) => onChange(shown.find((k) => kindKey(k) === e.target.value))}
     >
       <option value="">{t("hardwarePage.anyKind")}</option>
       {shown.map((k) => (
-        <option key={key(k)} value={key(k)}>
+        <option key={kindKey(k)} value={kindKey(k)}>
           {`${k.kind ?? t(`guideEditor.option.${k.category}`)} (${k.count})`}
         </option>
       ))}
