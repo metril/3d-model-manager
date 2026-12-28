@@ -31,7 +31,14 @@ from app.models.collections import (
 from app.models.detection import FailureDetection
 from app.models.drying import ScheduledDrying
 from app.models.external_link import ExternalLink
-from app.models.guides import GuideProgress, GuideStep, GuideUse, HardwareItem, RevisionGuide
+from app.models.guides import (
+    GuideComment,
+    GuideProgress,
+    GuideStep,
+    GuideUse,
+    HardwareItem,
+    RevisionGuide,
+)
 from app.models.home_assistant import HaLink
 from app.models.inventory import (
     ColorCatalogEntry,
@@ -157,6 +164,7 @@ __all__ = [
     "RevisionGuide",
     "GuideProgress",
     "GuideStep",
+    "GuideComment",
     "GuideUse",
     "ScanRun",
     "Session",

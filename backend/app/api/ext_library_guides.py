@@ -29,9 +29,10 @@ from app.schemas.guides import (
     GuidePatchOut,
     GuideStepsOut,
     GuideWarningsOut,
+    OpenCommentPage,
 )
 from app.schemas.hardware import Category, HardwareAddIn, HardwareAddOut, HardwarePage
-from app.services import guides, hardware, step_views
+from app.services import guide_comments, guides, hardware, step_views
 from app.services.ext_openapi import errors
 from app.services.http_names import content_disposition_attachment
 from app.services.key_auth import KeyAuth, require_key
@@ -73,8 +74,10 @@ async def ready(request: Request, tag: str | None, body: bytes | None) -> Respon
     return Response(body, media_type="application/json", headers=headers)
 
 
-async def whole_guide(request: Request, db: AsyncSession, actor: Actor, version_id: int):
-    guide = await guides.full_guide(db, actor, version_id)
+async def whole_guide(
+    request: Request, db: AsyncSession, actor: Actor, version_id: int, *, comments: bool = False
+):
+    guide = await guides.full_guide(db, actor, version_id, comments=comments)
     return await ready(request, f'"v{guide.version}"', guide.data)
 
 
@@ -259,11 +262,31 @@ async def get_parts_csv(version_id: VersionId, db: DB, settings: Config, actor: 
 
 
 @router.get(
+    "/versions/{version_id}/guide/comments",
+    response_model=OpenCommentPage,
+    summary="Get guide comments",
+    description="Open comments people left on a guide, newest first. Keys cannot write them.",
+    response_description="One page of comments.",
+    responses=_READ_ERRORS,
+)
+async def get_guide_comments(
+    version_id: VersionId,
+    db: DB,
+    actor: Key,
+    step_id: Annotated[str | None, Query(description="Only those on this step.")] = None,
+    cursor: Cursor = None,
+    limit: Annotated[int | None, Query(description="Comments in a page, up to 200.")] = None,
+):
+    return await guide_comments.open_page(db, actor, version_id, step_id, cursor, limit)
+
+
+@router.get(
     "/versions/{version_id}/guide/actions/{action_id}/image",
     response_class=Response,
     summary="Get a step picture",
-    description="A 1024 px PNG of one action of the guide: what it adds or moves highlighted "
-    "at the start of its path, with arrows to where it goes. Answers 202 while it is being drawn.",
+    description="A 1024 px PNG, transparent behind the parts, of one action of the guide: "
+    "what it adds or moves highlighted at the start of its path, with arrows to where it "
+    "goes. Answers 202 while it is being drawn.",
     responses={
         **IMAGE_RESPONSES,
         **errors({404: "No such version or action, or it has no guide or no assembly."}),

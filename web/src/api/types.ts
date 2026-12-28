@@ -661,6 +661,8 @@ export interface Features {
   slicer_configured?: boolean;
   // Bambu Studio sidecar enabled + URL set in Settings -> Server.
   orcaslicer_configured?: boolean;
+  /** Where the app is reached from outside, without a trailing slash. */
+  public_url?: string | null;
   /** ISO 4217 code (`settings/app` currency); "" = no symbol. */
   currency?: string;
 }
@@ -1345,7 +1347,14 @@ export type AppEvent =
   | OrcaSlicerSessionUpdatedEvent
   | OrcaSlicerPrintersChangedEvent
   | GuideProgressEvent
-  | GuideWarningsEvent;
+  | GuideWarningsEvent
+  | GuideCommentsEvent;
+
+/** A comment on a guide was added, changed or removed. */
+export interface GuideCommentsEvent {
+  type: "guide.comments_changed";
+  revision_id: number;
+}
 
 /** A guide's warnings were counted again. */
 export interface GuideWarningsEvent {
@@ -3525,6 +3534,7 @@ export interface GuideStepSummary {
   photos: string[];
   /** Placements named by component id; `null`: all. */
   components: Record<string, number[] | null>;
+  open_comments?: number;
 }
 export interface GuideOutlineSection {
   id: string;
@@ -3535,6 +3545,31 @@ export interface GuideOutline extends Omit<GuideOut, "sections" | "warnings"> {
   sections: GuideOutlineSection[];
   /** `null` while being worked out. */
   warning_count: number | null;
+  open_comments?: number;
+}
+export interface GuideComment {
+  id: number;
+  /** `null`: on the whole guide. */
+  step_id: string | null;
+  /** Plain text, written by a person. */
+  body: string;
+  author: { id: number; name: string } | null;
+  created_at: string;
+  resolved_at: string | null;
+  resolved_by: { id: number; name: string } | null;
+  can_edit: boolean;
+  can_resolve: boolean;
+  can_delete: boolean;
+}
+export type GuideCommentState = "open" | "resolved" | "all";
+export interface GuideCommentsPage {
+  items: GuideComment[];
+  next_cursor: string | null;
+}
+export interface GuideProjectCounts {
+  added: number;
+  updated: number;
+  unchanged: number;
 }
 export interface GuideStepFull extends GuideStep {
   section: string;

@@ -4,7 +4,9 @@ import { useTranslation } from "react-i18next";
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, verticalListSortingStrategy } from "@dnd-kit/sortable";
 
+import { useGuideOutline } from "@/api/guides";
 import type { GuideStep } from "@/api/types";
+import { CommentsButton } from "@/components/guide/comments/CommentsButton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { nativeSelectClass } from "@/components/ui/native-select";
@@ -34,7 +36,9 @@ export function Inspector({
   onStep: (stepId: string | null) => void;
 }) {
   const { t } = useTranslation();
-  const { draft, edit } = useEditor();
+  const { draft, edit, revisionId } = useEditor();
+  const outline = useGuideOutline(revisionId).data;
+  const saved = outline?.sections.flatMap((s) => s.steps).find((s) => s.id === id);
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
@@ -45,7 +49,9 @@ export function Inspector({
   return (
     <div className="space-y-2.5 p-4">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-base font-semibold">{t("guideEditor.stepNumber", { n: number })}</h2>
+        <h2 className="min-w-0 flex-1 text-base font-semibold">{t("guideEditor.stepNumber", { n: number })}</h2>
+        {/* A step not yet saved has none. */}
+        {saved && <CommentsButton revisionId={revisionId} stepId={id} count={saved.open_comments} />}
         <OverflowMenu
           ariaLabel={t("guideEditor.stepMenu")}
           groups={[

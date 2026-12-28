@@ -29,7 +29,7 @@ export function StepPicture({ url, alt }: { url: string; alt: string }) {
   if (src === null) return null;
   return (
     // Its place is kept while it loads.
-    <div className="aspect-square w-full overflow-hidden rounded-md border border-border">
+    <div className="aspect-square w-full">
       {src && (
         <img
           src={src}

@@ -149,7 +149,7 @@ async def test_round_trip_and_preconditions(env):
     assert camera["direction"] == [1, 0, 0]
     assert (await env.get()).json() == out
     session = await env.session.get(f"/api/revisions/{env.vid}/guide")
-    assert session.json() == out and session.headers["ETag"] == '"v1"'
+    assert session.json() == out | {"open_comments": 0} and session.headers["ETag"] == '"v1"'
     for headers in (NEW, match(2)):
         r = await env.put(guide(), headers)
         assert r.status_code == 412 and r.json()["code"] == "version_mismatch"

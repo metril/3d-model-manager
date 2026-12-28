@@ -125,11 +125,12 @@ def _arrow(draw: ImageDraw.ImageDraw, points: list[np.ndarray], unit: float) -> 
 
 
 def draw_arrows(png: Path, pose: Pose, arrows: list[np.ndarray]) -> None:
-    """Draw each path (3D points, start first) over the picture."""
+    """Draw each path (3D points, start first) over the picture, keeping the
+    picture's transparency."""
     if not arrows:
         return
     with Image.open(png) as source:
-        picture = source.convert("RGB")
+        picture = source.convert("RGBA")
     size = picture.width
     layer = Image.new("RGBA", (size * _SS, size * _SS))
     draw = ImageDraw.Draw(layer)
@@ -138,5 +139,5 @@ def draw_arrows(png: Path, pose: Pose, arrows: list[np.ndarray]) -> None:
         if all(p is not None for p in pixels):
             _arrow(draw, [np.asarray(p) for p in pixels], _SS * size / 1024)
     layer = layer.resize(picture.size, Image.Resampling.LANCZOS)
-    picture.paste(layer, mask=layer)
+    picture.alpha_composite(layer)
     picture.save(png, format="PNG")

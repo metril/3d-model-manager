@@ -18,7 +18,7 @@ export function GuideCard({
 }: {
   model: ModelDetail;
   title: string;
-  action?: ReactNode;
+  action?: (guide: GuideOutline) => ReactNode;
   /** Under "no guide yet". */
   empty?: ReactNode;
   children: (guide: GuideOutline) => ReactNode;
@@ -30,7 +30,7 @@ export function GuideCard({
     <Card>
       <CardHeader>
         <CardTitle>{title}</CardTitle>
-        {guide && action && <CardAction>{action}</CardAction>}
+        {guide && action && <CardAction>{action(guide)}</CardAction>}
       </CardHeader>
       <CardContent className="min-w-0 space-y-4">
         {query.isLoading ? (

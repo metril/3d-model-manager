@@ -19,6 +19,7 @@ from app.models.inventory import ColorCatalogEntry, Spool, SpoolSupplier, Storag
 from app.services import ownership
 from app.services.housekeeping import get_or_create_location, name_key
 from app.services.mcp_guard import deny_over_mcp
+from app.text import FORMULA_PREFIXES, csv_safe
 
 if TYPE_CHECKING:
     from app.api.deps import AuthContext
@@ -45,7 +46,6 @@ CSV_COLUMNS = [
     "purchase_supplier",
 ]
 MAX_CSV_IMPORT_BYTES = 5 * 1024 * 1024
-_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 _INT = {"id", "spoolman_id"}
 _FLOAT = {"label_weight", "weight_used", "cost_per_kg", "empty_weight", "low_stock_g"}
 # csv column -> Spool attribute
@@ -63,12 +63,8 @@ _ATTR = {
 }
 
 
-def _sanitize(v: str) -> str:
-    return "'" + v if v and v[0] in _FORMULA_PREFIXES else v
-
-
 def _desanitize(v: str) -> str:
-    if len(v) >= 2 and v[0] == "'" and v[1] in _FORMULA_PREFIXES:
+    if len(v) >= 2 and v[0] == "'" and v[1] in FORMULA_PREFIXES:
         return v[1:]
     return v
 
@@ -114,7 +110,7 @@ async def export_csv(db: AsyncSession, spools: list[Spool]) -> bytes:
         row = []
         for col in CSV_COLUMNS:
             v = vals[col] if col in vals else getattr(s, _ATTR[col])
-            row.append(_sanitize(_fmt(v)))
+            row.append(csv_safe(_fmt(v)))
         w.writerow(row)
     return out.getvalue().encode("utf-8")
 

@@ -11,6 +11,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { api } from "@/api/client";
+import { refreshGuideComments } from "@/api/guideComments";
 import { outlineKey, progressKey, warningsKey } from "@/api/guides";
 import type { AppEvent } from "@/api/types";
 import i18n from "@/i18n";
@@ -32,7 +33,7 @@ export const RECONNECT_MAX_MS = 30_000;
 /** Everything the stream keeps fresh; refetched after a re-open. */
 const RESYNC_KEYS = [
   "queue", "jobs", "models", "printers", "print-jobs",
-  "archives", "spools", "imports", "scan", "revisions", "slice-job", "orcaslicer", "guide-progress",
+  "archives", "spools", "imports", "scan", "revisions", "slice-job", "orcaslicer", "guide-progress", "guide-comments",
 ];
 
 export function EventsProvider({ children }: { children: ReactNode }) {
@@ -140,6 +141,11 @@ export function EventsProvider({ children }: { children: ReactNode }) {
         if (parsed.type === "guide_progress.updated") {
           const key = progressKey(parsed.revision_id);
           if (!queryClient.isMutating({ mutationKey: key })) void queryClient.invalidateQueries({ queryKey: key });
+          return;
+        }
+
+        if (parsed.type === "guide.comments_changed") {
+          void refreshGuideComments(queryClient, parsed.revision_id);
           return;
         }
 

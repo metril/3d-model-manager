@@ -177,7 +177,7 @@ def _draw(
                 render_glb_png(merged, tmp_png, size=IMAGE_SIZE, camera=CAMERA)
             else:
                 pose, arrows = _frame(scene, instances, nodes, camera)
-                render_glb_png(merged, tmp_png, size=IMAGE_SIZE, pose=pose)
+                render_glb_png(merged, tmp_png, size=IMAGE_SIZE, pose=pose, transparent=True)
                 step_picture.draw_arrows(tmp_png, pose, arrows)
             derivatives.publish_file(tmp_png, dest)
         finally:

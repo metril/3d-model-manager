@@ -10,7 +10,14 @@ from __future__ import annotations
 from sqlalchemy import Executable, delete, func, insert, literal, select, update
 from sqlalchemy.orm import Session
 
-from app.models import DesignSource, GuideStep, GuideUse, RevisionAssembly, RevisionGuide
+from app.models import (
+    DesignSource,
+    GuideComment,
+    GuideStep,
+    GuideUse,
+    RevisionAssembly,
+    RevisionGuide,
+)
 
 _SOURCE_COPY = (
     "rel_path",
@@ -54,6 +61,13 @@ def copy_statements(old_revision_id: int, new_revision_id: int) -> list[Executab
         GuideUse.revision_id == old_revision_id
     )
     out.append(insert(GuideUse).from_select(["revision_id", *columns], rows))
+    columns = ("step_id", "body", "created_by_user_id", "created_at")
+    rows = (
+        select(literal(new_revision_id), *(getattr(GuideComment, c) for c in columns))
+        .where(GuideComment.revision_id == old_revision_id, GuideComment.resolved_at.is_(None))
+        .order_by(GuideComment.id)  # newest stays newest
+    )
+    out.append(insert(GuideComment).from_select(["revision_id", *columns], rows))
     return out
 
 

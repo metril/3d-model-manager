@@ -57,7 +57,18 @@ class ProjectItem(Base):
     file and plate) or ``kind='purchased'`` (name + unit cost + link)."""
 
     __tablename__ = "project_items"
-    __table_args__ = (Index("ix_project_items_project_id", "project_id", "position"),)
+    __table_args__ = (
+        Index("ix_project_items_project_id", "project_id", "position"),
+        Index(
+            "uq_project_items_guide",
+            "project_id",
+            "guide_model_id",
+            "guide_ref",
+            unique=True,
+            postgresql_where=text("guide_ref IS NOT NULL"),
+        ),
+        Index("ix_project_items_guide_model", "guide_model_id"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     project_id: Mapped[int] = mapped_column(
@@ -81,6 +92,14 @@ class ProjectItem(Base):
     url: Mapped[str | None] = mapped_column(Text)
     notes: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
+    # Taken from a guide: whose, which entry, and the values it was given, so
+    # that adding again updates it and leaves what was changed by hand.
+    guide_model_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey("models.id", ondelete="SET NULL", name="fk_project_items_guide_model"),
+    )
+    guide_ref: Mapped[str | None] = mapped_column(Text)
+    guide_values: Mapped[dict | None] = mapped_column(JSONB)
 
 
 class ProjectEvent(Base):

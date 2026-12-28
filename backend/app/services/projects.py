@@ -6,11 +6,13 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 import shutil
 import uuid
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import anyio
@@ -28,11 +30,12 @@ from app.models.printing import PrintArchive, PrintJob
 from app.models.projects import Project, ProjectAttachment, ProjectEvent, ProjectItem
 from app.schemas import projects as s
 from app.schemas.queue import QueueEnqueueIn
-from app.services import library
+from app.services import guides, library
 from app.services import queue as queue_service
 from app.services import tags as tags_svc
+from app.services.library_ops import Actor
 from app.services.mcp_guard import deny_over_mcp
-from app.text import plural
+from app.text import csv_safe, plural
 
 _TERMINAL = (QueueState.DONE, QueueState.FAILED, QueueState.SKIPPED)
 MAX_ATTACHMENT = 50 * 1024 * 1024
@@ -729,6 +732,111 @@ async def add_models(
     return len(added)
 
 
+# ---------------------------------------------------------------- from a guide
+
+_HAND_EDITED = ("notes", "url", "unit_cost")  # kept when changed by hand
+
+
+def _guide_entries(guide: guides.Context, copies: int) -> dict[str, dict]:
+    """The item each entry of a guide's lists asks for, by ``guide_ref``."""
+    out = {}
+    for part in guide.parts:
+        out[f"part:{part.id}"] = {
+            "kind": "part",
+            "name": part.name,
+            "file_id": part.file_id,
+            "quantity": part.quantity * copies,
+            "unit_cost": None,
+            "url": None,
+            "notes": part.print_notes,
+        }
+    for item in guide.items:
+        name = item.name or item.id
+        cost = item.unit_cost
+        out[f"item:{item.id}"] = {
+            "kind": "purchased",
+            "name": f"{name} ({item.unit})" if item.unit else name,
+            "file_id": None,
+            # Lines count whole units: 0.35 m twice is 1.
+            "quantity": math.ceil(Decimal(repr(item.quantity)) * copies),
+            "unit_cost": None if cost is None else round(cost, 2),
+            "url": item.url,
+            "notes": item.notes,
+        }
+    return out
+
+
+def _stored(item: ProjectItem, key: str):
+    """A column's value in the type a guide's is written in."""
+    value = getattr(item, key)
+    return float(value) if isinstance(value, Decimal) else value
+
+
+async def add_from_guide(
+    db: AsyncSession, ctx: AuthContext, actor: Actor, project_id: int, body: s.FromGuideIn
+) -> s.FromGuideOut:
+    """The guide's printed and bought parts, ``copies`` times. Lines that came
+    from the same model's guide before are updated, not doubled."""
+    await get_owned(db, ctx, project_id)
+    model, revision_id, row = await guides.open_guide(db, actor, body.revision_id)
+    if guides.is_blank(row.doc):
+        raise guides.no_guide(body.revision_id)
+    guide = await guides._context(db, actor, model, revision_id, row.version, row.doc)
+    wanted = _guide_entries(guide, body.copies)
+    # Two adds of one guide wait for each other.
+    project = await db.get(Project, project_id, with_for_update=True, populate_existing=True)
+    if project is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"project {project_id} not found")
+    stmt = select(ProjectItem).where(
+        ProjectItem.project_id == project_id,
+        ProjectItem.guide_model_id == model.id,
+        ProjectItem.guide_ref.is_not(None),
+    )
+    have = {i.guide_ref: i for i in await db.scalars(stmt)}
+    position = await _next_position(db, project_id)
+    added = updated = unchanged = 0
+    for ref, values in wanted.items():
+        given = {k: values[k] for k in _HAND_EDITED}
+        item = have.get(ref)
+        if item is None:
+            db.add(
+                ProjectItem(
+                    project_id=project_id,
+                    position=position + added,
+                    model_id=model.id if values["kind"] == "part" else None,
+                    guide_model_id=model.id,
+                    guide_ref=ref,
+                    guide_values=given,
+                    **values,
+                )
+            )
+            added += 1
+            continue
+        changes = {k: values[k] for k in ("name", "file_id", "quantity")}
+        before = item.guide_values or {}
+        for key in _HAND_EDITED:
+            if _stored(item, key) == before.get(key):
+                changes[key] = values[key]
+        changes = {k: v for k, v in changes.items() if _stored(item, k) != v}
+        for key, value in changes.items():
+            setattr(item, key, value)
+        item.guide_values = given
+        updated += bool(changes)
+        unchanged += not changes
+    if added or updated:
+        await log(
+            db,
+            ctx,
+            project,
+            "bom_guide",
+            f"Added from the assembly guide of {model.name}: {added} new, {updated} updated",
+            {"model_id": model.id, "revision_id": revision_id},
+        )
+        project.updated_at = datetime.now(UTC)
+    await db.commit()
+    return s.FromGuideOut(added=added, updated=updated, unchanged=unchanged)
+
+
 async def _item_or_404(db: AsyncSession, project_id: int, item_id: int) -> ProjectItem:
     i = await db.get(ProjectItem, item_id)
     if i is None or i.project_id != project_id:
@@ -1013,6 +1121,9 @@ async def _copy_items(db: AsyncSession, src: Project, dst: Project) -> None:
                 unit_cost=i.unit_cost,
                 url=i.url,
                 notes=i.notes,
+                guide_model_id=i.guide_model_id,
+                guide_ref=i.guide_ref,
+                guide_values=i.guide_values,
             )
         )
 
@@ -1164,22 +1275,21 @@ def bom_csv(out: s.ProjectOut) -> str:
         ]
     )
     for i in out.items:
-        w.writerow(
-            [
-                i.kind,
-                i.name or "",
-                i.model_name or "",
-                i.file_name or "",
-                i.plate or "",
-                i.quantity,
-                i.done if i.kind == "part" else "",
-                i.acquired if i.kind == "purchased" else "",
-                "" if i.unit_cost is None else i.unit_cost,
-                "" if i.line_cost is None else i.line_cost,
-                i.url or "",
-                i.notes or "",
-            ]
-        )
+        row = [
+            i.kind,
+            i.name or "",
+            i.model_name or "",
+            i.file_name or "",
+            i.plate or "",
+            i.quantity,
+            i.done if i.kind == "part" else "",
+            i.acquired if i.kind == "purchased" else "",
+            "" if i.unit_cost is None else i.unit_cost,
+            "" if i.line_cost is None else i.line_cost,
+            i.url or "",
+            i.notes or "",
+        ]
+        w.writerow([csv_safe(v) if isinstance(v, str) else v for v in row])
     return buf.getvalue()
 
 

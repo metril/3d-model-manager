@@ -4,9 +4,17 @@
 from __future__ import annotations
 
 import math
+from datetime import datetime
 from typing import Annotated, ClassVar, Literal
 
-from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 from app.schemas.assemblies import (
     MAX_PLACEMENTS,
@@ -295,6 +303,7 @@ class GuideOut(BaseModel):
     sections: list[GuideSection]
     warnings: list[GuideWarning]
     can_edit: bool
+    open_comments: int | None = Field(default=None, description="Web app only")
 
 
 TickKind = Literal["step", "part", "item", "tool"]
@@ -332,6 +341,7 @@ class StepSummary(BaseModel):
     hardware: list[StepHardware]
     photos: list[str]
     components: dict[str, list[int] | None]  # placements named; null: all
+    open_comments: int | None = Field(default=None, description="Web app only")
 
 
 class OutlineSection(BaseModel):
@@ -350,6 +360,7 @@ class GuideOutlineOut(BaseModel):
     sections: list[OutlineSection]
     warning_count: int | None  # null while being worked out
     can_edit: bool
+    open_comments: int | None = Field(default=None, description="Web app only")
 
 
 class GuideStepOut(GuideStep):
@@ -502,3 +513,63 @@ class GuidePatchOut(BaseModel):
     steps: list[ChangedStep]  # written by this change
     removed: list[str]  # step ids
     warnings: list[GuideWarning]  # about what the change touched
+
+
+# -- comments -------------------------------------------------------------
+
+_Body = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+class CommentIn(_In):
+    body: _Body
+    step_id: ItemId | None = None
+
+
+class CommentPatch(_In):
+    body: _Body | None = None
+    resolved: bool | None = None
+
+    @model_validator(mode="after")
+    def _something(self):
+        if self.body is None and self.resolved is None:
+            raise ValueError("send body or resolved")
+        return self
+
+
+class CommentAuthor(BaseModel):
+    id: int
+    name: str
+
+
+class CommentOut(BaseModel):
+    id: int
+    step_id: str | None
+    body: str
+    author: CommentAuthor | None
+    created_at: datetime
+    resolved_at: datetime | None
+    resolved_by: CommentAuthor | None
+    can_edit: bool
+    can_resolve: bool
+    can_delete: bool
+
+
+class CommentPage(BaseModel):
+    items: list[CommentOut]
+    next_cursor: str | None
+
+
+class OpenComment(BaseModel):
+    """What a key reads: open comments, without ids of people."""
+
+    id: int
+    step_id: str | None
+    body: str
+    author: str | None = Field(description="Display name of the person who wrote it")
+    created_at: datetime
+
+
+class OpenCommentPage(BaseModel):
+    note: str
+    items: list[OpenComment]
+    next_cursor: str | None

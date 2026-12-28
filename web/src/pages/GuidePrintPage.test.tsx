@@ -54,7 +54,7 @@ it("offers the print dialog once every step and picture is in or has failed", as
       if (url.includes("/guide/steps")) return json({ version: 1, next_cursor: "next", steps: [step("1", "One")] });
       if (url.includes("a-1/image")) return Promise.resolve(new Response("png"));
       if (url.includes("a-2/image")) return Promise.resolve(new Response(null, { status: 409 }));
-      return json({ id: 1, role: "member", permissions: [] });
+      return json({ public_url: "https://models.example" });
     }),
   );
   render(
@@ -65,6 +65,7 @@ it("offers the print dialog once every step and picture is in or has failed", as
 
   const picture = await screen.findByAltText("do One");
   await screen.findByText("do Two");
+  expect(await screen.findByLabelText("QR code to this guide")).toBeInTheDocument();
   const button = screen.getByRole("button", { name: /Print/ });
   await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("1/2"));
   expect(button).toBeDisabled();

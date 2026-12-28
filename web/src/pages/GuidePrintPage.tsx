@@ -6,6 +6,7 @@ import { ArrowLeftIcon, Loader2Icon, PrinterIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { useGuideAllSteps, useGuideOutline } from "@/api/guides";
+import { useFeatures } from "@/api/features";
 import { useModel } from "@/api/library";
 import type { FileOut, GuideOutline, GuideStepFull, ModelDetail } from "@/api/types";
 import { GuideNotes } from "@/components/guide/GuideNotes";
@@ -18,7 +19,6 @@ import { Button } from "@/components/ui/button";
 import { QrCode } from "@/components/ui/qr-code";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
-import { usePublicAddress } from "@/lib/publicAddress";
 
 const routeApi = getRouteApi("/models/$slug/guide/print");
 const NO_FILES: FileOut[] = [];
@@ -63,7 +63,8 @@ function Paper({ model, guide }: { model: ModelDetail; guide: GuideOutline }) {
   const [media] = useState(() => ({ settled: createSettled(), queue: createPictureQueue() }));
   const all = useGuideAllSteps(guide.revision_id, guide);
   const files = model.current_revision?.files ?? NO_FILES;
-  const { address, pending } = usePublicAddress();
+  const features = useFeatures();
+  const address = features.data?.public_url;
   const link = address && `${address}/models/${encodeURIComponent(model.slug)}/guide`;
 
   const sections = useMemo(() => new Map(guide.sections.map((s) => [s.id, s.title])), [guide.sections]);
@@ -79,7 +80,7 @@ function Paper({ model, guide }: { model: ModelDetail; guide: GuideOutline }) {
           loaded={all.loaded.length}
           steps={steps}
           total={total}
-          complete={all.complete && !pending}
+          complete={all.complete && !features.isLoading}
           retry={all.isError ? all.retry : null}
         />
         <main className="mx-auto max-w-3xl space-y-4 p-4 print:max-w-none print:p-0">

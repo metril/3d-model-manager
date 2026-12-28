@@ -9,8 +9,8 @@ import json
 import anyio
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services import guide_comments, guides
 from app.services import guide_store as store
-from app.services import guides
 from app.services.guide_store import dumps
 from app.services.library_ops import Actor
 
@@ -166,6 +166,19 @@ async def _warnings(db, ctx, cursor: str | None, limit: int | None) -> str:
         limit //= 2
 
 
+async def _comments(db, actor, version_id: int, cursor: str | None, limit: int | None) -> str:
+    limit = guides._limit(limit, 50, 200)
+    while True:
+        page = await guide_comments.open_page(db, actor, version_id, None, cursor, limit)
+        values = [compact(c.model_dump(mode="json")) for c in page.items]
+        next_ = page.next_cursor and f"c.{page.next_cursor}"
+        head = compact({"note": page.note, "next_cursor": next_})
+        out = dumps(head | {"comments": values})
+        if len(out) <= BUDGET or limit == 1:
+            return out
+        limit //= 2
+
+
 async def _full(db, ctx, size: int) -> str | None:
     """The whole guide, when it fits."""
     if size > 3 * BUDGET:
@@ -200,10 +213,14 @@ async def get(
     cursor: str | None,
     limit: int | None,
     warnings: bool,
+    comments: bool = False,
 ) -> str:
     model, revision_id, row = await guides.open_guide(db, actor, version_id)
     # A cursor says by its start which list it is of, whatever else is asked.
     kind, _, rest = (cursor or "").partition(".")
+    if kind == "c" or comments:
+        start = rest if kind == "c" else cursor
+        return await _comments(db, actor, version_id, start, limit)
     wants_whole = not (outline or warnings or step_ids or cursor or limit is not None)
     await db.commit()  # never wait for a slot holding a connection
     async with guides.large(row.size if wants_whole else 0), guides.snapshot(db):

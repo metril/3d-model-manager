@@ -21,6 +21,9 @@ POST /api/trash/purge
 POST /api/models/{model_id}/revisions
 PUT /api/files/{file_id}/design-source
 PUT /api/revisions/{revision_id}/guide
+PATCH /api/guide-comments/{comment_id}
+DELETE /api/guide-comments/{comment_id}
+POST /api/projects/{project_id}/items/from-guide
 PATCH /api/revisions/{revision_id}/guide
 DELETE /api/files/{file_id}
 PATCH /api/files/{file_id}
@@ -151,6 +154,7 @@ PUT /api/spools/forecast/sku
 # Adds something new (owned by the caller, or to a shared list).
 ADD_ONLY = """
 POST /api/models
+POST /api/revisions/{revision_id}/guide/comments
 POST /api/files/{file_id}/recipe-from-settings
 POST /api/models/{model_id}/prints
 POST /api/notes
@@ -504,6 +508,7 @@ FOREIGN = {
     ("POST", "/api/projects/{project_id}/create-template"): _COPY,
     ("POST", "/api/models/{model_id}/prints"): "adds the caller's own entry to the model's log",
     ("POST", "/api/notes"): "adds the caller's own note",
+    ("POST", "/api/revisions/{revision_id}/guide/comments"): "adds the caller's own remark",
     ("POST", "/api/recipes"): _REFERS,
     ("POST", "/api/slicer-pipelines"): _REFERS,
     ("POST", "/api/projects"): _REFERS,

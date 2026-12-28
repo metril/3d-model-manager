@@ -6359,5 +6359,38 @@
       "deleteIt": "Delete it"
     },
     "more": "More"
+  },
+  "guideComments": {
+    "title": "Comments",
+    "stepTitle": "{{n}}. {{title}}",
+    "stepButton_one": "Step comments, {{count}} open",
+    "stepButton_other": "Step comments, {{count}} open",
+    "guideButton_one": "All comments, {{count}} open",
+    "guideButton_other": "All comments, {{count}} open",
+    "show": "Show",
+    "open": "Open",
+    "resolved": "Resolved",
+    "none": {
+      "open": "No open comments.",
+      "resolved": "No resolved comments."
+    },
+    "wholeGuide": "Whole guide",
+    "earlier": "Earlier steps",
+    "loadError": "Couldn't load comments.",
+    "new": "Add a comment",
+    "post": "Post",
+    "edit": "Comment",
+    "resolve": "Resolve",
+    "reopen": "Reopen",
+    "resolvedBy": "Resolved by {{name}}",
+    "someone": "Deleted user",
+    "deleteTitle": "Delete this comment?"
+  },
+  "guideProject": {
+    "button": "Add to project",
+    "name": "Name",
+    "copies": "Copies",
+    "result": "Added {{added}}, updated {{updated}}, unchanged {{unchanged}}.",
+    "open": "Open project"
   }
 }
