@@ -24,7 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.models import File, HardwareFile, Model, PrintArchive
+from app.models import File, HardwareFile, HardwareItem, HardwareSource, Model, PrintArchive
 from app.models.library import Blob
 from app.pipeline import hardware_cad
 from app.services import schedules
@@ -58,6 +58,9 @@ def _unreferenced():
     conds = [~select(File.id).where(File.blob_hash == Blob.hash).exists()]
     conds.append(~select(Model.id).where(Model.cover_blob_hash == Blob.hash).exists())
     conds.append(~select(HardwareFile.id).where(HardwareFile.blob_hash == Blob.hash).exists())
+    # the file whose mesh is drawn, kept while its replacement converts
+    for of in (HardwareItem, HardwareSource):
+        conds.append(~select(of.id).where(of.cad_pose["blob"].astext == Blob.hash).exists())
     for col in (
         PrintArchive.archive_blob,
         PrintArchive.thumbnail_blob,

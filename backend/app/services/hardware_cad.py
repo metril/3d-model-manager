@@ -206,8 +206,10 @@ async def upload(
         draw = _drawable(name) and (
             chosen or holder.cad_file_id in (None, file.id) or holder.cad_state == "failed"
         )
-        if draw and holder.cad_file_id == file.id:
-            _draw(holder, file)  # its own bytes were replaced
+        if draw and holder.cad_file_id == file.id and holder.cad_state == "ready":
+            file.cad_state = "pending"  # new bytes: the old mesh is drawn meanwhile
+        elif draw and holder.cad_file_id == file.id:
+            _draw(holder, file)
         elif draw:
             await _choose(db, holder, file)
         return await _commit(db, settings, row, viewer, file if draw else None)

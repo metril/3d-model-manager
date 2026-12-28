@@ -13,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import trimesh
 from sqlalchemy import select
 
 from app.config import get_settings
@@ -20,6 +21,7 @@ from app.models.enums import BlobFormat, DerivativeStatus
 from app.models.library import Blob
 from app.pipeline import hardware_cad as cad
 from app.services import blob_sweep, hardware_shapes
+from app.tasks import assembly_views as task
 from app.tasks import base
 from tests import cad_parts
 from tests.assembly_helpers import BASE, component, upload
@@ -85,8 +87,6 @@ def test_without_a_size_it_stands_as_it_is(tmp_path):
 
 
 def test_reduce_and_garbage(tmp_path):
-    import trimesh
-
     ball = trimesh.creation.icosphere(subdivisions=6, radius=5)
     small = cad.reduce(ball)
     assert len(small.faces) <= cad.MAX_FACES < len(ball.faces)
@@ -356,3 +356,42 @@ async def test_a_bad_choice_leaves_the_drawn_file(env, made, rds):
     # removing the drawn one does not fall back to the failed one
     r = await env.session.delete(f"{url}/files/{ids['b.stl']}")
     assert r.json()["cad"]["name"] == "good.stl", r.text
+
+
+async def test_new_bytes_of_the_drawn_file(env, made, rds, tmp_path, monkeypatch):
+    queued: list = []
+    hid = await entry(env)
+    url = f"/api/hardware/{hid}"
+    assert (await put(env.session, hid, "m3.stl", made)).status_code == 200
+    await env.session.patch(f"{url}/cad", json={"seat": [0, 0, 2]})
+    before = (await env.session.get(url)).json()["cad"]
+    job = task.convert_hardware_cad
+    monkeypatch.setattr(job, "apply_async", lambda args, **_: queued.append(args))
+
+    async def upload_(body: bytes) -> None:
+        assert (await put(env.session, hid, "m3.stl", body)).status_code == 200
+
+    async def state() -> tuple:
+        got = (await env.session.get(url)).json()
+        cad_, file = got["cad"], got["files"][0]
+        mesh = await env.session.get(cad_["mesh_url"])
+        assert mesh.status_code == 200
+        return cad_, file["cad_state"], bool(file["cad_error"])
+
+    await upload_(b"not a model")
+    sweep()  # the old mesh is still drawn, so it stays
+    assert await state() == (before, "pending", False)
+    job(*queued.pop())
+    assert await state() == (before, "failed", True)
+
+    big = tmp_path / "big.stl"
+    solid = trimesh.load(io.BytesIO(made), file_type="stl")
+    solid.apply_scale(2).export(big)
+    await upload_(b"rubbish")
+    await upload_(big.read_bytes())
+    for args in reversed(queued):  # the older one ends last
+        job(*args)
+    cad_, file_state, error = await state()
+    assert (cad_["state"], file_state, error) == ("ready", None, False)
+    assert cad_["pose"] == before["pose"] and cad_["mesh_url"] != before["mesh_url"]
+    assert not cad_["pose_sure"] and cad_["size_differs"]

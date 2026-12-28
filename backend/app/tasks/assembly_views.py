@@ -17,10 +17,11 @@ from pathlib import Path
 import numpy as np
 import trimesh
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import func
+from sqlalchemy import func, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from app.config import Settings, get_settings
@@ -462,6 +463,22 @@ def _convert_cad(settings: Settings, file_id: int) -> tuple[str, trimesh.Trimesh
     return blob_hash, mesh, fmt
 
 
+def _same_pose(old: dict, made: dict, mesh: trimesh.Trimesh, shape: dict | None) -> dict:
+    """``old`` on the new mesh; one of another size asks for a check."""
+    was = np.ptp(old["box"], axis=0)
+    if np.allclose(np.ptp(made["box"], axis=0), was, rtol=0.01, atol=1e-3):
+        return old | made
+    differs = hardware_cad.size_differs(mesh.vertices, shape, old["unit"])
+    return old | made | {"sure": False, "size_differs": differs}
+
+
+def _drop_choices(session: Session, file: HardwareFile) -> None:
+    of = HardwareFile.source_id.is_not_distinct_from(file.source_id)
+    where = (HardwareFile.hardware_id == file.hardware_id, of, HardwareFile.id != file.id)
+    stmt = update(HardwareFile).where(*where, HardwareFile.cad_state == "pending")
+    session.execute(stmt.values(cad_state=None))
+
+
 @celery_app.task(name="app.tasks.assembly_views.convert_hardware_cad", **_CAD_LIMITS)
 def convert_hardware_cad(hardware_id: int, file_id: int, blob_hash: str) -> None:
     """Reduce an entry's drawn file to a small mesh and find how it sits."""
@@ -493,14 +510,20 @@ def convert_hardware_cad(hardware_id: int, file_id: int, blob_hash: str) -> None
         if not drawn and file.cad_state != "pending":
             return  # another was chosen since
         file.cad_state, file.cad_error = (None, None) if error is None else ("failed", error)
+        ready = holder.cad_state == "ready"
         if error is None:
-            pose = hardware_cad.fit(mesh, hardware.shape_dict(row), fmt)
-            pose |= {"by": "auto", "faces": len(mesh.faces), "box": mesh.bounds.tolist()}
-            pose["blob"] = blob_hash
+            made = {"faces": len(mesh.faces), "box": mesh.bounds.tolist(), "blob": blob_hash}
+            shape = hardware.shape_dict(row)
+            if drawn and ready:  # new bytes of the drawn file sit as the old ones did
+                pose = _same_pose(holder.cad_pose, made, mesh, shape)
+            else:
+                pose = hardware_cad.fit(mesh, shape, fmt) | {"by": "auto"} | made
+            if not drawn:  # and no older one still converting takes it back
+                _drop_choices(session, file)
             holder.cad_state, holder.cad_pose, holder.cad_error = "ready", pose, None
             holder.cad_file_id, holder.cad_name = file_id, file.name
             holder.cad_by_user_id = file.added_by_user_id
-        elif drawn:  # else what is drawn stays
+        elif drawn and not ready:  # else what is drawn stays
             holder.cad_state, holder.cad_pose, holder.cad_error = "failed", None, error
         row.updated_at = func.now()
         session.commit()
