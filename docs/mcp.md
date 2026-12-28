@@ -364,7 +364,7 @@ Areas add these:
 
 Working on a design in OpenSCAD, build123d, FreeCAD or another CAD tool? Connect the app and ask for what you need, for example "design a box with a lid held by four M3 screws and heat-set inserts". The AI looks the parts up with `find_hardware` and `get_hardware`, without adding anything to the catalogue, and downloads their STEP or STL files. Looking parts up changes nothing: it needs no right to change models or to add hardware.
 
-Every number says whether it comes from a standard, from the entry or its maker, or is an estimate. The CAD is simplified (no threads), in mm, with z = 0 at the seat and +z out of the hole. What has no source is left out, and the answer says so (inch parts have no counterbore or countersink size).
+Every number says whether it comes from a standard, from the entry or its maker, or is an estimate. The CAD is simplified (no threads), in mm, with z = 0 at the seat and +z out of the hole. What has no source is left out, and the answer says so (inch parts have no counterbore or countersink size). A size that names several parts, such as `insert m3`, lists them all with the common one first; those the catalogue holds carry their `id`. A download link given to an app connected by sign-in works for 10 minutes.
 
 ## What the AI can't do
 

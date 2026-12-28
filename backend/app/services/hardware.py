@@ -418,12 +418,52 @@ def suggestion(one: dict, note: str | None = None) -> HardwareSuggestion:
 
 async def suggestions(db: AsyncSession, q: str) -> tuple[list[HardwareSuggestion], dict]:
     """What the text names that no entry is, and what was understood of it."""
-    built, understood = _suggest(q)
-    found = [(one, None) for one in built] or _maker_inserts(understood)
+    found, understood = _in_tables(q)
     out = [suggestion(one, note) for one, note in found if await _by_key(db, one["key"]) is None]
     return out, {} if found else understood
 
 
+def _in_tables(q: str) -> tuple[list[tuple[dict, str | None]], dict]:
+    """What the tables make of the text, in their order."""
+    built, understood = _suggest(q)
+    return [(one, None) for one in built] or _maker_inserts(understood), understood
+
+
+async def of_size(db: AsyncSession, q: str) -> tuple[list, dict]:
+    """Like ``suggestions``, but what the catalogue holds stands in its place as
+    its entry, and the inserts people added of that thread follow."""
+    found, understood = _in_tables(q)
+    rows = [await _by_key(db, one["key"]) for one, _ in found]
+    if understood.get("category") == "insert" and understood.get("style") != "wood":
+        where = [HardwareItem.category == "insert"]
+        spec = HardwareItem.spec
+        if thread := understood.get("thread"):
+            where.append(spec["thread"].astext == thread)
+            for key in ("length", "outside_diameter"):
+                if key in understood:
+                    where.append(cast(spec[key].astext, Float) == understood[key])
+            where.append(HardwareItem.id.not_in([r.id for r in rows if r is not None]))
+            order = (HardwareItem.sort_key, HardwareItem.id)
+            stmt = select(HardwareItem).where(*where).order_by(*order).limit(20)
+            others = [r for r in await db.scalars(stmt) if r.spec.get("style") != "wood"]
+        else:
+            others = []
+    else:
+        others = []
+    held = await listed(db, [r for r in rows if r is not None] + others, None)
+    entries = iter(held)
+    out = [
+        suggestion(one, note) if row is None else next(entries)
+        for (one, note), row in zip(found, rows, strict=True)
+    ]
+    out += list(entries)
+    return out, {} if out else understood
+
+
+_FILTERED = (
+    "Nothing matches with these filters (mine: only what you have in stock); drop one. A "
+    "standard part need not be in the catalogue: say its size in q, such as 'm3x8 shcs'."
+)
 _NOTHING = (
     "The catalogue has none. A standard part need not be in it: say its size in q, such as "
     "'m3x8 shcs', 'm3 nut', 'insert m3' or '608'."
@@ -451,7 +491,9 @@ class Filters:
         if self.thread:
             out.append(spec["thread"].astext == thread_form(self.thread))
         if self.head:
-            out.append(func.coalesce(spec["head"].astext, spec["style"].astext) == self.head)
+            out.append(
+                func.coalesce(spec["head"].astext, spec["style"].astext) == self.head.lower()
+            )
         if self.length_from is not None:
             out.append(length >= self.length_from)
         if self.length_to is not None:
@@ -505,7 +547,8 @@ async def _page(
     elif not (q or total or filters.in_stock_of) and category == "insert" and filters.thread:
         page.suggested, _ = await suggestions(db, f"insert {filters.thread}")
     if not total and not page.suggested:
-        page.hint = _NOTHING
+        narrowed = filters.where() or category or kind
+        page.hint = _FILTERED if narrowed else _NOTHING
     return page
 
 
@@ -658,12 +701,6 @@ async def _by_key(db: AsyncSession, key: str) -> HardwareItem | None:
 async def entry_by_key(db: AsyncSession, key: str) -> HardwareOut | None:
     row = await _by_key(db, key)
     return None if row is None else (await listed(db, [row], None))[0]
-
-
-async def entry_of(db: AsyncSession, text: str) -> HardwareOut | None:
-    """The entry that is exactly the size the text says."""
-    built, _ = _suggest(text)
-    return await entry_by_key(db, built[0]["key"]) if built else None
 
 
 async def add(

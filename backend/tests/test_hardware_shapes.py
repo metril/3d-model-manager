@@ -188,8 +188,9 @@ def test_other_threads_go_by_proportion():
     for name, d in (("M16", 16), ("ST3.5", 3.5), ("#6-32", diameter("#6-32"))):
         r, z = points(build("screw", head="socket", thread=name, length=10).solids[0])
         assert (max(r) * 2, max(z)) == pytest.approx((1.7 * d, d), abs=1e-3)
-    r, _ = points(build("screw", head="countersunk", thread="M2", length=6).solids[0])
-    assert max(r) * 2 == pytest.approx(4.4)
+    for name, dk in (("M2", 3.8), ("M16", 1.87 * 16)):
+        r, _ = points(build("screw", head="countersunk", thread=name, length=40).solids[0])
+        assert max(r) * 2 == pytest.approx(dk)
 
 
 def _catalogue() -> list[tuple[str, dict]]:

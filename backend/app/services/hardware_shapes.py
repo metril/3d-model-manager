@@ -40,6 +40,8 @@ COUNTERSUNK = {  # ISO 10642: the real head (dk actual), height, key; from M3
     3: (5.54, 1.86, 2), 4: (7.53, 2.48, 2.5), 5: (9.43, 3.1, 3), 6: (11.34, 3.72, 4),
     8: (15.24, 4.96, 5), 10: (19.22, 6.2, 6), 12: (23.12, 7.44, 8),
 }  # fmt: skip
+# Below M3, ISO 7046-1 real head: (head diameter, head height).
+COUNTERSUNK_SMALL = {1.6: (3.0, 1), 2: (3.8, 1.2), 2.5: (4.7, 1.5)}
 PAN_HEAD = {  # DIN 7985: (head diameter, head height)
     2: (4, 1.6), 2.5: (5, 2), 3: (6, 2.4), 4: (8, 3.1), 5: (10, 3.8), 6: (12, 4.6), 8: (16, 6),
 }  # fmt: skip
@@ -80,15 +82,17 @@ SPRING_WASHER = {  # DIN 127 B: (hole, outside, thickness)
 }  # fmt: skip
 
 
-BEARINGS = (  # deep groove ball bearings: (code, bore, outside diameter, width)
+# Thin series are wider with shields or seals ("688ZZ", "MR105-2RS").
+SHIELDED_WIDTH = {"688": 5, "MR105": 4}
+BEARINGS = (  # deep groove ball bearings, open: (code, bore, outside diameter, width)
     ("608", 8, 22, 7),
     ("623", 3, 10, 4),
     ("624", 4, 13, 5),
     ("625", 5, 16, 5),
-    ("688", 8, 16, 5),
+    ("688", 8, 16, 4),
     ("6000", 10, 26, 8),
     ("6001", 12, 28, 8),
-    ("MR105", 5, 10, 4),
+    ("MR105", 5, 10, 3),
     ("MR115", 5, 11, 4),
 )
 
@@ -175,7 +179,10 @@ def _screw(s: dict, d: float) -> list:
         key = _row(SET_SCREW_KEY, thread, d) or 0.5 * d
         return [_lathe(*shaft, (r, 0), *recess(0, key, 0.6 * d))]
     if head == "countersunk":
-        dk, k, key = _row(COUNTERSUNK, thread, d) or (2.2 * d, 0.6 * d, 0.65 * d)
+        # A real head is about 0.85 of the sharp 2.2 d; the rim makes up the height,
+        # so the cone still seats flush in a countersink of the sharp diameter.
+        dk, k = _row(COUNTERSUNK_SMALL, thread, d) or (1.87 * d, 0.6 * d)
+        dk, k, key = _row(COUNTERSUNK, thread, d) or (dk, k, 0.65 * d)
         top = dk / 2
         cone = min(length, k)  # a screw shorter than its head ends in the cone
         low = min(top, r + k - cone)

@@ -11,8 +11,10 @@ from pathlib import Path
 
 import numpy as np
 import trimesh
+from OCP.Bnd import Bnd_Box
 from OCP.BRep import BRep_Tool
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Fuse
+from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepBuilderAPI import (
     BRepBuilderAPI_MakeFace,
     BRepBuilderAPI_MakePolygon,
@@ -111,7 +113,12 @@ def step(shape: dict, name: str) -> bytes:
 
 def stl(shape: dict) -> bytes:
     body = solid(shape)
-    BRepMesh_IncrementalMesh(body, _DEFLECTION, False, 0.2, False)
+    # Coarser for big parts: a 10 m O-ring would else be millions of triangles.
+    ends = Bnd_Box()
+    BRepBndLib.Add_s(body, ends)
+    low, high = ends.CornerMin(), ends.CornerMax()
+    longest = max(high.X() - low.X(), high.Y() - low.Y(), high.Z() - low.Z())
+    BRepMesh_IncrementalMesh(body, max(_DEFLECTION, longest * 1e-4), False, 0.2, False)
     vertices: list[tuple[float, float, float]] = []
     faces: list[tuple[int, int, int]] = []
     explorer = TopExp_Explorer(body, TopAbs_FACE)

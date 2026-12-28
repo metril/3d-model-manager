@@ -99,13 +99,10 @@ async def _find(db: AsyncSession, asked: int | str | dict) -> list[Any] | dict:
         if isinstance(asked, int):
             return [await hardware.get(db, asked, None)]
         if isinstance(asked, str) and not asked.lstrip().startswith("{"):
-            found, understood = await hardware.suggestions(db, asked)
+            found, understood = await hardware.of_size(db, asked)
             if found:
                 return found
             page = await hardware.search(db, q=asked, page_size=5)
-            # A typed size the catalogue holds: exactly that entry.
-            if (entry := await hardware.entry_of(db, asked)) is not None:
-                return [entry]
             said = "say all of it, as 'm3x8 shcs', 'm3 nut', '608' or 'magnet 6x3'"
             out: dict[str, Any] = {"error": f"not a certain size: {said}"}
             if understood:
@@ -139,7 +136,12 @@ async def get(
     if links.auth.kind == "key":
         out["download"] = {"method": "GET", "headers": {"Authorization": _PLACEHOLDER}}
     else:
-        out["download"] = {"method": "GET", "headers": "Authorization of each url"}
+        lasts = f"each url works for {transfer_tickets.TTL_S // 60} minutes; ask again after"
+        out["download"] = {
+            "method": "GET",
+            "headers": "Authorization of each url",
+            "expires": lasts,
+        }
     out["parts"] = []
     used = len(guide_answers.dumps(out))
     for n in range(start, len(parts)):

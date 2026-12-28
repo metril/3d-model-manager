@@ -8,7 +8,7 @@ import re
 from typing import Any
 
 from app.schemas.hardware import _bearing_code, thread_form
-from app.services.hardware_shapes import BEARINGS
+from app.services.hardware_shapes import BEARINGS, SHIELDED_WIDTH
 
 _BORES = {code: rest for code, *rest in BEARINGS}
 # word or phrase: the fields it gives (longest first wins)
@@ -156,8 +156,11 @@ def _finish(found: dict, numbers: list[float], inch: bool, sure: bool):
         # "608 bearing": the number is the code
         if "code" not in found and numbers and f"{numbers[0]:g}" in _BORES:
             found["code"] = f"{numbers.pop(0):g}"
-        if sizes := _BORES.get(found.get("code", "").partition("-")[0]):
+        base, shield, _ = found.get("code", "").partition("-")
+        if sizes := _BORES.get(base):
             found |= dict(zip(("bore", "outside_diameter", "width"), sizes, strict=True))
+            if shield:
+                found["width"] = SHIELDED_WIDTH.get(base, found["width"])
     if category == "magnet":
         keys = ("diameter", "thickness")
         if found.get("shape") == "block":

@@ -89,10 +89,10 @@ DRIVE_DEPTH = {
 RUTHEX, CNCK = "ruthex", "CNC Kitchen"
 # thread, length, knurl diameter: {maker: hole}
 INSERTS = {
-    ("M2", 3, 3.6): {CNCK: 3.2},
     ("M2", 4, 3.6): {RUTHEX: 3.2},
+    ("M2", 3, 3.6): {CNCK: 3.2},
+    ("M2.5", 5.7, 4.6): {RUTHEX: 4.0},
     ("M2.5", 4, 4.6): {CNCK: 4.0},
-    ("M2.5", 5.7, 4.6): {RUTHEX: 3.9},
     ("M3", 5.7, 4.6): {RUTHEX: 4.0, CNCK: 4.0},
     ("M3", 4, 4.6): {RUTHEX: 4.0},
     ("M3", 3, 4.6): {CNCK: 4.0},
@@ -101,6 +101,11 @@ INSERTS = {
     ("M4", 4, 6.3): {RUTHEX: 5.6, CNCK: 5.7},
     ("M5", 9.5, 7.1): {RUTHEX: 6.4, CNCK: 6.5},
     ("M5", 5.8, 7.1): {RUTHEX: 6.4, CNCK: 6.5},
+    ("M6", 12.7, 8.7): {RUTHEX: 8.0, CNCK: 8.1},
+    ("M6", 6.8, 8.7): {RUTHEX: 8.0},
+    ("M8", 12.7, 10.1): {RUTHEX: 9.6},
+    ("M8", 12.7, 10.2): {CNCK: 9.7},
+    ("M10", 12.7, 12.6): {RUTHEX: 12.0, CNCK: 12.0},
 }
 # Of the outer diameter, where no maker's figure fits: theirs are 0.85 to 0.9.
 INSERT_HOLE_RATIO, INSERT_RANGE = 0.88, (3.0, 8.0)
@@ -184,7 +189,8 @@ def _screw(spec: dict, d: float | None, out: dict) -> None:
         out["head_across_flats"] = _std(row[0], standard)
         out["head_height"] = _std(row[1], standard)
         return
-    out["head_diameter"] = _std(row[0], standard)
+    real = f"{standard}: the real head at its least diameter, the one to draw"
+    out["head_diameter"] = _std(row[0], real if head == "countersunk" else standard)
     out["head_height"] = _std(row[1], standard)
     if head == "countersunk":
         out["head_angle"] = _std(90, standard, "deg")
@@ -307,7 +313,8 @@ def holes(
                     row[1], f"head height, {standard}: flush; deeper to sink it"
                 )
             if spec["head"] == "countersunk" and (sink := COUNTERSINK.get(d)):
-                out["countersink_diameter"] = _std(sink, f"{standard}: head flush")
+                note = f"{standard}: theoretical sharp edge; takes the real head flush or below"
+                out["countersink_diameter"] = _std(sink, note)
                 out["countersink_angle"] = _std(90, standard, "deg")
         case "nut" if spec["style"] != "flange":
             standard, table = NUT_STANDARDS.get(spec["style"], (None, {}))
@@ -338,14 +345,18 @@ def holes(
 
 def unsourced(category: str, spec: dict[str, Any], found: dict) -> str | None:
     """Which holes of a threaded part have no sourced size, to be said."""
-    if not spec.get("thread") or spec.get("self_tapping"):
+    if category == "rivet":
+        return "No sourced size for: rivet hole. Take it from the maker or measure."
+    thread = spec.get("thread")
+    if not thread:
         return None
+    taps = spec.get("self_tapping") or thread.startswith("ST")
     wanted: list[tuple[str, str]] = []
     if category in ("screw", "nut", "washer", "insert", "threaded_rod"):
         wanted.append(("clearance_normal", "clearance"))
     if category in ("screw", "threaded_rod"):
-        wanted.append(("tap_drill", "tap drill"))
-    if category == "screw" and spec["head"] == "socket":
+        wanted.append(("pilot_hole", "pilot hole") if taps else ("tap_drill", "tap drill"))
+    if category == "screw" and spec["head"] not in ("countersunk", "set", "thumb", "shoulder"):
         wanted.append(("counterbore_diameter", "counterbore"))
     if category == "screw" and spec["head"] == "countersunk":
         wanted.append(("countersink_diameter", "countersink"))
@@ -383,12 +394,22 @@ def estimated(category: str, spec: dict[str, Any]) -> str | None:
     if category == "screw":
         head = spec["head"]
         table = shapes.SET_SCREW_KEY if head == "set" else _HEADS.get(head, (None, {}))[1]
-        return None if metric and d in table else "head"
+        said = [] if metric and d in table else ["head"]
+        # Every recess is drawn as a hexagon or a round hole.
+        crossed = head in ("pan", "cheese")
+        recessed = crossed or head in ("socket", "button", "button_flange", "low_profile",
+                                       "countersunk", "set")  # fmt: skip
+        if recessed and spec.get("drive") not in (("hex",) if crossed else (None, "hex")):
+            said.append("drive recess (drawn plain)")
+        return " and ".join(said) or None
     if category == "nut":
         table = NUT_STANDARDS.get(spec["style"], (None, {}))[1]
         return None if metric and d in table else "outside"
     if category == "washer":
         return None if metric and d in WASHER_STANDARDS[spec["style"]][1] else "sizes"
     if category == "standoff":
-        return "width across"
+        stud = " and stud length (2 x thread)" if spec["ends"] == "male_female" else ""
+        return f"width across{stud}"
+    if category == "rivet":
+        return "head"
     return None

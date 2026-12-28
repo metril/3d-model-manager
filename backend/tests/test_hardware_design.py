@@ -27,13 +27,16 @@ pytestmark = pytest.mark.usefixtures("library_root", "data_dir")
 
 LIB = "/api/ext/v2/library/hardware"
 
-# ISO 273 close, normal, loose (IS 1821, identical; Albany County Fasteners' chart).
+# ISO 273 close, normal, loose. Source: IS 1821 (identical adoption). Second: Albany County
+# Fasteners' chart.
 ISO_273 = """1.6 1.7 1.8 2; 2 2.2 2.4 2.6; 2.5 2.7 2.9 3.1; 3 3.2 3.4 3.6; 4 4.3 4.5 4.8;
 5 5.3 5.5 5.8; 6 6.4 6.6 7; 8 8.4 9 10; 10 10.5 11 12; 12 13 13.5 14.5; 14 15 15.5 16.5;
 16 17 17.5 18.5; 20 21 22 24"""
-# ISO 2306 coarse (its summary table; bd_warehouse tap_hole_sizes to M10).
+# ISO 2306 coarse. Source: its summary table (iTeh preview). Second: bd_warehouse
+# tap_hole_sizes, to M10; M12 has the first only.
 ISO_2306 = "1.6 1.25; 2 1.6; 2.5 2.05; 3 2.5; 4 3.3; 5 4.2; 6 5; 8 6.8; 10 8.5; 12 10.2"
-# DIN 974-1 row 1 (calibr.pro, noramark.com and mechcodex.com charts of it).
+# DIN 974-1 row 1, not from the standard itself. Source: calibr.pro chart. Second:
+# noramark.com and mechcodex.com charts.
 DIN_974 = "2 4.4; 2.5 5.5; 3 6.5; 4 8; 5 10; 6 11; 8 15; 10 18; 12 20"
 # ISO 10642 theoretical maximum dk (Westfield Fasteners' table of the standard).
 ISO_10642 = "3 6.72; 4 8.96; 5 11.2; 6 13.44; 8 17.92; 10 22.4; 12 26.88"
@@ -114,10 +117,14 @@ def test_fine_and_inch_tables_row_by_row():
     assert values(fine)["tap_drill"] == (8.8, "standard")
 
 
-# bd_warehouse heatset_nut_parameters.csv, ruthex and CNC Kitchen: m, s, dc.
-MAKERS = """M2 3 3.6 - 3.2; M2 4 3.6 3.2 -; M2.5 4 4.6 - 4.0; M2.5 5.7 4.6 3.9 -;
+# thread, length, diameter, ruthex hole, CNC Kitchen hole. Makers' sheets: ruthex "RX-Reihe"
+# datasheet (M2 to M8; M6x6.8 and M10 from bd_warehouse heatset_nut_parameters.csv), CNC
+# Kitchen "Dimensions & Design Guidelines" poster.
+MAKERS = """M2 3 3.6 - 3.2; M2 4 3.6 3.2 -; M2.5 4 4.6 - 4.0; M2.5 5.7 4.6 4.0 -;
 M3 5.7 4.6 4.0 4.0; M3 4 4.6 4.0 -; M3 3 4.6 - 4.0; M3 4 5.0 4.4 4.4; M4 8.1 6.3 5.6 5.7;
-M4 4 6.3 5.6 5.7; M5 9.5 7.1 6.4 6.5; M5 5.8 7.1 6.4 6.5"""
+M4 4 6.3 5.6 5.7; M5 9.5 7.1 6.4 6.5; M5 5.8 7.1 6.4 6.5;
+M6 12.7 8.7 8.0 8.1; M6 6.8 8.7 8.0 -; M8 12.7 10.1 9.6 -;
+M8 12.7 10.2 - 9.7; M10 12.7 12.6 12.0 12.0"""
 
 
 def test_insert_rows():
