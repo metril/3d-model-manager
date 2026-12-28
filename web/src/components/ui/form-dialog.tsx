@@ -1,5 +1,6 @@
-import { useRef, type ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
 
+import { usePortalContainer } from "@/lib/portalContainer";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { useDiscardGuard } from "@/components/ui/use-discard-guard";
 
@@ -28,23 +29,23 @@ function openerOf(doc: Document): HTMLElement | null {
 export function FormDialog({ open, onOpenChange, dirty, busy, children, ...contentProps }: FormDialogProps) {
   const { requestChange, confirm } = useDiscardGuard({ onOpenChange, dirty, busy });
   // Opened without a `DialogTrigger`, so Radix has nowhere to return the focus.
-  const opener = useRef<HTMLElement | null>(null);
+  // Read while rendering: a field with `autoFocus` takes the focus before any
+  // effect or `onOpenAutoFocus` could see it. The document may be a pop-out's.
+  const panel = usePortalContainer();
+  const current = () => openerOf((contentProps.container ?? panel)?.ownerDocument ?? document);
+  const [from, setFrom] = useState(() => ({ open, opener: open ? current() : null }));
+  if (from.open !== open) setFrom({ open, opener: open ? current() : from.opener });
   return (
     <>
       <Dialog open={open} onOpenChange={requestChange}>
         <DialogContent
           dismissable={false}
           {...contentProps}
-          onOpenAutoFocus={(e) => {
-            contentProps.onOpenAutoFocus?.(e);
-            // The dialog's own document: it may be a pop-out window's.
-            opener.current = openerOf((e.target as HTMLElement).ownerDocument);
-          }}
           onCloseAutoFocus={(e) => {
             contentProps.onCloseAutoFocus?.(e);
-            if (e.defaultPrevented || !opener.current?.isConnected) return;
+            if (e.defaultPrevented || !from.opener?.isConnected) return;
             e.preventDefault();
-            opener.current.focus();
+            from.opener.focus();
           }}
           onEscapeKeyDown={(e) => {
             contentProps.onEscapeKeyDown?.(e);

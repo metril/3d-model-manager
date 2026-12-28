@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ExternalLinkIcon, MoreHorizontalIcon, RotateCcwIcon, ScanIcon, BoxIcon, CameraIcon } from "lucide-react";
 
@@ -285,10 +285,13 @@ export function ViewerMorePanel(props: ViewerMorePanelProps): ReactNode {
   const { t } = useTranslation();
   const wide = useIsWide(900);
   const { container, ...bodyProps } = props;
+  const [open, setOpen] = useState(false);
+  // A swatch's tooltip is the top layer and takes Escape: close on it here too.
+  const closeOnEscape = (event: KeyboardEvent) => event.key === "Escape" && setOpen(false);
 
   if (wide) {
     return (
-      <Popover>
+      <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button type="button" variant="outline" size="icon-sm" aria-label={t("viewer.panel.more")}>
             <MoreHorizontalIcon />
@@ -302,6 +305,7 @@ export function ViewerMorePanel(props: ViewerMorePanelProps): ReactNode {
           collisionPadding={8}
           className="max-h-[var(--radix-popover-content-available-height)] w-80 max-w-[var(--radix-popover-content-available-width)] overflow-y-auto"
           onKeyDown={(event) => event.stopPropagation()}
+          onKeyDownCapture={closeOnEscape}
         >
           <MorePanelBody {...bodyProps} />
         </PopoverContent>
@@ -310,7 +314,7 @@ export function ViewerMorePanel(props: ViewerMorePanelProps): ReactNode {
   }
 
   return (
-    <Sheet>
+    <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
         <Button type="button" variant="outline" size="icon-sm" aria-label={t("viewer.panel.more")}>
           <MoreHorizontalIcon />
@@ -321,6 +325,7 @@ export function ViewerMorePanel(props: ViewerMorePanelProps): ReactNode {
         side="bottom"
         className="max-h-[80%] overflow-y-auto"
         onKeyDown={(event) => event.stopPropagation()}
+        onKeyDownCapture={closeOnEscape}
       >
         <SheetTitle className="sr-only">{t("viewer.panel.options")}</SheetTitle>
         <MorePanelBody {...bodyProps} />

@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 
 import type { GuideOutline, GuideStep } from "@/api/types";
 import { goneFiles, withoutGone } from "./checks";
-import { emptyStep, fromOutline, removeEntry, summaryOf, updateStep, upsert } from "./draft";
+import { emptyStep, fromOutline, removeEntry, removeSection, summaryOf, updateStep, upsert } from "./draft";
 import { carryOver, conflicts, rebase } from "./patch";
 
 const step: GuideStep = { ...emptyStep("s0", "s0"), parts: [{ part: "p1", quantity: 1 }], hardware: [{ item: "i1", quantity: 2 }] };
@@ -104,4 +104,28 @@ it("names the newly added files a version lacks, and saves without them", () => 
   expect(gone.map((g) => g.path)).toEqual(["lid.stl", "guide/a.jpg"]);
   const out = withoutGone(draft, gone);
   expect([out.parts.map((p) => p.id), out.steps.s0.photos, out.steps.s0.parts.map((p) => p.part)]).toEqual([["p1"], [], ["p1"]]);
+});
+
+it("asks before a deleted section takes the other side's title or new step with it", () => {
+  const draft = removeSection(base, "s");
+  const other = theirs((o) => {
+    o.sections[0].title = "Theirs";
+    o.sections[0].steps.push({ ...summaryOf(emptyStep("new", "new")), version: 1 });
+  });
+  const list = conflicts(saved, draft, other);
+  expect(list.map((c) => [c.id, c.mine, c.theirs])).toEqual([["sections\ns", "deleted", "edited"]]);
+  const pick = (choice: "mine" | "theirs") => rebase(saved, draft, other, { "sections\ns": choice }).draft.sections;
+  expect(pick("mine")).toEqual([]);
+  expect(pick("theirs")).toEqual([{ id: "s", title: "Theirs", steps: ["new"] }]);
+  // Renamed only: the empty section stays when theirs is taken.
+  const renamed = theirs((o) => (o.sections[0].title = "Theirs"));
+  expect(rebase(saved, draft, renamed, { "sections\ns": "theirs" }).draft.sections).toEqual([
+    { id: "s", title: "Theirs", steps: [] },
+  ]);
+  // The other way round: they deleted the section I renamed.
+  const mine = { ...base, sections: [{ ...base.sections[0], title: "Mine" }] };
+  const gone = theirs((o) => (o.sections = []));
+  expect(conflicts(saved, mine, gone).map((c) => [c.id, c.mine, c.theirs])).toEqual([["sections\ns", "edited", "deleted"]]);
+  expect(rebase(saved, mine, gone, { "sections\ns": "mine" }).draft.sections).toEqual([{ id: "s", title: "Mine", steps: [] }]);
+  expect(rebase(saved, mine, gone, { "sections\ns": "theirs" }).draft.sections).toEqual([]);
 });
