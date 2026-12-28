@@ -23,6 +23,7 @@ from app.services import blob_sweep, hardware_shapes
 from app.tasks import base
 from tests import cad_parts
 from tests.assembly_helpers import BASE, component, upload
+from tests.server_helpers import set_server
 from tests.test_assembly_views import _set_glb
 from tests.test_guide_hardware import _publish_plate, action, document, place, scenes  # noqa: F401
 from tests.test_guides import env, rds  # noqa: F401  (fixtures)
@@ -190,6 +191,10 @@ async def test_only_the_adder_and_admins_change_files(env, made, rds, client, ma
 
 async def test_hostile_and_refused_uploads(env, rds):
     hid = await entry(env)
+    await set_server(max_upload_bytes=1024**2)
+    r = await put(env.session, hid, "a.stl", b"x" * (1024**2 + 1))
+    assert (r.status_code, r.json()["code"]) == (413, "too_large"), r.text
+    assert r.json()["detail"] == "the file is too large: at most 1 MB"
     for name in ("../x.stl", "a/b.stl", "", ".."):
         r = await put(env.session, hid, name, b"x")
         assert r.status_code == 422, (name, r.text)

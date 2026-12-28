@@ -150,7 +150,8 @@ async def upload(
     except HTTPException as exc:
         if exc.status_code != status.HTTP_413_CONTENT_TOO_LARGE:
             raise
-        raise OpError(exc.status_code, "too_large", "the file is too large") from None
+        detail = f"the file is too large: at most {round(limit / 2**20, 1):.10g} MB"
+        raise OpError(exc.status_code, "too_large", detail) from None
     try:
         if not size:
             raise OpError(status.HTTP_400_BAD_REQUEST, "bad_request", "the body is empty")
