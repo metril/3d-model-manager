@@ -26,6 +26,7 @@ import {
   viewOf,
   type Draft,
   type HistoryAction,
+  addSection,
 } from "./draft";
 import { applied, buildOps, carryOver, carrySaved, conflicts, rebase, stepsToRewrite } from "./patch";
 import { defaultPath, moveStart, readSimple, setSimple, startAxis } from "./paths";
@@ -314,6 +315,14 @@ describe("history across saves", () => {
     // A change to their step alone is no undo step any more.
     const edited = updateStep(from.draft, s1, (s) => ({ ...s, title: "new" }));
     expect(carryOver(edited, from, to)).toBe(to.draft);
+  });
+});
+
+describe("a first guide someone else wrote meanwhile", () => {
+  it("is one choice, and none when theirs is gone", () => {
+    const draft = addSection(EMPTY_DRAFT, "new", "Mine");
+    expect(conflicts(null, draft, saved())).toEqual([{ id: "", title: "", mine: "edited", theirs: "edited" }]);
+    expect(conflicts(null, draft, null)).toEqual([]);
   });
 });
 

@@ -6303,6 +6303,7 @@
     "addNote": "Add note",
     "conflictTitle": "Someone else changed these steps",
     "conflictBody": "Choose which to keep for each, then save.",
+    "wholeGuide": "The whole guide",
     "problem": {
       "sectionTitle": "A section has no title.",
       "stepTitle": "A step has no title.",

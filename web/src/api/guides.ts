@@ -339,7 +339,10 @@ export function usePatchGuide(revisionId: number) {
   return useMutation({
     meta: { silentError: true },
     mutationFn: ({ patch, version }: { patch: GuidePatchIn; version: number }) =>
-      api.patch<GuidePatchOut>(`/revisions/${revisionId}/guide`, patch, { headers: { "If-Match": `"v${version}"` } }),
+      api.patch<GuidePatchOut>(`/revisions/${revisionId}/guide`, patch, {
+        // Version 0 is no guide yet, which only this creates.
+        headers: version ? { "If-Match": `"v${version}"` } : { "If-None-Match": "*" },
+      }),
     onSuccess: () => {
       emptied.delete(revisionId);
       void queryClient.invalidateQueries({ queryKey: guideKey(revisionId) });

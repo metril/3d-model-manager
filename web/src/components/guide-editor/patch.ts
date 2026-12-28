@@ -168,6 +168,8 @@ export interface Base {
   /** `null`: nothing written yet. */
   outline: GuideOutline | null;
   draft: Draft;
+  /** The version of someone else's first guide, to be written over. */
+  over?: number;
 }
 
 export type Choice = "mine" | "theirs";
@@ -181,6 +183,8 @@ export interface Conflict {
 
 /** The steps changed both here and in `theirs`. */
 export function conflicts(baseOutline: GuideOutline | null, draft: Draft, theirs: GuideOutline | null): Conflict[] {
+  // Someone else wrote the first guide: one choice for all of it.
+  if (!baseOutline && theirs) return [{ id: "", title: "", mine: "edited", theirs: "edited" }];
   const base = summaries(baseOutline);
   const now = summaries(theirs);
   const { deleted } = stepChanges(fromOutline(baseOutline).sections, draft.sections);

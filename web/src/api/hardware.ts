@@ -14,7 +14,7 @@ export interface HardwareEntryIn {
 
 export interface HardwareResult {
   index: number;
-  status: "added" | "exists" | "invalid";
+  status: "added" | "exists" | "invalid" | "limited";
   item: HardwareOut | null;
   error: string | null;
 }

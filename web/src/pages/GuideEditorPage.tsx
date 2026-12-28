@@ -371,11 +371,12 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
     const read = await readSteps(from, replaced.filter((id) => !cached(id)));
     const before = new Map([...replaced.flatMap((id) => cached(id) ?? []), ...read].map((s) => [s.id, contentOf(s)]));
     const others = rewrite.map((id) => before.get(id)!);
-    const operations = buildOps(from.draft, sent, others);
+    const built = buildOps(from.draft, sent, others);
+    const operations = from.over ? [{ op: "clear" } as const, ...built] : built;
     if (!operations.length) return adopt(from, (d) => (d === sent ? from.draft : d));
     const out = await patch.mutateAsync({
       patch: { operations, accept_changed: sent.accept_changed },
-      version: from.outline?.version ?? emptiedGuideVersion(revisionId) ?? 0,
+      version: from.over ?? from.outline?.version ?? emptiedGuideVersion(revisionId) ?? 0,
     });
     const next = baseOf(applied(from.outline, sent, out, true));
     // What was written is what the server holds: nothing to read again.
@@ -435,10 +436,16 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
   }
 
   function resolve({ from, theirs, choices }: Clash) {
+    setClash(null);
+    // Two first guides: mine in place of theirs, or theirs as it is.
+    if (!from.outline && theirs) {
+      if (choices[""] === "mine") return void submit({ outline: null, draft: from.draft, over: theirs.version }, draft);
+      const next = baseOf(theirs);
+      return adopt(next, () => next.draft);
+    }
     const next = baseOf(theirs);
     const map = memo((d) => carryOver(d, from, next, choices));
     const carried = map(draft);
-    setClash(null);
     adopt(next, map);
     void submit(next, carried);
   }
@@ -646,7 +653,7 @@ function ConflictDialog({
             return (
               <li key={c.id} aria-label={c.title} className="space-y-2 py-2.5">
                 <p className="break-words">
-                  {c.title || t("guideEditor.untitled")}
+                  {c.title || t(c.id ? "guideEditor.untitled" : "guideEditor.wholeGuide")}
                   <span className="block text-xs text-muted-foreground">{t(`guideEditor.conflict.${what}`)}</span>
                 </p>
                 <div className="grid grid-cols-2 gap-2">
