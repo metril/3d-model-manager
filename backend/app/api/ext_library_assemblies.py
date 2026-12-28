@@ -64,18 +64,18 @@ def _put_errors(missing: str, *, conflict: str | None = None) -> dict:
     return errors(described)
 
 
-async def read_body(request: Request) -> bytes:
+async def read_body(request: Request, limit: int = MAX_BODY) -> bytes:
     """At most one byte over the limit, which the service then refuses."""
     body = bytearray()
     try:
         with anyio.fail_after(_BODY_TIMEOUT_S):
             async for chunk in request.stream():
                 body += chunk
-                if len(body) > MAX_BODY:
+                if len(body) > limit:
                     break
     except TimeoutError:
         raise OpError(status.HTTP_408_REQUEST_TIMEOUT, "timeout", "the body stalled") from None
-    return bytes(body[: MAX_BODY + 1])
+    return bytes(body[: limit + 1])
 
 
 def expected(request: Request) -> int:

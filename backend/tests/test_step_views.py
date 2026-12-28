@@ -15,7 +15,7 @@ from PIL import Image
 from app.config import get_settings
 from app.models.enums import DerivativeStatus
 from app.pipeline import step_picture
-from app.services import assembly_views, step_views
+from app.services import assemblies, assembly_views, step_views
 from app.tasks import assembly_views as task
 from tests.assembly_helpers import BASE, NEW, component, match, mint, set_parts
 from tests.test_assembly_views import (  # noqa: F401  (fixtures)
@@ -63,7 +63,8 @@ def test_visibility_repeated_moves_and_subsets():
         _action("screws", adds=[("screw", [1]), ("gone", None), ("screw", [9])]),
         _action("again", adds=[("bar", None)]),
     ]
-    out = list(step_views.states(actions, components))
+    index = step_views.build_index(actions, components)
+    out = [index.state(i) for i in range(len(actions))]
     fitted = {("base", 0), ("screw", 0), ("screw", 2)}  # no action names them
 
     before, after = out[0]
@@ -154,6 +155,11 @@ async def _image(env, action="drop", end=False, **headers):
     )
 
 
+def _run(args: list) -> None:
+    """The queued job, as its worker would run it."""
+    (task.render_step if args[1].startswith("step-") else task.render)(*args)
+
+
 def _files(env) -> set[str]:
     return {p.stem for p in assembly_views.image_dir(get_settings(), env.vid).glob("*.png")}
 
@@ -165,11 +171,11 @@ async def test_states_cache_key_and_prune(env, queued, drawn, rds):
     r = await _image(env)
     assert r.status_code == 202 and r.headers["retry-after"] == "3"
     assert (await _image(env)).status_code == 202 and len(queued) == 1
-    _, key, instances, keep, camera = queued[0]
-    assert key.startswith("step-") and key in keep and camera == {}
+    _, key, instances, camera = queued[0]
+    assert key.startswith("step-") and camera == {}
     # the lid's second placement is not there yet; the first is at its path's start
     assert sorted((i["new"], i["matrix"][11]) for i in instances) == [(False, 0.0), (True, 40.0)]
-    task.render(*queued[0])
+    _run(queued[0])
     assert drawn[-1]["pose"] and drawn[-1]["camera"] is None
 
     done = await _image(env)
@@ -178,9 +184,9 @@ async def test_states_cache_key_and_prune(env, queued, drawn, rds):
     assert (await _image(env, **{"If-None-Match": tag})).status_code == 304
 
     assert (await _image(env, end=True)).status_code == 202
-    task.render(*queued[-1])
+    _run(queued[-1])
     assert (await env.image()).status_code == 202  # the assembly picture
-    task.render(*queued[-1])
+    _run(queued[-1])
     before = _files(env)
     assert len(before) == 3  # neither kind pruned the other
 
@@ -192,14 +198,14 @@ async def test_states_cache_key_and_prune(env, queued, drawn, rds):
     moved = {"component": "lid", "placements": [0], "path": [[0, 0, 60], [0, 0, 0]]}
     await _put(env, _guide(drop={"moves": [moved]}), match(2))
     assert (await _image(env)).status_code == 202
-    task.render(*queued[-1])
+    _run(queued[-1])
     after = _files(env)
     assert key not in after and len(after) == 3 and len(after - before) == 1
 
     # and a new assembly picture leaves the step pictures
     await env.put([FRAME], headers=match(1))
     assert (await env.image()).status_code == 202
-    task.render(*queued[-1])
+    _run(queued[-1])
     assert {s for s in _files(env) if s.startswith("step-")} == {
         s for s in after if s.startswith("step-")
     }
@@ -211,7 +217,7 @@ async def test_action_camera(env, queued, drawn):
     camera = {"direction": [0, 0, 1], "target": [0, 0, 0], "distance": 200}
     await _put(env, _guide(drop={"camera": camera}))
     assert (await _image(env)).status_code == 202
-    task.render(*queued[0])
+    _run(queued[0])
     # from the top, in the Y-up scene
     assert drawn[0]["pose"].position == pytest.approx((0, 200, 0))
     assert drawn[0]["pose"].view_up == pytest.approx((0, 0, -1))
@@ -238,7 +244,7 @@ async def test_missing_and_refused(env, queued, drawn, db_session, monkeypatch):
     await _set_glb(db_session, env.blob, DerivativeStatus.OK)
     assert (await _image(env)).status_code == 202
     monkeypatch.setattr(task, "render_glb_png", lambda *a, **k: 1 / 0)
-    task.render(*queued[-1])
+    _run(queued[-1])
     r = await _image(env)
     assert r.status_code == 409 and r.json()["code"] == "render_failed"
 
@@ -250,7 +256,7 @@ async def test_session_route_and_scopes(env, queued, drawn, make_user):
     assert (await env.client.get(url)).status_code == 401
     session = await env.login(env.user)
     assert (await session.get(url)).status_code == 202
-    task.render(*queued[0])
+    _run(queued[0])
     assert (await session.get(url, params={"end": False})).status_code == 200
 
     r = await session.post("/api/settings/api-keys", json={"label": "r", "scopes": ["read"]})
@@ -264,7 +270,7 @@ async def test_mcp_tool(app, env, queued, drawn):
     await _put(env, _guide())
     args = {"version_id": env.vid, "action_id": "drop"}
     assert (await _image(env)).status_code == 202
-    task.render(*queued[0])
+    _run(queued[0])
     async with connect(app, env.h) as client:
         result = await client.call_tool("get_guide_step_image", args)
         picture, note = result.content
@@ -272,3 +278,71 @@ async def test_mcp_tool(app, env, queued, drawn):
         assert note.text == "Action drop, at the start."
         bad = await client.call_tool("get_guide_step_image", {**args, "action_id": "x"})
         assert bad.is_error and "no_action" in bad.content[0].text
+
+
+async def test_the_last_move_of_a_placement_wins(env, queued, drawn):
+    components = [{"id": "bar", "placements": [{}]}]
+    moves = [("bar", None, [[0, 0, 9], [0, 0, 8]]), ("bar", [0], [[5, 0, 0], [2, 0, 0]])]
+    index = step_views.build_index([_action("a", moves=moves), _action("b")], components)
+    before, after = index.state(0)
+    assert before["bar", 0].offset == (5, 0, 0) and before["bar", 0].arrow[-1] == [-3, 0, 0]
+    assert after["bar", 0].offset == (2, 0, 0) == index.state(1)[0]["bar", 0].offset
+
+
+async def test_keys_of_every_action_match_the_one_at_a_time_ones(env, queued, drawn, db_session):
+    await env.put([FRAME, LID])
+    await _put(env, _guide())
+    components = (await assemblies._row(db_session, env.vid)).doc["components"]
+    found, _, _ = await assembly_views._resolve_drawn(db_session, env.vid, components)
+    motion = step_views._decode(await step_views._motion(db_session, env.vid))
+    every = set(step_views.all_keys(step_views.build_index(motion, components), found))
+    for action in ("drop", "second"):
+        for end in (False, True):
+            await _image(env, action, end)
+    assert every == {args[1] for args in queued}
+
+
+async def test_only_so_many_pictures_wait(env, queued, drawn, rds, monkeypatch):
+    monkeypatch.setattr(assembly_views, "STEP_QUEUE_SLOTS", 2)
+    await env.put([FRAME, LID])
+    slide = {"component": "lid", "placements": [1], "path": [[0, 0, 20], [0, 0, 0]]}
+    await _put(env, _guide(second={"adds": [], "moves": [slide]}))  # four different pictures
+    asked = [("drop", False), ("drop", True), ("second", False), ("second", True)]
+    for _ in range(2):
+        for action, end in asked:
+            assert (await _image(env, action, end)).status_code == 202
+    assert len(queued) == 2  # the others wait their turn, holding nothing
+    _run(queued[0])
+    # the newest asker cannot pass the one that has waited longest
+    await _image(env, "second", True)
+    assert len(queued) == 2
+    await _image(env, "second", False)
+    assert len(queued) == 3
+    # a job that died holds its slot no longer than its lock
+    slots = assembly_views.slot_keys(env.vid)[0]
+    rds.zadd(slots, {m: 0 for m in rds.zrange(slots, 0, -1)})
+    await _image(env, "second", True)
+    assert len(queued) == 4
+    for args in queued[1:]:
+        _run(args)
+    assert not rds.keys("assembly_view:*")
+
+
+async def test_a_late_job_keeps_newer_pictures(env, queued, drawn, db_session):
+    await env.put([FRAME, LID])
+    await _put(env, _guide())
+    await _image(env)
+    old = queued[-1]
+    moved = {"component": "lid", "placements": [0], "path": [[0, 0, 60], [0, 0, 0]]}
+    await _put(env, _guide(drop={"moves": [moved]}), match(1))
+    await _image(env)
+    _run(queued[-1])
+    newer = _files(env)
+    _run(old)  # queued before the edit, drawn after it
+    assert newer <= _files(env)
+    # while a part is still being processed nothing is pruned
+    await set_parts(db_session, env.blob, "frame", "lid", state="pending")
+    other = assembly_views.image_dir(get_settings(), env.vid) / "step-stale.png"
+    other.write_bytes(b"x")
+    task._prune(get_settings(), env.vid, "step-new")
+    assert other.is_file()

@@ -63,6 +63,8 @@ class ScopedServer(MCPServer):
         def tool(
             description: str,
             *,
+            title: str,
+            destructive: bool = False,
             read_only: bool = False,
             idempotent: bool | None = None,
             structured: bool | None = None,
@@ -70,11 +72,12 @@ class ScopedServer(MCPServer):
         ):
             """``also``: further scopes, any one of which opens the tool."""
             register = self.tool(
+                title=title,
                 description=description,
                 structured_output=structured,
                 annotations=ToolAnnotations(
                     read_only_hint=read_only,
-                    destructive_hint=False,
+                    destructive_hint=destructive,
                     idempotent_hint=True if read_only else idempotent,
                     open_world_hint=False,
                 ),

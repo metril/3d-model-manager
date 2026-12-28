@@ -185,6 +185,15 @@ CONDITIONAL = set(
 )
 
 _EXEMPT: dict[str, str] = {
+    "rows of an assembly guide, which update_assembly_guide is for": """
+        services.guide_store:drop_steps
+        services.guide_store:drop_uses
+        services.guides:_Change._shift
+        services.guides:_Change.delete_step
+        services.guides:_Change.move_step
+        services.guides:_Change.put_step
+        services.guides:replace_guide
+    """,
     "the caller's own progress ticks on a guide; session only": """
         services.guide_progress:reset
         services.guide_progress:tick
@@ -360,6 +369,7 @@ _EXEMPT: dict[str, str] = {
     "runs in a worker, listener or at startup, never for a request": """
         services.layer_timelapse:sweep_kept
         tasks.assembly_views:render
+        tasks.assembly_views:render_step
         tasks.importing:import_from_url
         tasks.orcaslicer_exchange:scan_orcaslicer_exchange
         tasks.pipeline:render_assembly_thumb

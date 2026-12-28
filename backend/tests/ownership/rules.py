@@ -21,6 +21,7 @@ POST /api/trash/purge
 POST /api/models/{model_id}/revisions
 PUT /api/files/{file_id}/design-source
 PUT /api/revisions/{revision_id}/guide
+PATCH /api/revisions/{revision_id}/guide
 DELETE /api/files/{file_id}
 PATCH /api/files/{file_id}
 POST /api/files/{file_id}/slice
@@ -114,10 +115,11 @@ PUT /api/ext/v2/library/versions/{version_id}/files
 PUT /api/ext/v2/library/files/{file_id}/design-source
 PUT /api/ext/v2/library/versions/{version_id}/assembly
 PUT /api/ext/v2/library/versions/{version_id}/guide
+PATCH /api/ext/v2/library/versions/{version_id}/guide
 MCP update_model
 MCP create_version
 MCP set_assembly
-MCP set_assembly_guide
+MCP update_assembly_guide
 MCP set_design_source
 MCP save_spool
 MCP move_files

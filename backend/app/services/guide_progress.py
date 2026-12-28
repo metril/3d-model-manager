@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.models import GuideProgress
+from app.models import GuideProgress, GuideStep
 from app.schemas.guides import GuideProgressOut, GuideTickIn
 from app.services import events, guides
 from app.services.library_ops import Actor, readable_version
@@ -17,20 +17,26 @@ EVENT = "guide_progress.updated"
 
 
 async def _guide(db: AsyncSession, actor: Actor, revision_id: int) -> dict:
-    """The read check, then the guide; 404 ``no_guide``."""
+    """The read check, then the guide's head; 404 ``no_guide``."""
     await readable_version(db, actor, revision_id)
-    row = await guides._row(db, revision_id)
-    if row is None or not any(row.doc[k] for k in ("notes", "parts", "items", "tools", "sections")):
+    row = await guides.head_row(db, revision_id)
+    if row is None or guides.is_blank(row.doc):
         raise guides.no_guide(revision_id)
     return row.doc
 
 
-def _ids(doc: dict) -> dict[str, set[str]]:
+async def _known(db: AsyncSession, revision_id: int, head: dict, steps: list[str]) -> dict:
+    """Ids of the guide; of the steps, those among ``steps``."""
+    found = await db.scalars(
+        select(GuideStep.step_id).where(
+            GuideStep.revision_id == revision_id, GuideStep.step_id.in_(steps)
+        )
+    )
     return {
-        "step": {step["id"] for *_, step in guides._steps(doc)},
-        "part": {p["id"] for p in doc["parts"]},
-        "item": {i["id"] for i in doc["items"]},
-        "tool": {t["id"] for t in doc["tools"]},
+        "step": set(found),
+        "part": {p["id"] for p in head["parts"]},
+        "item": {i["id"] for i in head["items"]},
+        "tool": {t["id"] for t in head["tools"]},
     }
 
 
@@ -40,13 +46,16 @@ def _mine(actor: Actor, revision_id: int) -> tuple:
 
 async def _out(db: AsyncSession, actor: Actor, revision_id: int, doc: dict) -> GuideProgressOut:
     """Ids that are no longer in the guide are left out."""
-    known = _ids(doc)
+    rows = (
+        await db.execute(
+            select(GuideProgress.kind, GuideProgress.item_id)
+            .where(*_mine(actor, revision_id))
+            .order_by(GuideProgress.done_at, GuideProgress.item_id)
+        )
+    ).all()
+    steps = [item_id for kind, item_id in rows if kind == "step"]
+    known = await _known(db, revision_id, doc, steps)
     out = GuideProgressOut()
-    rows = await db.execute(
-        select(GuideProgress.kind, GuideProgress.item_id)
-        .where(*_mine(actor, revision_id))
-        .order_by(GuideProgress.done_at, GuideProgress.item_id)
-    )
     for kind, item_id in rows:
         if item_id in known[kind]:
             getattr(out, kind).append(item_id)
@@ -74,7 +83,7 @@ async def tick(
             GuideProgress.kind == body.kind,
             GuideProgress.item_id == body.id,
         )
-    elif body.id in _ids(doc)[body.kind]:
+    elif body.id in (await _known(db, revision_id, doc, [body.id]))[body.kind]:
         stmt = (
             insert(GuideProgress)
             .values(revision_id=revision_id, user_id=actor.user_id, kind=body.kind, item_id=body.id)

@@ -34,7 +34,8 @@ from app.services.library import OpError
 from app.services.library_ops import Actor, readable_version, writable_version
 
 _MAX_ERRORS = 20
-_IF_MATCH = re.compile(r'"v([1-9][0-9]{0,8})"')
+# A read may add what else it depends on after a dot.
+_IF_MATCH = re.compile(r'"v([1-9][0-9]{0,8})(?:\.[0-9a-f]{1,32})?"')
 _DIRS = re.compile(r"/(?:[^'\"\n:]*/)+")
 
 
@@ -56,19 +57,20 @@ def _pointer(loc: tuple) -> str:
     return "".join("/" + _safe(str(p)).replace("~", "~0").replace("/", "~1") for p in loc)
 
 
-def parse_body[T: BaseModel](schema: type[T], body: bytes | dict) -> T:
+def parse_body[T: BaseModel](schema: type[T], body: bytes | dict, limit: int = MAX_BODY) -> T:
     """The request body, from raw JSON (REST) or a dict (MCP), size checked."""
     try:
         if isinstance(body, bytes):
             size = len(body)
-            data = json.loads(body) if size <= MAX_BODY else None
+            data = json.loads(body) if size <= limit else None
         else:
             data = body
             size = len(json.dumps(body, ensure_ascii=False).encode("utf-8", "surrogatepass"))
     except (ValueError, TypeError, RecursionError):
         raise ValidationOpError("invalid", [((), "not valid JSON")]) from None
-    if size > MAX_BODY:
-        raise ValidationOpError("invalid", [((), "the request is larger than 1 MiB")])
+    if size > limit:
+        message = f"the request is larger than {limit >> 20} MiB"
+        raise ValidationOpError("invalid", [((), message)])
     try:
         return schema.model_validate(data)
     except ValidationError as exc:

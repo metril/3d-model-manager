@@ -3,22 +3,28 @@ picture (``services.step_views``)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import struct
 import tempfile
+import time
+from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
 import trimesh
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+from sqlalchemy.pool import NullPool
 
 from app.config import Settings, get_settings
 from app.models import Revision
 from app.models.enums import DerivativeKind
 from app.pipeline import convert, parts, step_picture
 from app.pipeline.render import render_glb_png
-from app.services import assembly_views, derivatives
+from app.services import assembly_views, derivatives, events, guides, step_views
 from app.services.redis_pool import get_sync_redis
 from app.tasks import base
 from app.tasks.celery_app import celery_app
@@ -178,53 +184,104 @@ def _draw(
             tmp_png.unlink(missing_ok=True)
 
 
-def _prune(settings: Settings, revision_id: int, key: str, keep: set[str]) -> None:
-    """Drop images of ``key``'s kind (assembly or step) that no longer match the
-    document, and everything if the version was purged while drawing."""
+def _ask[T](settings: Settings, ask: Callable[[AsyncSession], Awaitable[T]]) -> T:
+    """Run the API's own code on a session of its own, in a thread of its own,
+    for a caller that already runs an event loop."""
+
+    async def run() -> T:
+        engine = create_async_engine(settings.database_url, poolclass=NullPool)
+        try:
+            async with AsyncSession(engine) as db:
+                return await ask(db)
+        finally:
+            await engine.dispose()
+
+    with ThreadPoolExecutor(1) as pool:
+        return pool.submit(asyncio.run, run()).result()
+
+
+def _prune(settings: Settings, revision_id: int, key: str) -> None:
+    """Drop images of ``key``'s kind (assembly or step) that the guide and
+    assembly as they are now do not want, and everything if the version was
+    purged while drawing."""
     step = key.startswith(assembly_views.STEP_PREFIX)
-    for path in assembly_views.image_dir(settings, revision_id).glob("*.png"):
-        if path.name.startswith(".") or path.stem.startswith(assembly_views.STEP_PREFIX) != step:
-            continue
-        if path.stem not in keep:
-            path.unlink(missing_ok=True)
+    source = step_views if step else assembly_views
+    others = {
+        path.stem: path
+        for path in assembly_views.image_dir(settings, revision_id).glob("*.png")
+        if not path.name.startswith(".")
+        and path.stem.startswith(assembly_views.STEP_PREFIX) == step
+        and path.stem != key
+    }
+    try:
+        if others:
+            for stem in _ask(settings, lambda db: source.unwanted(db, revision_id, set(others))):
+                others[stem].unlink(missing_ok=True)
+    except Exception:
+        logger.warning("could not prune images of version %s", revision_id, exc_info=True)
     with base.sync_session() as session:
         if session.get(Revision, revision_id) is None:
             assembly_views.remove_images(settings, [revision_id])
 
 
-@celery_app.task(
-    name="app.tasks.assembly_views.render",
-    soft_time_limit=SOFT_TIME_LIMIT_S,
-    time_limit=TIME_LIMIT_S,
-    ignore_result=True,
-)
-def render(
-    revision_id: int,
-    key: str,
-    instances: list[dict],
-    keep: list[str],
-    camera: dict | None = None,
-) -> None:
+def _render(revision_id: int, key: str, instances: list[dict], camera: dict | None) -> None:
     settings = get_settings()
     lock, failed, attempts = assembly_views.redis_keys(revision_id, key)
+    slots = assembly_views.slot_keys(revision_id)[0]
     client = get_sync_redis(settings.redis_url)
+
+    def done() -> None:
+        client.delete(lock, attempts)
+        client.zrem(slots, key)
+
     dest = assembly_views.image_dir(settings, revision_id) / f"{key}.png"
     if dest.is_file():
-        client.delete(lock)
+        done()
         return
     runs = client.incr(attempts)
     client.expire(attempts, _ATTEMPTS_TTL_S)
     if runs > MAX_ATTEMPTS:  # earlier runs died without reporting
         client.set(failed, "render_failed", ex=assembly_views.FAILED_TTL_S)
-        client.delete(lock, attempts)
+        done()
         return
-    # A killed worker must not keep the key "pending" for long.
+    # A killed worker must not keep the key "pending", or hold its slot, for long.
     client.set(lock, "1", ex=TIME_LIMIT_S + 30)
+    if camera is not None:
+        client.zadd(slots, {key: time.time() + TIME_LIMIT_S + 30})
     try:
         _draw(settings, instances, dest, camera)
-        _prune(settings, revision_id, key, set(keep))
+        _prune(settings, revision_id, key)
     except Exception as exc:
         logger.warning("assembly image of version %s failed", revision_id, exc_info=True)
         reason = "too_large" if isinstance(exc, parts.PartsTooLarge) else "render_failed"
         client.set(failed, reason, ex=assembly_views.FAILED_TTL_S)
-    client.delete(lock, attempts)
+    done()
+
+
+_LIMITS = {
+    "soft_time_limit": SOFT_TIME_LIMIT_S,
+    "time_limit": TIME_LIMIT_S,
+    "ignore_result": True,
+}
+
+
+@celery_app.task(name="app.tasks.assembly_views.render", **_LIMITS)
+def render(revision_id: int, key: str, instances: list[dict], keep: list[str]) -> None:
+    """An assembly preview. ``keep`` is what workers before this one prune by;
+    the signature stays for them."""
+    _render(revision_id, key, instances, None)
+
+
+@celery_app.task(name="app.tasks.assembly_views.render_step", **_LIMITS)
+def render_step(revision_id: int, key: str, instances: list[dict], camera: dict) -> None:
+    """A guide step picture. Its own name: an older worker refuses it."""
+    _render(revision_id, key, instances, camera)
+
+
+@celery_app.task(name="app.tasks.assembly_views.count_guide_warnings", **_LIMITS)
+def count_guide_warnings(revision_id: int) -> None:
+    """How many warnings a guide has, told to open pages."""
+    settings = get_settings()
+    if _ask(settings, lambda db: guides.count_warnings(db, revision_id)):
+        payload = {"type": "guide.warnings_counted", "revision_id": revision_id}
+        events.publish_event_sync(settings.redis_url, payload)

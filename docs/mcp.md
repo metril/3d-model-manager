@@ -329,7 +329,7 @@ Read:
 | `get_assembly` | A version's assembly and saved exploded views |
 | `get_assembly_image` | A picture of the assembly, whole or exploded |
 | `get_design_source` | The CAD details recorded for a file |
-| `get_assembly_guide` | A version's assembly guide, parts list and warnings |
+| `get_assembly_guide` | A version's assembly guide: whole when short, else its outline, chosen steps or warnings in pages |
 | `get_guide_step_image` | A picture of one action of a guide: what it adds or moves, with arrows |
 | `find_hardware` | Search the shared hardware catalogue |
 | `get_download_url` | How to download a file |
@@ -343,7 +343,7 @@ Write:
 | `update_model` | Change name, description, category, tags or metadata |
 | `get_upload_instructions` | How to upload one new file |
 | `set_assembly` | Replace the assembly of the current version |
-| `set_assembly_guide` | Replace the assembly guide and parts list of the current version |
+| `update_assembly_guide` | Change the assembly guide of the current version, one step or list at a time; also writes a new one |
 | `set_design_source` | Record or remove the CAD details of a file |
 
 See [your library](library.md) for what versions, assemblies and design sources are.
@@ -366,7 +366,7 @@ Whatever you allow, a tool can't:
 - delete or replace files, models, profiles or recipes. A changed file goes into a new version, and the old one stays;
 - change scripts.
 
-It can rename models, change their details, replace a model's tags, and replace an assembly, assembly guide or design source record. Ask it to show you the change first if that matters to you. If you lose the right to do something in the app, your tools lose it too.
+It can rename models, change their details, replace a model's tags, and replace an assembly or design source record, and change or delete parts of an assembly guide. Ask it to show you the change first if that matters to you. If you lose the right to do something in the app, your tools lose it too.
 
 Writes are recorded in the audit log. You can revoke a key or remove a connected tool under **Settings > API** at any time, and it stops working at once. Changing your password removes all your keys and connections.
 

@@ -116,6 +116,18 @@ def step(**extra) -> dict:
     }
 
 
+def ops(doc: dict) -> dict:
+    """A whole document as the operations that write it."""
+    out = [
+        {"op": f"replace_{k}", k: doc[k]} for k in ("notes", "parts", "items", "tools") if k in doc
+    ]
+    for section in doc.get("sections", []):
+        head = {"id": section["id"], "title": section["title"]}
+        out.append({"op": "put_section", "section": head})
+        out += [{"op": "put_step", "section": head["id"], "step": x} for x in section["steps"]]
+    return {"operations": out}
+
+
 def sections(*steps) -> list[dict]:
     return [{"id": "a", "title": "Build", "steps": list(steps)}]
 
@@ -162,7 +174,6 @@ BAD = [
     (guide(sections=sections(step(), step(actions=[]))), "invalid", "/sections/0/steps/1/id"),
     (guide(sections=sections(step(hardware=[{"item": "z", "quantity": 1}]))), "invalid", "item"),
     (guide(sections=sections(step(parts=[{"part": "z", "quantity": 1}]))), "invalid", "part"),
-    ({"sections": sections(*[{"id": f"s{i}", "title": "t"} for i in range(301)])}, "invalid", ""),
     ({"items": [{"id": "s", "quantity": 1}]}, "invalid", "/items/0"),
     ({"items": [{**_ITEM, "quantity": 0}]}, "invalid", "/items/0/quantity"),
     ({"items": [{**_ITEM, "url": "http://x.test"}]}, "invalid", "/items/0/url"),
@@ -346,14 +357,18 @@ async def test_mcp(app, env):  # noqa: F811
         _, error = await call(client, "get_assembly_guide", version_id=env.vid)
         assert error["code"] == "no_guide"
         saved, error = await call(
-            client, "set_assembly_guide", version_id=env.vid, guide=guide(), expected_version=0
+            client,
+            "update_assembly_guide",
+            version_id=env.vid,
+            changes=ops(guide()),
+            expected_version=0,
         )
-        assert error is None and saved["version"] == 1, error
+        assert error is None and saved == {"version": 1, "steps": ["one"]}, error
         got, _ = await call(client, "get_assembly_guide", version_id=env.vid)
-        assert got == saved
+        assert got["version"] == 1 and got["sections"][0]["steps"][0]["id"] == "one"
         found, error = await call(client, "find_hardware", q="m3 8")
         assert error is None and found["total"] == 0
-        assert "set_assembly_guide" in client.instructions
+        assert "update_assembly_guide" in client.instructions
 
 
 async def test_a_new_hardware_id_drops_the_name_read_back(env):

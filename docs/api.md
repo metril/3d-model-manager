@@ -92,9 +92,15 @@ curl -H "X-API-Key: $KEY" -T lid.stl \
   "https://models.example.com/api/ext/v2/library/versions/13/files?path=lid.stl"
 ```
 
-`/versions/{version_id}/guide` reads and replaces a version's assembly guide, and `.../guide/parts.csv` downloads its parts list. `.../guide/actions/{action_id}/image` draws one action as a PNG (`end=true` for the state after it); it answers `202` with `Retry-After` while drawing. `/hardware` searches the shared hardware catalogue; adding to it also needs the `inventory` scope. Each entry answers `added`, `exists`, `invalid` or `limited`; you can add 1000 new entries an hour, and a `limited` one can be sent again an hour later.
+`/versions/{version_id}/guide` reads, replaces (`PUT`) and changes (`PATCH`) a version's assembly guide, and `.../guide/parts.csv` downloads its parts list. A guide takes up to 16 MiB; there is no limit on its steps or actions.
 
-The `PUT` routes for details, assemblies and guides replace the whole record. Send `If-None-Match: *` to create one, or `If-Match: "v3"` with the version you read to update it. You get `428` if the header is missing and `412` if someone else changed the record first.
+A long guide is read in parts. `.../guide/outline` has everything but the content of the steps (`warning_count` is `null` while it is worked out). `.../guide/steps` takes `ids=a,b` or `cursor` and `limit`, `.../guide/motion` gives each action without its texts, and `.../guide/warnings` gives all warnings; the last three are paged by `next_cursor`. A cursor from before a change answers `409 guide_changed`: start again. The outline, steps, motion and warnings answer `304` to a matching `If-None-Match`. JSON is gzipped when the request accepts it.
+
+`PATCH` takes `{"operations": [...]}`, applied in order, all or nothing: `replace_notes`, `replace_parts`, `replace_items`, `replace_tools`, `put_section`, `move_section`, `delete_section`, `put_step`, `move_step`, `delete_step` and `clear`. It answers with the new version, the summaries of the changed steps, the removed step ids and the warnings about what changed. A `412` also carries the current `version` and `changed_steps`, the steps changed since the version you sent.
+
+`.../guide/actions/{action_id}/image` draws one action as a PNG (`end=true` for the state after it); it answers `202` with `Retry-After` while drawing. `/hardware` searches the shared hardware catalogue; adding to it also needs the `inventory` scope. Each entry answers `added`, `exists`, `invalid` or `limited`; you can add 1000 new entries an hour, and a `limited` one can be sent again an hour later.
+
+The `PUT` routes for details, assemblies and guides replace the whole record (the guide's `PATCH` takes the same headers). Send `If-None-Match: *` to create one, or `If-Match: "v3"` with the version you read to update it. You get `428` if the header is missing and `412` if someone else changed the record first.
 
 ## Events from the app
 
