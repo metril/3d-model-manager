@@ -153,7 +153,7 @@ export function applied(outline: GuideOutline | null, draft: Draft, out: GuidePa
       const was = outline?.parts.find((p) => p.id === part.id);
       return { ...part, status: draft.accept_changed ? "ok" : (was?.status ?? "ok"), file_id: was?.file_id ?? null };
     }),
-    items: draft.items.map((item) => ({ ...item, name: itemName(item), hardware: item.hardware ?? null })),
+    items: draft.items.map((item) => ({ ...item, name: itemName(item), hardware: item.hardware ?? null, source: item.source ?? null })),
     tools: draft.tools,
     sections: draft.sections.map(({ id, title, steps }) => ({
       id,
@@ -185,10 +185,10 @@ export interface Conflict {
 
 type Entry = { id: string } & Record<string, unknown>;
 
-/** The fields that differ. An item's `hardware` only follows its `hardware_id`. */
+/** The fields that differ. An item's `hardware` and `source` only follow their ids. */
 export const changedFields = (a: object, b: object): string[] =>
   [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(
-    (k) => k !== "hardware" && !same((a as Entry)[k] ?? null, (b as Entry)[k] ?? null),
+    (k) => k !== "hardware" && k !== "source" && !same((a as Entry)[k] ?? null, (b as Entry)[k] ?? null),
   );
 
 /** The fields both changed, each to something else. */
@@ -283,11 +283,12 @@ function mergeList<T extends { id: string }>(
     const own = changedFields(old, m);
     if (!own.length) return [x];
     const kept = choose(x.id) === "theirs" ? new Set(clashingFields(old, m, x)) : undefined;
-    const merged = { ...x } as T & Entry & { hardware?: unknown };
+    const merged = { ...x } as T & Entry & { hardware?: unknown; source?: unknown };
     for (const key of own) {
       if (kept?.has(key)) continue;
       (merged as Entry)[key] = (m as unknown as Entry)[key];
       if (key === "hardware_id") merged.hardware = (m as { hardware?: unknown }).hardware;
+      if (key === "source_id") merged.source = (m as { source?: unknown }).source;
     }
     return [merged];
   });

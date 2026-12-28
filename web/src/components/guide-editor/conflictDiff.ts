@@ -1,5 +1,7 @@
 /** What differs between two versions of a step, or of a whole guide, as short
  * lines for the save conflict. */
+import type { DraftItem } from "./draft";
+import { makerName } from "@/lib/hardware";
 import type { TFunction } from "i18next";
 
 import type { GuideAction, GuideStep } from "@/api/types";
@@ -184,6 +186,10 @@ export function entryRows(
       return ref.part ? `${ref.path} · ${ref.part}` : ref.path;
     }
     if (key === "hardware_id") return (entry as { hardware?: { name?: string } }).hardware?.name ?? String(value);
+    if (key === "source_id") {
+      const source = (entry as DraftItem).source;
+      return source ? makerName(t, source) : String(value);
+    }
     return String(value);
   };
   return keys.map((key) => ({

@@ -1,4 +1,5 @@
 /** Which 3D components a guide part is, and which steps use it. */
+import { withMaker } from "@/lib/hardware";
 import type { GuideOutline, GuidePart, GuideStep, GuideStepSummary } from "@/api/types";
 
 interface Component {
@@ -33,7 +34,7 @@ export function stepNeeds(guide: Pick<GuideOutline, "parts" | "items">, step: Pi
       const item = guide.items.find((x) => x.id === h.item);
       return {
         key: `h:${h.item}:${h.where ?? ""}`,
-        name: item?.name ?? h.item,
+        name: item ? withMaker(item.name ?? h.item, item.source) : h.item,
         quantity: `${h.quantity}${item?.unit ? ` ${item.unit}` : ""}`,
         where: h.where,
       };

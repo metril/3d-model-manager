@@ -3,7 +3,7 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/r
 
 import { api } from "@/api/client";
 import { appendTagParams, type TagMode } from "@/api/tags";
-import type { GuideProjectCounts, TagRef, Unpriced } from "@/api/types";
+import type { GuideProjectCounts, HardwareSource, TagRef, Unpriced } from "@/api/types";
 
 export type ProjectStatus = "planning" | "active" | "on_hold" | "completed" | "archived";
 export const PROJECT_STATUSES: ProjectStatus[] = ["planning", "active", "on_hold", "completed", "archived"];
@@ -28,6 +28,13 @@ export interface ProjectItem {
   line_cost: number | null;
   url: string | null;
   notes: string | null;
+  /** Purchased: the catalogue entry it is, and the maker if only that one. */
+  hardware_id: number | null;
+  source: HardwareSource | null;
+  /** The owner's stock kept for this line; `null`: no catalogue entry. */
+  in_stock: number | null;
+  /** Purchased lines only. */
+  to_buy: number | null;
 }
 
 export interface CostRollup {
@@ -140,6 +147,8 @@ export interface ItemBody {
   unit_cost?: number | null;
   url?: string | null;
   notes?: string | null;
+  hardware_id?: number | null;
+  source_id?: number | null;
 }
 
 export const projectsQueryOptions = (filters: ProjectFilters = {}) => {

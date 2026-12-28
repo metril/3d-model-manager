@@ -134,7 +134,7 @@ describe("navItems", () => {
       const library = groups.find((g) => g.label === "Library");
       expect(library?.items.map((i) => i.to)).toEqual(["/library", "/collections", "/projects", "/trash"]);
       const inventory = groups.find((g) => g.label === "Inventory");
-      expect(inventory?.items.map((i) => i.to)).toEqual(["/inventory/spools", "/inventory/profiles"]);
+      expect(inventory?.items.map((i) => i.to)).toEqual(["/inventory/spools", "/inventory/hardware", "/inventory/profiles"]);
     });
   });
 });

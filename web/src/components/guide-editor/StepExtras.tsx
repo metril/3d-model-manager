@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { useEditor } from "./context";
-import { itemName, newId, updateStep } from "./draft";
+import { itemLabel, newId, updateStep } from "./draft";
 import { EditDialog, NumberInput } from "./fields";
 import { HardwarePicker } from "./HardwarePicker";
 import { itemFor, itemIntoStep } from "./items";
@@ -36,7 +36,7 @@ export function StepExtras({ step }: { step: GuideStep }) {
       .filter((i) => !step.hardware.some((u) => u.item === i.id))
       .map((i) => ({
         id: i.id,
-        name: itemName(i),
+        name: itemLabel(i),
         detail: t("guideEditor.inGuide"),
         onPick: () => edit((d) => itemIntoStep(d, step, i)),
       })),
@@ -70,7 +70,7 @@ export function StepExtras({ step }: { step: GuideStep }) {
         <ul className="divide-y divide-border border-t border-border">
           {step.hardware.map((use, i) => {
             const item = draft.items.find((x) => x.id === use.item);
-            const name = item ? itemName(item) : use.item;
+            const name = item ? itemLabel(item) : use.item;
             return (
               <li key={`${use.item}:${i}`} className={cn(COLUMNS, "py-2")}>
                 <span className="min-w-0 break-words">

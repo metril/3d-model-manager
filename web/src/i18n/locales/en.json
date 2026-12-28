@@ -3537,7 +3537,8 @@
       "item": "Item",
       "qty": "Qty",
       "progress": "Progress",
-      "cost": "Cost"
+      "cost": "Cost",
+      "toBuy": "To buy"
     },
     "plate": "plate {{plate}}",
     "quantityFor": "Quantity for {{name}}",
@@ -3548,7 +3549,7 @@
     "noRuns": "No runs counted yet.",
     "unknown": "unknown",
     "autoMatched": "(auto-matched)",
-    "unlink": "Unlink",
+    "unlink": "Remove {{name}}",
     "archiveToLink": "Archive to link",
     "linkRun": "Link an archived run…",
     "run": "run",
@@ -3599,7 +3600,13 @@
       "purchased": "Purchased",
       "total": "Total",
       "remaining": "Est. remaining"
-    }
+    },
+    "catalogue": "Catalogue",
+    "pick": "Choose",
+    "noEntry": "Not from the catalogue",
+    "pickFirst": "Choose a catalogue part first",
+    "inStock": "{{n}} in stock",
+    "notReserved": "Stock is not reserved: projects may count the same parts."
   },
   "mdHeader": {
     "redownloadStarted": "Re-download started",
@@ -6382,7 +6389,10 @@
     "createIt": "Create guide",
     "goneTitle": "Files missing in this version",
     "goneBody": "These are not in the current version: {{list}}",
-    "saveWithout": "Remove them and save"
+    "saveWithout": "Remove them and save",
+    "anyMaker": "Any",
+    "makerOf": "Maker of {{name}}",
+    "anotherMaker": "Add for another maker"
   },
   "guideComments": {
     "title": "Comments",
@@ -6466,5 +6476,74 @@
       }
     },
     "perCopy": "{{n}} per copy"
+  },
+  "hardwarePage": {
+    "title": "Hardware",
+    "subtitle": "Screws, inserts, magnets and bearings.",
+    "tab": {
+      "mine": "My stock",
+      "all": "Everyone's",
+      "catalogue": "Catalogue"
+    },
+    "search": "Search",
+    "anyKind": "Any kind",
+    "anyPlace": "Any place",
+    "groupBySize": "Group by size",
+    "exportCsv": "Export CSV",
+    "parts_one": "{{count}} part",
+    "parts_other": "{{count}} parts",
+    "empty": "No stock yet.",
+    "noMatch": "Nothing matches.",
+    "loadFailed": "Could not load.",
+    "saveFailed": "Could not save.",
+    "loadMore": "Load more",
+    "unknownMaker": "Maker not known",
+    "newMaker": "New maker",
+    "makers": "Makers",
+    "noMakers": "No makers yet.",
+    "addStock": "Add stock",
+    "addMaker": "Add maker",
+    "editMaker": "Edit maker",
+    "editEntry": "Edit part",
+    "deleteEntry": "Delete part",
+    "makersOf": "Makers of {{name}}",
+    "amountOf": "Amount of {{name}}",
+    "less": "One less {{name}}",
+    "more": "One more {{name}}",
+    "noneLeft": "None left",
+    "editNamed": "Edit {{name}}",
+    "removeNamed": "Remove {{name}}",
+    "stockNamed": "Add stock of {{name}}",
+    "removeTitle": "Remove {{name}}?",
+    "removeBody_one": "{{count}} leaves your stock.",
+    "removeBody_other": "{{count}} leave your stock.",
+    "inUseRefused": "Refused while a guide or stock uses it.",
+    "total_one": "{{count}} in total",
+    "total_other": "{{count}} in total",
+    "updatedAt": "Updated {{date}}",
+    "added": "Added {{name}}",
+    "mine_one": "{{count}} in stock",
+    "mine_other": "{{count}} in stock",
+    "hole": "{{mm}} mm hole",
+    "badAmount": "Enter an amount.",
+    "badPrice": "Enter a price.",
+    "badHole": "Enter a size.",
+    "makerNeeded": "Enter a brand or part number.",
+    "field": {
+      "part": "Part",
+      "amount": "Amount",
+      "price": "Price",
+      "location": "Location",
+      "updated": "Updated",
+      "owner": "Owner",
+      "notes": "Notes",
+      "maker": "Maker",
+      "brand": "Brand",
+      "part_number": "Part no.",
+      "hole_mm": "Hole mm",
+      "url": "Link",
+      "standard": "Standard",
+      "mine": "Mine"
+    }
   }
 }

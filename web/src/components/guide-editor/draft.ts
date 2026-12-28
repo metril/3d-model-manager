@@ -3,6 +3,7 @@
  * guide's outline. Lists and the order of steps are held whole (they are in the
  * outline); a step's content is held only once it has been changed.
  */
+import { withMaker } from "@/lib/hardware";
 import type {
   GuideAction,
   GuideIn,
@@ -60,7 +61,7 @@ export function fromOutline(outline: GuideOutline | null | undefined): Draft {
 }
 
 export type ItemsIn = GuideIn["items"];
-export const itemsIn = (items: DraftItem[]): ItemsIn => items.map(({ hardware: _hardware, ...item }) => item);
+export const itemsIn = (items: DraftItem[]): ItemsIn => items.map(({ hardware: _hardware, source: _source, ...item }) => item);
 
 /** A step's content, without what a removed entry left behind. */
 export function liveStep(draft: Draft, step: GuideStep & { section?: string; version?: number }): GuideStep {
@@ -153,6 +154,8 @@ export function viewOf(draft: Draft, base: ReadonlyMap<string, GuideStepSummary>
 }
 
 export const itemName = (item: DraftItem): string => item.name || item.hardware?.name || item.id;
+/** With the maker, where only one will do. */
+export const itemLabel = (item: DraftItem): string => withMaker(itemName(item), item.source);
 
 /** Every id in use, of any kind. */
 function usedIds(draft: Draft): Set<string> {
