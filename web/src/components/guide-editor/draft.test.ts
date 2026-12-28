@@ -364,3 +364,41 @@ it("keeps the direction of a part dragged to where it comes to rest", () => {
   const out = moveStart(defaultPath("left", 4), [-4, 0, 0]);
   expect(readSimple(out)).toEqual({ direction: "left", distance: 0.5 });
 });
+
+describe("removing a part that is placed and then moved", () => {
+  const move = { component: "pl", placements: null, path: [[0, 0, 5], [0, 0, 0]] };
+  const places = step("s0", {
+    actions: [
+      { ...action("a1"), places: [{ id: "pl", item: "i1", axis: [0, 0, 1], at: [[0, 0, 0]] }] },
+      { ...action("a2"), moves: [move] },
+    ],
+  } as Partial<GuideStep>);
+  const later = step("s1", { actions: [{ ...action("a3"), moves: [move] }] } as Partial<GuideStep>);
+  const outline = () => {
+    const out = saved();
+    const [s0, s1] = out.sections[0]!.steps;
+    s0!.placed = [{ item: "i1", count: 1 }];
+    s1!.components = { pl: null };
+    return out;
+  };
+  const put = (ops: ReturnType<typeof buildOps>, id: string) =>
+    ops.flatMap((o) => (o.op === "put_step" && o.step.id === id ? o.step.actions : []));
+
+  it("drops the later moves of its places, in unopened steps too", () => {
+    const base = fromOutline(outline());
+    const draft = removeEntry(base, "items", "i1");
+    expect(stepsToRewrite(base, draft, outline())).toEqual(["s0", "s1"]);
+    const ops = buildOps(base, draft, [places, later]);
+    expect(put(ops, "s0").flatMap((a) => a.moves)).toEqual([]);
+    expect(put(ops, "s1").map((a) => a.moves)).toEqual([[]]);
+  });
+
+  it("remembers the places taken out of an opened step", () => {
+    const base = fromOutline(outline());
+    const opened = updateStep(base, places, (s) => ({ ...s, title: "x" }));
+    const draft = removeEntry(opened, "items", "i1");
+    expect(draft.steps.s0!.actions.flatMap((a) => a.moves)).toEqual([]);
+    expect(stepsToRewrite(base, draft, outline())).toEqual(["s1"]);
+    expect(put(buildOps(base, draft, [later]), "s1").map((a) => a.moves)).toEqual([[]]);
+  });
+});

@@ -3777,6 +3777,9 @@ export interface HardwareFile {
   source_id: number | null;
   /** Of the pack it came from. */
   licenses?: HardwarePackRef["licenses"];
+  /** Chosen to be drawn and not converted: the one drawn before stays. */
+  cad_state: "pending" | "failed" | null;
+  cad_error: string | null;
 }
 /** `p` of the file is at `rotation * (unit * p) + seat`. */
 export interface HardwareCadPose {
@@ -3793,6 +3796,8 @@ export interface HardwareCad {
   /** False: the guessed pose wants a look. */
   pose_sure: boolean;
   size_differs: boolean;
+  /** Along the part's axis, mm, as posed; `null` until converted. */
+  length: number | null;
   /** GLB in the file's own axes and unit. */
   mesh_url: string | null;
   by: string | null;

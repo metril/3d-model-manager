@@ -32,6 +32,7 @@ import type {
   ModelDetail,
 } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { useFreshItems } from "@/components/guide-editor/freshItems";
 import {
   applyCount,
   countWarnings,
@@ -42,7 +43,7 @@ import {
   type Gone,
   type Where,
 } from "@/components/guide-editor/checks";
-import { EditorContext, type EditorValue } from "@/components/guide-editor/context";
+import { EditorContext, type EditorValue, type Placing } from "@/components/guide-editor/context";
 import {
   EMPTY_DRAFT,
   fromOutline,
@@ -254,7 +255,12 @@ function Editor({
 
   const known = useMemo(() => summaries(base.outline), [base]);
   const view = useMemo(() => viewOf(draft, known), [draft, known]);
-  const value: EditorValue = { model, revisionId, files, components, draft, view, edit, editStep };
+  const [placing, setPlacing] = useState<Placing | null>(null);
+  /** The draft as it is shown: its bought items drawn as the catalogue has
+   * them now, so a file that finishes converting appears by itself. */
+  const items = useFreshItems(draft.items, outline);
+  const shown = useMemo(() => (items === draft.items ? draft : { ...draft, items }), [draft, items]);
+  const value: EditorValue = { model, revisionId, files, components, draft: shown, view, edit, editStep, placing, setPlacing };
 
   // Someone else's save replaces an untouched draft.
   if (!dirty && !saving && outline && outline.revision_id === revisionId && outline.version > (base.outline?.version ?? 0)) {
@@ -273,7 +279,13 @@ function Editor({
   // As text: only a change to what moves draws the preview again.
   const edits = JSON.stringify(
     Object.values(draft.steps).flatMap((s) => {
-      const actions = s.actions.map(({ id, adds, moves, camera }) => ({ id, adds, moves, camera }));
+      const actions = s.actions.map(({ id, adds, moves, places, camera }) => ({
+        id,
+        adds,
+        moves,
+        places: places ?? [],
+        camera,
+      }));
       const was = known.get(s.id)?.actions;
       const same =
         was?.length === actions.length &&
@@ -282,7 +294,8 @@ function Editor({
           return (
             a.id === was[i] &&
             old &&
-            JSON.stringify([a.adds, a.moves, a.camera]) === JSON.stringify([old.adds, old.moves, old.camera])
+            JSON.stringify([a.adds, a.moves, a.places, a.camera]) ===
+              JSON.stringify([old.adds, old.moves, old.places ?? [], old.camera])
           );
         });
       return same ? [] : [[s.id, actions]];
@@ -303,7 +316,7 @@ function Editor({
     }));
     return flattenOutline({ sections }, all);
   }, [draft.sections, edits, known, moves.all]);
-  useEffect(() => playback.setDraft(preview), [playback, preview]);
+  useEffect(() => playback.setDraft(preview, items), [playback, preview, items]);
   useEffect(() => playback.setRetry(motion.retry), [playback, motion.retry]);
 
   const [tab, setTab] = useState<Tab>("steps");
@@ -315,6 +328,8 @@ function Editor({
   const current = view.byId.get(stepId ?? "") ?? view.steps[0];
   const at = current ? numbers.get(current.id)! - 1 : -1;
   const shownId = openId && current?.actions.includes(openId) ? openId : current?.actions[0];
+  // Placing belongs to the open action.
+  if (placing && placing.actionId !== shownId) setPlacing(null);
 
   // The step being looked at and its neighbours.
   const around = [at, at + 1, at - 1]
@@ -468,7 +483,8 @@ function Editor({
     setMoves((m) => {
       const all = new Map(m.all);
       for (const step of Object.values(sent.steps))
-        for (const { id, adds, moves, camera } of step.actions) all.set(id, { id, step: step.id, adds, moves, camera });
+        for (const { id, adds, moves, places, camera } of step.actions)
+          all.set(id, { id, step: step.id, adds, moves, places, camera });
       return { from: m.from, all };
     });
     // Also carries over anything done while the request was out.

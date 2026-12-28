@@ -3,8 +3,8 @@ import { PlusIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { useAuth } from "@/api/auth";
-import { useCatalogue } from "@/api/hardware";
-import type { HardwareCategory, HardwareOut } from "@/api/types";
+import { useCatalogue, type KindFilterValue } from "@/api/hardware";
+import type { HardwareOut } from "@/api/types";
 import { NewHardwareDialog } from "@/components/guide-editor/NewHardwareDialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -13,8 +13,10 @@ import { failure, brands } from "@/lib/hardware";
 import { cn } from "@/lib/utils";
 import { AddStockDialog } from "./AddStockDialog";
 import { EntrySheet } from "./EntrySheet";
-import { CategoryFilter, SearchFilter } from "./filters";
+import { KindSelect, SearchFilter } from "./filters";
 import { Heading, LoadMore } from "./shared";
+import { EXAMPLES, useAddSuggestion } from "./typed";
+import { Label } from "@/components/ui/label";
 
 const COLUMNS =
   "grid grid-cols-[minmax(0,1fr)_5rem] items-center gap-x-2 px-3 @3xl:grid-cols-[minmax(0,1fr)_8rem_12rem_5rem_5rem]";
@@ -25,26 +27,35 @@ export function CatalogueList() {
   const { can } = useAuth();
   const canWrite = can("inventory:write");
   const [text, setText] = useState("");
-  const [category, setCategory] = useState<HardwareCategory>();
+  const [filter, setFilter] = useState<KindFilterValue>();
   const [openId, setOpenId] = useState<number | null>(null);
   const [adding, setAdding] = useState<HardwareOut | null>(null);
-  const [creating, setCreating] = useState(false);
-  const [made, setMade] = useState<HardwareOut | null>(null);
-  const opener = useRef<HTMLElement | null>(null);
+  const [creating, setCreating] = useState<{ start: object | null } | null>(null);
+    const opener = useRef<HTMLElement | null>(null);
   const q = useDebouncedValue(text.trim(), 300);
-  const list = useCatalogue(q, category);
+  const list = useCatalogue(q, filter);
   const items = list.data?.pages.flatMap((p) => p.items) ?? [];
   const total = list.data?.pages[0]?.total;
-  // A new entry may not be on a loaded page.
-  const opened = items.find((i) => i.id === openId) ?? (made?.id === openId ? made : null);
+  const page = list.data?.pages[0];
+  const suggested = canWrite ? (page?.suggested ?? []) : [];
+  const newButton = useRef<HTMLButtonElement>(null);
+  // The row or button that added a part is gone or away: focus comes back here.
+  const openAdded = (hw: HardwareOut) => {
+    opener.current = newButton.current;
+    setOpenId(hw.id);
+  };
+  const typed = useAddSuggestion(openAdded);
 
   return (
     <div className="@container flex flex-col gap-3">
       <div className="flex flex-wrap items-end gap-3">
         <SearchFilter value={text} onChange={setText} />
-        <CategoryFilter value={category} onChange={setCategory} />
+        <div className="flex w-full flex-col gap-1.5 @md:w-48">
+          <Label htmlFor="hardware-category">{t("guideEditor.spec.category")}</Label>
+          <KindSelect id="hardware-category" value={filter} onChange={setFilter} />
+        </div>
         {canWrite && (
-          <Button type="button" variant="outline" className="ml-auto" onClick={() => setCreating(true)}>
+          <Button ref={newButton} type="button" variant="outline" className="ml-auto" onClick={() => setCreating({ start: page?.understood ?? null })}>
             <PlusIcon />
             {t("guideEditor.newEntry")}
           </Button>
@@ -53,14 +64,35 @@ export function CatalogueList() {
       <p role="status" className="h-5 text-sm text-muted-foreground">
         {total === undefined ? "" : t("hardwarePage.parts", { count: total })}
       </p>
+      {suggested.map((s) => (
+        <div key={s.name} className="flex items-center gap-2 rounded-xl border border-dashed border-border px-3 py-2">
+          <span className="min-w-0 flex-1 break-words">{s.name}</span>
+          <Button type="button" variant="outline" size="sm" className="w-[110px]" disabled={typed.isPending} aria-label={t("hardwarePage.addNamed", { name: s.name })} onClick={() => typed.add(s)}>
+            {t("common.add")}
+          </Button>
+        </div>
+      ))}
       {list.isLoading ? (
         <Skeleton className="h-32 w-full rounded-lg" />
       ) : list.isError && !items.length ? (
         <p role="alert" className="text-destructive">
           {failure(list.error, t("hardwarePage.loadFailed"))}
         </p>
+      ) : !items.length && !q && !filter ? (
+        <div className="flex flex-col items-center gap-3 py-6 text-center">
+          <p className="text-muted-foreground">{t(canWrite ? "hardwarePage.emptyCatalogue" : "hardwarePage.emptyCatalogueRead")}</p>
+          {canWrite && (
+            <div className="flex flex-wrap justify-center gap-2">
+              {EXAMPLES.map((x) => (
+                <Button key={x} type="button" variant="outline" size="sm" onClick={() => setText(x)}>
+                  {x}
+                </Button>
+              ))}
+            </div>
+          )}
+        </div>
       ) : !items.length ? (
-        <p className="py-4 text-center text-muted-foreground">{t("hardwarePage.noMatch")}</p>
+        suggested.length ? null : <p className="py-4 text-center text-muted-foreground">{t("hardwarePage.noMatch")}</p>
       ) : (
         <div role="table" aria-label={t("hardwarePage.tab.catalogue")} className="overflow-hidden rounded-xl border border-border bg-card">
           <Heading className={COLUMNS}>
@@ -104,16 +136,10 @@ export function CatalogueList() {
         </div>
       )}
       <LoadMore more={list.hasNextPage} loading={list.isFetching} failed={list.isError} onMore={() => void list.fetchNextPage()} />
-      <EntrySheet opener={opener} hardware={opened} onClose={() => setOpenId(null)} />
+      <EntrySheet opener={opener} id={openId} onClose={() => setOpenId(null)} />
       {adding && <AddStockDialog hardware={adding} onClose={() => setAdding(null)} />}
       {creating && (
-        <NewHardwareDialog
-          onClose={() => setCreating(false)}
-          onAdded={(hw) => {
-            setMade(hw);
-            setOpenId(hw.id);
-          }}
-        />
+        <NewHardwareDialog start={creating.start} onClose={() => setCreating(null)} onAdded={openAdded} />
       )}
     </div>
   );

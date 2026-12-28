@@ -83,7 +83,8 @@ export function flattenOutline(
           named = true;
           adds = Object.entries(step.components).map(([component, placements]) => ({ component, placements }));
         }
-        const action = { id, text: "", adds, moves: loaded?.moves ?? [], camera: loaded?.camera };
+        const places = loaded?.places ?? [];
+        const action = { id, text: "", adds, moves: loaded?.moves ?? [], places, camera: loaded?.camera };
         out.push({ action, section, step, index: out.length, inStep, pending: !loaded });
       });
     }
@@ -111,8 +112,13 @@ function guideIndex(components: GuideComponent[], actions: FlatAction[]): GuideI
     components.map((c) => [c.id, new Array<SlotIndex | undefined>(c.placements?.length || 1).fill(undefined)]),
   );
   actions.forEach(({ action }, at) => {
-    // Adds first, so a move of the same placement decides its path.
-    for (const ref of [...action.adds, ...action.moves]) {
+    // A place is a component of its own, its pieces the placements.
+    const places = (action.places ?? []).map((place) => {
+      if (!index.has(place.id)) index.set(place.id, new Array<SlotIndex | undefined>(place.at.length).fill(undefined));
+      return { component: place.id, placements: undefined, path: place.path ?? undefined };
+    });
+    // Moves last, so a move of the same placement decides its path.
+    for (const ref of [...action.adds, ...places, ...action.moves]) {
       const slots = index.get(ref.component);
       if (!slots) continue;
       const path = "path" in ref ? (ref as { path: GuideVector[] }).path : undefined;

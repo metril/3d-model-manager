@@ -87,7 +87,7 @@ function Stage({ model }: { model: ModelDetail }) {
     defaultAllChecked: true,
     profilesHidden: true,
   });
-  return <ViewerStage {...stageProps} assembly={assembly} variant="window" showWindowButtons={false} externalPlayback compact={!wide} />;
+  return <ViewerStage {...stageProps} assembly={assembly} variant="window" showWindowButtons={false} externalPlayback footer={false} compact={!wide} />;
 }
 
 function Bar() {
