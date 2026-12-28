@@ -82,15 +82,17 @@ SPRING_WASHER = {  # DIN 127 B: (hole, outside, thickness)
 }  # fmt: skip
 
 
-BEARINGS = (  # deep groove ball bearings: (code, bore, outside diameter, width)
+# Thin series are wider with shields or seals ("688ZZ", "MR105-2RS").
+SHIELDED_WIDTH = {"688": 5, "MR105": 4}
+BEARINGS = (  # deep groove ball bearings, open: (code, bore, outside diameter, width)
     ("608", 8, 22, 7),
     ("623", 3, 10, 4),
     ("624", 4, 13, 5),
     ("625", 5, 16, 5),
-    ("688", 8, 16, 5),
+    ("688", 8, 16, 4),
     ("6000", 10, 26, 8),
     ("6001", 12, 28, 8),
-    ("MR105", 5, 10, 4),
+    ("MR105", 5, 10, 3),
     ("MR115", 5, 11, 4),
 )
 

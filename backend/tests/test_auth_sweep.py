@@ -150,6 +150,8 @@ _PATH_PARAM_VALUES = {
     "attachment_id": "1",
     # Guide step pictures.
     "action_id": "a1",
+    # Hardware shape downloads.
+    "fmt": "stl",
 }
 
 

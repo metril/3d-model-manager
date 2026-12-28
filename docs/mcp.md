@@ -333,7 +333,8 @@ Read:
 | `get_design_source` | The CAD details recorded for a file |
 | `get_assembly_guide` | A version's assembly guide: whole when short, else its outline, chosen steps or warnings in pages |
 | `get_guide_step_image` | A picture of one action of a guide: what it adds or moves, with arrows |
-| `find_hardware` | Search the shared hardware catalogue |
+| `find_hardware` | Search the shared hardware catalogue, also by thread, head, length and what you have in stock |
+| `get_hardware` | What it takes to design with a part: dimensions, holes to model, and its CAD as STEP or STL |
 | `get_download_url` | How to download a file |
 
 Write:
@@ -358,6 +359,12 @@ Areas add these:
 | Edit your spools | `list_spools`, `save_spool`, `list_materials`, `create_material`, `add_hardware` (also needs the right to change your models) |
 | Slice your models | `start_slice`, `get_slice`, `cancel_slice`, `compare_slices`, `list_recipes` |
 | Rename, move and copy your files | `move_files`, `copy_file`, `set_cover`, `create_category` |
+
+## Designing with standard parts
+
+Working on a design in OpenSCAD, build123d, FreeCAD or another CAD tool? Connect the app and ask for what you need, for example "design a box with a lid held by four M3 screws and heat-set inserts". The AI looks the parts up with `find_hardware` and `get_hardware`, without adding anything to the catalogue, and downloads their STEP or STL files. Looking parts up changes nothing: it needs no right to change models or to add hardware.
+
+Every number says whether it comes from a standard, from the entry or its maker, or is an estimate. The CAD is simplified (no threads), in mm, with z = 0 at the seat and +z out of the hole. What has no source is left out, and the answer says so (inch parts have no counterbore or countersink size). A size that names several parts, such as `insert m3`, lists them all with the common one first; those the catalogue holds carry their `id`. A download link given to an app connected by sign-in works for 10 minutes.
 
 ## What the AI can't do
 
