@@ -7,7 +7,14 @@ import math
 import re
 from typing import Annotated, Any, ClassVar, Literal
 
-from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from app.schemas.assemblies import _check_url, _In, _text
 
@@ -305,6 +312,7 @@ class HardwareFileOut(BaseModel):
     kind: Literal["cad", "document", "image", "other"]
     size: int
     source_id: int | None = None  # of one maker only
+    drawn: bool = False  # the one guides draw
 
 
 class CadOut(BaseModel):
@@ -419,7 +427,27 @@ class HardwareHave(BaseModel):
     quantity: float
 
 
-class HardwareOut(BaseModel):
+class HardwareSize(BaseModel):
+    """One number with where it comes from."""
+
+    model_config = ConfigDict(populate_by_name=True, serialize_by_alias=True)
+
+    value: float
+    unit: Literal["mm", "deg"] = "mm"
+    origin: Literal["standard", "entry", "estimate"] = Field(alias="from")
+    note: str | None = Field(None, exclude_if=lambda v: v is None)
+
+
+class HardwareDesign(BaseModel):
+    """What it takes to model a part's joint."""
+
+    dimensions: dict[str, HardwareSize] = Field(default_factory=dict)
+    holes: dict[str, HardwareSize] = Field(
+        default_factory=dict, description="Nominal holes to model; no print allowance"
+    )
+
+
+class HardwareOut(HardwareDesign):
     id: int
     category: Category
     spec: dict[str, Any]
@@ -434,13 +462,14 @@ class HardwareOut(BaseModel):
     can_edit: bool = False  # its files
 
 
-class HardwareSuggestion(BaseModel):
+class HardwareSuggestion(HardwareDesign):
     """A part read from the search text that no entry is; adding ``spec`` makes it."""
 
     spec: dict[str, Any]
     name: str
     standard: str | None = None
     shape: Shape | None = None
+    note: str | None = None
 
 
 class HardwarePage(BaseModel):
@@ -449,6 +478,8 @@ class HardwarePage(BaseModel):
     next_cursor: str | None = None
     suggested: list[HardwareSuggestion] = []  # typed in ``q`` and not held yet
     understood: dict[str, Any] | None = None  # of a part typed only in part
+    print_allowance: HardwareSize | None = None  # a hint, in none of the holes
+    hint: str | None = None  # how to go on when nothing was found
 
 
 class HardwareListed(HardwareOut):

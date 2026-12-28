@@ -6,12 +6,13 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 import anyio
 import trimesh
 from fastapi import status
-from sqlalchemy import BigInteger, String, func, literal, select
+from sqlalchemy import BigInteger, Float, String, cast, func, literal, select
 from sqlalchemy.dialects.postgresql import ARRAY, insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -44,8 +45,16 @@ from app.schemas.hardware import (
     HardwareSourceOut,
     HardwareSuggestion,
     Spec,
+    thread_form,
 )
-from app.services import events, hardware_search, hardware_shapes, hardware_typed, layout
+from app.services import (
+    events,
+    hardware_dimensions,
+    hardware_search,
+    hardware_shapes,
+    hardware_typed,
+    layout,
+)
 from app.services.assemblies import ValidationOpError, parse_body
 from app.services.library import OpError
 from app.services.mcp_guard import deny_over_mcp
@@ -184,6 +193,30 @@ def build_spec(spec: dict) -> dict[str, Any]:
     return build(parse_body(HardwareEntryIn, {"spec": spec}).spec)
 
 
+def require_inventory(has: bool) -> None:
+    if not has:
+        raise OpError(403, "missing_scope", "mine: needs a key with the inventory scope")
+
+
+def from_text(text: str) -> dict[str, Any]:
+    """``build`` of a part given as its spec in JSON or as one says it."""
+    if len(text) > 2000:
+        raise OpError(422, "invalid", "spec is too long")
+    if text.lstrip().startswith("{"):
+        try:
+            spec = json.loads(text)
+        except (ValueError, RecursionError):
+            raise OpError(422, "invalid", "spec is not JSON") from None
+        return build_spec(spec)
+    built, understood = _suggest(text)
+    if not built:
+        built = [one for one, _ in _maker_inserts(understood)]
+    if len(built) != 1:
+        read = f" (read: {json.dumps(understood)})" if understood else ""
+        raise OpError(422, "invalid", f"not a certain size: say all of it, as 'm3x8 shcs'{read}")
+    return built[0]
+
+
 # -- search ---------------------------------------------------------------
 
 
@@ -239,7 +272,7 @@ def out(
     files: list[HardwareFileOut] | None = None,
 ) -> HardwareOut:
     """``viewer``: ``(user id, is admin)``."""
-    computed = ("shape", "cad", "files", "can_edit", "sources")
+    computed = ("shape", "cad", "files", "can_edit", "sources", "dimensions", "holes")
     fields = [f for f in HardwareOut.model_fields if f not in computed]
     found = HardwareOut(**{f: getattr(row, f) for f in fields})
     found.shape = hardware_shapes.shape(row.category, row.spec)
@@ -248,7 +281,11 @@ def out(
         entry = source_out(source)
         entry.cad = _cad(row, source, viewer, names or {})
         found.sources.append(entry)
-    found.files = files or []
+    drawn_ids = {row.cad_file_id, *(s.cad_file_id for s in row.sources)}
+    found.files = [f.model_copy(update={"drawn": f.id in drawn_ids}) for f in files or []]
+    found.dimensions = hardware_dimensions.dimensions(row.category, row.spec)
+    makers = [(maker(s), s.hole_mm) for s in row.sources if s.hole_mm is not None]
+    found.holes = hardware_dimensions.holes(row.category, row.spec, makers)
     found.can_edit = viewer is not None and may_edit(row, *viewer)
     return found
 
@@ -334,43 +371,125 @@ def _suggest(q: str) -> tuple[list[dict], dict]:
     return [build(entry.spec)], understood
 
 
+def _maker_inserts(understood: dict) -> list[tuple[dict, str]]:
+    """``(built entry, note)`` of the listed inserts that fit a partly typed one."""
+    if understood.get("category") != "insert" or understood.get("style") == "wood":
+        return []
+    found = hardware_dimensions.inserts(
+        understood.get("thread", ""),
+        understood.get("length"),
+        understood.get("outside_diameter"),
+    )
+    out = []
+    for length, od, makers in found:
+        spec = {"category": "insert", "thread": understood["thread"], "length": length}
+        note = f"A size {' and '.join(makers)} sell{'s' if len(makers) == 1 else ''}"
+        out.append((build_spec(spec | {"outside_diameter": od}), note))
+    return out
+
+
+def suggestion(one: dict, note: str | None = None) -> HardwareSuggestion:
+    """``one``: a built entry that the catalogue need not hold."""
+    category, spec = one["category"], one["spec"]
+    return HardwareSuggestion(
+        spec=spec,
+        name=one["name"],
+        standard=one["standard"],
+        shape=hardware_shapes.shape(category, spec),
+        note=note,
+        dimensions=hardware_dimensions.dimensions(category, spec),
+        holes=hardware_dimensions.holes(category, spec),
+    )
+
+
+async def suggestions(db: AsyncSession, q: str) -> tuple[list[HardwareSuggestion], dict]:
+    """What the text names that no entry is, and what was understood of it."""
+    built, understood = _suggest(q)
+    found = [(one, None) for one in built] or _maker_inserts(understood)
+    out = [suggestion(one, note) for one, note in found if await _by_key(db, one["key"]) is None]
+    return out, {} if found else understood
+
+
+_NOTHING = (
+    "The catalogue has none. A standard part need not be in it: say its size in q, such as "
+    "'m3x8 shcs', 'm3 nut', 'insert m3' or '608'."
+)
+
+
+@dataclass(frozen=True)
+class Filters:
+    """Narrowing by numbers; only entries that carry the value match."""
+
+    thread: str | None = None
+    head: str | None = None
+    length_from: float | None = None
+    length_to: float | None = None
+    max_outside_diameter: float | None = None
+    in_stock_of: int | None = None  # a user id
+
+    def where(self) -> list:
+        spec = HardwareItem.spec
+        length = cast(spec["length"].astext, Float)
+        across = cast(
+            func.coalesce(spec["outside_diameter"].astext, spec["diameter"].astext), Float
+        )
+        out = []
+        if self.thread:
+            out.append(spec["thread"].astext == thread_form(self.thread))
+        if self.head:
+            out.append(func.coalesce(spec["head"].astext, spec["style"].astext) == self.head)
+        if self.length_from is not None:
+            out.append(length >= self.length_from)
+        if self.length_to is not None:
+            out.append(length <= self.length_to)
+        if self.max_outside_diameter is not None:
+            out.append(across <= self.max_outside_diameter)
+        if self.in_stock_of is not None:
+            mine = select(HardwareStock.hardware_id).where(
+                HardwareStock.user_id == self.in_stock_of, HardwareStock.quantity > 0
+            )
+            out.append(HardwareItem.id.in_(mine))
+        return out
+
+
 async def _page(
     db: AsyncSession,
     q: str | None,
     category: str | None,
     kind: str | None,
+    filters: Filters,
     start: int,
     page_size: int,
     viewer: tuple[int, bool] | None,
 ) -> HardwarePage:
     query = hardware_search.words(q or "")
     where = [HardwareItem.search.like(hardware_search.like(w), escape="\\") for w in query]
+    where += filters.where()
     if category:
         where.append(HardwareItem.category == category)
     if kind:
         same = func.lower(func.regexp_replace(HardwareItem.spec["kind"].astext, r"\s+", " ", "g"))
         where.append(same == _text_key(kind))
     order = [HardwareItem.rank, HardwareItem.category, HardwareItem.sort_key, HardwareItem.id]
+    if filters.length_to is not None:  # "the longest that fits"
+        order.insert(0, cast(HardwareItem.spec["length"].astext, Float).desc())
     if pattern := hardware_search.exact(query):
         order.insert(0, HardwareItem.search.like(pattern, escape="\\").desc())
     total = await db.scalar(select(func.count()).select_from(HardwareItem).where(*where))
     stmt = select(HardwareItem).where(*where).order_by(*order).offset(start).limit(page_size)
     rows = list(await db.scalars(stmt))
-    page = HardwarePage(items=await listed(db, rows, viewer), total=total)
+    page = HardwarePage(
+        items=await listed(db, rows, viewer),
+        total=total,
+        print_allowance=hardware_dimensions.PRINT_ALLOWANCE,
+    )
     if start + len(rows) < total:
         page.next_cursor = str(start + len(rows))
-    if q and start == 0:
-        built, understood = _suggest(q)
-        for one in built:
-            if await _by_key(db, one["key"]) is None:
-                shape = hardware_shapes.shape(one["category"], one["spec"])
-                page.suggested.append(
-                    HardwareSuggestion(
-                        spec=one["spec"], name=one["name"], standard=one["standard"], shape=shape
-                    )
-                )
-        if not built:
-            page.understood = understood or None
+    if q and start == 0 and filters.in_stock_of is None:
+        page.suggested, understood = await suggestions(db, q)
+        page.understood = understood or None
+    if not total and not page.suggested:
+        page.hint = _NOTHING
     return page
 
 
@@ -380,6 +499,7 @@ async def search_many(
     *,
     category: str | None = None,
     kind: str | None = None,
+    filters: Filters = Filters(),
     page: int = 1,
     page_size: int = 100,
     cursor: str | None = None,
@@ -398,7 +518,11 @@ async def search_many(
         if len(queries) != 1 or not (cursor.isdecimal() and len(cursor) <= 9):
             raise OpError(422, "invalid", "cursor: a next_cursor, with its one q")
         start = int(cursor)
-    return [await _page(db, q, category, kind, start, page_size, viewer) for q in queries]
+    if filters.head is not None and len(filters.head) > 40:
+        raise OpError(422, "invalid", "head must be plain text of at most 40")
+    if "\x00" in (filters.thread or "") + (filters.head or ""):
+        raise OpError(422, "invalid", "thread and head must be plain text")
+    return [await _page(db, q, category, kind, filters, start, page_size, viewer) for q in queries]
 
 
 async def search(
@@ -407,6 +531,7 @@ async def search(
     q: str | None = None,
     category: str | None = None,
     kind: str | None = None,
+    filters: Filters = Filters(),
     page: int = 1,
     page_size: int = 100,
     cursor: str | None = None,
@@ -417,6 +542,7 @@ async def search(
         [q],
         category=category,
         kind=kind,
+        filters=filters,
         page=page,
         page_size=page_size,
         cursor=cursor,
@@ -511,6 +637,17 @@ async def kinds(db: AsyncSession) -> list[HardwareKind]:
 
 async def _by_key(db: AsyncSession, key: str) -> HardwareItem | None:
     return await db.scalar(select(HardwareItem).where(HardwareItem.key == key))
+
+
+async def entry_by_key(db: AsyncSession, key: str) -> HardwareOut | None:
+    row = await _by_key(db, key)
+    return None if row is None else (await listed(db, [row], None))[0]
+
+
+async def entry_of(db: AsyncSession, text: str) -> HardwareOut | None:
+    """The entry that is exactly the size the text says."""
+    built, _ = _suggest(text)
+    return await entry_by_key(db, built[0]["key"]) if built else None
 
 
 async def add(
@@ -828,3 +965,57 @@ async def delete_source(
     await _reindex(db, [await _locked(db, hardware_id)])
     await db.commit()
     await _announce(settings, [hardware_id])
+
+
+def _spec_items(doc: Any) -> list[dict]:
+    """The guide items of a write that give a ``spec`` in place of an id."""
+    if not isinstance(doc, dict):
+        return []
+    ops = doc.get("operations")
+    holders = [doc, *(ops if isinstance(ops, list) else [])]
+    return [
+        item
+        for holder in holders
+        if isinstance(holder, dict) and isinstance(holder.get("items"), list)
+        for item in holder["items"]
+        if isinstance(item, dict) and item.get("spec") is not None
+    ]
+
+
+async def add_item_specs(
+    db: AsyncSession,
+    settings: Settings,
+    user_id: int,
+    body: bytes | dict,
+    *,
+    may_add: bool,
+    added_by_ai: bool = False,
+) -> bytes | dict:
+    """A guide write with every item's ``spec`` turned into the ``hardware_id``
+    of the entry it is, adding what the catalogue lacks."""
+    doc = body
+    if isinstance(body, bytes):
+        if b'"spec"' not in body:
+            return body
+        try:
+            doc = json.loads(body)
+        except (ValueError, RecursionError):
+            return body  # the guide's own parsing says what is wrong
+    if not (items := _spec_items(doc)):
+        return body
+    if not may_add:
+        message = "an item's spec adds to the catalogue: needs a key with the inventory scope"
+        raise OpError(403, "missing_scope", message)
+    entries = []
+    for item in items:
+        if item.get("hardware_id") is not None:
+            raise OpError(422, "invalid", "an item takes hardware_id or spec, not both")
+        spec = item["spec"]
+        entries.append({"spec": from_text(spec)["spec"] if isinstance(spec, str) else spec})
+    done = await add(db, settings, user_id, {"items": entries}, added_by_ai=added_by_ai)
+    for item, result in zip(items, done.results, strict=True):
+        if result.item is None:
+            raise OpError(422, "invalid", f"item {item.get('id')!r}: spec: {result.error}")
+        del item["spec"]
+        item["hardware_id"] = result.item.id
+    return doc

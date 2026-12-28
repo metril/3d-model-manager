@@ -6,7 +6,7 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "Find models in the library (everyone's, without trashed and archived ones), newest change first. Use it for any question about which models exist, and before create_model. Returns total and items: id, name, description, category_id, tags, current_version_id and editable (whether you may change it). Filters combine. A long answer ends with next_cursor: call again with it as cursor.",
+  "description": "Find models in the library (everyone's, without trashed and archived ones), newest change first. Use it for any question about which models exist, and before create_model. Returns total and items: id, name, description, category_id, tags, current_version_id and editable (whether you may change it). Filters combine. Screws and other bought parts: find_hardware. A long answer ends with next_cursor: call again with it as cursor.",
   "inputSchema": {
    "properties": {
     "category_id": {
@@ -559,7 +559,7 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "Search the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, magnets, bearings, rods, pins, springs, O-rings, rivets, spacers and free kinds), several searches in one call, common sizes first. A typed size no entry is (such as 'm3x8 shcs') comes back in suggested: add_hardware its spec. An entry's id is the hardware_id of a guide item, and one of its sources (makers) its source_id. Adding one needs a key with the inventory scope. With more to come, an answer has next_cursor: pass it back as cursor, with that one q.",
+  "description": "Search the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, magnets, bearings, rods, pins, springs, O-rings, rivets, spacers and free kinds), several searches in one call, common sizes first. A typed size no entry is (such as 'm3x8 shcs', 'insert m3', '608') comes back in suggested: nothing has to be added to use it. get_hardware gives sizes, hole sizes and CAD of entries and suggested ones. Filters by numbers leave out entries without that value; with length_to the longest come first. An entry's id is the hardware_id of a guide item, and one of its sources (makers) its source_id. Printed models are found with search_models. With more to come, an answer has next_cursor: pass it back as cursor, with that one q.",
   "inputSchema": {
    "properties": {
     "category": {
@@ -602,6 +602,59 @@
      "default": null,
      "description": "next_cursor of an earlier answer"
     },
+    "head": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Screw head (socket, button...) or nut/washer style"
+    },
+    "length_from": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Least length, mm"
+    },
+    "length_to": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Longest length, mm"
+    },
+    "max_outside_diameter": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "mm; inserts, bearings, magnets, spacers"
+    },
+    "mine": {
+     "default": false,
+     "description": "Only what the person has in stock (needs the inventory scope)",
+     "type": "boolean"
+    },
     "page_size": {
      "default": 20,
      "description": "Per search, up to 200",
@@ -624,12 +677,74 @@
      ],
      "default": null,
      "description": "Such as 'm3 8' or '608'; a list searches each, up to 20"
+    },
+    "thread": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Such as M3"
     }
    },
    "type": "object"
   },
   "name": "find_hardware",
   "title": "Search hardware"
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "Everything to design with a standard part, one call for all parts of a joint: dimensions, holes to model (clearance, tap drill, counterbore, countersink, nut trap, insert pilot, magnet and bearing seat), its files, and requests that fetch its CAD as STEP or STL (mm, seat at 0, axis +z, no threads): send them yourself. Each number says from: standard, entry or estimate (check estimates); what has no source is left out. Holes are nominal: add print_allowance yourself. Nothing has to be in the catalogue. A screw into an insert: length = what is under its head plus at most the insert's length and any deeper hole you model. To record the parts in a guide, give update_assembly_guide items the hardware_id, or the spec.",
+  "inputSchema": {
+   "properties": {
+    "cursor": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "next_cursor of an earlier answer"
+    },
+    "parts": {
+     "description": "Catalogue ids, sizes as said ('m3x8 shcs', 'insert m3') or specs",
+     "items": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       },
+       {
+        "additionalProperties": true,
+        "type": "object"
+       }
+      ]
+     },
+     "minItems": 1,
+     "type": "array"
+    }
+   },
+   "required": [
+    "parts"
+   ],
+   "type": "object"
+  },
+  "name": "get_hardware",
+  "title": "Get hardware to design with"
  },
  {
   "annotations": {
@@ -1632,6 +1747,25 @@
                "default": null,
                "description": "This maker only, from the entry's sources; none: any maker",
                "title": "Source Id"
+              },
+              "spec": {
+               "anyOf": [
+                {
+                 "maxLength": 2000,
+                 "minLength": 0,
+                 "type": "string"
+                },
+                {
+                 "additionalProperties": true,
+                 "type": "object"
+                },
+                {
+                 "type": "null"
+                }
+               ],
+               "default": null,
+               "description": "In place of hardware_id: 'm3x8 shcs' or a spec of add_hardware; adds the entry if missing (inventory scope)",
+               "title": "Spec"
               },
               "unit": {
                "anyOf": [

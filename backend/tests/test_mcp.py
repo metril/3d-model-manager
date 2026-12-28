@@ -61,6 +61,7 @@ READ_TOOLS = {
     "get_guide_step_image",
     "get_assembly_guide",
     "find_hardware",
+    "get_hardware",
     "get_assembly_holes",
     "list_hardware_kinds",
     "get_hardware_file",

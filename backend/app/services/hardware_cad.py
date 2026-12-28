@@ -6,12 +6,12 @@ while a file names it (``blob_sweep``, ``archive_blobs``); the bytes are kept by
 from __future__ import annotations
 
 import functools
-import io
 import logging
 import os
 import shutil
 import tempfile
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
 
 import anyio
@@ -26,9 +26,9 @@ from app.models import HardwareFile, HardwareItem, HardwareSource
 from app.models.enums import BlobKind
 from app.models.library import Blob
 from app.pipeline import hardware_cad as cad
-from app.pipeline import hardware_mesh
+from app.pipeline import hardware_step
 from app.schemas.hardware import CadPoseIn, HardwareOut
-from app.services import hardware, layout, spool
+from app.services import hardware, hardware_dimensions, hardware_shapes, layout, spool
 from app.services.assemblies import parse_body
 from app.services.library import OpError
 from app.services.mcp_guard import deny_over_mcp
@@ -37,6 +37,7 @@ from app.services.server_config import get_server_config
 logger = logging.getLogger(__name__)
 
 Viewer = tuple[int, bool]  # user id, is admin
+SHAPE_FORMATS = ("step", "stl")
 _KINDS = {BlobKind.MESH: "cad", BlobKind.CAD: "cad", BlobKind.IMAGE: "image"}
 _KINDS |= {BlobKind.DOC: "document"}
 
@@ -352,16 +353,46 @@ def _safe(name: str) -> str:
     return "".join("_" if c in '/\\:*?"<>|' or ord(c) < 32 else c for c in name)[:150]
 
 
-async def shape_stl(db: AsyncSession, hardware_id: int) -> tuple[bytes, str]:
-    """The drawn shape as a stand-in for people's own CAD: mm, seat at 0."""
-    entry = await hardware.get(db, hardware_id, None)
-    if entry.shape is None:
+@dataclass(frozen=True)
+class Drawn:
+    """A simplified CAD file of a part."""
+
+    body: bytes
+    name: str
+    estimated: str | None  # what of it is proportion and no standard
+
+
+async def _drawn(fmt: str, category: str, spec: dict, name: str) -> Drawn:
+    if fmt not in SHAPE_FORMATS:
+        raise _missing("such format: step or stl")
+    found = hardware_shapes.shape(category, spec)
+    if found is None:
         raise _missing("shape")
-    shape = entry.shape.model_dump(mode="json")
+    shape = found.model_dump(mode="json")
+    inner = spec.get("inside_diameter") or 0
+    if inner and spec.get("outside_diameter", inner + 1) <= inner and category == "spacer":
+        raise _missing("shape: the inside is not smaller than the outside")
 
     def build() -> bytes:
-        out = io.BytesIO()
-        hardware_mesh.build(shape).export(out, file_type="stl")
-        return out.getvalue()
+        if fmt == "step":
+            return hardware_step.step(shape, name)
+        return hardware_step.stl(shape)
 
-    return await anyio.to_thread.run_sync(build), f"{_safe(entry.name)} (simplified).stl"
+    try:
+        body = await anyio.to_thread.run_sync(build)
+    except ValueError:
+        raise _missing("shape: its sizes make no solid") from None
+    estimated = hardware_dimensions.estimated(category, spec)
+    return Drawn(body, f"{_safe(name)} (simplified).{fmt}", estimated)
+
+
+async def shape_file(db: AsyncSession, hardware_id: int, fmt: str) -> Drawn:
+    """An entry's drawn shape as a stand-in for people's own CAD."""
+    entry = await hardware.get(db, hardware_id, None)
+    return await _drawn(fmt, entry.category, entry.spec, entry.name)
+
+
+async def spec_file(text: str, fmt: str) -> Drawn:
+    """The same of a part that need not be in the catalogue."""
+    built = hardware.from_text(text)
+    return await _drawn(fmt, built["category"], built["spec"], built["name"])

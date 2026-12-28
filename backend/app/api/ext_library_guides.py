@@ -20,7 +20,7 @@ from app.api.ext_library_assemblies import (
     picture_response,
     read_body,
 )
-from app.api.hardware import download, mesh_response, stl_response
+from app.api.hardware import download, mesh_response, shape_response
 from app.schemas.builds import BuildOut
 from app.schemas.guides import (
     GUIDE_MAX_BODY,
@@ -224,6 +224,11 @@ async def get_guide_warnings(
     )
 
 
+async def _item_specs(db, settings, actor: Actor, auth: KeyAuth, body: bytes):
+    may = auth.has_scope("inventory")
+    return await hardware.add_item_specs(db, settings, actor.user_id, body, may_add=may)
+
+
 @router.put(
     "/versions/{version_id}/guide",
     response_model=GuideOut,
@@ -242,10 +247,18 @@ async def get_guide_warnings(
         }
     ),
 )
-async def put_guide(version_id: VersionId, request: Request, db: DB, actor: Key):
+async def put_guide(
+    version_id: VersionId,
+    request: Request,
+    db: DB,
+    settings: Config,
+    actor: Key,
+    auth: KeyAuth = Depends(require_key),
+):
     version = expected(request)
     await db.commit()  # hold nothing while the body arrives
     body = await read_body(request, GUIDE_MAX_BODY)
+    body = await _item_specs(db, settings, actor, auth, body)
     await guides.replace_guide(db, actor, version_id, body, version)
     return await whole_guide(request, db, actor, version_id)
 
@@ -271,10 +284,18 @@ async def put_guide(version_id: VersionId, request: Request, db: DB, actor: Key)
         }
     ),
 )
-async def patch_guide(version_id: VersionId, request: Request, db: DB, actor: Key):
+async def patch_guide(
+    version_id: VersionId,
+    request: Request,
+    db: DB,
+    settings: Config,
+    actor: Key,
+    auth: KeyAuth = Depends(require_key),
+):
     version = expected(request)
     await db.commit()
     body = await read_body(request, GUIDE_MAX_BODY)
+    body = await _item_specs(db, settings, actor, auth, body)
     saved = await guides.change_guide(db, actor, version_id, body, version)
     return await ready(request, f'"v{saved.version}"', guides.saved_json(saved))
 
@@ -354,7 +375,23 @@ async def list_hardware(
     page: Annotated[int, Query(description="Page number, from 1.")] = 1,
     page_size: Annotated[int, Query(description="Entries per page, up to 200.")] = 100,
     cursor: Annotated[str | None, Query(description="next_cursor of an earlier page.")] = None,
+    thread: Annotated[str | None, Query(description="Such as M3.")] = None,
+    head: Annotated[str | None, Query(description="Screw head, or nut or washer style.")] = None,
+    length_from: Annotated[float | None, Query(description="Least length, mm.")] = None,
+    length_to: Annotated[
+        float | None, Query(description="Longest length, mm; longest entries first.")
+    ] = None,
+    max_outside_diameter: Annotated[
+        float | None,
+        Query(description="mm; of parts that carry one: inserts, bearings, magnets, spacers."),
+    ] = None,
+    mine: Annotated[
+        bool, Query(description="Only what you have in stock; needs the inventory scope.")
+    ] = False,
+    auth: KeyAuth = Depends(require_key),
 ):
+    if mine:
+        hardware.require_inventory(auth.has_scope("inventory"))
     found = await hardware.search(
         db,
         q=q,
@@ -364,6 +401,14 @@ async def list_hardware(
         page_size=page_size,
         cursor=cursor,
         viewer=(actor.user_id, False),
+        filters=hardware.Filters(
+            thread=thread,
+            head=head,
+            length_from=length_from,
+            length_to=length_to,
+            max_outside_diameter=max_outside_diameter,
+            in_stock_of=actor.user_id if mine else None,
+        ),
     )
     for item in found.items:
         _library_urls(item)
@@ -403,6 +448,42 @@ def _inventory(actor: Actor, auth: KeyAuth) -> tuple[int, bool]:
     if not auth.may_write("inventory"):
         raise OpError(403, "no_permission", "key owner lacks the permission")
     return actor.user_id, False
+
+
+_SHAPE = (
+    "A real solid drawn from the sizes, for your CAD: mm, seat at 0, axis +z, no threads "
+    "(simplified). step or stl. An entry's own files (its files list) are the better choice."
+)
+_SHAPE_RESPONSES = {
+    200: {"description": "A STEP or STL file.", "content": {"model/step": {}, "model/stl": {}}},
+}
+ShapeFormat = Annotated[str, Path(description="step or stl")]
+
+
+@router.get(
+    "/hardware/shape.{fmt}",
+    response_class=Response,
+    summary="Download the CAD of a typed size",
+    description=_SHAPE + " The part need not be in the catalogue.",
+    responses={**_SHAPE_RESPONSES, **errors({404: "No such format, or no shape for it."})},
+)
+async def get_typed_shape(
+    fmt: ShapeFormat,
+    spec: Annotated[str, Query(description="'m3x8 shcs', or the spec in JSON as suggested has it")],
+    actor: TransferKey,
+):
+    return shape_response(await hardware_cad.spec_file(spec, fmt))
+
+
+@router.get(
+    "/hardware/{hardware_id}/shape.{fmt}",
+    response_class=Response,
+    summary="Download the CAD of an entry's shape",
+    description=_SHAPE,
+    responses={**_SHAPE_RESPONSES, **errors({404: "No such entry, format or shape."})},
+)
+async def get_hardware_shape(hardware_id: HardwareId, fmt: ShapeFormat, db: DB, actor: TransferKey):
+    return shape_response(await hardware_cad.shape_file(db, hardware_id, fmt))
 
 
 @router.get(
@@ -541,20 +622,6 @@ async def download_hardware_file(
     actor: TransferKey,
 ):
     return download(*await hardware_cad.stored(db, settings, hardware_id, file_id))
-
-
-@router.get(
-    "/hardware/{hardware_id}/shape.stl",
-    response_class=Response,
-    summary="Download an entry's simple shape",
-    description="A stand-in for your own CAD: the drawn shape without threads, mm, seat at 0.",
-    responses={
-        200: {"description": "An STL.", "content": {"model/stl": {}}},
-        **errors({404: "No such entry, or it has no shape."}),
-    },
-)
-async def get_hardware_shape(hardware_id: HardwareId, db: DB, actor: Key):
-    return stl_response(await hardware_cad.shape_stl(db, hardware_id))
 
 
 @router.patch(

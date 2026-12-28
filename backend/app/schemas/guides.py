@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import math
 from datetime import datetime
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import (
     AfterValidator,
@@ -72,6 +72,11 @@ class GuideItem(_In):
     name: ItemName | None = Field(
         None, description="Name of a bought part that is not in the catalogue"
     )
+    spec: _text(2000) | dict[str, Any] | None = Field(
+        None,
+        description="In place of hardware_id: 'm3x8 shcs' or a spec of add_hardware; adds the "
+        "entry if missing (inventory scope)",
+    )
     source_id: Annotated[int, Field(ge=1, lt=2**63)] | None = Field(
         None, description="This maker only, from the entry's sources; none: any maker"
     )
@@ -94,7 +99,7 @@ class GuideItem(_In):
 
     @model_validator(mode="after")
     def _named(self) -> GuideItem:
-        if self.hardware_id is None and self.name is None:
+        if self.hardware_id is None and self.name is None and self.spec is None:
             raise ValueError("needs hardware_id or name")
         if self.hardware_id is None and (self.source_id or self.brand or self.part_number):
             raise ValueError("a maker goes with hardware_id")
@@ -329,6 +334,7 @@ class GuidePartOut(GuidePart):
 
 class GuideItemOut(GuideItem):
     # Write only: a read gives source_id and source.
+    spec: str | None = Field(None, exclude=True)
     brand: str | None = Field(None, exclude=True)
     part_number: str | None = Field(None, exclude=True)
     source: HardwareSourceOut | None = None

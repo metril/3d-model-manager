@@ -8,7 +8,7 @@ import io
 import json
 import time
 from collections.abc import Callable
-from typing import Annotated
+from typing import Annotated, Any
 from urllib.parse import quote
 
 import anyio
@@ -19,7 +19,7 @@ from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.mcp_tools import answers, guide_answers
+from app.mcp_tools import answers, guide_answers, hardware_answers
 from app.mcp_tools.common import (
     Transfer,
     UploadTransfer,
@@ -46,6 +46,7 @@ from app.services import (
     guides,
     hardware,
     hardware_cad,
+    hardware_stock,
     library_ops,
     step_views,
     transfer_tickets,
@@ -157,7 +158,8 @@ def register(tool: Callable, app: FastAPI) -> None:
         "Find models in the library (everyone's, without trashed and archived ones), newest "
         "change first. Use it for any question about which models exist, and before "
         "create_model. Returns total and items: id, name, description, category_id, tags, "
-        "current_version_id and editable (whether you may change it). Filters combine." + _PAGES,
+        "current_version_id and editable (whether you may change it). Filters combine. Screws and "
+        "other bought parts: find_hardware." + _PAGES,
         title="Search models",
         read_only=True,
     )
@@ -432,10 +434,12 @@ def register(tool: Callable, app: FastAPI) -> None:
         "Search the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, "
         "magnets, bearings, rods, pins, springs, O-rings, rivets, spacers and free kinds), "
         "several searches in one call, common sizes first. A typed size no entry is (such as "
-        "'m3x8 shcs') comes back in suggested: add_hardware its spec. An entry's id is the "
-        "hardware_id of a guide item, and one of its sources (makers) its source_id. Adding "
-        "one needs a key with the inventory scope. With "
-        "more to come, an answer has next_cursor: pass it back as cursor, with that one q.",
+        "'m3x8 shcs', 'insert m3', '608') comes back in suggested: nothing has to be added to "
+        "use it. get_hardware gives sizes, hole sizes and CAD of entries and suggested ones. "
+        "Filters by numbers leave out entries without that value; with length_to the longest "
+        "come first. An entry's id is the hardware_id of a guide item, and one of its sources "
+        "(makers) its source_id. Printed models are found with search_models. With more to "
+        "come, an answer has next_cursor: pass it back as cursor, with that one q.",
         title="Search hardware",
         read_only=True,
     )
@@ -446,25 +450,69 @@ def register(tool: Callable, app: FastAPI) -> None:
             Field(description="Such as 'm3 8' or '608'; a list searches each, up to 20"),
         ] = None,
         category: Annotated[Category | None, Field(description="Only this kind")] = None,
+        thread: Annotated[str | None, Field(description="Such as M3")] = None,
+        head: Annotated[
+            str | None, Field(description="Screw head (socket, button...) or nut/washer style")
+        ] = None,
+        length_from: Annotated[float | None, Field(description="Least length, mm")] = None,
+        length_to: Annotated[float | None, Field(description="Longest length, mm")] = None,
+        max_outside_diameter: Annotated[
+            float | None, Field(description="mm; inserts, bearings, magnets, spacers")
+        ] = None,
+        mine: Annotated[
+            bool,
+            Field(description="Only what the person has in stock (needs the inventory scope)"),
+        ] = False,
         cursor: Annotated[str | None, Field(description="next_cursor of an earlier answer")] = None,
         page_size: Annotated[int, Field(description="Per search, up to 200")] = 20,
     ) -> str:
+        auth = request_state(ctx)["mcp_auth"]
+
         async def op(db: AsyncSession, settings: Settings, actor: Actor) -> str:
+            if mine:
+                hardware.require_inventory(auth.has_scope("inventory"))
             queries = q if isinstance(q, list) else [q]
-            found = await hardware.search_many(
-                db, queries, category=category, page_size=page_size, cursor=cursor
+            filters = hardware.Filters(
+                thread=thread,
+                head=head,
+                length_from=length_from,
+                length_to=length_to,
+                max_outside_diameter=max_outside_diameter,
+                in_stock_of=actor.user_id if mine else None,
             )
+            found = await hardware.search_many(
+                db,
+                queries,
+                category=category,
+                filters=filters,
+                page_size=page_size,
+                cursor=cursor,
+            )
+            owned = {}
+            if mine:
+                ids = [i.id for p in found for i in p.items]
+                owned = await hardware_stock.own_exact(db, actor.user_id, ids)
             start = int(cursor or 0)
             size = page_size
             while True:
                 out = []
                 for p in found:
-                    items = [hardware.short(i) for i in p.items[:size]]
+                    items = [
+                        hardware.short(i) | ({"mine": owned.get(i.id, 0)} if mine else {})
+                        for i in p.items[:size]
+                    ]
                     entry: dict = {"total": p.total, "items": items}
                     if start + len(items) < p.total:
                         entry["next_cursor"] = str(start + len(items))
                     if p.suggested:
-                        entry["suggested"] = [{"spec": s.spec, "name": s.name} for s in p.suggested]
+                        entry["suggested"] = [
+                            {"spec": s.spec, "name": s.name} | ({"note": s.note} if s.note else {})
+                            for s in p.suggested
+                        ]
+                    if p.understood and not p.items:
+                        entry["understood"] = p.understood
+                    if p.hint:
+                        entry["hint"] = p.hint
                     out.append(entry)
                 if isinstance(q, list):
                     answer = {"results": [{"q": t} | r for t, r in zip(q, out, strict=True)]}
@@ -474,6 +522,38 @@ def register(tool: Callable, app: FastAPI) -> None:
                 if len(text) <= guide_answers.BUDGET or size == 1:
                     return text
                 size //= 2
+
+        return await read(app, ctx, op)
+
+    @tool(
+        "Everything to design with a standard part, one call for all parts of a joint: "
+        "dimensions, holes to model (clearance, tap drill, counterbore, countersink, nut "
+        "trap, insert pilot, magnet and bearing seat), its files, and requests that fetch "
+        "its CAD as STEP or STL (mm, seat at 0, axis +z, no threads): send them yourself. "
+        "Each number says from: standard, entry or estimate (check estimates); what has no "
+        "source is left out. Holes are nominal: add print_allowance yourself. Nothing has to "
+        "be in the catalogue. A screw into an insert: length = what is under its head plus at "
+        "most the insert's length and any deeper hole you model. To record the parts in a guide, "
+        "give update_assembly_guide items the hardware_id, or the spec.",
+        title="Get hardware to design with",
+        read_only=True,
+    )
+    async def get_hardware(
+        ctx: Context,
+        parts: Annotated[
+            list[int | str | dict[str, Any]],
+            Field(
+                min_length=1,
+                description="Catalogue ids, sizes as said ('m3x8 shcs', 'insert m3') or specs",
+            ),
+        ],
+        cursor: Annotated[str | None, Field(description="next_cursor of an earlier answer")] = None,
+    ) -> str:
+        state = request_state(ctx)
+
+        async def op(db: AsyncSession, settings: Settings, actor: Actor) -> str:
+            links = hardware_answers.Links(settings, state["mcp_auth"], state["mcp_origin"])
+            return await hardware_answers.get(db, parts, cursor, links)
 
         return await read(app, ctx, op)
 
@@ -651,8 +731,14 @@ def register(tool: Callable, app: FastAPI) -> None:
         changes: body_param(GuidePatchIn, "What to change"),
         expected_version: Annotated[int, Field(description="Guide version read; 0: new")],
     ) -> str:
+        auth = request_state(ctx)["mcp_auth"]
+
         async def op(db: AsyncSession, settings: Settings, actor: Actor) -> str:
-            saved = await guides.change_guide(db, actor, version_id, changes, expected_version)
+            may = auth.has_scope("inventory")
+            body = await hardware.add_item_specs(
+                db, settings, actor.user_id, changes, may_add=may, added_by_ai=True
+            )
+            saved = await guides.change_guide(db, actor, version_id, body, expected_version)
             return guide_answers.saved(saved)
 
         return await write(app, ctx, "update_assembly_guide", op)

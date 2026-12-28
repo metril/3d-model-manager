@@ -38,6 +38,11 @@ def hardware_download_target(hardware_id: int, file_id: int) -> list:
     return ["GET", "hardware_file", hardware_id, file_id]
 
 
+def hardware_shape_target(part: int | str, fmt: str) -> list:
+    """``part``: an entry id, or the spec of one as the URL carries it."""
+    return ["GET", "hardware_shape", part, fmt]
+
+
 def _sign(settings: Settings, grant_id: int, expires: int, target: list) -> str:
     return oauth.mac(settings, "ticket", grant_id, expires, *target)
 
@@ -53,6 +58,10 @@ def _target(request: Request) -> list | None:
         if request.method == "PUT" and "version_id" in request.path_params:
             path = request.query_params.get("path")
             return upload_target(int(request.path_params["version_id"]), path)
+        if request.method == "GET" and "fmt" in request.path_params:
+            hardware_id = request.path_params.get("hardware_id")
+            part = request.query_params.get("spec") if hardware_id is None else int(hardware_id)
+            return hardware_shape_target(part, request.path_params["fmt"])
         if "hardware_id" in request.path_params:
             hardware_id = int(request.path_params["hardware_id"])
             if request.method == "PUT":

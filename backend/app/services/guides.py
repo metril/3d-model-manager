@@ -1146,6 +1146,9 @@ def _name_makers(items: list[dict], catalogue: dict[int, HardwareItem]) -> None:
     errors: list[tuple[tuple, str]] = []
     for i, item in enumerate(items):
         brand, number = item.pop("brand", None), item.pop("part_number", None)
+        if item.pop("spec", None) is not None:  # resolved before, where keys allow it
+            message = "taken by the library API and MCP only: send hardware_id"
+            errors.append((("items", i, "spec"), message))
         entry = catalogue.get(item["hardware_id"])
         if entry is None:
             continue
