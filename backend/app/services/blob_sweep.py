@@ -24,8 +24,9 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.models import File, Model, PrintArchive
+from app.models import File, HardwareFile, HardwareItem, HardwareSource, Model, PrintArchive
 from app.models.library import Blob
+from app.pipeline import hardware_cad
 from app.services import schedules
 from app.services import settings_store as store
 from app.services.archive import archive_path
@@ -56,6 +57,10 @@ def _unreferenced():
     """Cheap anti-join form of ``referenced_hashes`` (all ages)."""
     conds = [~select(File.id).where(File.blob_hash == Blob.hash).exists()]
     conds.append(~select(Model.id).where(Model.cover_blob_hash == Blob.hash).exists())
+    conds.append(~select(HardwareFile.id).where(HardwareFile.blob_hash == Blob.hash).exists())
+    # the file whose mesh is drawn, kept while its replacement converts
+    for of in (HardwareItem, HardwareSource):
+        conds.append(~select(of.id).where(of.cad_pose["blob"].astext == Blob.hash).exists())
     for col in (
         PrintArchive.archive_blob,
         PrintArchive.thumbnail_blob,
@@ -98,7 +103,8 @@ def count_split(session: Session, keep: timedelta) -> tuple[int, int]:
 
 def _derivative_files(settings: Settings, blob_hash: str) -> list[Path]:
     d = _derivative_dir(settings, blob_hash)
-    return list(d.glob(f"{blob_hash}.*")) if d.is_dir() else []
+    found = list(d.glob(f"{blob_hash}.*")) if d.is_dir() else []
+    return found + hardware_cad.files(settings, blob_hash)
 
 
 def sweep(

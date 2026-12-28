@@ -9,7 +9,7 @@ import json
 import anyio
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.services import guide_builds, guide_comments, guides
+from app.services import guide_builds, guide_comments, guides, part_holes
 from app.services import guide_store as store
 from app.services.guide_store import dumps
 from app.services.library_ops import Actor
@@ -287,6 +287,29 @@ async def get(
             note = "Too long to send whole: this is the outline. Read steps with step_ids or limit."
         count = await guides.stored_count(db, settings, ctx, row)
         return await _outline(db, ctx, count, cursor, note)
+
+
+async def holes(
+    db: AsyncSession,
+    settings,
+    actor: Actor,
+    version_id: int,
+    components: list[str] | None,
+    min_d: float | None,
+    max_d: float | None,
+    cursor: str | None,
+    limit: int | None,
+) -> str:
+    """A page of holes that fits the budget."""
+    limit = 100 if limit is None else limit
+    while True:
+        page = await part_holes.page(
+            db, settings, actor, version_id, components, min_d, max_d, cursor, limit
+        )
+        out = dumps(page.model_dump(mode="json", exclude_none=True))
+        if len(out) <= BUDGET or limit <= 1:
+            return out
+        limit //= 2
 
 
 def saved(result: guides.Saved) -> str:

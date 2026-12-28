@@ -238,7 +238,7 @@ const guideEditRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/models/$slug/guide/edit",
   beforeLoad: sessionGuard,
-  component: lazyRouteComponent(() => import("@/pages/GuideEditorPage"), "GuideEditorPage"),
+  component: lazyRouteComponent(() => import("@/pages/GuideEditorRoute"), "GuideEditorRoute"),
 });
 
 // The guide as a plain page to print (no shell).

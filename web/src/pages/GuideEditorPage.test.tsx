@@ -27,7 +27,7 @@ vi.mock("@/components/model-detail/dock/viewerState", () => {
     show: () => {},
     select: () => {},
   };
-  return { useViewerState: () => ({ assembly: null, playback, actions: new Map() }) };
+  return { useViewerState: () => ({ assembly: null, playback, actions: [] }) };
 });
 vi.mock("@/components/guide-editor/EditorStage", () => ({ EditorStage: () => null }));
 

@@ -4,7 +4,7 @@ it refers to (``guide_uses``). The rules are in ``services.guides``."""
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 from sqlalchemy import ColumnElement, Text, any_, bindparam, cast, delete, insert, text
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
@@ -31,7 +31,17 @@ def dumps(value) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
+def places_of(step: dict) -> Iterable[tuple[dict, dict]]:
+    """``(action, place)``, in order."""
+    for action in step["actions"]:
+        for place in action.get("places") or ():
+            yield action, place
+
+
 def summarise(step: dict) -> dict:
+    placed: dict[str, int] = {}
+    for _, place in places_of(step):
+        placed[place["item"]] = placed.get(place["item"], 0) + len(place["at"])
     named: dict[str, set[int] | None] = {}
     for action in step["actions"]:
         for entry in (*action["adds"], *action["moves"]):
@@ -51,11 +61,12 @@ def summarise(step: dict) -> dict:
         "hardware": [{"item": h["item"], "quantity": h["quantity"]} for h in step["hardware"]],
         "photos": [p["path"] for p in step["photos"]],
         "components": {k: None if v is None else sorted(v) for k, v in named.items()},
+        "placed": [{"item": k, "count": n} for k, n in placed.items()],
     }
 
 
 def motion(step: dict) -> list[dict]:
-    keys = ("id", "adds", "moves", "camera")
+    keys = ("id", "adds", "moves", "places", "camera")
     return [{k: action[k] for k in keys} for action in step["actions"]]
 
 
@@ -75,6 +86,10 @@ def uses(step: dict) -> list[tuple[str, str, object, str | None]]:
             highest[cid] = max(highest.get(cid, -1), *picked, -1)
             placements.update(f"{p}:{cid}" for p in picked)
         out += [("component", cid, n, action["id"]) for cid, n in highest.items()]
+        # After the action's moves: ``seq`` then says which of two comes first.
+        for place in action.get("places") or ():
+            out.append(("place", place["id"], len(place["at"]), action["id"]))
+            out.append(("placed", place["item"], len(place["at"]), action["id"]))
     return out + [("placement", ref, None, None) for ref in sorted(placements)]
 
 

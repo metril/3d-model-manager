@@ -17,6 +17,7 @@ from app.services import hardware_match as match
 from app.services import hardware_stock
 from app.services.library import OpError
 from tests.test_guides import ASSEMBLY, env, guide, rds  # noqa: F401  (fixtures)
+from tests.test_hardware import mint
 from tests.test_mcp import app, call, connect  # noqa: F401  (fixtures)
 
 pytestmark = pytest.mark.usefixtures("library_root", "data_dir")
@@ -304,6 +305,25 @@ async def test_over_mcp(env, app):
         assert not error and out["results"][0]["status"] == "saved", (out, error)
         out, error = await call(client, "list_hardware_stock", query="m3")
         assert not error and out["items"][0]["parts"][0]["maker"] == "ruthex", (out, error)
+
+
+async def test_a_typed_size_is_stocked(env, app):
+    first, again, vague = await _save(
+        env,
+        {"text": "M3x8 socket head", "quantity": 5},
+        {"text": "din 912 m3x8", "brand": "ruthex", "add": 1},
+        {"text": "some screws", "quantity": 1},
+    )
+    assert (first["status"], again["status"], vague["status"]) == ("saved", "saved", "invalid")
+    assert first["stock"]["hardware"]["id"] == again["stock"]["hardware"]["id"]
+    for q, total in (("4762 m3 8", 1), ("ruth", 1), ("m3 80", 0)):
+        assert (await _page(env, q=q))["total"] == total, q
+
+    headers = await mint(env.session, "library", "inventory")
+    async with connect(app, headers) as client:
+        entry = {"text": "608 bearing", "add": 4}
+        out, error = await call(client, "save_hardware_stock", stock={"entries": [entry]})
+        assert error is None and out["results"][0]["total"] == 4, (out, error)
 
 
 async def test_finishing_at_the_same_moment(env):

@@ -298,6 +298,8 @@ export interface ViewerStageProps {
   /** Set while the saved assembly is shown: it supplies the parts and hides
    * the controls that act on single files. */
   assembly?: AssemblyViewState | null;
+  /** The strip of formats and file names under the stage. */
+  footer?: boolean;
   /** The host places the guide's playback bar itself. */
   externalPlayback?: boolean;
   /** Small screens at the bench: no view cube, the toolbar is its More button. */
@@ -445,6 +447,7 @@ export function ViewerStage({
   plateInfo: filePlateInfo = null,
   canPrint = false,
   assembly = null,
+  footer = true,
   externalPlayback = false,
   compact = false,
 }: ViewerStageProps) {
@@ -792,10 +795,12 @@ export function ViewerStage({
         </div>
       </div>
       </PortalContainerContext.Provider>
-      <div className="shrink-0"><ViewerFooterStrip
+      {footer && (
+        <div className="shrink-0"><ViewerFooterStrip
           files={assemblyFiles ?? files}
           checkedIds={assemblyFiles ? new Set(assemblyFiles.map((f) => f.id)) : checkedIds}
         /></div>
+      )}
     </TooltipProvider>
   );
 }

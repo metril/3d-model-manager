@@ -1,10 +1,24 @@
 import { createContext, useContext } from "react";
 
 import type { AssemblyComponent } from "@/api/assemblies";
-import type { FileOut, GuideStep, ModelDetail } from "@/api/types";
+import type { AssemblyHole, FileOut, GuideStep, ModelDetail } from "@/api/types";
 import type { Draft, View } from "./draft";
 
+/** Hardware being placed by clicking in the 3D view. */
+export interface Placing {
+  actionId: string;
+  item: string;
+  /** mm into the hole. */
+  depth: number;
+  /** The far end of a through hole. */
+  other: boolean;
+  /** The hole last placed in or chosen with the keyboard. */
+  hole: AssemblyHole | null;
+}
+
 export interface EditorValue {
+  placing: Placing | null;
+  setPlacing: (placing: Placing | null) => void;
   model: ModelDetail;
   revisionId: number;
   files: FileOut[];

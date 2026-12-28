@@ -7,10 +7,17 @@ import type { AssemblyViewState } from "@/components/viewer/assembly/useAssembly
 import {
   actionDuration,
   actionFrame,
+  type ActionFrame,
   visibleBoxes,
   type FlatAction,
   type PlacementMotion,
 } from "@/components/viewer/guide/guideMath";
+import {
+  pieceBoxes,
+  withSlides,
+  type DrawnHardware,
+  type StagePlace,
+} from "@/components/viewer/guide/hardware";
 import type { GuidePlayback, PlaybackSnapshot } from "@/components/viewer/guide/playback";
 import type { Box } from "@/components/viewer/assembly/assemblyMath";
 
@@ -24,14 +31,24 @@ export interface GuideScene {
   duration: number;
   /** Of what shows, in assembly coordinates. */
   boxes: Box[];
+  /** Bought parts shown during the action. */
+  hardware: StagePlace[];
 }
+
+const NO_KIT: ReadonlyMap<string, DrawnHardware> = new Map();
 
 export function useGuideScene(
   assembly: AssemblyViewState | null,
-  actions: FlatAction[],
+  given: FlatAction[],
   playback: GuidePlayback,
-  { actionId, playing, run, selected }: PlaybackSnapshot,
+  { actionId, playing, run, selected, hovered, pinned }: PlaybackSnapshot,
+  kit: ReadonlyMap<string, DrawnHardware> = NO_KIT,
 ): AssemblyViewState | null {
+  const actions = useMemo(() => withSlides(given, kit), [given, kit]);
+  const places = useMemo(
+    () => actions.flatMap((a) => a.action.places ?? []).map((place) => ({ place, hardware: kit.get(place.item)! })),
+    [actions, kit],
+  );
   // Layout effect: set before a frame of the new scene can ask what follows.
   useLayoutEffect(() => playback.setActions(actions), [playback, actions]);
   const positions = useMemo(() => new Map(actions.map((a, i) => [a.action.id, i])), [actions]);
@@ -44,7 +61,7 @@ export function useGuideScene(
   const components = assembly?.doc.components;
   const frame = useMemo(() => {
     // Nothing to hold yet: the assembly as it is.
-    if (!components || index < 0) return waiting ? new Map() : null;
+    if (!components || index < 0) return waiting ? (new Map() as ActionFrame) : null;
     const next = actionFrame(components, actions, index);
     if (waiting)
       for (const slots of next.values()) for (const slot of slots) slot.path = slot.path.slice(-1);
@@ -71,10 +88,26 @@ export function useGuideScene(
     });
   }, [frame, hidden, model, motions]);
 
+  const hardware = useMemo(
+    () =>
+      frame
+        ? places.flatMap(({ place, hardware }) => {
+            const motions = frame.get(place.id);
+            return motions?.some((m) => m.phase !== "hidden") ? { place, hardware, motions } : [];
+          })
+        : [],
+    [frame, places],
+  );
+
   const camera = index >= 0 ? (actions[index].action.camera ?? null) : null;
   const scene = useMemo(() => {
     if (!model) return null;
-    const marked = selected.length ? new Set([...model.selected, ...selected]) : model.selected;
+    const named = new Set([...hovered, ...pinned]);
+    const places = named.size
+      ? hardware.flatMap(({ place }) => (named.has(place.id) || named.has(`item:${place.item}`) ? place.id : []))
+      : [];
+    const marked =
+      selected.length || places.length ? new Set([...model.selected, ...selected, ...places]) : model.selected;
     // Camera and selection work with or without a guide on stage.
     if (!frame) return { ...model, selected: marked, playback };
     const guide: GuideScene = {
@@ -85,10 +118,11 @@ export function useGuideScene(
       camera,
       motions,
       duration: actionDuration(frame),
-      boxes: visibleBoxes(model.instances, model.shift, frame),
+      boxes: [...visibleBoxes(model.instances, model.shift, frame), ...pieceBoxes(hardware)],
+      hardware,
     };
     return { ...model, selected: marked, playback, guide };
-  }, [frame, model, playback, actions, playing, run, camera, motions, selected, waiting, last.run]);
+  }, [frame, model, playback, actions, playing, run, camera, motions, selected, hovered, pinned, waiting, last.run, hardware]);
 
   if (!assembly || !scene) return assembly;
   return { ...assembly, parts: parts ?? assembly.parts, scene };

@@ -181,6 +181,52 @@ class GuideCamera(_In):
         return None if value is None else _direction(value)
 
 
+_PLACE_ID = "Your own id; no other place or component has it"
+_SEAT = (
+    "Seat of each piece in assembly mm: a hole's 'at' from get_assembly_holes. Into the part: "
+    "screw (under the head; countersunk and set screws: the top face), insert, magnet, bearing "
+    "(outer face). On the part: nut, washer, standoff (the face that touches)"
+)
+
+
+class GuidePlace(_In):
+    """``id: "s1", item: "m3x8", at: [[10, 20, 4.5]], axis: [0, 0, 1]``: a screw
+    in a hole that opens upwards."""
+
+    id: ItemId = Field(description=_PLACE_ID)
+    item: ItemId = Field(
+        description='id of a catalogue item in items, e.g. {"id": "s1", "item": "m3x8", '
+        '"at": [[10, 20, 4.5]], "axis": [0, 0, 1]}'
+    )
+    at: list[Vector] = Field(min_length=1, max_length=MAX_PLACEMENTS, description=_SEAT)
+    axis: Vector = Field(
+        description="Out of the hole, towards where the piece comes from: the hole's 'axis'"
+    )
+    turn: Annotated[float, Field(ge=-360, le=360, allow_inf_nan=False)] | None = Field(
+        None, description="Degrees about the axis"
+    )
+    path: list[Vector] | None = Field(
+        None,
+        min_length=2,
+        max_length=10,
+        description="Offsets in mm from the seat, start first, [0,0,0] last; absent: "
+        "slides in along axis",
+    )
+
+    @field_validator("axis")
+    @classmethod
+    def _normalise(cls, value: list[float]) -> list[float]:
+        # A zero stays: the service refuses it as ``bad_axis``.
+        return _direction(value) if math.hypot(*value) >= 1e-9 else value
+
+    @field_validator("path")
+    @classmethod
+    def _ends_at_the_seat(cls, value: list | None) -> list | None:
+        if value is not None and any(value[-1]):
+            raise ValueError("the last point of a place's path is [0,0,0]")
+        return value
+
+
 class GuideAction(_In):
     id: ItemId = Field(description="Your own id, unique in the whole guide")
     text: _text(5000, 1) = Field(description="One instruction")
@@ -192,6 +238,11 @@ class GuideAction(_In):
         max_length=100,
         description="Components that slide into place. A part stays at its path's last "
         "offset in later actions, until moved again",
+    )
+    places: list[GuidePlace] = Field(
+        default_factory=list,
+        description="Screws, nuts, inserts and other hardware that appears, at its holes; "
+        "later actions move one with moves, component = its id",
     )
     camera: GuideCamera | None = Field(
         None, description="View for this action; absent: three-quarter view"
@@ -261,6 +312,11 @@ class StepHardware(BaseModel):
     quantity: float
 
 
+class StepPlaced(BaseModel):
+    item: str
+    count: int
+
+
 class GuidePartOut(GuidePart):
     status: Literal["ok", "changed", "missing", "pending"]
     file_id: int | None = None
@@ -303,6 +359,8 @@ class GuideWarning(BaseModel):
         "photo_missing",
         "component_missing",
         "component_unused",
+        "places_moved",
+        "place_count",
         "more",
     ]
     message: str
@@ -357,6 +415,7 @@ class StepSummary(BaseModel):
     hardware: list[StepHardware]
     photos: list[str]
     components: dict[str, list[int] | None]  # placements named; null: all
+    placed: list[StepPlaced] = Field(default_factory=list)  # pieces placed here
     open_comments: int | None = Field(default=None, description="Web app only")
 
 
@@ -401,6 +460,7 @@ class MotionAction(BaseModel):
     step: str
     adds: list[GuideAdd]
     moves: list[GuideMove]
+    places: list[GuidePlace] = Field(default_factory=list)
     camera: GuideCamera | None = None
 
 

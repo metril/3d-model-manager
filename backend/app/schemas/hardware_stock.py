@@ -40,9 +40,14 @@ class StockFields(_In):
 
 
 class StockEntryIn(StockFields):
-    hardware_id: _Id | None = Field(None, description="Catalogue entry; this or spec")
+    hardware_id: _Id | None = Field(None, description="Catalogue entry; this, spec or text")
     spec: Spec | None = Field(
         None, description="A part by its sizes; its catalogue entry is added if there is none"
+    )
+    text: _text(200) | None = Field(
+        None,
+        description="A part by its size as written, such as 'M3x8 socket head' or "
+        "'608 bearing'; its entry is added if there is none",
     )
     source_id: _Id | None = Field(
         None, description="Maker, from the entry's sources; none: maker not known"
@@ -52,20 +57,20 @@ class StockEntryIn(StockFields):
 
     @model_validator(mode="after")
     def _what(self) -> StockEntryIn:
-        if (self.hardware_id is None) == (self.spec is None):
-            raise ValueError("send hardware_id or spec")
+        if sum(v is not None for v in (self.hardware_id, self.spec, self.text)) != 1:
+            raise ValueError("send one of hardware_id, spec and text")
         if self.quantity is None and self.add is None:
             raise ValueError("send quantity or add")
         if self.source_id is not None and (self.brand or self.part_number):
             raise ValueError("send source_id, or brand and part_number")
-        if self.source_id is not None and self.spec is not None:
+        if self.source_id is not None and self.hardware_id is None:
             raise ValueError("source_id goes with hardware_id")
         return self
 
 
 class StockSaveIn(_In):
     field_docs: ClassVar[dict[str, str]] = {
-        "entries": "One per part and maker: hardware_id or spec, and quantity or add.",
+        "entries": "One per part and maker: hardware_id, spec or text, and quantity or add.",
     }
     entries: list[StockEntryIn] = Field(min_length=1, description="Amounts to save")
 

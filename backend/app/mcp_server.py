@@ -53,6 +53,8 @@ Read before writing: set_assembly and set_design_source replace the whole \
 record. Pass expected_version = the version you read, or 0 to create.
 Asked for an assembly guide or parts list, write it with update_assembly_guide instead of making a \
 page, and check the guide with get_guide_step_image. \
+Show screws, nuts and inserts as `places`; take positions from get_assembly_holes, then check the \
+picture. \
 Look hardware up first (find_hardware); add a clearly specified common part that is \
 missing (add_hardware, listed only for a key with the inventory scope), otherwise use a \
 custom item. Fix the warnings.

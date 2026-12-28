@@ -4,6 +4,8 @@
  * `useSyncExternalStore`. Nothing here is saved.
  */
 import type { GuideCamera, GuideVector } from "@/api/types";
+import type { ItemLike } from "@/components/viewer/guide/hardware";
+import type { Placer } from "@/components/viewer/guide/placing";
 import type { FlatAction } from "@/components/viewer/guide/guideMath";
 
 export interface FullCameraPose {
@@ -37,15 +39,21 @@ export interface PlaybackSnapshot {
   speed: number;
   /** Component ids. */
   selected: readonly string[];
+  /** Bought parts named under the pointer or focus, and by a press: place ids
+   * or `item:<id>`. Marked in 3D. */
+  hovered: readonly string[];
+  pinned: readonly string[];
   /** Bumped each time an action is (re)started: the camera goes to its pose. */
   run: number;
   /** Shown instead of the saved guide (editor preview). */
   draft: FlatAction[] | null;
+  /** The preview's bought items, to draw its places. */
+  draftItems: ItemLike[] | null;
   /** The movements of the guide failed to load. */
   loadFailed: boolean;
 }
 
-const IDLE: PlaybackSnapshot = { actionId: null, playing: false, speed: 1, selected: [], run: 0, draft: null, loadFailed: false };
+const IDLE: PlaybackSnapshot = { actionId: null, playing: false, speed: 1, selected: [], hovered: [], pinned: [], run: 0, draft: null, draftItems: null, loadFailed: false };
 
 const HOLD_S = 1.5;
 
@@ -61,6 +69,9 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
   let last: number | null = null;
   /** Seconds an action's end has been held (reduced motion). */
   let held = 0;
+  /** The action was picked by itself: playing stops at its end. */
+  let once = false;
+  let placerChanged: (() => void) | null = null;
   let onShow: (() => void) | null = null;
   let actions: FlatAction[] = [];
   let positions = new Map<string, number>();
@@ -108,6 +119,17 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
   }
 
   const playback = {
+    /** Editor only: set while hardware is being placed. */
+    placer: null as Placer | null,
+    setPlacer(placer: Placer | null) {
+      playback.placer = placer;
+      placerChanged?.();
+    },
+    /** The scene's; told when `placer` changes. */
+    onPlacer(fn: () => void) {
+      placerChanged = fn;
+      return () => void (placerChanged = null);
+    },
     /** The scene's camera, `null` while it isn't on stage. */
     camera: null as CameraApi | null,
     /** `null` outside the editor, or for a part it won't move. */
@@ -148,8 +170,13 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
     setOnShow(fn: (() => void) | null) {
       onShow = fn;
     },
-    /** Goes to an action and plays it (`play: false` holds at `progress`). */
-    show(actionId: string, { play = true, progress: from = 0 }: { play?: boolean; progress?: number } = {}) {
+    /** Goes to an action and plays it (`play: false` holds at `progress`);
+     * `only`: that action alone, without running on. */
+    show(
+      actionId: string,
+      { play = true, progress: from = 0, only = false }: { play?: boolean; progress?: number; only?: boolean } = {},
+    ) {
+      once = only;
       onShow?.();
       move(clamp(from));
       const patch = { actionId, run: snapshot.run + 1 };
@@ -157,12 +184,13 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
       else update({ ...patch, playing: false });
     },
     replay() {
-      if (snapshot.actionId !== null) playback.show(snapshot.actionId);
+      if (snapshot.actionId !== null) playback.show(snapshot.actionId, { only: once });
     },
     /** Resumes. At an action's end it goes on; at the step's end it starts the
      * step again. */
     play() {
       if (snapshot.actionId === null) return;
+      once = false;
       if (progress < 1) return run();
       playback.show(following() ?? first() ?? snapshot.actionId);
     },
@@ -185,25 +213,32 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
         move(1);
         held += dt;
         // Asked here, not on show: the first one may still be fetching the guide.
-        if (held < HOLD_S && following()) return;
+        if (held < HOLD_S && following() && !once) return;
       } else {
         move(clamp(progress + (dt * snapshot.speed) / duration));
         if (progress < 1) return;
       }
-      const next = following();
+      const next = once ? undefined : following();
       if (next) playback.show(next);
       else update({ playing: false });
     },
     setSpeed: (speed: number) => update({ speed }),
     select(selected: readonly string[]) {
       if (selected.length) onShow?.();
-      update({ selected });
+      update({ selected, pinned: IDLE.pinned });
     },
-    setDraft: (draft: FlatAction[] | null) => update({ draft }),
+    hover: (keys: readonly string[]) => update({ hovered: keys.length ? keys : IDLE.hovered }),
+    /** Keeps them marked; again lets go. */
+    pin(keys: readonly string[]) {
+      const on = keys.join() !== snapshot.pinned.join();
+      if (on) onShow?.();
+      update({ pinned: on ? keys : IDLE.pinned, hovered: IDLE.hovered });
+    },
+    setDraft: (draft: FlatAction[] | null, draftItems: ItemLike[] | null = null) => update({ draft, draftItems }),
     /** Leaves guide playback. */
     stop() {
       move(0);
-      update({ actionId: null, playing: false, selected: [] });
+      update({ actionId: null, playing: false, selected: [], hovered: IDLE.hovered, pinned: IDLE.pinned });
     },
     getCameraPose: (): FullCameraPose | null => playback.camera?.getPose() ?? null,
     flyTo: (pose: GuideCamera) => playback.camera?.flyTo(pose),

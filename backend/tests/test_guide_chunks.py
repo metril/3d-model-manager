@@ -621,8 +621,11 @@ async def test_session_errors_carry_their_code(env, make_user, login_as):
     for send, body in ((other.put, {}), (other.patch, {"operations": [{"op": "clear"}]})):
         r = await send(base.format(env.vid), json=body, headers=match(2))
         await check(r, 403, "not_owner")
-    await check(await other.patch("/api/hardware/1", json={}), 403, "no_permission")
-    await check(await other.delete("/api/hardware/1"), 403, "no_permission")
+    spec = {"category": "screw", "head": "socket", "thread": "M3", "length": 8}
+    r = await env.session.post("/api/hardware", json={"items": [{"spec": spec}]})
+    url = f"/api/hardware/{r.json()['results'][0]['item']['id']}"
+    await check(await other.patch(url, json={}), 403, "no_permission")
+    await check(await other.delete(url), 403, "no_permission")
     admin = await login_as(await make_user("admin"))
     await check(await admin.delete("/api/hardware/999999"), 404, "not_found")
     r = await env.session.post("/api/hardware", json={"items": 1})

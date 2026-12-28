@@ -9,9 +9,19 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.models import File, Model, Print, PrintArchive, PrintJob
+from app.models import (
+    File,
+    HardwareFile,
+    HardwareItem,
+    HardwareSource,
+    Model,
+    Print,
+    PrintArchive,
+    PrintJob,
+)
 from app.models.enums import BlobFormat
 from app.models.library import Blob
+from app.pipeline import hardware_cad
 from app.services.mcp_guard import deny_over_mcp
 
 
@@ -59,6 +69,9 @@ def referenced_hashes(session: Session, hashes: set[str] | list[str]) -> set[str
     )
     for col in (
         Model.cover_blob_hash,
+        HardwareFile.blob_hash,
+        HardwareItem.cad_pose["blob"].astext,
+        HardwareSource.cad_pose["blob"].astext,
         PrintArchive.archive_blob,
         PrintArchive.thumbnail_blob,
         PrintArchive.snapshot_blob,
@@ -108,6 +121,7 @@ def release_blobs(session: Session, settings: Settings, hashes: set[str]) -> tup
             continue
         blob = blobs[h]
         paths.append(archive_path(settings, h, blob_ext(blob.format)))
+        paths += hardware_cad.files(settings, h)
         freed += blob.size
         session.delete(blob)
     session.flush()

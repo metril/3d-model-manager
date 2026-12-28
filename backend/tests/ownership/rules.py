@@ -24,6 +24,18 @@ PUT /api/revisions/{revision_id}/guide
 PATCH /api/guide-comments/{comment_id}
 DELETE /api/guide-comments/{comment_id}
 POST /api/projects/{project_id}/items/from-guide
+PATCH /api/hardware/{hardware_id}
+DELETE /api/hardware/{hardware_id}
+PUT /api/hardware/{hardware_id}/files
+DELETE /api/hardware/{hardware_id}/files/{file_id}
+PATCH /api/hardware/{hardware_id}/cad
+PATCH /api/ext/v2/library/hardware/{hardware_id}
+DELETE /api/ext/v2/library/hardware/{hardware_id}
+PUT /api/ext/v2/library/hardware/{hardware_id}/files
+PATCH /api/ext/v2/library/hardware/{hardware_id}/cad
+MCP update_hardware
+MCP get_hardware_cad_upload
+MCP set_hardware_cad_pose
 PATCH /api/hardware-stock/{stock_id}
 DELETE /api/hardware-stock/{stock_id}
 PATCH /api/hardware/{hardware_id}/sources/{source_id}
@@ -140,8 +152,6 @@ MCP restore_version
 # Shared lists: anyone with the permission adds, only admins change or delete.
 SHARED_ADMIN = """
 PATCH /api/suppliers/{supplier_id}
-PATCH /api/hardware/{hardware_id}
-DELETE /api/hardware/{hardware_id}
 DELETE /api/suppliers/{supplier_id}
 PATCH /api/storage-locations/{location_id}
 DELETE /api/storage-locations/{location_id}
@@ -231,6 +241,9 @@ PUT /api/revisions/{revision_id}/guide/build
 POST /api/revisions/{revision_id}/guide/build/finish
 POST /api/guide-builds/{build_id}/undo
 MCP find_hardware
+MCP list_hardware_kinds
+MCP get_hardware_file
+MCP get_assembly_holes
 MCP list_hardware_stock
 MCP get_design_source
 MCP get_upload_instructions

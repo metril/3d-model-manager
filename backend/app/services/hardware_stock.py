@@ -19,7 +19,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import Settings
 from app.models import HardwareItem, HardwareSource, HardwareStock, User
 from app.models.inventory import StorageLocation
-from app.schemas.hardware import MAX_BATCH
 from app.schemas.hardware_stock import (
     MAX_AMOUNT,
     OwnerRef,
@@ -34,7 +33,7 @@ from app.schemas.hardware_stock import (
     StockSaveBatch,
     StockSaveOut,
 )
-from app.services import events, hardware
+from app.services import events, hardware, hardware_search, hardware_typed
 from app.services.assemblies import parse_body
 from app.services.library import OpError
 from app.services.mcp_guard import deny_over_mcp
@@ -119,6 +118,10 @@ async def _outs(
     sizes = await _size_totals(
         db, {g[0] for g in found}, {rows[0][1].base_key for rows in found.values()}
     )
+    listed = await hardware.listed(
+        db, list({r[0][1].id: r[0][1] for r in found.values()}.values()), None
+    )
+    entries = {e.id: e for e in listed}
     everywhere = {}
     if location_id is not None and found:
         rows = await db.execute(
@@ -152,7 +155,7 @@ async def _outs(
         total = sum((r[0].quantity for r in rows), Decimal(0))
         out.append(
             StockOut(
-                hardware=hardware.out(item),
+                hardware=entries[item.id],
                 base_key=item.base_key,
                 owner=OwnerRef(id=user.id, name=user.display_name or user.username),
                 can_edit=can_edit(user.id),
@@ -166,7 +169,7 @@ async def _outs(
 
 
 def _order(category: str, name: str, hardware_id: int, owner: int) -> tuple:
-    return category, hardware._natural(name), hardware_id, owner
+    return category, hardware_search.natural(name), hardware_id, owner
 
 
 async def _listed(
@@ -187,9 +190,9 @@ async def _listed(
         stmt = stmt.where(HardwareItem.category == category)
     if location_id is not None:
         stmt = stmt.where(HardwareStock.location_id == location_id)
+    for word in hardware_search.words(q or ""):
+        stmt = stmt.where(HardwareItem.search.like(hardware_search.like(word), escape="\\"))
     rows = (await db.execute(stmt.group_by(HardwareStock.user_id, HardwareItem.id))).all()
-    if query := hardware._words(q or ""):
-        rows = [r for r in rows if hardware._matches(r[1], query)]
     return sorted((_order(i.category, i.name, i.id, user), (user, i.id)) for user, i in rows)
 
 
@@ -346,17 +349,31 @@ async def _add_specs(
 ) -> dict[int, int]:
     """``{index: hardware id}`` of the entries given as a spec, adding what the
     catalogue lacks."""
-    typed = [(i, e) for i, e in entries.items() if e.spec is not None]
-    out: dict[int, int] = {}
-    for start in range(0, len(typed), MAX_BATCH):
-        chunk = typed[start : start + MAX_BATCH]
-        items = [e.model_dump(mode="json", include={"spec"}, exclude_none=True) for _, e in chunk]
-        done = await hardware.add(db, settings, user_id, {"items": items}, added_by_ai=added_by_ai)
-        for (index, _), result in zip(chunk, done.results, strict=True):
-            if result.item is not None:
-                out[index] = result.item.id
+    specs: list[tuple[int, dict]] = []
+    for index, entry in list(entries.items()):
+        if entry.spec is not None:
+            specs.append((index, entry.spec.model_dump(mode="json", exclude_none=True)))
+        elif entry.text is not None:
+            spec, understood = hardware_typed.read(entry.text)
+            if spec is None:
+                message = f"not a certain size: {entry.text!r}"
+                if understood:
+                    message += f" (read: {json.dumps(understood)})"
+                results[index] = _invalid(index, "invalid", message)
+                del entries[index]
             else:
-                results[index] = _invalid(index, "invalid", result.error or "not added")
+                specs.append((index, spec))
+    out: dict[int, int] = {}
+    if not specs:
+        return out
+    items = [{"spec": spec} for _, spec in specs]
+    done = await hardware.add(db, settings, user_id, {"items": items}, added_by_ai=added_by_ai)
+    for (index, _), result in zip(specs, done.results, strict=True):
+        if result.item is not None:
+            out[index] = result.item.id
+        else:
+            results[index] = _invalid(index, "invalid", result.error or "not added")
+            del entries[index]
     return out
 
 

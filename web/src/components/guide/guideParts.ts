@@ -1,5 +1,6 @@
 /** Which 3D components a guide part is, and which steps use it. */
 import { withMaker } from "@/lib/hardware";
+import { drawnHardware } from "@/components/viewer/guide/hardware";
 import type { GuideOutline, GuidePart, GuideStep, GuideStepSummary } from "@/api/types";
 
 interface Component {
@@ -26,6 +27,7 @@ export function stepNeeds(guide: Pick<GuideOutline, "parts" | "items">, step: Pi
   return [
     ...step.parts.map((p) => ({
       key: `p:${p.part}`,
+      item: undefined as string | undefined,
       name: guide.parts.find((x) => x.id === p.part)?.name ?? p.part,
       quantity: String(p.quantity),
       where: null as string | null | undefined,
@@ -34,12 +36,25 @@ export function stepNeeds(guide: Pick<GuideOutline, "parts" | "items">, step: Pi
       const item = guide.items.find((x) => x.id === h.item);
       return {
         key: `h:${h.item}:${h.where ?? ""}`,
+        item: h.item as string | undefined,
         name: item ? withMaker(item.name ?? h.item, item.source) : h.item,
         quantity: `${h.quantity}${item?.unit ? ` ${item.unit}` : ""}`,
         where: h.where,
       };
     }),
   ];
+}
+
+/** The bought items the guide can show in 3D: placed somewhere, with a form. */
+export function shownItems(
+  guide: Pick<GuideOutline, "items"> & Partial<Pick<GuideOutline, "sections">>,
+  step?: Pick<GuideStep, "actions">,
+): Set<string> {
+  const placed = new Set([
+    ...(guide.sections?.flatMap((s) => s.steps.flatMap((x) => x.placed?.map((p) => p.item) ?? [])) ?? []),
+    ...(step?.actions.flatMap((a) => a.places?.map((p) => p.item) ?? []) ?? []),
+  ]);
+  return new Set(guide.items.filter((i) => placed.has(i.id) && drawnHardware(i)).map((i) => i.id));
 }
 
 /** Scrolls a row into its own panel. The page (`main`, or the document) is

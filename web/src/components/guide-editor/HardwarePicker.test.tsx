@@ -5,6 +5,8 @@ import { expect, test, vi } from "vitest";
 import "@/i18n";
 import { HardwarePicker } from "./HardwarePicker";
 
+vi.mock("@/api/auth", () => ({ useAuth: () => ({ can: () => true }) }));
+
 test("Enter on the picker's own buttons is left to the button", () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ items: [] }))));
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });

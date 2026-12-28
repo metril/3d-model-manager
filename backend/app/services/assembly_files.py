@@ -43,8 +43,8 @@ def copy_statements(old_revision_id: int, new_revision_id: int) -> list[Executab
     """Copy the tables to a new version; ``version`` starts again at 1."""
     out = []
     versioned = (
-        (RevisionAssembly, ("doc", "updated_by_user_id")),
-        (RevisionGuide, ("doc", "size", "updated_by_user_id")),
+        (RevisionAssembly, ("doc", "layout_hash", "updated_by_user_id")),
+        (RevisionGuide, ("doc", "size", "places_layout", "updated_by_user_id")),
         (DesignSource, _SOURCE_COPY),
         (GuideStep, ("step_id", "section_id", "position", "content", "summary", "motion", "size")),
     )

@@ -12,6 +12,7 @@ import type { AssemblySceneModel } from "@/components/viewer/assembly/useAssembl
 import { GltfPart, PartErrorBoundary } from "@/components/viewer/GltfPart";
 import { accentColor } from "@/components/viewer/guide/accent";
 import { GuideDriver } from "@/components/viewer/guide/GuideDriver";
+import { HardwareLayer } from "@/components/viewer/guide/HardwareLayer";
 import type { Shading } from "@/components/viewer/tools";
 import type { ViewerPart } from "@/components/viewer/viewable";
 
@@ -84,6 +85,16 @@ export function AssemblyScene({
             </group>
           );
         })}
+        {guide && model.playback && (
+          <HardwareLayer
+            places={guide.hardware}
+            selected={model.selected}
+            playback={model.playback}
+            accent={accent ?? "#2563eb"}
+            shading={shading}
+            plane={plane}
+          />
+        )}
       </group>
       {model.playback && <GuideDriver model={model} playback={model.playback} frame={frame} />}
     </group>

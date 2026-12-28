@@ -74,3 +74,41 @@ it("plays on to the end of the step, then starts the step again", () => {
   playback.play();
   expect(playback.getSnapshot()).toMatchObject({ actionId: "a", playing: true });
 });
+
+const two = () => {
+  const actions = flattenGuide(guide());
+  const playback = createGuidePlayback(() => false);
+  playback.setActions(actions);
+  return { playback, actions };
+};
+/** Frames 0.25 s apart, enough to finish an action of 1 s. */
+const finish = (playback: ReturnType<typeof createGuidePlayback>, from: number) => {
+  for (let i = 0; i < 6; i++) playback.tick(from + i * 250, 1);
+};
+
+it("stops at the end of a picked action, also after another is picked while it plays", () => {
+  const { playback, actions } = two();
+  const [a, b] = actions.map((x) => x.action.id);
+  playback.show(a, { only: true });
+  playback.tick(0, 1);
+  playback.tick(250, 1);
+  playback.show(b, { only: true });
+  expect([playback.getSnapshot().actionId, playback.getProgress()]).toEqual([b, 0]);
+  playback.show(a, { only: true });
+  finish(playback, 1000);
+  expect(playback.getSnapshot()).toMatchObject({ actionId: a, playing: false });
+  expect(playback.getProgress()).toBe(1);
+  // Play runs on through the step.
+  playback.play();
+  expect(playback.getSnapshot()).toMatchObject({ actionId: b, playing: true });
+});
+
+it("marks what is pointed at and what is pressed", () => {
+  const playback = createGuidePlayback(() => false);
+  playback.hover(["item:x"]);
+  expect(playback.getSnapshot().hovered).toEqual(["item:x"]);
+  playback.pin(["item:x"]);
+  expect(playback.getSnapshot()).toMatchObject({ pinned: ["item:x"], hovered: [] });
+  playback.pin(["item:x"]);
+  expect(playback.getSnapshot().pinned).toEqual([]);
+});

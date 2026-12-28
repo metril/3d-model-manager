@@ -25,6 +25,7 @@ import { EditDialog, NumberInput, type Field } from "./fields";
 import { MakerSelect } from "@/components/inventory/hardware/MakerSelect";
 import { SourceDialog } from "@/components/inventory/hardware/SourceDialog";
 import { useAuth } from "@/api/auth";
+import { drawnCad, fileUrl } from "@/lib/hardware";
 import { HardwarePicker } from "./HardwarePicker";
 import { itemFor, orNull } from "./items";
 
@@ -117,6 +118,25 @@ export function PartsTab({ warnings, focus }: { warnings: Count[]; focus: string
     ];
   };
 
+  const download = (item: DraftItem) => {
+    const hardware = item.hardware;
+    const cad = drawnCad(hardware, item.source_id);
+    if (!hardware || !cad) return [];
+    return [
+      {
+        id: "cad",
+        label: t("hardwarePage.downloadCad"),
+        onSelect: () => {
+          // A link with `download` leaves the page, and its unsaved edits, alone.
+          const link = document.createElement("a");
+          link.href = fileUrl(hardware.id, cad.file_id);
+          link.download = cad.name;
+          link.click();
+        },
+      },
+    ];
+  };
+
   const itemRow = (item: DraftItem) => {
     const name = itemName(item);
     const details = item.details || item.hardware?.standard || item.notes || item.url;
@@ -166,7 +186,7 @@ export function PartsTab({ warnings, focus }: { warnings: Count[]; focus: string
           value={item.unit_cost}
           onValue={(unit_cost) => set({ unit_cost }, "cost")}
         />
-        {menu("item", item.id, itemLabel(item), another(item))}
+        {menu("item", item.id, itemLabel(item), [...download(item), ...another(item)])}
       </Line>
     );
   };

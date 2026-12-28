@@ -316,6 +316,92 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
+  "description": "The round holes of an assembly's parts: where screws, nuts, inserts and magnets go. Each has at (centre of the mouth, assembly coordinates), axis (out of the hole), d and depth in mm: copy at and axis unchanged into a guide action's places. A through hole is listed from both ends. Parts are searched on first use: while pending is not empty, call again shortly. incomplete: parts that may have more holes than listed (too many, or too long to search). Pass next_cursor back as cursor.",
+  "inputSchema": {
+   "properties": {
+    "components": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Only these component ids"
+    },
+    "cursor": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "next_cursor of the last answer"
+    },
+    "limit": {
+     "anyOf": [
+      {
+       "type": "integer"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Holes per answer, up to 500"
+    },
+    "max_d": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Largest diameter, mm"
+    },
+    "min_d": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "Smallest diameter, mm"
+    },
+    "version_id": {
+     "description": "Version id, from get_model",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "version_id"
+   ],
+   "type": "object"
+  },
+  "name": "get_assembly_holes",
+  "title": "Find holes in an assembly"
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
   "description": "A picture of a version's assembly from the front right and above: assembled, or with view fully exploded. Use it to check an assembly after writing it. Components it had to leave out are named. If it is still being drawn, call again after the time given.",
   "inputSchema": {
    "properties": {
@@ -473,7 +559,7 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "Search the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, magnets, bearings), several searches in one call. An entry's id is the hardware_id of a guide item. Adding one (add_hardware) needs a key with the inventory scope. With more to come, an answer has next_cursor: pass it back as cursor, with that one q.",
+  "description": "Search the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, magnets, bearings, rods, pins, springs, O-rings, rivets, spacers and free kinds), several searches in one call, common sizes first. A typed size no entry is (such as 'm3x8 shcs') comes back in suggested: add_hardware its spec. An entry's id is the hardware_id of a guide item, and one of its sources (makers) its source_id. Adding one needs a key with the inventory scope. With more to come, an answer has next_cursor: pass it back as cursor, with that one q.",
   "inputSchema": {
    "properties": {
     "category": {
@@ -486,7 +572,14 @@
         "insert",
         "standoff",
         "magnet",
-        "bearing"
+        "bearing",
+        "threaded_rod",
+        "pin",
+        "spring",
+        "o_ring",
+        "rivet",
+        "spacer",
+        "custom"
        ],
        "type": "string"
       },
@@ -537,6 +630,49 @@
   },
   "name": "find_hardware",
   "title": "Search hardware"
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "The kinds the hardware catalogue holds, with counts. Reuse a free (custom) kind as written here before naming a new one.",
+  "inputSchema": {
+   "properties": {},
+   "type": "object"
+  },
+  "name": "list_hardware_kinds",
+  "title": "List hardware kinds"
+ },
+ {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "How to download a file of a catalogue entry (find_hardware lists them): send the returned request. Where Authorization says <your key>, put your API key there.",
+  "inputSchema": {
+   "properties": {
+    "file_id": {
+     "description": "From the entry's files",
+     "type": "integer"
+    },
+    "hardware_id": {
+     "description": "Catalogue entry id, from find_hardware",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "hardware_id",
+    "file_id"
+   ],
+   "type": "object"
+  },
+  "name": "get_hardware_file",
+  "title": "Get a hardware file"
  },
  {
   "annotations": {
@@ -1962,6 +2098,106 @@
                  },
                  "maxItems": 100,
                  "title": "Moves",
+                 "type": "array"
+                },
+                "places": {
+                 "description": "Screws, nuts, inserts and other hardware that appears, at its holes; later actions move one with moves, component = its id",
+                 "items": {
+                  "additionalProperties": false,
+                  "description": "``id: \"s1\", item: \"m3x8\", at: [[10, 20, 4.5]], axis: [0, 0, 1]``: a screw\nin a hole that opens upwards.",
+                  "properties": {
+                   "at": {
+                    "description": "Seat of each piece in assembly mm: a hole's 'at' from get_assembly_holes. Into the part: screw (under the head; countersunk and set screws: the top face), insert, magnet, bearing (outer face). On the part: nut, washer, standoff (the face that touches)",
+                    "items": {
+                     "items": {
+                      "maximum": 100000,
+                      "minimum": -100000,
+                      "type": "number"
+                     },
+                     "maxItems": 3,
+                     "minItems": 3,
+                     "type": "array"
+                    },
+                    "maxItems": 2000,
+                    "minItems": 1,
+                    "title": "At",
+                    "type": "array"
+                   },
+                   "axis": {
+                    "description": "Out of the hole, towards where the piece comes from: the hole's 'axis'",
+                    "items": {
+                     "maximum": 100000,
+                     "minimum": -100000,
+                     "type": "number"
+                    },
+                    "maxItems": 3,
+                    "minItems": 3,
+                    "title": "Axis",
+                    "type": "array"
+                   },
+                   "id": {
+                    "description": "Your own id; no other place or component has it",
+                    "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                    "title": "Id",
+                    "type": "string"
+                   },
+                   "item": {
+                    "description": "id of a catalogue item in items, e.g. {\"id\": \"s1\", \"item\": \"m3x8\", \"at\": [[10, 20, 4.5]], \"axis\": [0, 0, 1]}",
+                    "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+                    "title": "Item",
+                    "type": "string"
+                   },
+                   "path": {
+                    "anyOf": [
+                     {
+                      "items": {
+                       "items": {
+                        "maximum": 100000,
+                        "minimum": -100000,
+                        "type": "number"
+                       },
+                       "maxItems": 3,
+                       "minItems": 3,
+                       "type": "array"
+                      },
+                      "maxItems": 10,
+                      "minItems": 2,
+                      "type": "array"
+                     },
+                     {
+                      "type": "null"
+                     }
+                    ],
+                    "default": null,
+                    "description": "Offsets in mm from the seat, start first, [0,0,0] last; absent: slides in along axis",
+                    "title": "Path"
+                   },
+                   "turn": {
+                    "anyOf": [
+                     {
+                      "maximum": 360,
+                      "minimum": -360,
+                      "type": "number"
+                     },
+                     {
+                      "type": "null"
+                     }
+                    ],
+                    "default": null,
+                    "description": "Degrees about the axis",
+                    "title": "Turn"
+                   }
+                  },
+                  "required": [
+                   "id",
+                   "item",
+                   "at",
+                   "axis"
+                  ],
+                  "title": "GuidePlace",
+                  "type": "object"
+                 },
+                 "title": "Places",
                  "type": "array"
                 },
                 "text": {

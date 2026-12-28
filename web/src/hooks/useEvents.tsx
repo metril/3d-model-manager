@@ -35,7 +35,7 @@ const RESYNC_KEYS = [
   "queue", "jobs", "models", "printers", "print-jobs",
   "archives", "spools", "imports", "scan", "revisions", "slice-job", "orcaslicer", "guide-progress", "guide-comments",
   "guide-warnings", "hardware", "guide-build",
-  "hardware-stock", "projects",
+  "hardware-stock", "projects", "assembly-holes",
 ];
 
 export function EventsProvider({ children }: { children: ReactNode }) {
@@ -157,6 +157,11 @@ export function EventsProvider({ children }: { children: ReactNode }) {
         if (parsed.type === "guide.warnings_counted") {
           void queryClient.invalidateQueries({ queryKey: outlineKey(parsed.revision_id) });
           void queryClient.resetQueries({ queryKey: warningsKey(parsed.revision_id) });
+          return;
+        }
+
+        if (parsed.type === "assembly.holes") {
+          void queryClient.invalidateQueries({ queryKey: ["assembly-holes", parsed.revision_id] });
           return;
         }
 

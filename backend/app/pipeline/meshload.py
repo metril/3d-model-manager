@@ -52,6 +52,7 @@ import numpy as np
 import trimesh
 
 from app.models.enums import BlobFormat
+from app.pipeline import sandbox
 
 
 class MeshLoad(NamedTuple):
@@ -76,6 +77,7 @@ def to_single_mesh(loaded: trimesh.Trimesh | trimesh.Scene) -> trimesh.Trimesh:
     return loaded
 
 
+@sandbox.bounded
 def load_mesh(path: Path, fmt: BlobFormat) -> MeshLoad:
     """Load ``path`` (a temp file for an stl/obj/3mf blob) into one
     concatenated mesh, reporting which tool actually produced it.

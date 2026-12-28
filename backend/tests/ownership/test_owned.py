@@ -44,7 +44,7 @@ from app.models.enums import (
     ProfileKind,
     ProfileSource,
 )
-from app.models.guides import HardwareItem, HardwareSource, HardwareStock
+from app.models.guides import HardwareFile, HardwareItem, HardwareSource, HardwareStock
 from app.models.inventory import (
     ColorCatalogEntry,
     LocationHaSensor,
@@ -53,7 +53,7 @@ from app.models.inventory import (
     Supplier,
 )
 from app.models.kprofiles import SpoolKProfile
-from app.models.library import Material, PrintBatch
+from app.models.library import Blob, Material, PrintBatch
 from app.models.printing import PrintArchive
 from app.services import cloud_presets, slicer_history
 from app.services.permissions import PERMS
@@ -1185,6 +1185,61 @@ async def _delete_hardware(w):
     return "DELETE", f"/api/hardware/{(await _hardware(w)).id}", {}
 
 
+async def _file(w) -> tuple[int, int]:
+    """``(entry, file)``: a file of the owner's entry."""
+    item = await _hardware(w)
+    await w.add(Blob(hash="c" * 64, size=1, kind="mesh", format="stl"))
+    file = HardwareFile(hardware_id=item.id, blob_hash="c" * 64, name="a.stl", kind="cad", size=1)
+    await w.add(file)
+    return item.id, file.id
+
+
+@case("DELETE /api/hardware/{hardware_id}/files/{file_id}")
+async def _delete_file(w):
+    item, file = await _file(w)
+    return "DELETE", f"/api/hardware/{item}/files/{file}", {}
+
+
+def _library_too(route: str, build, **expect) -> None:
+    """``route`` under ``/api`` and, with the actor's key, under the library API."""
+    case(f"{route.split()[0]} /api{route.split()[1]}", **expect)(build)
+
+    async def lib(w):
+        verb, url, kw = await build(w)
+        headers = await w.key("library", "inventory")
+        return verb, url.replace("/api/", "/api/ext/v2/library/", 1), {**kw, "headers": headers}
+
+    case(f"{route.split()[0]} /api/ext/v2/library{route.split()[1]}", **expect)(lib)
+
+
+async def _put_file(w):
+    url = f"/api/hardware/{(await _hardware(w)).id}/files"
+    return "PUT", url, {"params": {"name": "a.stl"}, "content": b"x"}
+
+
+async def _pose(w):
+    url = f"/api/hardware/{(await _hardware(w)).id}/cad"
+    return "PATCH", url, {"json": {"seat": [0, 0, 1]}}
+
+
+_library_too("PUT /hardware/{hardware_id}/files", _put_file)
+_library_too("PATCH /hardware/{hardware_id}/cad", _pose, allowed=(409,))  # nothing converted
+
+
+@case("PATCH /api/ext/v2/library/hardware/{hardware_id}")
+async def _lib_patch_hardware(w):
+    verb, url, kw = await _patch_hardware(w)
+    headers = await w.key("library", "inventory")
+    return verb, url.replace("/api/", "/api/ext/v2/library/"), {**kw, "headers": headers}
+
+
+@case("DELETE /api/ext/v2/library/hardware/{hardware_id}")
+async def _lib_delete_hardware(w):
+    verb, url, kw = await _delete_hardware(w)
+    headers = await w.key("library", "inventory")
+    return verb, url.replace("/api/", "/api/ext/v2/library/"), {**kw, "headers": headers}
+
+
 # -- the tests --------------------------------------------------------------------
 
 # -- hardware stock and makers --------------------------------------------------
@@ -1310,12 +1365,21 @@ async def test_mcp_write_tools_refuse_others(people, db_session, app, tool):  # 
     spool = await w.spool()
     job = await w.add(SliceJob(file_id=fid, created_by_user_id=w.owner.id, via="key"))
     profile = await w.profile()
+    entry = (await _hardware(w)).id
     w.client = clients["intruder"]
-    area = {"save_spool": "inventory", "start_slice": "slice", "cancel_slice": "slice"}
+    hw = ("update_hardware", "get_hardware_cad_upload", "set_hardware_cad_pose")
+    area = dict.fromkeys(hw, "inventory") | {
+        "save_spool": "inventory",
+        "start_slice": "slice",
+        "cancel_slice": "slice",
+    }
     area |= dict.fromkeys(("move_files", "copy_file", "set_cover"), "files")
     area["restore_version"] = "profiles"
     headers = await w.key(*{"library", area.get(tool, "library")})
     args = {
+        "update_hardware": {"hardware_id": entry, "changes": {"notes": "x"}},
+        "get_hardware_cad_upload": {"hardware_id": entry, "filename": "a.stl"},
+        "set_hardware_cad_pose": {"hardware_id": entry, "pose": {"seat": [0, 0, 1]}},
         "restore_version": {"kind": "profile", "id": profile.id, "version": 1},
         "save_spool": {"spool_id": spool.id, "spool": {"brand": "x"}},
         "start_slice": {"file_id": fid, "base": "file"},

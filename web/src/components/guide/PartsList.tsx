@@ -5,10 +5,11 @@ import { DownloadIcon } from "lucide-react";
 
 import { useGuideBuild } from "@/api/guideBuild";
 import { useGuideProgress, useGuideTick } from "@/api/guides";
-import type { GuideBuildItem, GuideOutline, GuideTickKind, ModelDetail } from "@/api/types";
+import type { GuideBuildItem, GuideOutline, GuideTickKind, HardwareOut, ModelDetail } from "@/api/types";
 import { BuildBar } from "@/components/guide/BuildBar";
 import { BuildCostBlock } from "@/components/guide/BuildCostBlock";
-import { partComponents, showInScroller, stepsUsing } from "@/components/guide/guideParts";
+import { NamedPart } from "@/components/guide/naming";
+import { partComponents, showInScroller, shownItems, stepsUsing } from "@/components/guide/guideParts";
 import { InStock } from "@/components/inventory/hardware/InStock";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -16,7 +17,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useGuideState } from "@/components/model-detail/dock/viewerState";
 import { ROW_LINE } from "@/components/ui/row-line";
-import { withMaker } from "@/lib/hardware";
+import { drawnCad, fileUrl, withMaker } from "@/lib/hardware";
 import { cn } from "@/lib/utils";
 
 /** Header and rows share it; all three tables, so they line up. Narrower than
@@ -24,6 +25,17 @@ import { cn } from "@/lib/utils";
  * leave out a printed part's quantity, which "done/needed" says. */
 const COLUMNS =
   "grid grid-cols-[1.5rem_minmax(0,1fr)_4.5rem] gap-x-2 @2xs:grid-cols-[1.5rem_minmax(0,1fr)_3.5rem_4.5rem] @2xl:grid-cols-[1.5rem_minmax(0,1fr)_4rem_4.5rem_15rem]";
+
+function CadLink({ hardware, sourceId }: { hardware?: HardwareOut | null; sourceId?: number | null }) {
+  const { t } = useTranslation();
+  const cad = drawnCad(hardware, sourceId);
+  if (!hardware || !cad) return null;
+  return (
+    <a href={fileUrl(hardware.id, cad.file_id)} download className="block w-fit text-primary underline">
+      {t("hardwarePage.downloadCad")}
+    </a>
+  );
+}
 
 interface Row {
   id: string;
@@ -86,6 +98,7 @@ export function PartsList({
     row.focus({ preventScroll: true });
   }
 
+  const shown = shownItems(guide);
   const buyId = useId();
   const bought = (id: string) => build?.items.find((b) => b.id === id);
   const copies = build?.copies ?? 1;
@@ -178,6 +191,13 @@ export function PartsList({
                         >
                           {text}
                         </button>
+                      ) : kind === "item" && shown.has(row.id) ? (
+                        <span className="block py-1">
+                          <NamedPart playback={playback} item={row.id} className={row.detail ? "min-h-8" : "min-h-11 items-center"}>
+                            {row.name}
+                          </NamedPart>
+                          {row.detail && <span className="block text-xs text-muted-foreground">{row.detail}</span>}
+                        </span>
                       ) : (
                         <span className="flex min-h-11 flex-col justify-center py-1">{text}</span>
                       )}
@@ -267,9 +287,10 @@ export function PartsList({
             name: withMaker(i.name ?? i.id, i.source),
             bought: bought(i.id),
             unit,
-            detail: (one || i.details || i.notes || i.url) && (
+            detail: (one || i.details || i.notes || i.url || drawnCad(i.hardware, i.source_id)) && (
               <>
                 {[one, i.details, i.notes].filter(Boolean).join(" · ")}
+                <CadLink hardware={i.hardware} sourceId={i.source_id} />
                 {i.url && (
                   <a href={i.url} target="_blank" rel="noreferrer" className="block break-all text-primary underline">
                     {i.url}

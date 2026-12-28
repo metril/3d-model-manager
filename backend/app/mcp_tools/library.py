@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import time
 from collections.abc import Callable
 from typing import Annotated
@@ -44,12 +45,12 @@ from app.services import (
     design_sources,
     guides,
     hardware,
+    hardware_cad,
     library_ops,
     step_views,
     transfer_tickets,
 )
 from app.services.key_auth import KeyAuth
-from app.services.library import OpError
 from app.services.library_ops import Actor
 from app.services.transfer_tickets import download_target, upload_target
 
@@ -299,6 +300,35 @@ def register(tool: Callable, app: FastAPI) -> None:
         )
 
     @tool(
+        "The round holes of an assembly's parts: where screws, nuts, inserts and magnets go. "
+        "Each has at (centre of the mouth, assembly coordinates), axis (out of the hole), d and "
+        "depth in mm: copy at and axis unchanged into a guide action's places. A through hole "
+        "is listed from both ends. Parts are searched on first use: while pending is not empty, "
+        "call again shortly. incomplete: parts that may have more holes than listed (too many, "
+        "or too long to search). Pass next_cursor back as cursor.",
+        title="Find holes in an assembly",
+        read_only=True,
+    )
+    async def get_assembly_holes(
+        ctx: Context,
+        version_id: VersionNo,
+        components: Annotated[
+            list[str] | None, Field(description="Only these component ids")
+        ] = None,
+        min_d: Annotated[float | None, Field(description="Smallest diameter, mm")] = None,
+        max_d: Annotated[float | None, Field(description="Largest diameter, mm")] = None,
+        cursor: Annotated[str | None, Field(description="next_cursor of the last answer")] = None,
+        limit: Annotated[int | None, Field(description="Holes per answer, up to 500")] = None,
+    ) -> str:
+        return await read(
+            app,
+            ctx,
+            lambda db, s, a: guide_answers.holes(
+                db, s, a, version_id, components, min_d, max_d, cursor, limit
+            ),
+        )
+
+    @tool(
         "A picture of a version's assembly from the front right and above: assembled, or with "
         "view fully exploded. Use it to check an assembly after writing it. Components it had "
         "to leave out are named. If it is still being drawn, call again after the time given.",
@@ -400,9 +430,12 @@ def register(tool: Callable, app: FastAPI) -> None:
 
     @tool(
         "Search the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, "
-        "magnets, bearings), several searches in one call. An entry's id is the hardware_id of "
-        "a guide item. Adding one (add_hardware) needs a key with the inventory scope. With more "
-        "to come, an answer has next_cursor: pass it back as cursor, with that one q.",
+        "magnets, bearings, rods, pins, springs, O-rings, rivets, spacers and free kinds), "
+        "several searches in one call, common sizes first. A typed size no entry is (such as "
+        "'m3x8 shcs') comes back in suggested: add_hardware its spec. An entry's id is the "
+        "hardware_id of a guide item, and one of its sources (makers) its source_id. Adding "
+        "one needs a key with the inventory scope. With "
+        "more to come, an answer has next_cursor: pass it back as cursor, with that one q.",
         title="Search hardware",
         read_only=True,
     )
@@ -418,14 +451,10 @@ def register(tool: Callable, app: FastAPI) -> None:
     ) -> str:
         async def op(db: AsyncSession, settings: Settings, actor: Actor) -> str:
             queries = q if isinstance(q, list) else [q]
-            start = 0
-            if cursor is not None:
-                if len(queries) != 1 or not (cursor.isdecimal() and len(cursor) <= 9):
-                    raise OpError(422, "invalid", "cursor: a next_cursor, with its one q")
-                start = int(cursor)
             found = await hardware.search_many(
-                db, queries, category=category, start=start, page_size=page_size
+                db, queries, category=category, page_size=page_size, cursor=cursor
             )
+            start = int(cursor or 0)
             size = page_size
             while True:
                 out = []
@@ -434,6 +463,8 @@ def register(tool: Callable, app: FastAPI) -> None:
                     entry: dict = {"total": p.total, "items": items}
                     if start + len(items) < p.total:
                         entry["next_cursor"] = str(start + len(items))
+                    if p.suggested:
+                        entry["suggested"] = [{"spec": s.spec, "name": s.name} for s in p.suggested]
                     out.append(entry)
                 if isinstance(q, list):
                     answer = {"results": [{"q": t} | r for t, r in zip(q, out, strict=True)]}
@@ -445,6 +476,44 @@ def register(tool: Callable, app: FastAPI) -> None:
                 size //= 2
 
         return await read(app, ctx, op)
+
+    @tool(
+        "The kinds the hardware catalogue holds, with counts. Reuse a free (custom) kind as "
+        "written here before naming a new one.",
+        title="List hardware kinds",
+        read_only=True,
+    )
+    async def list_hardware_kinds(ctx: Context) -> str:
+        async def op(db: AsyncSession, settings: Settings, actor: Actor) -> str:
+            found = [k.model_dump(exclude_none=True) for k in await hardware.kinds(db)]
+            return json.dumps(found, ensure_ascii=False, separators=(",", ":"))
+
+        return await read(app, ctx, op)
+
+    @tool(
+        "How to download a file of a catalogue entry (find_hardware lists them): send the "
+        "returned request. Where Authorization says <your key>, put your API key there.",
+        title="Get a hardware file",
+        read_only=True,
+    )
+    async def get_hardware_file(
+        ctx: Context,
+        hardware_id: Annotated[int, Field(description="Catalogue entry id, from find_hardware")],
+        file_id: Annotated[int, Field(description="From the entry's files")],
+    ) -> Transfer:
+        state = request_state(ctx)
+
+        async def build(db: AsyncSession, settings: Settings, actor: Actor) -> Transfer:
+            await hardware_cad.stored(db, settings, hardware_id, file_id)
+            auth = state["mcp_auth"]
+            authorization = "Bearer <your key>"
+            if auth.kind != "key":
+                target = transfer_tickets.hardware_download_target(hardware_id, file_id)
+                authorization = f"Bearer {transfer_tickets.mint(settings, auth.key.id, target)}"
+            url = f"{state['mcp_origin']}/api/ext/v2/library/hardware/{hardware_id}/files/{file_id}"
+            return Transfer(method="GET", url=url, headers={"Authorization": authorization})
+
+        return await read(app, ctx, build)
 
     @tool(
         "The CAD design recorded for a file: tool, units, url, notes, parameters, the files "

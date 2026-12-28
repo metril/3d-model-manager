@@ -31,6 +31,8 @@ class RevisionAssembly(Base):
     )
     version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
     doc: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    # of where the parts are (``services.assemblies.layout_hash``)
+    layout_hash: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

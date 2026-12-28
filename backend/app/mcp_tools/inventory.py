@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
 from fastapi import FastAPI
 from mcp.server.mcpserver import Context
@@ -15,11 +16,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.mcp_tools import answers
-from app.mcp_tools.common import body_param, read, write
+from app.mcp_tools.common import UploadTransfer, body_param, read, request_state, write
 from app.mcp_tools.guide_answers import compact
 from app.models.inventory import Spool, SpoolSlot, StorageLocation
 from app.models.library import Material
-from app.schemas.hardware import Category, HardwareAddIn
+from app.schemas.hardware import CadPoseIn, Category, HardwareAddIn, HardwareUpdateIn
 from app.schemas.hardware_stock import StockSaveIn
 from app.schemas.inventory import MAX_GRAMS, SpoolCreate
 from app.schemas.materials import MaterialCreate, MaterialOut
@@ -27,11 +28,13 @@ from app.services import (
     assemblies,
     file_ops,
     hardware,
+    hardware_cad,
     hardware_stock,
     library,
     materials,
     spool_ops,
     spoolman,
+    transfer_tickets,
 )
 from app.services.library_ops import Actor, OpError, require_write
 from app.services.spool_inventory import is_low_stock, remaining_g
@@ -315,10 +318,11 @@ def register(tool: Callable, app: FastAPI) -> None:
         return await write(app, ctx, "create_material", op)
 
     @tool(
-        "Add common parts to the shared hardware catalogue, up to 100 in one call; existing "
-        "entries are never changed. Each answers added, exists, invalid (say what to fix) or "
-        "limited (hourly limit: retry later), with the id to use in a guide. Names are built "
-        "from the spec. Lengths in mm.",
+        "Add parts to the shared hardware catalogue, any number in one call; existing entries "
+        "are never changed. Each answers added, exists or invalid (say what to fix), with the "
+        "id to use in a guide. Names are built from the spec. Lengths in mm. Anything without "
+        "its own category is category custom with a kind. brand, part_number and hole_mm name "
+        "a maker's version: it is added to the entry's sources, also of one that exists.",
         title="Add hardware",
         idempotent=True,
     )
@@ -339,6 +343,113 @@ def register(tool: Callable, app: FastAPI) -> None:
             return _json({"results": results})
 
         return await write(app, ctx, "add_hardware", op)
+
+    @tool(
+        "Change a catalogue entry you added (spec, notes), or with source_id a maker you "
+        "added (brand, part_number, hole_mm, url, notes): only the fields sent. spec cannot "
+        "change while someone else's guide or stock uses the entry. A new maker: add_hardware "
+        "with the entry's spec.",
+        title="Update hardware",
+        destructive=True,
+        idempotent=True,
+    )
+    async def update_hardware(
+        ctx: Context,
+        hardware_id: Annotated[int, Field(description="Catalogue entry id, from find_hardware")],
+        changes: body_param(HardwareUpdateIn, "What to change"),
+    ) -> str:
+        async def op(db: AsyncSession, settings: Settings, actor: Actor) -> str:
+            require_write(actor)
+            viewer = (actor.user_id, False)
+            wanted = assemblies.parse_body(HardwareUpdateIn, changes)
+            sent = wanted.model_dump(mode="json", exclude_unset=True)
+            if (source_id := sent.pop("source_id", None)) is None:
+                await hardware.update(db, settings, viewer, hardware_id, sent)
+            else:
+                own = lambda creator: creator == actor.user_id  # noqa: E731
+                await hardware.update_source(db, settings, own, hardware_id, source_id, sent)
+            return _json(hardware.short(await hardware.get(db, hardware_id, viewer)))
+
+        return await write(app, ctx, "update_hardware", op)
+
+    @tool(
+        "How to give a catalogue entry a file (CAD, data sheet, picture); the first STL, 3MF, "
+        "OBJ, STEP or IGES one is drawn in guides: send the returned request with the file as the "
+        "raw body. Where Authorization says <your key>, put your API key there. Only a file the "
+        "user has or has asked you to send; never collect files from supplier sites. The server "
+        "does not download from addresses. source_id: a file of that maker's version only. "
+        "Only who added the entry, or that maker, can; the same name replaces.",
+        title="Get hardware CAD upload",
+        read_only=True,
+    )
+    async def get_hardware_cad_upload(
+        ctx: Context,
+        hardware_id: Annotated[int, Field(description="Catalogue entry id, from find_hardware")],
+        filename: Annotated[str, Field(description="The file's name, with its extension")],
+        source_id: Annotated[
+            int | None, Field(description="Of this maker (sources[].id); none: of the entry")
+        ] = None,
+    ) -> UploadTransfer:
+        state = request_state(ctx)
+
+        async def build(db: AsyncSession, settings: Settings, actor: Actor) -> UploadTransfer:
+            require_write(actor)
+            viewer = (actor.user_id, False)
+            await hardware_cad.check(db, viewer, hardware_id, filename, source_id)
+            auth = state["mcp_auth"]
+            authorization = "Bearer <your key>"
+            if auth.kind != "key":
+                target = transfer_tickets.hardware_upload_target(hardware_id, filename, source_id)
+                authorization = f"Bearer {transfer_tickets.mint(settings, auth.key.id, target)}"
+            url = f"{state['mcp_origin']}/api/ext/v2/library/hardware/{hardware_id}/files"
+            of = "" if source_id is None else f"&source_id={source_id}"
+            return UploadTransfer(
+                method="PUT",
+                url=f"{url}?name={quote(filename)}{of}",
+                headers={
+                    "Authorization": authorization,
+                    "Content-Type": "application/octet-stream",
+                },
+                max_bytes=state["mcp_max_upload"],
+            )
+
+        return await write(app, ctx, "get_hardware_cad_upload", build, audit=False)
+
+    @tool(
+        "How a hardware entry's CAD file sits, or which file is drawn (file_id; the drawn one "
+        "stays until it is converted, see chosen): unit (mm or "
+        "inch), rotation (quaternion x, y, z, "
+        "w) and seat (shift, mm): a point p of the file is at rotation * (unit * p) + seat, "
+        "with the seat at 0 and z out of the hole. Only the fields sent change. For entries "
+        "whose pose_sure is false: check with get_guide_step_image. source_id (or a maker's "
+        "file_id): that maker's file.",
+        title="Set hardware CAD pose",
+        idempotent=True,
+    )
+    async def set_hardware_cad_pose(
+        ctx: Context,
+        hardware_id: Annotated[int, Field(description="Catalogue entry id, from find_hardware")],
+        pose: body_param(CadPoseIn, "What to change"),
+    ) -> str:
+        async def op(db: AsyncSession, settings: Settings, actor: Actor) -> str:
+            require_write(actor)
+            viewer = (actor.user_id, False)
+            item = await hardware_cad.set_pose(db, settings, viewer, hardware_id, pose)
+            sent = assemblies.parse_body(CadPoseIn, pose)
+            of = sent.source_id
+            if sent.file_id is not None:
+                of = next(f.source_id for f in item.files if f.id == sent.file_id)
+            cad = item.cad if of is None else next(s.cad for s in item.sources if s.id == of)
+            out = cad.model_dump(
+                mode="json", include={"state", "pose", "pose_sure", "size_differs"}
+            )
+            # A file chosen but not drawn (yet): the fields above are of the drawn one.
+            chosen = next((f for f in item.files if f.id == sent.file_id), None)
+            if chosen is not None and chosen.cad_state:
+                out["chosen"] = chosen.model_dump(include={"id", "cad_state", "cad_error"})
+            return _json(out)
+
+        return await write(app, ctx, "set_hardware_cad_pose", op)
 
     @tool(
         "How many of each hardware part people have, by category and name. owner 'me' is the "
@@ -399,7 +510,8 @@ def register(tool: Callable, app: FastAPI) -> None:
 
     @tool(
         "Save amounts of the signed-in person's own hardware stock, counted per maker. Name a "
-        "part by hardware_id (find_hardware) or by spec, which adds it to the catalogue, and "
+        "part by hardware_id (find_hardware), or by spec or text (as written, such as 'M3x8 "
+        "socket head'), which add it to the catalogue when it is missing, and "
         "its maker by source_id or brand and part_number (none: not known). Use `quantity` after a "
         "count, `add` after buying. Never lower stock because of a build: the person does that "
         "with Finish build. Only the fields given change. Each entry answers saved or invalid.",

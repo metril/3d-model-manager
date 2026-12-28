@@ -6,6 +6,7 @@ from datetime import datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    CHAR,
     BigInteger,
     Boolean,
     CheckConstraint,
@@ -18,6 +19,7 @@ from sqlalchemy import (
     Index,
     Integer,
     Numeric,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
@@ -26,7 +28,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
 
 from app.models.base import Base
 
@@ -54,6 +56,8 @@ class RevisionGuide(Base):
     # ``warning_count`` holds while ``warning_inputs`` still describes the version
     warning_count: Mapped[int | None] = mapped_column(Integer)
     warning_inputs: Mapped[str | None] = mapped_column(String(64))
+    # the assembly's ``layout_hash`` when a place was last written
+    places_layout: Mapped[str | None] = mapped_column(String(64))
 
 
 class GuideStep(Base):
@@ -105,13 +109,53 @@ class GuideUse(Base):
             unique=True,
             postgresql_where=text("kind = 'action'"),
         ),
+        Index(
+            "uq_guide_uses_place",
+            "revision_id",
+            "ref",
+            unique=True,
+            postgresql_where=text("kind = 'place'"),
+        ),
     )
 
 
-class HardwareItem(Base):
+class Drawn:
+    """The file of ``hardware_files`` that is drawn, its pose and state: of an
+    entry (for every maker), and of one maker."""
+
+    @declared_attr
+    def cad_file_id(cls) -> Mapped[int | None]:  # noqa: N805
+        key = ForeignKey(
+            "hardware_files.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name=f"fk_{cls.__tablename__}_cad_file_id",
+        )
+        return mapped_column(BigInteger, key)
+
+    @declared_attr
+    def cad_by_user_id(cls) -> Mapped[int | None]:  # noqa: N805
+        return mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
+
+    cad_name: Mapped[str | None] = mapped_column(Text)
+    cad_pose: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
+    cad_state: Mapped[str | None] = mapped_column(String(10))  # pending, ready, failed
+    cad_error: Mapped[str | None] = mapped_column(Text)
+
+
+class HardwareItem(Drawn, Base):
     """``key`` and ``name`` are built from the spec by ``services.hardware``."""
 
     __tablename__ = "hardware_items"
+    __table_args__ = (
+        Index(
+            "ix_hardware_items_search",
+            "search",
+            postgresql_using="gin",
+            postgresql_ops={"search": "gin_trgm_ops"},
+        ),
+        Index("ix_hardware_items_order", "rank", "category", "sort_key", "id"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     key: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
@@ -131,7 +175,10 @@ class HardwareItem(Base):
         BigInteger, ForeignKey("users.id", ondelete="SET NULL")
     )
     added_by_ai: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
-    builtin: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    # written with the entry from the rest of it (``services.hardware_search``)
+    search: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    rank: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="1")
+    sort_key: Mapped[str] = mapped_column(Text(collation="C"), nullable=False, server_default="")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -140,7 +187,7 @@ class HardwareItem(Base):
     )
 
 
-class HardwareSource(Base):
+class HardwareSource(Drawn, Base):
     """One maker's version of a catalogue entry."""
 
     __tablename__ = "hardware_sources"
@@ -162,6 +209,45 @@ class HardwareSource(Base):
     created_by_user_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL")
     )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class HardwareFile(Base):
+    """A file of a catalogue entry, of all its makers or of one; the bytes are
+    kept by ``pipeline.hardware_cad``."""
+
+    __tablename__ = "hardware_files"
+    __table_args__ = (
+        UniqueConstraint(
+            "hardware_id",
+            "source_id",
+            "name",
+            name="uq_hardware_files_name",
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    hardware_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("hardware_items.id", ondelete="CASCADE"), nullable=False
+    )
+    source_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("hardware_sources.id", ondelete="CASCADE"), index=True
+    )
+    blob_hash: Mapped[str] = mapped_column(
+        CHAR(64), ForeignKey("blobs.hash"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)  # cad|document|image|other
+    size: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    added_by_user_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    # of its own conversion, while chosen to be drawn: pending, failed
+    cad_state: Mapped[str | None] = mapped_column(String(10))
+    cad_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

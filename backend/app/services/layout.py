@@ -150,6 +150,13 @@ def classify_blob(rel_path: str, path: Path | str) -> tuple[BlobKind, BlobFormat
     return kind, format_
 
 
+def learn_format(blob, kind: BlobKind, format_: BlobFormat) -> None:
+    """A blob first seen under a name that said nothing takes what a later name
+    says, so that it gets its views. A known format is never changed."""
+    if blob.format == BlobFormat.OTHER and format_ != BlobFormat.OTHER:
+        blob.kind, blob.format = kind, format_
+
+
 def infer_blob_kind_format(rel_path: str) -> tuple[BlobKind, BlobFormat]:
     """Infer ``(kind, format)`` from an upload's ``rel_path`` extension
     (SPEC ``blobs`` enums; Task 6 interface decision).

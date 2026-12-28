@@ -229,7 +229,8 @@ async def _built(w) -> tuple[str, int]:
     return url, out["id"]
 
 
-@case("POST", "/api/hardware/{hardware_id}/sources")
+# the entry is found by the maker's name too
+@case("POST", "/api/hardware/{hardware_id}/sources", touches=("hardware_items",))
 async def _maker(w, f):
     spec = {"category": "nut", "style": "hex", "thread": "M3"}
     r = await w.ok(await w.api.post("/api/hardware", json={"items": [{"spec": spec}]}))

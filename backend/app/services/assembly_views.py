@@ -246,9 +246,16 @@ async def _enqueue(
 ) -> None:
     """Once per key, however many requests ask; 409 while a failure is
     remembered. ``args`` are the task's, after the key."""
-    from app.tasks.assembly_views import render, render_step  # imports this module
+    from app.tasks.assembly_views import (  # imports this module
+        render,
+        render_step,
+        render_step_hw,
+    )
 
-    task = render_step if key.startswith(STEP_PREFIX) else render
+    values = args()
+    task = render
+    if key.startswith(STEP_PREFIX):
+        task = render_step_hw if len(values) > 2 else render_step
     lock, failed, _ = redis_keys(revision_id, key)
     client = get_async_redis(settings.redis_url)
     try:
@@ -261,7 +268,7 @@ async def _enqueue(
         try:
 
             def send() -> None:
-                task.apply_async(args=[revision_id, key, *args()])
+                task.apply_async(args=[revision_id, key, *values])
 
             await anyio.to_thread.run_sync(send)
         except Exception:
