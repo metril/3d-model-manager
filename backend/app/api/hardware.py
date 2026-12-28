@@ -25,9 +25,12 @@ from app.schemas.hardware import (
     HardwareOut,
     HardwareSourceOut,
 )
-from app.services import hardware, hardware_cad, hardware_stock
+from app.schemas.hardware_import import DeleteIn, DeleteKept, DeleteOut
+from app.services import hardware, hardware_cad, hardware_export, hardware_stock
+from app.services.assemblies import parse_body
 from app.services.hardware import Filters as Filtered
 from app.services.http_names import content_disposition_attachment
+from app.services.library import OpError
 from app.services.mcp_guard import deny_over_mcp
 
 router = APIRouter(tags=["hardware"], route_class=LibraryRoute)
@@ -196,6 +199,25 @@ async def delete_hardware(
     deny_over_mcp()
     await hardware.delete(db, settings, (ctx.user.id, ctx.is_admin), hardware_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/hardware/delete", response_model=DeleteOut, dependencies=_WRITE)
+async def delete_many_hardware(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    """Every chosen entry that may go; the others are kept and counted."""
+    deny_over_mcp()
+    await db.commit()
+    wanted = parse_body(DeleteIn, await read_body(request))
+    if hardware_export.names_nothing(wanted):
+        raise OpError(422, "invalid", "name what to delete: ids, groups or a match that narrows")
+    where = hardware_export.selection(wanted, ctx.user.id)
+    viewer = (ctx.user.id, ctx.is_admin)
+    deleted, kept = await hardware.delete_many(db, settings, viewer, where, wanted.count)
+    return DeleteOut(deleted=deleted, kept=DeleteKept(**kept))
 
 
 @router.get("/hardware/kinds", response_model=list[HardwareKind])

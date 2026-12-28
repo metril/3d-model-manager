@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, get_args
@@ -20,13 +21,17 @@ from sqlalchemy import (
     and_,
     case,
     cast,
+    column,
     func,
     literal,
     or_,
     select,
     true,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, insert
+from sqlalchemy import (
+    delete as sql_delete,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -1226,6 +1231,48 @@ async def _fit_again(
     return None
 
 
+async def _kept(db: AsyncSession, rows: list, viewer: tuple[int, bool]) -> dict[int, str]:
+    """Of these entries (locked, to delete them), those that stay, and why."""
+    why = {row.id: "not_yours" for row in rows if not may_edit(row, *viewer)}
+    own = [row.id for row in rows if row.id not in why]
+    if not own:
+        return why
+    items = func.jsonb_array_elements(RevisionGuide.doc["items"])
+    item = items.table_valued(column("value", JSONB)).lateral()
+    used = cast(item.c.value["hardware_id"].astext, BigInteger)
+    stmt = select(used).select_from(RevisionGuide).join(item, true()).where(_in(used, own))
+    why |= dict.fromkeys(await db.scalars(stmt.distinct()), "in_guide")
+    stmt = select(HardwareStock.hardware_id).where(_in(HardwareStock.hardware_id, own))
+    for hardware_id in await db.scalars(stmt.distinct()):
+        why.setdefault(hardware_id, "in_stock")
+    return why
+
+
+async def delete_many(
+    db: AsyncSession,
+    settings: Settings,
+    viewer: tuple[int, bool],
+    where: list,
+    preview: bool,
+) -> tuple[int, Counter[str]]:
+    """Every entry ``where`` names that may go: ``(how many, why the rest stay)``.
+    ``preview`` changes nothing. ``where`` empty is the whole catalogue: the
+    caller refuses a choice that names nothing."""
+    deny_over_mcp()
+    stmt = select(HardwareItem.id, HardwareItem.created_by_user_id).where(*where)
+    stmt = stmt.order_by(HardwareItem.id)
+    if not preview:  # as ``delete`` locks one, and in id order
+        stmt = stmt.with_for_update()
+    rows = (await db.execute(stmt)).all()
+    kept = await _kept(db, rows, viewer)
+    gone = [row.id for row in rows if row.id not in kept]
+    if gone and not preview:
+        await db.execute(sql_delete(HardwareItem).where(_in(HardwareItem.id, gone)))
+        await db.commit()
+        await _announce(settings, gone)
+    return len(gone), Counter(kept.values())
+
+
 async def delete(
     db: AsyncSession, settings: Settings, viewer: tuple[int, bool], hardware_id: int
 ) -> None:
@@ -1233,12 +1280,11 @@ async def delete(
     # The lock holds off guide writes (they share-lock what they name).
     row = await _locked(db, hardware_id)
     _require_own(row, viewer)
-    used = await db.scalar(_guides_with(row.id).limit(1))
-    if used is not None:
-        raise OpError(status.HTTP_409_CONFLICT, "in_use", "an assembly guide uses this entry")
-    stocked = select(HardwareStock.id).where(HardwareStock.hardware_id == row.id).limit(1)
-    if await db.scalar(stocked) is not None:
-        raise OpError(status.HTTP_409_CONFLICT, "in_use", "someone has this entry in stock")
+    match (await _kept(db, [row], viewer)).get(row.id):
+        case "in_guide":
+            raise OpError(status.HTTP_409_CONFLICT, "in_use", "an assembly guide uses this entry")
+        case "in_stock":
+            raise OpError(status.HTTP_409_CONFLICT, "in_use", "someone has this entry in stock")
     await db.delete(row)
     await db.commit()
     await _announce(settings, [hardware_id])

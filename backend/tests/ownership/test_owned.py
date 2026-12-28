@@ -1187,6 +1187,11 @@ async def _delete_hardware(w):
     return "DELETE", f"/api/hardware/{(await _hardware(w)).id}", {}
 
 
+@case("POST /api/hardware/delete", refused=(200,))  # others' parts are kept
+async def _delete_many_hardware(w):
+    return "POST", "/api/hardware/delete", {"json": {"ids": [(await _hardware(w)).id]}}
+
+
 async def _file(w) -> tuple[int, int]:
     """``(entry, file)``: a file of the owner's entry."""
     item = await _hardware(w)

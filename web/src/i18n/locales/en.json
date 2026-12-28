@@ -2374,7 +2374,7 @@
     },
     "area": {
       "profiles": "Change print settings",
-      "inventory": "Edit your spools",
+      "inventory": "Edit your spools and hardware",
       "slice": "Slice your models",
       "files": "Rename, move and copy your files"
     },
@@ -6593,6 +6593,24 @@
     "notKnown": "Not known"
   },
   "hardwarePage": {
+    "selectAll": "Select all",
+    "clearTicked": "Clear {{count, number}}",
+    "selectAllMatching_one": "Select all {{count, number}} matching",
+    "selectAllMatching_other": "Select all {{count, number}} matching",
+    "bulkDelete": {
+      "title": "Delete ticked parts?",
+      "counting": "Counting…",
+      "will_one": "{{count, number}} part will be deleted.",
+      "will_other": "{{count, number}} parts will be deleted.",
+      "none": "None of them can be deleted.",
+      "done_one": "{{count, number}} part deleted.",
+      "done_other": "{{count, number}} parts deleted.",
+      "kept": "Kept: {{reasons}}.",
+      "not_yours": "{{count, number}} added by someone else",
+      "in_guide": "{{count, number}} used in a guide",
+      "in_stock": "{{count, number}} in stock",
+      "failed": "Could not count the parts."
+    },
     "title": "Hardware",
     "subtitle": "Screws, inserts, magnets, bearings and more.",
     "tab": {
@@ -6891,8 +6909,8 @@
       "files": "Files",
       "go": "Export",
       "failed": "Couldn't export.",
-      "tickColumn": "Ticked for export",
-      "tickNamed": "Tick {{name}} for export",
+      "tickColumn": "Ticked",
+      "tickNamed": "Tick {{name}}",
       "untick_one": "{{count, number}} ticked, clear",
       "untick_other": "{{count, number}} ticked, clear",
       "what": "Parts",
@@ -6908,7 +6926,7 @@
       "countFiles_other": "{{count, number}} files",
       "sourced_one": "{{count, number}} file came from another site.",
       "sourced_other": "{{count, number}} files came from another site.",
-      "tickGroup": "Tick all of {{name}} for export"
+      "tickGroup": "Tick all of {{name}}"
     }
   }
 }

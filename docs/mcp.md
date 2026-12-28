@@ -232,7 +232,7 @@ Read slicer profiles and print recipes, compare them, change or copy them, and u
 
 A recipe can name one printer: one your account may print on (an API key limited to some printers, only those). Naming it sends nothing to it.
 
-### Edit your spools
+### Edit your spools and hardware
 
 List spools, add your own, update the ones you added, and add materials to the shared list.
 
@@ -356,7 +356,7 @@ Areas add these:
 | Area | Tools |
 |---|---|
 | Change print settings | `find_profiles`, `get_profile`, `compare_profiles`, `save_profile`, `list_recipes`, `save_recipe`, `restore_version` |
-| Edit your spools | `list_spools`, `save_spool`, `list_materials`, `create_material`, `add_hardware` (also needs the right to change your models), `list_hardware_packs`, `preview_hardware_import`, `get_hardware_import_upload`, `get_hardware_import`, `apply_hardware_import` |
+| Edit your spools and hardware | `list_spools`, `save_spool`, `list_materials`, `create_material`, `add_hardware` (also needs the right to change your models), `list_hardware_packs`, `preview_hardware_import`, `get_hardware_import_upload`, `get_hardware_import`, `apply_hardware_import` |
 | Slice your models | `start_slice`, `get_slice`, `cancel_slice`, `compare_slices`, `list_recipes` |
 | Rename, move and copy your files | `move_files`, `copy_file`, `set_cover`, `create_category` |
 

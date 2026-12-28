@@ -85,15 +85,37 @@ class ExportGroup(ExportMatch):
     )
 
 
-class ExportIn(_In):
-    """Parts named by ids, groups or match together; none of the three: all."""
+class _Chosen(_In):
+    """Parts named by ids, groups or match together."""
 
-    ids: list[_Id] | None = Field(None, description="Only these entries; null: all")
+    ids: list[_Id] | None = Field(None, description="Only these entries")
     groups: list[ExportGroup] | None = Field(None, description="Whole groups")
     match: ExportMatch | None = Field(None, description="All that a search matches")
     exclude: list[_Id] = Field(default_factory=list, description="Left out of groups and match")
+
+
+class ExportIn(_Chosen):
+    """None of ids, groups and match: the whole catalogue."""
+
     files: bool | ExportFiles = Field(True, description="none, cad or all; true is all")
     count: bool = Field(False, description="Answer what it would hold, not the pack")
+
+
+class DeleteIn(_Chosen):
+    """Unlike an export, something must be named."""
+
+    count: bool = Field(False, description="Answer what it would do, and change nothing")
+
+
+class DeleteKept(BaseModel):
+    not_yours: int = 0
+    in_guide: int = 0
+    in_stock: int = 0
+
+
+class DeleteOut(BaseModel):
+    deleted: int
+    kept: DeleteKept
 
 
 class ExportCount(BaseModel):

@@ -31,7 +31,7 @@ from app.models import (
     HardwarePackFile,
 )
 from app.pipeline import hardware_cad as cad
-from app.schemas.hardware_import import ExportCount, ExportIn, ExportMatch
+from app.schemas.hardware_import import DeleteIn, ExportCount, ExportIn, ExportMatch
 from app.services import hardware, hardware_search
 from app.services.hardware_import.compare import any_of
 from app.tasks import base
@@ -394,7 +394,18 @@ def _matching(of: ExportMatch, user_id: int) -> list:
     return hardware.matching(of.q, of.category, of.kind, filters)[0]
 
 
-def selection(wanted: ExportIn, user_id: int) -> list:
+def names_nothing(wanted: ExportIn | DeleteIn) -> bool:
+    """No id, no group and no search that narrows."""
+    if wanted.ids or wanted.groups:
+        return False
+    of = wanted.match
+    if of is None:
+        return True
+    words = hardware_search.words(of.q or "")
+    return not (words or _matching(of.model_copy(update={"q": None}), 0))
+
+
+def selection(wanted: ExportIn | DeleteIn, user_id: int) -> list:
     """What narrows the catalogue to the parts asked for; nothing: all of it."""
     # not ``~any_of``: that reads "differs from any of them", true of every row
     out = literal(wanted.exclude, ARRAY(BigInteger))

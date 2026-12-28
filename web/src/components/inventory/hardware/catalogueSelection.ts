@@ -48,6 +48,23 @@ export function toggleGroup(s: Selection, group: HardwareGroup, match: HardwareE
   return narrowed ? { groups: add(s.groups), ids: s.ids, excluded: s.excluded } : { ...rest, groups: add(others) };
 }
 
+/** Every one of these groups ticked under this search, whatever it was before. */
+export function tickGroups(s: Selection, groups: HardwareGroup[], match: HardwareExportMatch): Selection {
+  const narrow = narrowing(match);
+  const narrowed = Object.keys(narrow).length > 0;
+  const added = new Map(groups.map((g) => [groupId(g), g]));
+  // Taken out under another search of a narrowed group: it stays out.
+  const elsewhere = new Set([...s.groups].filter(([key, g]) => key !== entry(g.gid, match)).map(([, g]) => g.gid));
+  const out: Map<string, { gid: string; of: HardwareExportGroup }> = new Map(narrowed ? s.groups : without(s.groups, (g) => added.has(g.gid)));
+  for (const [gid, group] of added)
+    out.set(entry(gid, match), { gid, of: { ...narrow, category: group.category, kind: group.kind ?? undefined, key: group.key } });
+  return {
+    groups: out,
+    ids: narrowed ? s.ids : without(s.ids, (g) => added.has(g)),
+    excluded: without(s.excluded, (g) => added.has(g) && !(narrowed && elsewhere.has(g))),
+  };
+}
+
 export const partTicked = (s: Selection, id: number, group: HardwareGroup, match: HardwareExportMatch) =>
   !s.excluded.has(id) && (s.ids.has(id) || covers(s, groupId(group), match));
 

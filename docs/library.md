@@ -130,7 +130,7 @@ A revision can hold one assembly guide: printed parts, bought parts, tools and n
 - **Find or add a part:** type a size, such as `M3x8 socket head`, `608` or `1/4-20 x 1/2 hex`. Standard sizes need no entry first.
 - **Makers:** the same size from two makers is one part, so its stock counts together and still shows how much is from whom. Another material is another part. A guide can name the maker it needs.
 - **CAD and other files:** add STEP, STL, 3MF, data sheets or pictures to a part, for all makers or one. Guides draw your CAD file, or a simple shape without threads if there is none.
-- **Who can change it:** anyone who can edit spools can add parts. A part is changed or deleted by the person who added it, or an admin, and not while a guide or stock depends on it.
+- **Who can change it:** anyone who can edit spools and hardware can add parts. A part is changed or deleted by the person who added it, or an admin, and not while a guide or stock depends on it. To delete several, tick parts or groups (**Select all** ticks all that the search shows), then **Delete**; the parts that cannot go are kept and counted.
 
 ## Import and export hardware
 
