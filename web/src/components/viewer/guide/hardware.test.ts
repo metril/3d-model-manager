@@ -1,11 +1,18 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
 
-import snapshot from "../../../../../backend/tests/snapshots/hardware_mesh.json";
 import type { GuidePlace, HardwareOut, HardwareShape } from "@/api/types";
 import { actionDuration, actionFrame, type FlatAction } from "@/components/viewer/guide/guideMath";
 import { batchPieces, drawnKit, turnAt, pieceBoxes, withSlides, type StagePlace } from "@/components/viewer/guide/hardware";
 import { cadGeometry, pieceRotation, shapeGeometry } from "@/components/viewer/guide/hardwareGeometry";
+
+// Read when it runs: the image is built without backend/.
+const snapshot = JSON.parse(
+  readFileSync(resolve(__dirname, "../../../../../backend/tests/snapshots/hardware_mesh.json"), "utf8"),
+);
 
 const shape = (r: number): HardwareShape => ({
   length: 8,
