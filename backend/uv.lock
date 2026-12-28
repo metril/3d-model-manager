@@ -3078,6 +3078,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "aiosmtpd" },
+    { name = "jsonschema" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-split" },
@@ -3134,6 +3135,7 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "aiosmtpd", specifier = ">=1.4.6" },
+    { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-split" },

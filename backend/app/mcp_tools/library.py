@@ -8,7 +8,7 @@ import io
 import json
 import time
 from collections.abc import Callable
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from urllib.parse import quote
 
 import anyio
@@ -460,6 +460,10 @@ def register(tool: Callable, app: FastAPI) -> None:
         ] = False,
         cursor: Annotated[str | None, Field(description="next_cursor of an earlier answer")] = None,
         page_size: Annotated[int, Field(description="Per search, up to 200")] = 20,
+        cad: Annotated[
+            Literal["missing"] | None,
+            Field(description="missing: only entries with no CAD file, their makers' included"),
+        ] = None,
     ) -> str:
         auth = request_state(ctx)["mcp_auth"]
 
@@ -473,6 +477,7 @@ def register(tool: Callable, app: FastAPI) -> None:
                 length_to=length_to,
                 max_outside_diameter=max_outside_diameter,
                 in_stock_of=actor.user_id if own else None,
+                cad_missing=cad == "missing",
             )
             found = await hardware.search_many(
                 db,
@@ -496,7 +501,10 @@ def register(tool: Callable, app: FastAPI) -> None:
                         for i in p.items[:size]
                     ]
                     entry: dict = {"total": p.total, "items": items}
-                    if start + len(items) < p.total:
+                    if cad == "missing":  # the cursor is the last id shown
+                        if len(items) < len(p.items) or p.next_cursor:
+                            entry["next_cursor"] = str(p.items[len(items) - 1].id)
+                    elif start + len(items) < p.total:
                         entry["next_cursor"] = str(start + len(items))
                     if p.suggested:
                         entry["suggested"] = [

@@ -100,6 +100,7 @@ class ExportCount(BaseModel):
     parts: int
     files: int
     bytes: int
+    sourced: int = Field(description="How many of the files came from another site")
 
 
 class LibraryImportIn(_In):

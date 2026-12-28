@@ -497,6 +497,10 @@ _EXEMPT: dict[str, str] = {
         tasks.printing:send_to_printer
         tasks.relocate:relocate_all_models
     """,
+    "an upload under the same name replaces the file, as it always did; with other bytes "
+    "goes only the pack's note about the old ones, no file or part": """
+        services.hardware_cad:upload
+    """,
     "processing a stored or new file: adds, and replaces only its own output": """
         services.hardware_cad:queue
         services.part_holes:_queue

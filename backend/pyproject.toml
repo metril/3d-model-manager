@@ -63,6 +63,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "aiosmtpd>=1.4.6",
+    "jsonschema>=4.26.0",
     "pytest",
     "pytest-asyncio",
     "pytest-split",

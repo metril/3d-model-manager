@@ -6676,7 +6676,8 @@
     "drawn": "In guides",
     "downloadAll": "All (zip)",
     "shapeStl": "Shape STL",
-    "simpleShape": "Shape STL: simple shape, no threads.",
+    "shapeStep": "Shape STEP",
+    "simpleShape": "Shape files: simple shape, no threads.",
     "downloadNamed": "Download {{name}}",
     "view3d": "3D view",
     "useInGuides": "Use in guides",
@@ -6905,6 +6906,8 @@
       "countParts_other": "{{count, number}} parts",
       "countFiles_one": "{{count, number}} file",
       "countFiles_other": "{{count, number}} files",
+      "sourced_one": "{{count, number}} file came from another site.",
+      "sourced_other": "{{count, number}} files came from another site.",
       "tickGroup": "Tick all of {{name}} for export"
     }
   }

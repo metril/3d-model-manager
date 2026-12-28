@@ -13,6 +13,7 @@ import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from sqlalchemy import BigInteger, and_, func, literal, or_, select, true
 from sqlalchemy.dialects.postgresql import ARRAY
@@ -51,6 +52,19 @@ _TARGETS = {
 }
 _FREE_OWN = ("label", "size", "material", "finish")
 _FORMULA = ("=", "+", "-", "@")
+# Written where a file has no licence of its own, so that it is not read as under the pack's.
+UNSTATED = [{"name": "unstated", "title": "Licence not stated"}]
+
+
+def licence_name(text: str) -> str:
+    """A name the Data Package standard takes, for a licence said in words."""
+    name = re.sub(r"[^a-zA-Z0-9._-]+", "-", text).strip("-") or "other"
+    return "other" if name.lower() == "unstated" and name != text else name
+
+
+def _licence(text: str) -> dict:
+    name = licence_name(text)
+    return {"name": name} if name == text else {"name": name, "title": text}
 
 
 def _cell(value: Any) -> str:
@@ -132,19 +146,18 @@ class _Export:
         self.kinds: set[str] = set()
         self.packs: set[str] = set()
         self.plain = False  # an entry of no pack
+        self.meta: dict[str, dict] = {}  # pack: its descriptor
+        self.by_pack: dict[tuple, list | None] = {}  # (entry, maker, pack): its licences
 
     def batch(self, items: list[HardwareItem]) -> None:
         ids = [i.id for i in items]
         links: dict[tuple[int, int | None], HardwarePackEntry] = {}
         stmt = select(HardwarePackEntry).where(any_of(HardwarePackEntry.hardware_id, ids))
+        self.by_pack = {}
         for link in self.session.scalars(stmt.order_by(HardwarePackEntry.id)):
             links.setdefault((link.hardware_id, link.source_id), link)
-        meta = {
-            p.name: p.descriptor
-            for p in self.session.scalars(
-                select(HardwarePack).where(HardwarePack.name.in_({x.pack for x in links.values()}))
-            )
-        }
+            self.by_pack[link.hardware_id, link.source_id, link.pack] = link.licenses
+        packs = {x.pack for x in links.values()}
         files: dict[tuple[int, int | None], list] = {}
         if self.files_wanted != "none":
             stmt = (
@@ -156,6 +169,13 @@ class _Export:
             )
             for file, fmt, packed in self.session.execute(stmt):
                 files.setdefault((file.hardware_id, file.source_id), []).append((file, fmt, packed))
+                if packed:
+                    packs.add(packed.pack)
+        if new := packs - self.meta.keys():
+            stmt = select(HardwarePack).where(HardwarePack.name.in_(new))
+            found = {p.name: p.descriptor for p in self.session.scalars(stmt)}
+            self.meta |= {name: found.get(name) or {} for name in new}
+        meta = self.meta
         for item in items:
             self.entry(item, links, meta, files)
 
@@ -211,6 +231,19 @@ class _Export:
                 group = self.groups[key] = _Group(self.folder, number, licenses, sources, free)
             group.add(row)
 
+    def licences(self, item, holder, file, packed) -> list:
+        """The file's own; else, for a pack's file, what that pack said of it."""
+        if packed and packed.licenses:
+            return packed.licenses
+        if file.license:
+            return [_licence(file.license)]
+        if packed:
+            source_id = None if holder is item else holder.id
+            found = self.by_pack.get((item.id, source_id, packed.pack))
+            if found := found or self.meta[packed.pack].get("licenses"):
+                return found
+        return UNSTATED
+
     def named(self, prefix: str, item: HardwareItem, holder, found: list | None) -> dict:
         drawn, others = None, []
         for file, fmt, packed in found or []:
@@ -230,8 +263,10 @@ class _Export:
                 "bytes": file.size,
                 "hash": f"sha256:{sha.hexdigest()}",
             }
-            if packed and packed.licenses:
-                resource["licenses"] = packed.licenses
+            resource["licenses"] = self.licences(item, holder, file, packed)
+            if file.source_url:
+                host = urlsplit(file.source_url).hostname
+                resource["sources"] = [{"title": host, "path": file.source_url}]
             pose = holder.cad_pose if holder.cad_file_id == file.id else None
             if pose and pose.get("by") in ("person", "pack"):
                 resource["part:pose"] = {k: pose[k] for k in ("unit", "rotation", "seat")}
@@ -387,13 +422,17 @@ def selection(wanted: ExportIn, user_id: int) -> list:
 
 async def count(db: AsyncSession, where: list, files: str) -> ExportCount:
     parts = await db.scalar(select(func.count()).select_from(HardwareItem).where(*where))
-    number, size = 0, 0
+    number, size, sourced = 0, 0, 0
     if files != "none":
         ids = select(HardwareItem.id).where(*where)
-        stmt = select(func.count(), func.coalesce(func.sum(HardwareFile.size), 0))
+        stmt = select(
+            func.count(),
+            func.coalesce(func.sum(HardwareFile.size), 0),
+            func.count(HardwareFile.source_url),
+        )
         stmt = stmt.where(HardwareFile.hardware_id.in_(ids), *_of(files))
-        number, size = (await db.execute(stmt)).one()
-    return ExportCount(parts=parts, files=number, bytes=size)
+        number, size, sourced = (await db.execute(stmt)).one()
+    return ExportCount(parts=parts, files=number, bytes=size, sourced=sourced)
 
 
 def build(settings: Settings, where: list, files: str = "all") -> Path:

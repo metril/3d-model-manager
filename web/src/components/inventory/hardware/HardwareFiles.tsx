@@ -18,6 +18,43 @@ import type { useUploads } from "./uploads";
 
 const DRAWABLE = /\.(stl|3mf|obj|step|stp|iges|igs)$/i;
 
+/** The host of a web address; nothing else is made a link. */
+function webHost(url: string | null | undefined) {
+  if (!url || !/^https?:\/\//i.test(url)) return null;
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return null;
+  }
+}
+
+/** What an older import stored may be anything. */
+function licenceNames(rows: unknown) {
+  if (!Array.isArray(rows)) return "";
+  return rows
+    .map((row: { title?: unknown; name?: unknown } | null) => row?.title || row?.name)
+    .filter((said) => typeof said === "string")
+    .join(", ");
+}
+
+/** Where a file came from and its licence. */
+function Credit({ file }: { file: HardwareFile }) {
+  const host = webHost(file.source_url);
+  const license = file.license || licenceNames(file.licenses);
+  if (!host && !license) return null;
+  return (
+    <span className="text-xs break-words text-muted-foreground">
+      {host && (
+        <a href={file.source_url!} target="_blank" rel="noopener noreferrer" className="rounded-sm underline underline-offset-2 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
+          {host}
+        </a>
+      )}
+      {host && license && " · "}
+      {license}
+    </span>
+  );
+}
+
 export function HardwareFiles({
   hardware,
   uploads,
@@ -62,13 +99,14 @@ export function HardwareFiles({
               </a>
             </Button>
           )}
-          {hardware.shape && (
-            <Button asChild variant="outline" size="sm" className="w-[110px]">
-              <a href={`/api/hardware/${hardware.id}/shape.stl`} download aria-describedby="shape-note">
-                {t("hardwarePage.shapeStl")}
-              </a>
-            </Button>
-          )}
+          {hardware.shape &&
+            (["step", "stl"] as const).map((format) => (
+              <Button key={format} asChild variant="outline" size="sm" className="w-[110px]">
+                <a href={`/api/hardware/${hardware.id}/shape.${format}`} download aria-describedby="shape-note">
+                  {t(format === "step" ? "hardwarePage.shapeStep" : "hardwarePage.shapeStl")}
+                </a>
+              </Button>
+            ))}
         </div>
       </div>
       {hardware.shape && (
@@ -95,6 +133,7 @@ export function HardwareFiles({
                     .filter(Boolean)
                     .join(" · ")}
                 </span>
+                <Credit file={file} />
                 {state && (
                   <span role="status" className={cn("text-xs break-words", state === "failed" && "text-destructive")}>
                     {state === "pending" && t("hardwarePage.converting")}

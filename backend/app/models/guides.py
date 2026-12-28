@@ -259,6 +259,8 @@ class HardwareFile(Base):
     )
     name: Mapped[str] = mapped_column(Text, nullable=False)
     kind: Mapped[str] = mapped_column(String(10), nullable=False)  # cad|document|image|other
+    source_url: Mapped[str | None] = mapped_column(Text)  # where it came from (http/https)
+    license: Mapped[str | None] = mapped_column(Text)
     size: Mapped[int] = mapped_column(BigInteger, nullable=False)
     added_by_user_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL")

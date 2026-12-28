@@ -96,7 +96,7 @@ class Cache:
             media = str(declared.get("mediatype", ""))
             if kind == "other" and media.split("/")[0] == "image":
                 kind = "image"
-            licenses = declared.get("licenses")
+            licenses = safety.credits(declared.get("licenses"))
             out.append(
                 {
                     **found,
@@ -106,7 +106,9 @@ class Cache:
                     "role": one["role"],
                     "kind": kind,
                     "draw": False,
-                    "licenses": licenses if isinstance(licenses, list) else None,
+                    "licenses": licenses,
+                    "license": _license(licenses),
+                    "source_url": _source_url(declared.get("sources")),
                     "pose": _pose(declared.get("part:pose")),
                 }
             )
@@ -116,6 +118,34 @@ class Cache:
             if mine:
                 mine[0]["draw"] = True
         return out, notes
+
+
+def _license(licenses: list | None) -> str | None:
+    """The one licence a file names, if it names one; in the words it was said
+    in where the app's export made the name from them."""
+    from app.schemas.hardware import FileCreditIn
+    from app.services.hardware_export import licence_name
+
+    if not licenses or len(licenses) != 1:
+        return None
+    name, title = licenses[0].get("name"), licenses[0].get("title")
+    if name == "unstated":
+        return None
+    said = title if title and name == licence_name(title) else name
+    with contextlib.suppress(ValueError):
+        return FileCreditIn.model_validate({"license": said}).license
+    return None
+
+
+def _source_url(value) -> str | None:
+    from app.schemas.hardware import FileCreditIn
+
+    for one in value if isinstance(value, list) else []:
+        path = one.get("path") if isinstance(one, dict) else None
+        with contextlib.suppress(ValueError):
+            if found := FileCreditIn.model_validate({"source_url": path}).source_url:
+                return found
+    return None
 
 
 def _pose(value) -> dict | None:

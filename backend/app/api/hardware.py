@@ -265,12 +265,16 @@ async def put_hardware_file(
     name: str,
     request: Request,
     source_id: int | None = None,
+    source_url: str | None = None,
+    license: str | None = None,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_session),
 ):
     viewer = (ctx.user.id, ctx.is_admin)
-    return await hardware_cad.upload(db, settings, viewer, hardware_id, name, request, source_id)
+    return await hardware_cad.upload(
+        db, settings, viewer, hardware_id, name, request, source_id, source_url, license
+    )
 
 
 @router.get("/hardware/{hardware_id}/files.zip")

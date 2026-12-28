@@ -77,6 +77,7 @@ from app.services import (
     layout,
 )
 from app.services.assemblies import ValidationOpError, parse_body
+from app.services.hardware_import import safety
 from app.services.library import OpError
 from app.services.mcp_guard import deny_over_mcp
 
@@ -353,7 +354,7 @@ async def listed(
     )
     for f, licenses in await db.execute(stmt):
         entry = HardwareFileOut.model_validate(f, from_attributes=True)
-        entry.licenses = licenses
+        entry.licenses = safety.credits(licenses)
         files.setdefault(f.hardware_id, []).append(entry)
     holders = [*rows, *(s for r in rows for s in r.sources)]
     ids = {h.cad_by_user_id for h in holders if h.cad_by_user_id is not None}
@@ -379,7 +380,7 @@ async def _packs(db: AsyncSession, ids: list[int]) -> dict[int, list[PackRef]]:
     for row, meta in await db.execute(stmt):
         meta = meta or {}
         text = lambda k: meta.get(k) if isinstance(meta.get(k), str) else None  # noqa: B023,E731
-        listed_ = lambda k: meta.get(k) if isinstance(meta.get(k), list) else None  # noqa: B023,E731
+        listed_ = lambda k: safety.credits(meta.get(k))  # noqa: B023,E731
         out_.setdefault(row.hardware_id, []).append(
             PackRef(
                 name=row.pack,
@@ -552,6 +553,7 @@ class Filters:
     length_to: float | None = None
     max_outside_diameter: float | None = None
     in_stock_of: int | None = None  # a user id
+    cad_missing: bool = False  # no CAD file on the entry or a maker
 
     def where(self) -> list:
         spec = HardwareItem.spec
@@ -578,6 +580,11 @@ class Filters:
                 HardwareStock.user_id == self.in_stock_of, HardwareStock.quantity > 0
             )
             out.append(HardwareItem.id.in_(mine))
+        if self.cad_missing:
+            cad = select(HardwareFile.id).where(
+                HardwareFile.hardware_id == HardwareItem.id, HardwareFile.kind == "cad"
+            )
+            out.append(~cad.exists())
         return out
 
 
@@ -774,6 +781,8 @@ async def _offered(
     db: AsyncSession, q: str | None, total: int, category: str | None, filters: Filters
 ) -> tuple[list[HardwareSuggestion], dict | None]:
     """``suggested`` and ``understood`` of a first page."""
+    if filters.cad_missing:  # only entries lack a file: nothing is suggested beside them
+        return [], None
     if q and filters.in_stock_of is None:
         found, understood = _in_tables(q)
         return await _unheld(db, found), None if found else understood or None
@@ -793,6 +802,7 @@ async def _page(
     viewer: tuple[int, bool] | None,
     group: str | None = None,
     sort: str | None = None,
+    after: int = 0,
 ) -> HardwarePage:
     where, order = matching(q, category, kind, filters)
     if group is not None:
@@ -802,13 +812,22 @@ async def _page(
         order = [length, HardwareItem.sort_key, HardwareItem.id]
     total = await db.scalar(select(func.count()).select_from(HardwareItem).where(*where))
     stmt = select(HardwareItem).where(*where).order_by(*order).offset(start).limit(page_size)
+    if filters.cad_missing:
+        # Files arrive between two pages, so the next one starts after an id, not at a count.
+        stmt = select(HardwareItem).where(*where, HardwareItem.id > after)
+        stmt = stmt.order_by(HardwareItem.id).offset(start).limit(page_size + 1)
     rows = list(await db.scalars(stmt))
+    more = len(rows) > page_size
+    rows = rows[:page_size]
     page = HardwarePage(
         items=await listed(db, rows, viewer),
         total=total,
         print_allowance=hardware_dimensions.PRINT_ALLOWANCE,
     )
-    if start + len(rows) < total:
+    if filters.cad_missing:
+        if more:
+            page.next_cursor = str(rows[-1].id)
+    elif start + len(rows) < total:
         page.next_cursor = str(start + len(rows))
     if start == 0 and group is None:
         page.suggested, page.understood = await _offered(db, q, total, category, filters)
@@ -844,12 +863,16 @@ async def search_many(
     if group is not None and "\x00" in group:
         raise OpError(422, "invalid", "group must be plain text")
     start = (page - 1) * page_size
+    after = 0
     if cursor is not None:
-        if len(queries) != 1 or not (cursor.isdecimal() and len(cursor) <= 9):
+        longest = 18 if filters.cad_missing else 9
+        if len(queries) != 1 or not (cursor.isdecimal() and len(cursor) <= longest):
             raise OpError(422, "invalid", "cursor: a next_cursor, with its one q")
         start = int(cursor)
+        if filters.cad_missing:
+            start, after = 0, start
     return [
-        await _page(db, q, category, kind, filters, start, page_size, viewer, group, sort)
+        await _page(db, q, category, kind, filters, start, page_size, viewer, group, sort, after)
         for q in queries
     ]
 

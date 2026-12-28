@@ -234,7 +234,7 @@ async def test_export_with_a_key(client, member):  # noqa: F811
     group = {"category": "screw", "key": "socket|M3", "mine": False}
     key = await mint(member, "library")
     r = await export(client, {"groups": [group], "count": True}, url, headers=key)
-    assert r.json() == {"parts": 2, "files": 0, "bytes": 0}
+    assert r.json() == {"parts": 2, "files": 0, "bytes": 0, "sourced": 0}
     body = {"ids": (await ids_of(member))[:1], "files": True}
     assert rows_of((await export(client, body, url, headers=key)).content) == 1
     r = await client.get(url, params={"files": "cad"}, headers=key)

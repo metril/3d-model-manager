@@ -278,6 +278,7 @@ def _compare_batch(session, row, who, reader, cache, pack, batch, done, keys) ->
         wanted = candidate["source"]
         maker = hardware.maker_key(wanted["brand"], wanted["part_number"]) if wanted else ""
         planned = compare.plan(existing, who, candidate)
+        found.notes += planned.get("notes", [])
         item, source = compare.target(existing, candidate)
         adds = bool(planned["source"] or planned["fill"] or planned["files"])
         first = (candidate["key"], maker) not in seen
@@ -655,6 +656,9 @@ def _apply_rows(session, settings, job, who, found, rows, spooled, options):
                 reindex.add(item.id)
                 touched[item.id] = item
         for f in candidate["files"]:
+            if _fill_credit(who, found, item, source, f, planned, this):
+                changed.add(item.id)
+                touched[item.id] = item
             if f["name"] in planned["files"] and f.get("hash") in spooled:
                 holder = compare.holder_of(f, item, source, item.cad_file_id is not None)
                 if holder is not None and who.may_edit(holder):
@@ -790,6 +794,8 @@ def _add_file(session, settings, who, job, item, holder, f, spooled, made) -> No
         blob_hash=f["hash"],
         size=f["size"],
         kind=f["kind"],
+        source_url=f.get("source_url"),
+        license=f.get("license"),
         added_by_user_id=who.user_id,
     )
     session.add(file)
@@ -802,6 +808,25 @@ def _add_file(session, settings, who, job, item, holder, f, spooled, made) -> No
         holder.cad_by_user_id, holder.cad_state = who.user_id, "pending"
         file.cad_state = "pending"
         made["convert"].append((item.id, file.id, f["hash"]))
+
+
+def _fill_credit(who, found, item, source, f, planned, made) -> bool:
+    """Source and licence for bytes already held, where the preview said so and
+    there is still none."""
+    stored = found.files.get(item.id, [])
+    if all(s.blob_hash != f.get("hash") for s in stored):
+        return False
+    have = compare.held(stored, f, item, source, item.cad_file_id is not None)
+    if not who.may_edit(compare.owner(have, item)):
+        return False
+    before = {}
+    for name, value in compare.unsaid(have, f, have.id in found.packed).items():
+        if f"{compare.SAID[name]} of {have.name}" in planned["fill"]:
+            before[name] = [getattr(have, name), value]
+            setattr(have, name, value)
+    if before:
+        made.setdefault("taken", []).append(["credit", have.id, before])
+    return bool(before)
 
 
 # -- undo -----------------------------------------------------------------

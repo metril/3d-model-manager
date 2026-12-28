@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 _IDENTITY = ("category", "spec", "key", "name", "standard", "pack_kind")
 _CAD = ("cad_file_id", "cad_name", "cad_by_user_id", "cad_state", "cad_pose", "cad_error")
-_MODELS = {"item": HardwareItem, "source": HardwareSource}
+_MODELS = {"item": HardwareItem, "source": HardwareSource, "credit": HardwareFile}
 
 
 def take(session, settings, who, pack, found, row, item, source, spooled, made) -> None:
@@ -122,14 +122,22 @@ def _replace(session, settings, who, pack, item, source, name, candidate, spoole
         blob_hash=old.blob_hash,
         size=old.size,
         kind=old.kind,
+        source_url=old.source_url,
+        license=old.license,
         added_by_user_id=old.added_by_user_id,
     )
     session.add(spare)
     credit = session.get(HardwarePackFile, old.id)
-    was = None if credit is None else [credit.pack, credit.licenses, credit.pose]
+    was = None
+    if credit is not None:
+        was = [credit.pack, credit.licenses, credit.pose, credit.import_id]
+        session.flush()
+        kept_by = dict(zip(("pack", "licenses", "pose", "import_id"), was, strict=True))
+        session.add(HardwarePackFile(file_id=spare.id, **kept_by))
     drawn = {k: getattr(holder, k) for k in _CAD}
     old.blob_hash, old.size, old.added_by_user_id = f["hash"], f["size"], who.user_id
     old.kind, old.cad_error = f["kind"], None
+    old.source_url, old.license = f.get("source_url"), f.get("license")
     if credit is None:
         credit = HardwarePackFile(file_id=old.id)
         session.add(credit)
@@ -142,7 +150,9 @@ def _replace(session, settings, who, pack, item, source, name, candidate, spoole
         made["convert"].append((item.id, old.id, f["hash"]))
     session.flush()
     kind = "item" if holder is item else "source"
-    made["taken"].append(["file", old.id, [spare.id, f["hash"], was, kind, holder.id, drawn]])
+    left = _said(old, credit)
+    before = [spare.id, f["hash"], was, kind, holder.id, drawn, left]
+    made["taken"].append(["file", old.id, before])
     return True
 
 
@@ -152,7 +162,8 @@ def untake(session: Session, taken: list, data: dict) -> dict[str, str]:
     kept: dict[str, str] = {}
     for what, holder_id, before in reversed(taken):
         if what == "file":
-            _put_back(session, holder_id, *before)
+            if why := _put_back(session, holder_id, *before):
+                kept[f"file {session.get(HardwareFile, holder_id).name}"] = why
             continue
         holder = session.get(_MODELS[what], holder_id, with_for_update=True, populate_existing=True)
         if holder is None:
@@ -192,20 +203,40 @@ def _stays(session, item: HardwareItem, before: dict) -> str | None:
     return None
 
 
-def _put_back(session, file_id, spare_id, new_hash, credit_was, kind, holder_id, drawn) -> None:
+def _said(file: HardwareFile, credit: HardwarePackFile | None) -> list:
+    """What is said of a file, to see whether someone has said otherwise since."""
+    packed = None if credit is None else [credit.pack, credit.licenses, credit.pose]
+    return [file.source_url, file.license, packed]
+
+
+def _put_back(
+    session, file_id, spare_id, new_hash, credit_was, kind, holder_id, drawn, left=None
+) -> str | None:
     file = session.get(HardwareFile, file_id, with_for_update=True)
     spare = session.get(HardwareFile, spare_id)
     if file is None or spare is None or file.blob_hash != new_hash:
-        return  # replaced or removed since
+        return None  # replaced or removed since
+    credit = session.get(HardwarePackFile, file_id)
+    if left is not None:
+        now = _said(file, credit)
+        if credit is None:  # a lost credit row is made again
+            now[2] = left[2]
+        if now != left:
+            return "changed since: kept"
     holder = session.get(_MODELS[kind], holder_id, with_for_update=True, populate_existing=True)
     file.blob_hash, file.size, file.kind = spare.blob_hash, spare.size, spare.kind
     file.added_by_user_id, file.cad_state = spare.added_by_user_id, None
+    file.source_url, file.license = spare.source_url, spare.license
     session.delete(spare)
-    credit = session.get(HardwarePackFile, file_id)
     if credit is not None and credit_was is None:
         session.delete(credit)
-    elif credit is not None:
-        credit.pack, credit.licenses, credit.pose = credit_was
+    elif credit_was is not None:
+        if credit is None:
+            credit = HardwarePackFile(file_id=file_id)
+            session.add(credit)
+        credit.pack, credit.licenses, credit.pose = credit_was[:3]
+        if len(credit_was) > 3:  # an import applied before this was noted has three
+            credit.import_id = credit_was[3]
     if holder is not None and holder.cad_file_id == file_id:
         for k, v in drawn.items():
             setattr(holder, k, v)

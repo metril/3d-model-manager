@@ -23,11 +23,11 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings, get_settings
-from app.models import HardwareFile, HardwareItem, HardwareSource
+from app.models import HardwareFile, HardwareItem, HardwarePackFile, HardwareSource
 from app.models.enums import BlobKind
 from app.models.library import Blob
 from app.pipeline import hardware_cad as cad
-from app.schemas.hardware import CadPoseIn, HardwareOut
+from app.schemas.hardware import CadPoseIn, FileCreditIn, HardwareOut
 from app.services import (
     hardware,
     hardware_build,
@@ -193,9 +193,15 @@ async def upload(
     name: str,
     request: Request,
     source_id: int | None = None,
+    source_url: str | None = None,
+    license: str | None = None,
 ) -> HardwareOut:
     """The raw body becomes a file of the entry, or of one of its makers; the
-    same name replaces. The first one that can be drawn is converted."""
+    same name replaces. The first one that can be drawn is converted.
+    ``source_url`` and ``license`` left out: kept with the same bytes, gone with
+    others."""
+    given = {"source_url": source_url, "license": license}
+    said = parse_body(FileCreditIn, {k: v for k, v in given.items() if v is not None})
     # Fail before reading the body; no lock is held while it streams.
     await check(db, viewer, hardware_id, name, source_id)
     kind, fmt = layout.infer_blob_kind_format(name)
@@ -234,6 +240,18 @@ async def upload(
         if file is None:
             file = HardwareFile(hardware_id=hardware_id, source_id=source_id, name=name)
             db.add(file)
+        same = file.blob_hash == blob_hash
+        if not same:
+            file.source_url, file.license = said.source_url, said.license
+        else:
+            file.source_url = said.source_url or file.source_url
+            file.license = said.license or file.license
+        # What a pack said of its file does not hold for other bytes.
+        credit = await db.get(HardwarePackFile, file.id) if file.id else None
+        if credit is not None and not same:
+            await db.delete(credit)
+        elif credit is not None and said.license:
+            credit.licenses = None
         file.blob_hash, file.size, file.added_by_user_id = blob_hash, size, viewer[0]
         file.kind = _KINDS.get(kind, "other")
         # New bytes: what was said of the old ones is gone, a choice of it stays.

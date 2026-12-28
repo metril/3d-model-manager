@@ -115,6 +115,9 @@ export function ExportDialog({
                 ].join(" · ")
               : t("hardwareImport.export.counting")}
         </p>
+        <p className="min-h-5 text-sm text-muted-foreground">
+          {found?.sourced ? t("hardwareImport.export.sourced", { count: found.sourced }) : ""}
+        </p>
         <p role="alert" className="min-h-5 text-destructive">
           {error || count.error ? failure(error ?? count.error, t("hardwareImport.export.failed")) : ""}
         </p>
