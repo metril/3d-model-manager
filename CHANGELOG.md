@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.51.0](https://github.com/metril/3d-model-manager/compare/v0.50.0...v0.51.0) (2026-12-28)
+
+
+### Features
+
+* clearer API key permissions, in any mix ([#517](https://github.com/metril/3d-model-manager/issues/517)) ([951c929](https://github.com/metril/3d-model-manager/commit/951c929727334fe7ef5ea54385b0ee4329e5ad5c))
+* delete several hardware parts or groups at once ([#516](https://github.com/metril/3d-model-manager/issues/516)) ([c58fc29](https://github.com/metril/3d-model-manager/commit/c58fc292c46a7f247bbf8181dc5181b1010f85bc))
+
 ## [0.50.0](https://github.com/metril/3d-model-manager/compare/v0.49.0...v0.50.0) (2026-12-28)
 
 
