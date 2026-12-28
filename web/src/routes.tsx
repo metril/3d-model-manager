@@ -429,6 +429,15 @@ const inventoryMaterialsRoute = createRoute({
   component: lazyRouteComponent(() => import("@/pages/MaterialsPage"), "MaterialsPage"),
 });
 
+const inventoryHardwareRoute = createRoute({
+  getParentRoute: () => authenticatedRoute,
+  path: "/inventory/hardware",
+  validateSearch: (search: Record<string, unknown>): { tab?: string } => ({
+    tab: typeof search.tab === "string" ? search.tab : undefined,
+  }),
+  component: lazyRouteComponent(() => import("@/pages/HardwarePage"), "HardwarePage"),
+});
+
 const inventoryProfilesRoute = createRoute({
   getParentRoute: () => authenticatedRoute,
   path: "/inventory/profiles",
@@ -523,6 +532,7 @@ export const routeTree = rootRoute.addChildren([
     scanLocationRoute,
     inventoryMaterialsRoute,
     inventoryProfilesRoute,
+    inventoryHardwareRoute,
     profileEditorRoute,
     systemJobsRoute,
     systemFinanceRoute,

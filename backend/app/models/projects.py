@@ -86,6 +86,14 @@ class ProjectItem(Base):
     plate: Mapped[int | None] = mapped_column(Integer)
     # Parts: target print count. Purchased: quantity needed.
     quantity: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("1"))
+    # Purchased only: the catalogue entry it is, which stock is matched by.
+    hardware_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("hardware_items.id", ondelete="SET NULL")
+    )
+    # Purchased only: this maker only.
+    source_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("hardware_sources.id", ondelete="SET NULL")
+    )
     # Purchased only: how many are in hand.
     acquired: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
     unit_cost: Mapped[float | None] = mapped_column(Numeric(12, 2))

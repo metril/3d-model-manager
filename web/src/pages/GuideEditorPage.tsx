@@ -47,6 +47,7 @@ import {
   EMPTY_DRAFT,
   fromOutline,
   historyReducer,
+  itemLabel,
   itemName,
   liveStep,
   newHistory,
@@ -512,7 +513,7 @@ function Editor({
       part: (id) => d.parts.find((p) => p.id === id)?.name ?? id,
       item: (id) => {
         const item = d.items.find((i) => i.id === id);
-        return item ? itemName(item) : id;
+        return item ? itemLabel(item) : id;
       },
       component: (id) => components.find((c) => c.id === id)?.name ?? id,
     });

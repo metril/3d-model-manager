@@ -830,21 +830,15 @@ def _read_one(session: Session, settings, file_id: int) -> bool:
     file = session.get(File, file_id)
     if file is None:
         return True
-    if session.scalar(select(FilePart.id).where(FilePart.file_id == file_id).limit(1)):
-        file_parts.mark_read_sync(session, file_id)
-        return True
-    wanted = (file.source_meta or {}).get("sliced_from") or {}
+    # Recorded lines stay; reading again only adds their objects' ids, by name.
+    recorded = session.scalar(select(FilePart.id).where(FilePart.file_id == file_id).limit(1))
+    wanted = {} if recorded else (file.source_meta or {}).get("sliced_from") or {}
     source = session.get(File, wanted["file_id"]) if wanted.get("file_id") else None
     if source is not None and source.blob_hash != wanted.get("blob_hash"):
         file_parts.mark_read_sync(session, file_id)  # replaced since: not what was sliced
         return True
     # counted before it starts: a worker killed mid-read must not be fed it for ever
-    tries = file.plate_parts_tries or 0
-    if tries >= file_parts.MAX_TRIES:
-        why = f"not read after {tries} tries: the worker stopped, or the file could not be fetched"
-        file_parts.mark_read_sync(session, file_id, why)
-        return True
-    file.plate_parts_tries = tries + 1
+    file.plate_parts_tries = (file.plate_parts_tries or 0) + 1
     session.commit()
     with tempfile.TemporaryDirectory() as tmp:
         path = derivatives.fetch_blob_to_temp(

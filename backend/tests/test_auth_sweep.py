@@ -121,6 +121,8 @@ _PATH_PARAM_VALUES = {
     "hardware_id": "1",
     "comment_id": "1",
     "build_id": "1",
+    "source_id": "1",
+    "stock_id": "1",
     # Q10: Obico detection events + one-shot snapshot nonce.
     "detection_id": "1",
     "nonce": "n",

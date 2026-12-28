@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import re
 import zipfile
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -177,15 +177,21 @@ def _plan_parts(
     problem."""
     try:
         plates, _ = print_name.read_plates(path)
-        printed = print_name.pick_plate(plates, _printed_plate(path, options)) or []
+        printed = print_name.names(
+            print_name.pick_plate(plates, _printed_plate(path, options)) or []
+        )
         opened = sess.files if sess else ()
         names = file_parts.names_sync(s, target[1].id, opened)
         counts = print_name.part_counts(printed)
         _, folder = file_parts.plan_sync(s, target[1].id, counts, opened, filename, names)
         links = [
-            replace(link, plate=plate)
-            for plate, live in sorted(plates)
-            for link in names.links(print_name.part_counts(live))
+            link
+            for plate, live in sorted(plates, key=lambda p: p[0])
+            for link in file_parts.with_ids(
+                names.links(print_name.part_counts(print_name.names(live))),
+                plate,
+                print_name.object_ids(live),
+            )
         ]
         return links, folder
     except Exception:  # noqa: BLE001
@@ -281,6 +287,7 @@ def _enqueue(
     blob = s.get(Blob, file.blob_hash) if file else None
     if blob is None or blob.format != BlobFormat.GCODE_3MF:
         return None  # not a sliced file: library only, nothing printable to queue
+    file_parts.retry(file)
     mode = cfg.mode
     if cfg.internal:
         mode = VirtualPrinterMode.REVIEW  # an OrcaSlicer print always waits for approval

@@ -229,6 +229,13 @@ async def _built(w) -> tuple[str, int]:
     return url, out["id"]
 
 
+@case("POST", "/api/hardware/{hardware_id}/sources")
+async def _maker(w, f):
+    spec = {"category": "nut", "style": "hex", "thread": "M3"}
+    r = await w.ok(await w.api.post("/api/hardware", json={"items": [{"spec": spec}]}))
+    return f"/api/hardware/{r['results'][0]['item']['id']}/sources", {"json": {"brand": "Acme"}}
+
+
 @case("PUT", "/api/revisions/{revision_id}/guide/build")
 async def _copies(w, f):
     return (await _built(w))[0], {"json": {"copies": 5}}

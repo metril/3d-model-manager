@@ -1350,6 +1350,7 @@ export type AppEvent =
   | GuideWarningsEvent
   | GuideCommentsEvent
   | HardwareUpdatedEvent
+  | HardwareStockEvent
   | GuideBuildEvent
   | QueueUpdatedEvent
   | PlatePartsReadEvent;
@@ -3435,12 +3436,137 @@ export interface HardwareOut {
   spec: HardwareSpec;
   name: string;
   standard: string | null;
-  brand: string | null;
-  part_number: string | null;
-  hole_mm: number | null;
   notes: string | null;
   added_by_ai: boolean;
   builtin: boolean;
+  /** Its makers. */
+  sources: HardwareSource[];
+  /** Own stock of exactly this entry; only in `GET /api/hardware`. */
+  mine?: number;
+}
+
+/** One maker's version of a catalogue entry. */
+export interface HardwareSource {
+  id: number;
+  /** May be empty. */
+  brand: string;
+  part_number: string | null;
+  hole_mm: number | null;
+  url: string | null;
+  notes: string | null;
+  created_by_user_id: number | null;
+}
+
+/** `POST|PATCH /api/hardware/{id}/sources[/{source_id}]`; a new one needs a brand or part number. */
+export interface HardwareSourceIn {
+  brand?: string | null;
+  part_number?: string | null;
+  hole_mm?: number | null;
+  url?: string | null;
+  notes?: string | null;
+}
+
+/** Part of what a person has that fits a need: one maker and material. */
+export interface HardwareHave {
+  /** `null`: maker not known. */
+  source: HardwareSource | null;
+  material: string | null;
+  quantity: number;
+}
+
+/** One maker's share of a person's stock of an entry. */
+export interface HardwareStockPart {
+  id: number;
+  /** `null`: maker not known. */
+  source: HardwareSource | null;
+  quantity: number;
+  unit_cost: number | null;
+  location: { id: number; name: string } | null;
+  notes: string | null;
+  updated_at: string;
+}
+
+/** A person's stock of one entry. */
+export interface HardwareStockOut {
+  hardware: HardwareOut;
+  /** The size: the same in every material and finish. */
+  base_key: string;
+  owner: { id: number; name: string };
+  can_edit: boolean;
+  /** Of the parts listed: with a place filter, that place's. */
+  total: number;
+  total_everywhere: number;
+  /** Of the size, in all materials and finishes. */
+  size_total: number;
+  parts: HardwareStockPart[];
+}
+
+export interface HardwareStockPage {
+  items: HardwareStockOut[];
+  next_cursor: string | null;
+  total: number;
+}
+
+/** Fields left out stay; `null` clears. */
+export interface HardwareStockPatchIn {
+  /** Sets the amount. Not together with `add`. */
+  quantity?: number;
+  /** Changes the amount; may be negative. */
+  add?: number;
+  unit_cost?: number | null;
+  location_id?: number | null;
+  notes?: string | null;
+}
+
+/** One of `hardware_id` or `spec`, and one of `quantity` or `add`. */
+export interface HardwareStockEntryIn extends HardwareStockPatchIn {
+  hardware_id?: number;
+  /** A typed size: its catalogue entry is added if there is none. */
+  spec?: HardwareSpec;
+  /** The maker; none: not known. Not with `spec`. */
+  source_id?: number | null;
+  /** In place of `source_id`; added to the entry if new. */
+  brand?: string | null;
+  part_number?: string | null;
+}
+
+export interface HardwareStockSaveIn {
+  entries: HardwareStockEntryIn[];
+}
+
+export interface HardwareStockResult {
+  index: number;
+  status: "saved" | "invalid";
+  /** The row in `stock.parts`. */
+  stock_id?: number | null;
+  stock?: HardwareStockOut | null;
+  error?: {
+    code:
+      | "invalid"
+      | "unknown_hardware"
+      | "unknown_source"
+      | "unknown_location"
+      | "below_zero"
+      | "duplicate";
+    message: string;
+  } | null;
+}
+
+export interface HardwareStockSaveOut {
+  results: HardwareStockResult[];
+}
+
+/** The 409 `not_enough` of Finish build. */
+export interface HardwareStockShort {
+  stock_id: number;
+  name: string;
+  have: number;
+  asked: number;
+}
+
+export interface HardwareStockEvent {
+  type: "hardware_stock.updated";
+  user_id: number;
 }
 
 export type GuideVector = [number, number, number];
@@ -3508,6 +3634,13 @@ export interface GuideItem {
   unit_cost?: number | null;
   url?: string | null;
   notes?: string | null;
+  /** This maker only; absent: any. */
+  source_id?: number | null;
+  /** Write only, in place of `source_id`. */
+  brand?: string | null;
+  part_number?: string | null;
+  /** Read only: the maker `source_id` names. */
+  source?: HardwareSource | null;
 }
 export interface GuideTool {
   id: string;
@@ -3687,6 +3820,26 @@ export interface GuideBuildItem {
   ticked: boolean;
   /** `null`: no price. */
   cost: number | null;
+  hardware_id: number | null;
+  /** The maker the line names. */
+  source: HardwareSource | null;
+  /** Named maker only: stock of an unknown maker, which does not count. */
+  unknown_maker: number;
+  /** All own stock that fits, by maker and material, whatever other lines take. */
+  have: HardwareHave[];
+  /** Sum of `have`; `null`: a custom item. */
+  have_total: number | null;
+  /** This line's share of it, so no part counts twice; `null`: a custom item. */
+  assigned: number | null;
+  to_buy: number;
+  /** The stock rows assigned: what Finish would take. */
+  assigned_stock: {
+    stock_id: number;
+    name: string;
+    source: HardwareSource | null;
+    material: string | null;
+    quantity: number;
+  }[];
 }
 
 export type UnpricedReason = "not_sliced" | "no_cost" | "no_price";
@@ -3730,10 +3883,28 @@ export interface GuideBuildFinishIn {
   /** As the build was read: the same finish sent again is answered as the first was. */
   started_at: string | null;
   copies: number;
-  take: never[];
+  /** Stock to lower, each `quantity > 0`; may be empty. */
+  take: { item_id?: string | null; stock_id: number; quantity: number }[];
 }
 
 export interface GuideBuildFinishOut {
   id: number;
   finished_at: string;
+  used: GuideBuildUsed[];
+}
+
+/** What a finished build took from stock. */
+export interface GuideBuildUsed {
+  item_id: string | null;
+  hardware_id: number;
+  name: string;
+  /** Empty: not known. */
+  maker: string;
+  quantity: number;
+}
+
+/** `GET .../guide/builds?cursor=&limit=`: own finished builds, newest first. */
+export interface GuideFinishedBuilds {
+  items: (GuideBuildFinishOut & { copies: number })[];
+  next_cursor: number | null;
 }

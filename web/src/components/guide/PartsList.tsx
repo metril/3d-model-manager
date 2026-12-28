@@ -1,15 +1,22 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
+import { DownloadIcon } from "lucide-react";
 
 import { useGuideBuild } from "@/api/guideBuild";
 import { useGuideProgress, useGuideTick } from "@/api/guides";
-import type { GuideOutline, GuideTickKind, ModelDetail } from "@/api/types";
+import type { GuideBuildItem, GuideOutline, GuideTickKind, ModelDetail } from "@/api/types";
 import { BuildBar } from "@/components/guide/BuildBar";
 import { BuildCostBlock } from "@/components/guide/BuildCostBlock";
 import { partComponents, showInScroller, stepsUsing } from "@/components/guide/guideParts";
+import { InStock } from "@/components/inventory/hardware/InStock";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { useGuideState } from "@/components/model-detail/dock/viewerState";
 import { ROW_LINE } from "@/components/ui/row-line";
+import { withMaker } from "@/lib/hardware";
 import { cn } from "@/lib/utils";
 
 /** Header and rows share it; all three tables, so they line up. Narrower than
@@ -23,6 +30,10 @@ interface Row {
   name: string;
   detail: ReactNode;
   quantity?: string;
+  /** A bought line's part of the build. */
+  bought?: GuideBuildItem;
+  /** Its unit, with the space before it. */
+  unit?: string;
 }
 
 /** Printed parts, bought items and tools, ticked as gathered. A printed part
@@ -44,6 +55,7 @@ export function PartsList({
   const tick = useGuideTick(guide.revision_id);
   const selected = useSyncExternalStore(playback.subscribe, () => playback.getSnapshot().selected);
   const [pickedId, setPickedId] = useState<string | null>(null);
+  const [toBuyOnly, setToBuyOnly] = useState(false);
   const matches = guide.parts.filter((p) => partComponents(p, components).some((id) => selected.includes(id)));
   // Keeps the chosen row when two parts share a component, and shows one
   // without any 3D match.
@@ -66,33 +78,64 @@ export function PartsList({
   }
 
   function show(kind: "part" | "item", id: string) {
+    // The row may be filtered away.
+    if (kind === "item") flushSync(() => setToBuyOnly(false));
     const row = root.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(`${kind}:${id}`)}"]`);
     if (!row) return;
     row.scrollIntoView({ block: "nearest" });
     row.focus({ preventScroll: true });
   }
 
+  const buyId = useId();
+  const bought = (id: string) => build?.items.find((b) => b.id === id);
   const copies = build?.copies ?? 1;
   const perCopy = (quantity: string) => (copies > 1 ? t("guideBuild.perCopy", { n: quantity }) : null);
   /** For all copies, once the build is read. */
   const amount = (needed: number | undefined, one: number) => Number((needed ?? one).toFixed(6));
 
-  function table(kind: GuideTickKind, title: string, heading: string, rows: Row[]) {
-    if (rows.length === 0) return null;
+  const stock = (item: GuideBuildItem, text: ReactNode) =>
+    item.have_total !== null && (
+      <InStock
+        have={item.have}
+        note={item.unknown_maker > 0 ? t("guideBuild.unknownMakerStock", { n: item.unknown_maker }) : undefined}
+      >
+        {text}
+      </InStock>
+    );
+  const nothing = <span className="sr-only">{t("guideBuild.noBuy")}</span>;
+  /** The column's number; a dash, read out in words, where none. */
+  const toBuy = (item: GuideBuildItem, unit: string) =>
+    item.to_buy > 0 ? (
+      `${amount(item.to_buy, 0)}${unit}`
+    ) : (
+      <>
+        <span aria-hidden>–</span>
+        {nothing}
+      </>
+    );
+
+  function table(kind: GuideTickKind, title: string, heading: string, rows: Row[], actions?: ReactNode, total = rows.length) {
+    if (total === 0) return null;
     // The third column of the narrowest panels: a part's count, else the quantity.
     const quantityAt = kind === "part" ? "hidden text-right @2xs:block" : "text-right";
-    const doneAt = kind === "part" ? "text-right" : "hidden @2xs:block";
+    const doneAt = kind === "part" ? "text-right" : "hidden text-right @2xs:block";
+    // In the state's column, as narrow as the numbers before it and beside them.
+    const buyAt = kind === "item" && "w-[4.5rem] text-right tabular-nums";
     return (
       <section className="min-w-0">
-        <h3 className="mb-1 text-sm font-semibold">{title}</h3>
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <h3 className="text-sm font-semibold">{title}</h3>
+          {actions}
+        </div>
         <div role="table" aria-label={title} className="text-sm">
           <div role="row" className={cn(COLUMNS, "border-b border-border px-1 pb-1 text-xs text-muted-foreground")}>
             <span role="columnheader" />
             <span role="columnheader">{heading}</span>
             <span role="columnheader" className={quantityAt}>{kind === "tool" ? "" : t("guidePage.qty")}</span>
-            <span role="columnheader" className={doneAt}>{kind === "part" ? t("guideBuild.done") : ""}</span>
-            <span role="columnheader" className="hidden @2xl:block">{kind === "part" ? t("guideBuild.state") : ""}</span>
+            <span role="columnheader" className={doneAt}>{kind === "part" ? t("guideBuild.done") : kind === "item" ? t("guideBuild.inStock") : ""}</span>
+            <span role="columnheader" className={cn("hidden @2xl:block", buyAt)}>{kind === "part" ? t("guideBuild.state") : kind === "item" ? t("guideBuild.toBuy") : ""}</span>
           </div>
+          {rows.length === 0 && <p className="px-1 py-2 text-muted-foreground">{t("guideBuild.noBuy")}</p>}
           {rows.map((row) => {
             const isOpen = kind === "part" && open?.id === row.id;
             const steps = isOpen ? stepsUsing(guide, open, components) : [];
@@ -140,8 +183,29 @@ export function PartsList({
                       )}
                     </span>
                     <span role="cell" className={cn(quantityAt, "tabular-nums")}>{row.quantity}</span>
-                    <span role="cell" className={cn(doneAt, "tabular-nums")}>{made && `${made.done}/${made.needed}`}</span>
-                    <span role="cell" className="hidden truncate @2xl:block">{kind === "part" && state}</span>
+                    <span role="cell" className={cn(doneAt, "tabular-nums")}>
+                      {made && `${made.done}/${made.needed}`}
+                      {row.bought && stock(row.bought, amount(row.bought.have_total ?? 0, 0))}
+                    </span>
+                    <span role="cell" className={cn("hidden truncate @2xl:block", buyAt)}>
+                      {kind === "part" && state}
+                      {row.bought && toBuy(row.bought, row.unit ?? "")}
+                    </span>
+                    {kind === "item" && (
+                      // Kept while the build is read, so that nothing moves.
+                      <span role="cell" className="col-start-2 -col-end-1 flex min-h-5 flex-wrap items-center gap-x-2 pb-1 text-xs font-medium @2xl:hidden">
+                        {row.bought && (
+                          <>
+                            <span className="@2xs:hidden">
+                              {stock(row.bought, t("guideBuild.nInStock", { n: amount(row.bought.have_total ?? 0, 0) }))}
+                            </span>
+                            {row.bought.to_buy > 0
+                              ? t("guideBuild.buy", { n: `${amount(row.bought.to_buy, 0)}${row.unit ?? ""}` })
+                              : nothing}
+                          </>
+                        )}
+                      </span>
+                    )}
                     {kind === "part" && (
                       // Two lines kept in the narrowest, where one may not do.
                       <span role="cell" className="col-start-2 -col-end-1 line-clamp-2 min-h-8 pb-1 text-xs font-medium @2xs:line-clamp-1 @2xs:min-h-4 @2xl:hidden">
@@ -195,12 +259,14 @@ export function PartsList({
         "item",
         t("guidePage.bought"),
         t("guidePage.item"),
-        guide.items.map((i) => {
+        guide.items.filter((i) => !toBuyOnly || (bought(i.id)?.to_buy ?? 0) > 0).map((i) => {
           const unit = i.unit ? ` ${i.unit}` : "";
           const one = perCopy(`${i.quantity}${unit}`);
           return {
             id: i.id,
-            name: i.name,
+            name: withMaker(i.name ?? i.id, i.source),
+            bought: bought(i.id),
+            unit,
             detail: (one || i.details || i.notes || i.url) && (
               <>
                 {[one, i.details, i.notes].filter(Boolean).join(" · ")}
@@ -211,9 +277,22 @@ export function PartsList({
                 )}
               </>
             ),
-            quantity: `${amount(build?.items.find((b) => b.id === i.id)?.needed, i.quantity)}${unit}`,
+            quantity: `${amount(bought(i.id)?.needed, i.quantity)}${unit}`,
           };
         }),
+        build && (
+          <div className="flex items-center gap-2">
+            <Label htmlFor={buyId} className="text-xs">{t("guideBuild.toBuyOnly")}</Label>
+            <Switch id={buyId} checked={toBuyOnly} onCheckedChange={setToBuyOnly} />
+            <Button asChild variant="outline" size="sm" className="w-[110px]">
+              <a href={`/api/revisions/${guide.revision_id}/guide/build/to-buy.csv`} download>
+                <DownloadIcon />
+                {t("guideBuild.buyCsv")}
+              </a>
+            </Button>
+          </div>
+        ),
+        guide.items.length,
       )}
       {table(
         "tool",

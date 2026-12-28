@@ -35,6 +35,7 @@ const RESYNC_KEYS = [
   "queue", "jobs", "models", "printers", "print-jobs",
   "archives", "spools", "imports", "scan", "revisions", "slice-job", "orcaslicer", "guide-progress", "guide-comments",
   "guide-warnings", "hardware", "guide-build",
+  "hardware-stock", "projects",
 ];
 
 export function EventsProvider({ children }: { children: ReactNode }) {
@@ -164,6 +165,14 @@ export function EventsProvider({ children }: { children: ReactNode }) {
           void queryClient.invalidateQueries({ queryKey: ["guide-build"] });
           // Open searches: those on screen are read again, the rest when opened.
           void queryClient.invalidateQueries({ queryKey: ["hardware"] });
+          return;
+        }
+
+        if (parsed.type === "hardware_stock.updated") {
+          // Anyone's: projects show their owner's stock. "hardware" has one's own counts.
+          for (const key of ["hardware-stock", "hardware", "guide-build", "projects"]) {
+            void queryClient.invalidateQueries({ queryKey: [key] });
+          }
           return;
         }
 

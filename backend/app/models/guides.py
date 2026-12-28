@@ -9,6 +9,7 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Computed,
     DateTime,
     Float,
     ForeignKey,
@@ -19,12 +20,13 @@ from sqlalchemy import (
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     false,
     func,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
 
@@ -113,13 +115,17 @@ class HardwareItem(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     key: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    # ``key`` without material and finish: what stock is matched by.
+    base_key: Mapped[str] = mapped_column(
+        Text,
+        Computed(r"regexp_replace(key, '\|(material|finish)=[^|]*', '', 'g')", persisted=True),
+        nullable=False,
+        index=True,
+    )
     category: Mapped[str] = mapped_column(String(20), nullable=False)
     spec: Mapped[dict] = mapped_column(JSONB, nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
     standard: Mapped[str | None] = mapped_column(String(40))
-    brand: Mapped[str | None] = mapped_column(String(128))
-    part_number: Mapped[str | None] = mapped_column(String(100))
-    hole_mm: Mapped[float | None] = mapped_column(Float)
     notes: Mapped[str | None] = mapped_column(Text)
     created_by_user_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL")
@@ -129,6 +135,77 @@ class HardwareItem(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class HardwareSource(Base):
+    """One maker's version of a catalogue entry."""
+
+    __tablename__ = "hardware_sources"
+    __table_args__ = (
+        UniqueConstraint("hardware_id", "maker_key", name="uq_hardware_sources_maker"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    hardware_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("hardware_items.id", ondelete="CASCADE"), nullable=False
+    )
+    brand: Mapped[str] = mapped_column(String(128), nullable=False, server_default=text("''"))
+    part_number: Mapped[str | None] = mapped_column(String(100))
+    # Brand and part number without case and extra spaces.
+    maker_key: Mapped[str] = mapped_column(Text, nullable=False)
+    hole_mm: Mapped[float | None] = mapped_column(Float)
+    url: Mapped[str | None] = mapped_column(Text)
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+# The database removes an entry's makers with it (ON DELETE CASCADE).
+HardwareItem.sources = relationship(
+    HardwareSource, lazy="selectin", order_by=HardwareSource.id, passive_deletes="all"
+)
+
+
+class HardwareStock(Base):
+    """How many of a catalogue entry one person has of one maker (none: not
+    known). 0 stays as a row."""
+
+    __tablename__ = "hardware_stock"
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id",
+            "hardware_id",
+            "source_id",
+            name="uq_hardware_stock_user_item",
+            postgresql_nulls_not_distinct=True,
+        ),
+        CheckConstraint("quantity >= 0", name="ck_hardware_stock_quantity"),
+        Index("ix_hardware_stock_hardware_id", "hardware_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    hardware_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("hardware_items.id", ondelete="RESTRICT"), nullable=False
+    )
+    source_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("hardware_sources.id", ondelete="RESTRICT"), index=True
+    )
+    quantity: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    unit_cost: Mapped[Decimal | None] = mapped_column(Numeric)
+    location_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("storage_locations.id", ondelete="SET NULL")
+    )
+    notes: Mapped[str | None] = mapped_column(String(500))
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

@@ -33,7 +33,15 @@ from app.schemas.guides import (
     OpenCommentPage,
 )
 from app.schemas.hardware import Category, HardwareAddIn, HardwareAddOut, HardwarePage
-from app.services import guide_builds, guide_comments, guides, hardware, step_views
+from app.schemas.hardware_stock import StockPage, StockSaveIn, StockSaveOut
+from app.services import (
+    guide_builds,
+    guide_comments,
+    guides,
+    hardware,
+    hardware_stock,
+    step_views,
+)
 from app.services.ext_openapi import errors
 from app.services.http_names import content_disposition_attachment
 from app.services.key_auth import KeyAuth, require_key
@@ -368,9 +376,97 @@ async def add_hardware(request: Request, db: DB, settings: Config, key: Inventor
     return await hardware.add(db, settings, user_id, await read_body(request))
 
 
+def _stocking(auth: KeyAuth) -> None:
+    if "inventory" not in (auth.key.scopes or []):
+        raise OpError(403, "missing_scope", "missing scope: inventory")
+
+
+_STOCK_ERRORS = errors({403: "The key needs the library and inventory scopes."})
+
+
+@router.get(
+    "/hardware-stock",
+    response_model=StockPage,
+    summary="List hardware stock",
+    description="How many of each catalogue part people have. The key needs both the library "
+    "and the inventory scope.",
+    response_description="One page of stock.",
+    responses=_STOCK_ERRORS,
+)
+async def list_hardware_stock(
+    db: DB,
+    key: InventoryKey,
+    owner: Annotated[str, Query(description="me, all or a user id.")] = "me",
+    q: Annotated[str | None, Query(description="Search text, such as m3 8.")] = None,
+    category: Annotated[Category | None, Query(description="Only this category.")] = None,
+    location_id: Annotated[int | None, Query(description="Only this storage place.")] = None,
+    cursor: Annotated[str | None, Query(description="next_cursor of the last page.")] = None,
+    limit: Annotated[int, Query(description="Rows per page, up to 200.")] = 50,
+):
+    actor, auth = key
+    _stocking(auth)
+    user_id, may = actor.user_id, auth.may_write("inventory")
+    return await hardware_stock.page(
+        db,
+        user_id,
+        lambda owner_id: may and owner_id == user_id,
+        owner=owner,
+        q=q,
+        category=category,
+        location_id=location_id,
+        cursor=cursor,
+        limit=limit,
+    )
+
+
+@router.post(
+    "/hardware-stock",
+    response_model=StockSaveOut,
+    summary="Save hardware stock",
+    description="Sets (quantity) or changes (add) the key owner's own amounts. A part is named "
+    "by hardware_id or by spec, which adds it to the catalogue. Each entry answers saved or "
+    "invalid. The key needs both the library and the inventory scope.",
+    response_description="One result per entry.",
+    responses=_STOCK_ERRORS,
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {
+                    "schema": {},
+                    "example": {"entries": [{"hardware_id": 1, "add": 100}]},
+                }
+            },
+        }
+    },
+)
+async def save_hardware_stock(request: Request, db: DB, settings: Config, key: InventoryKey):
+    actor, auth = key
+    _stocking(auth)
+    if not auth.may_write("inventory"):
+        raise OpError(403, "no_permission", "key owner lacks the permission")
+    user_id = actor.user_id
+    await db.commit()
+    body = await read_body(request)
+    return await hardware_stock.save(db, settings, user_id, lambda o: o == user_id, body)
+
+
+save_hardware_stock.body_model = StockSaveIn
 put_guide.body_model = GuideIn  # read by services.ext_openapi
 patch_guide.body_model = GuidePatchIn
 add_hardware.body_model = HardwareAddIn
+
+
+@router.get(
+    "/versions/{version_id}/guide/build/to-buy.csv",
+    response_class=Response,
+    summary="Get what is still to buy",
+    description="Bought parts of the key owner's build that the own stock does not cover, as CSV.",
+    response_description="The CSV file.",
+    responses=_READ_ERRORS,
+)
+async def get_to_buy_csv(version_id: VersionId, db: DB, settings: Config, actor: Key):
+    return csv_response(await guide_builds.to_buy_csv(db, settings, actor, version_id))
 
 
 @router.get(

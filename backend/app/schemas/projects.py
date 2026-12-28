@@ -7,6 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas.hardware import HardwareHave, HardwareSourceOut
 from app.schemas.library import TagRef
 
 ProjectStatus = Literal["planning", "active", "on_hold", "completed", "archived"]
@@ -54,6 +55,9 @@ class ItemIn(BaseModel):
     unit_cost: float | None = Field(default=None, ge=0, le=1_000_000_000)
     url: str | None = Field(default=None, max_length=2000)
     notes: str | None = Field(default=None, max_length=2000)
+    # Purchased only: the catalogue entry it is, and the maker if only that one.
+    hardware_id: int | None = Field(default=None, ge=1, lt=2**63)
+    source_id: int | None = Field(default=None, ge=1, lt=2**63)
 
 
 class ItemPatch(BaseModel):
@@ -65,6 +69,8 @@ class ItemPatch(BaseModel):
     unit_cost: float | None = Field(default=None, ge=0, le=1_000_000_000)
     url: str | None = Field(default=None, max_length=2000)
     notes: str | None = Field(default=None, max_length=2000)
+    hardware_id: int | None = Field(default=None, ge=1, lt=2**63)
+    source_id: int | None = Field(default=None, ge=1, lt=2**63)
 
 
 class AddModelsIn(BaseModel):
@@ -121,6 +127,15 @@ class ItemOut(BaseModel):
     acquired: int = 0
     unit_cost: float | None = None
     line_cost: float | None = None
+    hardware_id: int | None = None
+    source: HardwareSourceOut | None = None  # the maker the line names
+    # With ``hardware_id``, from the project owner's stock: all that fits, by
+    # maker and material, and its sum; ``assigned`` is this line's share of it.
+    have: list[HardwareHave] = Field(default_factory=list)
+    have_total: float | None = None
+    assigned: float | None = None
+    # Purchased only.
+    to_buy: float | None = None
     url: str | None = None
     notes: str | None = None
 

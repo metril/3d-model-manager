@@ -1,7 +1,7 @@
 /** A new catalogue entry: the fields follow the category. The server names it. */
 import { useTranslation } from "react-i18next";
 
-import { useAddHardware } from "@/api/hardware";
+import { useAddHardware, useUpdateHardware } from "@/api/hardware";
 import type { HardwareCategory, HardwareOut, HardwareSpec } from "@/api/types";
 import { EditDialog, type Field } from "./fields";
 import { orNull } from "./items";
@@ -51,9 +51,30 @@ function toSpec(values: Record<string, string>): HardwareSpec {
   return spec as unknown as HardwareSpec;
 }
 
-export function NewHardwareDialog({ onClose, onAdded }: { onClose: () => void; onAdded: (hardware: HardwareOut) => void }) {
+/** The form's values of an entry. */
+function fromSpec(hardware: HardwareOut): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const [key, value] of Object.entries(hardware.spec)) {
+    const name = key === "style" ? hardware.spec.category : key;
+    if (value != null) values[name] = String(value);
+  }
+  values.notes = hardware.notes ?? "";
+  return values;
+}
+
+export function NewHardwareDialog({
+  onClose,
+  onAdded,
+  editing,
+}: {
+  onClose: () => void;
+  onAdded?: (hardware: HardwareOut) => void;
+  /** An entry to change instead of adding one. */
+  editing?: HardwareOut;
+}) {
   const { t } = useTranslation();
   const add = useAddHardware();
+  const update = useUpdateHardware();
   const label = (key: string) => t(`guideEditor.spec.${key}`);
   const option = (value: string) => ({ value, label: t(`guideEditor.option.${value}`) });
 
@@ -65,30 +86,53 @@ export function NewHardwareDialog({ onClose, onAdded }: { onClose: () => void; o
         : { key, label: label(key), type: "select", options: OPTIONS[type].map(option) },
     ),
     { key: "material", label: label("material"), maxLength: 40 },
-    { key: "brand", label: label("brand"), maxLength: 128 },
-    { key: "part_number", label: label("part_number"), maxLength: 100 },
+    // Makers of an existing entry have their own list.
+    ...(editing
+      ? [{ key: "notes", label: t("hardwarePage.field.notes"), maxLength: 2000 }]
+      : [
+          { key: "brand", label: label("brand"), maxLength: 128 },
+          { key: "part_number", label: label("part_number"), maxLength: 100 },
+        ]),
   ];
 
   return (
     <EditDialog
-      title={t("guideEditor.newEntry")}
-      description={t("guideEditor.newEntryBody")}
+      title={editing ? t("hardwarePage.editEntry") : t("guideEditor.newEntry")}
+      description={editing ? editing.name : t("guideEditor.newEntryBody")}
       fields={fields}
-      initial={{ category: "screw", head: "socket", nut: "hex", washer: "flat", ends: "male_female", shape: "disc" }}
-      submitLabel={t("common.add")}
-      busy={add.isPending}
+      initial={{
+        category: "screw",
+        head: "socket",
+        nut: "hex",
+        washer: "flat",
+        ends: "male_female",
+        shape: "disc",
+        ...(editing && fromSpec(editing)),
+      }}
+      submitLabel={editing ? t("common.save") : t("common.add")}
+      busy={add.isPending || update.isPending}
       onClose={onClose}
       onSubmit={async (values) => {
         const missing = specFields(values).some(([key, type]) => type === "number" && !(Number(values[key]) > 0));
         if (missing) return t("guideEditor.sizesNeeded");
         try {
+          if (editing) {
+            // What the form has no field for (finish, drive, grade) stays.
+            const kept = values.category === editing.category ? { ...editing.spec, material: null } : {};
+            await update.mutateAsync({
+              id: editing.id,
+              spec: { ...kept, ...toSpec(values) } as HardwareSpec,
+              notes: orNull(values.notes),
+            });
+            return;
+          }
           const result = await add.mutateAsync({
             spec: toSpec(values),
             brand: orNull(values.brand),
             part_number: orNull(values.part_number),
           });
           if (!result.item) return result.error ?? t("guideEditor.saveFailed");
-          onAdded(result.item);
+          onAdded?.(result.item);
         } catch (error) {
           return error instanceof Error ? error.message : t("guideEditor.saveFailed");
         }

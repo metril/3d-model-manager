@@ -68,6 +68,7 @@ from app.api import (
     finance,
     guides,
     hardware,
+    hardware_stock,
     home_assistant,
     housekeeping,
     imports,
@@ -167,6 +168,7 @@ protected_router.include_router(revisions.router)
 protected_router.include_router(assemblies.router)
 protected_router.include_router(guides.router)
 protected_router.include_router(hardware.router)
+protected_router.include_router(hardware_stock.router)
 protected_router.include_router(files.router)
 protected_router.include_router(tags.router)
 protected_router.include_router(notes.router)

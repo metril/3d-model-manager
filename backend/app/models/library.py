@@ -628,3 +628,5 @@ class FilePart(Base):
     # what ``part_file_id`` held when printed; NULL: what it holds now
     part_hash: Mapped[str | None] = mapped_column(CHAR(64))
     part_print: Mapped[str | None] = mapped_column(Text)  # the fingerprint of ``part_key``
+    # the plate's ``identify_id`` of each copy, as a skip names them
+    object_ids: Mapped[list[int] | None] = mapped_column(JSONB(none_as_null=True))

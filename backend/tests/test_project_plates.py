@@ -115,3 +115,16 @@ def test_a_record_only_ever_adds(on_plate, lines, count):
     today = projects._count_done(lines, runs, {})[0]  # without records: as before them
     done = projects._count_done(lines, runs, rows)[0]
     assert all(done.get(i.id, 0) >= today.get(i.id, 0) for i in lines), (today, done)
+
+
+@pytest.mark.parametrize(
+    ("skipped", "want"), [((), [1, 2]), ((7,), [1, 1]), ((7, 8), [1, 0]), ((99,), [1, 2])]
+)
+def test_skipped_objects_leave_the_lines(skipped, want):
+    """A line of the sliced file and one of the part on its plate."""
+    lines = [_line(1, 10, 1), _line(2, 1, 5)]
+    rows = {10: [print_match.OnPlate(1, None, None, 2, object_ids=frozenset({7, 8}))]}
+    run = _finished((10, 1), 1)
+    run.skipped = frozenset(skipped)
+    done = projects._count_done(lines, [run], rows)[0]
+    assert [done.get(1, 0), done.get(2, 0)] == want

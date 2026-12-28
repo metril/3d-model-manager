@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Command, CommandEmpty, CommandInput, CommandItem, CommandList, CommandSeparator } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useDebouncedValue } from "@/lib/format";
+import { brands } from "@/lib/hardware";
 import { NewHardwareDialog } from "./NewHardwareDialog";
 
 export function HardwarePicker({
@@ -19,7 +20,8 @@ export function HardwarePicker({
   label,
 }: {
   onPick: (hardware: HardwareOut) => void;
-  onCustom: () => void;
+  /** Absent where only catalogue entries make sense. */
+  onCustom?: () => void;
   /** Entries already in the guide, listed first. */
   extra?: { id: string; name: string; detail?: string; onPick: () => void }[];
   label?: ReactNode;
@@ -79,7 +81,7 @@ export function HardwarePicker({
                 <CommandItem key={hw.id} value={`hw:${hw.id}`} onSelect={pick(() => onPick(hw))} className="justify-between data-[selected=true]:bg-primary/15">
                   <span className="min-w-0 break-words">{hw.name}</span>
                   <span className="shrink-0 text-xs text-muted-foreground">
-                    {[hw.standard, hw.brand].filter(Boolean).join(" · ")}
+                    {[hw.standard, brands(hw)].filter(Boolean).join(" · ")}
                   </span>
                 </CommandItem>
               ))}
@@ -95,10 +97,12 @@ export function HardwarePicker({
                 <PlusIcon />
                 {t("guideEditor.newEntry")}
               </Button>
-              <Button type="button" variant="ghost" className="w-full justify-start" onClick={pick(onCustom)} onKeyDown={own}>
-                <PlusIcon />
-                {t("guideEditor.customItem")}
-              </Button>
+              {onCustom && (
+                <Button type="button" variant="ghost" className="w-full justify-start" onClick={pick(onCustom)} onKeyDown={own}>
+                  <PlusIcon />
+                  {t("guideEditor.customItem")}
+                </Button>
+              )}
             </div>
           </Command>
         </PopoverContent>

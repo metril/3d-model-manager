@@ -9,7 +9,7 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from sqlalchemy import delete, insert, or_, select, text, update
+from sqlalchemy import and_, delete, func, insert, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session as SyncSession
 
@@ -22,7 +22,7 @@ from app.virtual_printer import print_name
 
 log = logging.getLogger(__name__)
 
-PLATE_PARTS_V = 1  # what ``File.plate_parts_v`` says has been read
+PLATE_PARTS_V = 2  # what ``File.plate_parts_v`` says has been read
 MAX_TRIES = 3  # readings that did not end, before a file is given up on
 
 _PLATE_SUFFIX = re.compile(r"_plate_\d+$", re.I)  # OrcaSlicer's, on a multi-plate project
@@ -82,6 +82,7 @@ def copy_rows(rows: Iterable[FilePart], mapping: dict[int, int]) -> list[FilePar
             part_key=r.part_key,
             part_hash=r.part_hash,
             part_print=r.part_print,
+            object_ids=r.object_ids,
         )
         for r in rows
         if r.file_id in mapping
@@ -127,6 +128,12 @@ class PartLink:
     plate: int | None = None
     part_key: str | None = None
     part_print: str | None = None
+    object_ids: list[int] | None = None
+
+
+def with_ids(links: Iterable[PartLink], plate: int, ids: dict[str, list[int]]) -> list[PartLink]:
+    """``links`` as those of ``plate``, each with its objects' ids."""
+    return [replace(link, plate=plate, object_ids=ids.get(link.name)) for link in links]
 
 
 def _folder(rel_paths: Iterable[str]) -> str | None:
@@ -239,20 +246,30 @@ def plate_links_sync(
     file it was sliced from, else by name to the revision's files. None when
     that cannot be told yet; raises when the file cannot be read."""
     plates, _ = print_name.read_plates(path)
-    counted = [(plate, print_name.part_counts(live)) for plate, live in sorted(plates)]
-    counted = [(plate, counts) for plate, counts in counted if counts]
+    counted = [
+        (plate, print_name.part_counts(print_name.names(live)), print_name.object_ids(live))
+        for plate, live in sorted(plates, key=lambda p: p[0])
+    ]
+    counted = [found for found in counted if found[1]]
     if not counted:
         return []
     if source is None:
         match = names_sync(session, sliced.revision_id, []).links
     elif (match := _source_links(session, source)) is None:
         return None
-    return [replace(link, plate=plate) for plate, counts in counted for link in match(counts)]
+    return [x for plate, counts, ids in counted for x in with_ids(match(counts), plate, ids)]
 
 
 def unread():
-    """A file whose plates this reader has not tried."""
-    return or_(File.plate_parts_v.is_(None), File.plate_parts_v < PLATE_PARTS_V)
+    """A file whose plates this reader has not tried, or not often enough."""
+    again = func.coalesce(File.plate_parts_tries, 0) < MAX_TRIES
+    return or_(and_(File.plate_parts_v.is_(None), again), File.plate_parts_v < PLATE_PARTS_V)
+
+
+def retry(file: File) -> None:
+    """``file`` is printed or scanned again: readings that never ended start over."""
+    if file.plate_parts_v is None and file.plate_parts_tries:
+        file.plate_parts_tries = None
 
 
 def mark_read_sync(session: SyncSession, file_id: int, error: str | None = None) -> None:
@@ -273,9 +290,20 @@ def forget_sync(session: SyncSession, file: File) -> None:
 
 
 def store_sync(session: SyncSession, file_id: int, links: Sequence[PartLink]) -> None:
-    """Store ``links`` for the print ``file_id`` unless it already has some, and mark
-    its plates read."""
+    """Store ``links`` for the print ``file_id`` unless it already has some (those
+    only get their objects' ids), and mark its plates read."""
     if session.scalar(select(FilePart.id).where(FilePart.file_id == file_id).limit(1)):
+        for link in links:
+            if link.object_ids:
+                session.execute(
+                    update(FilePart)
+                    .where(
+                        FilePart.file_id == file_id,
+                        FilePart.plate == link.plate,
+                        FilePart.name == link.name,
+                    )
+                    .values(object_ids=link.object_ids)
+                )
         mark_read_sync(session, file_id)
         return
     named = list({link.file_id for link in links if link.file_id is not None})
@@ -294,6 +322,7 @@ def store_sync(session: SyncSession, file_id: int, links: Sequence[PartLink]) ->
                     "part_key": link.part_key,
                     "part_hash": hashes.get(link.file_id),
                     "part_print": link.part_print,
+                    "object_ids": link.object_ids,
                 }
                 for i, link in enumerate(links)
             ],

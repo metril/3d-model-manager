@@ -67,7 +67,10 @@ def part_counts(objects: Iterable[str], limit: int = 100) -> list[tuple[str, int
     return list(counts.items())[:limit]
 
 
-def read_plates(path: Path) -> tuple[list[tuple[int, list[str]]], list[str]]:
+type Plates = list[tuple[int, list[tuple[str, int | None]]]]  # plate, (name, identify_id)
+
+
+def read_plates(path: Path) -> tuple[Plates, list[str]]:
     """``((plate, its objects) for every plate, every object name in the project)``
     of a sliced 3MF, skipped objects ignored; the file is parsed once. Raises when it
     cannot be read, or holds more than is accepted."""
@@ -93,12 +96,29 @@ def read_plates(path: Path) -> tuple[list[tuple[int, list[str]]], list[str]]:
         index = slicedmeta._parse_int(slicedmeta._plate_metadata(plate).get("index"))
         objects = plate.findall("object")
         every += [o.get("name") or "" for o in objects]
-        live = [o.get("name") or "" for o in objects if (o.get("skipped") or "").lower() != "true"]
+        live = [
+            (o.get("name") or "", slicedmeta._parse_int(o.get("identify_id")))
+            for o in objects
+            if (o.get("skipped") or "").lower() != "true"
+        ]
         plates.append((position if index is None else index, live))
     return plates, every + known
 
 
-def pick_plate(plates: list[tuple[int, list[str]]], plate: int | None) -> list[str] | None:
+def object_ids(live: list[tuple[str, int | None]]) -> dict[str, list[int]]:
+    """The ids of each name, keyed as ``part_counts`` names them."""
+    out: dict[str, list[int]] = {}
+    for name, ident in live:
+        if ident is not None:
+            out.setdefault(name.strip()[:255], []).append(ident)
+    return out
+
+
+def names(live: list[tuple[str, int | None]]) -> list[str]:
+    return [name for name, _ in live]
+
+
+def pick_plate(plates: Plates, plate: int | None) -> list[tuple[str, int | None]] | None:
     """The objects of ``plate``; of the only or first one when none is named."""
     for index, live in plates:
         if index == plate:
@@ -114,4 +134,4 @@ def plate_objects(path: Path, plate: int | None) -> tuple[list[str], list[str]] 
     except (zipfile.BadZipFile, OSError, ValueError, ET.ParseError):
         return None
     live = pick_plate(plates, plate)
-    return None if live is None else (live, every)
+    return None if live is None else (names(live), every)

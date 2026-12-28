@@ -49,6 +49,8 @@ GUARDED = set(
         "api.finance:put_config",
         "api.home_assistant:create_link",
         "api.hardware:delete_hardware",
+        "api.hardware:delete_source",
+        "api.hardware_stock:delete_stock",
         "api.home_assistant:delete_link",
         "api.home_assistant:patch_link",
         "api.home_assistant:put_ha_settings",
@@ -118,6 +120,8 @@ GUARDED = set(
         "services.drying_settings:set_drying_config",
         "services.ha_config:set_ha_config",
         "services.hardware:delete",
+        "services.hardware:delete_source",
+        "services.hardware_stock:delete",
         "services.guide_builds:finish",
         "services.guide_builds:put",
         "services.guide_builds:undo",
@@ -209,6 +213,9 @@ _EXEMPT: dict[str, str] = {
     """,
     "forgets what a sliced file's plates held once the scanner finds it changed": """
         services.file_parts:forget_sync
+    """,
+    "resets a count of readings that never ended; nothing is deleted": """
+        services.file_parts:retry
     """,
     "a project's bill of materials, filled from a guide; session only": """
         services.projects:add_from_guide

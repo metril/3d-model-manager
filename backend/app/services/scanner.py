@@ -552,6 +552,7 @@ def _reconcile_known(
     counters: dict[str, int],
     report: dict[str, object],
 ) -> None:
+    file_parts.retry(file)
     blob = file.blob
     unchanged = entry.size == blob.size and (
         size_only

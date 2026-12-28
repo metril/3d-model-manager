@@ -286,7 +286,11 @@ async def _context(
         entry = catalogue.get(item["hardware_id"])
         data = {k: v for k, v in item.items() if k != "hardware_name"}
         data["name"] = item["name"] or (entry.name if entry else item.get("hardware_name"))
-        items.append(GuideItemOut(**data, hardware=hardware.out(entry) if entry else None))
+        found = hardware.out(entry) if entry else None
+        source = None
+        if found and (sid := item.get("source_id")) is not None:
+            source = next((s for s in found.sources if s.id == sid), None)
+        items.append(GuideItemOut(**data, hardware=found, source=source))
     components = await _components(db, revision_id)
     can_edit = (
         actor.can_write and actor.can_edit(model) and model.current_revision_id == revision_id
@@ -427,7 +431,10 @@ async def _list_warnings(db: AsyncSession, ctx: Context, scope: Scope | None) ->
             message = f"{part.name!r}: {total} listed, the assembly places {placed[key]}"
             warn("part_count", message, part=part.id)
     sums = await used("item", None if scope is None else scope.items) if has_steps else {}
-    names = {i.id: i.name for i in ctx.items}  # as the catalogue has them now
+    # as the catalogue has them now, with the maker a line names
+    names = {
+        i.id: f"{i.name} ({hardware.maker(i.source)})" if i.source else i.name for i in ctx.items
+    }
     for item in items if has_steps else []:
         total = sums.get(item["id"])
         label = names.get(item["id"]) or item["name"] or item.get("hardware_name") or item["id"]
@@ -949,6 +956,26 @@ def _check_new_uses(
         raise ValidationOpError("unknown_ref", errors[:_MAX_ERRORS])
 
 
+def _name_makers(items: list[dict], catalogue: dict[int, HardwareItem]) -> None:
+    """``brand`` and ``part_number`` become the ``source_id`` they name."""
+    errors: list[tuple[tuple, str]] = []
+    for i, item in enumerate(items):
+        brand, number = item.pop("brand", None), item.pop("part_number", None)
+        entry = catalogue.get(item["hardware_id"])
+        if entry is None:
+            continue
+        if brand or number:
+            key = hardware.maker_key(brand, number)
+            item["source_id"] = next((s.id for s in entry.sources if s.maker_key == key), None)
+            if item["source_id"] is None:
+                message = "the entry lists no such maker: add it to the catalogue first"
+                errors.append((("items", i, "brand"), message))
+        elif (sid := item.get("source_id")) is not None and all(s.id != sid for s in entry.sources):
+            errors.append((("items", i, "source_id"), f"no maker {sid} of this entry"))
+    if errors:
+        raise ValidationOpError("unknown_ref", errors[:_MAX_ERRORS])
+
+
 async def _seal(
     db: AsyncSession,
     targets: assemblies.Targets,
@@ -973,6 +1000,7 @@ async def _seal(
             if accept_changed and (await _resolve(targets, ref, seen))["status"] == "changed":
                 seen = await assemblies._snapshot(targets, ref)
         part["seen"] = seen
+    _name_makers(data["items"], catalogue)
     names = {i["hardware_id"]: i.get("hardware_name") for i in old["items"]}
     before = {i["id"]: i for i in old["items"]}
     for item in data["items"]:
@@ -1555,8 +1583,8 @@ async def parts_csv(
                 "quantity": _plain(_exact(i.quantity)),
                 "unit": i.unit,
                 "details": i.details,
-                "brand": i.hardware.brand if i.hardware else None,
-                "part_number": i.hardware.part_number if i.hardware else None,
+                "brand": i.source.brand if i.source else None,
+                "part_number": i.source.part_number if i.source else None,
                 "unit_cost": None if cost is None else _plain(_exact(cost)),
                 "line_cost": None if cost is None else _plain(_exact(cost) * _exact(i.quantity)),
                 "url": i.url,
