@@ -38,6 +38,8 @@ from app.models.guides import (
     GuideStep,
     GuideUse,
     HardwareItem,
+    HardwareSource,
+    HardwareStock,
     RevisionGuide,
 )
 from app.models.home_assistant import HaLink
@@ -121,6 +123,8 @@ __all__ = [
     "GroupMember",
     "HaLink",
     "HardwareItem",
+    "HardwareSource",
+    "HardwareStock",
     "VirtualPrinter",
     "Import",
     "Job",

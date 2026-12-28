@@ -49,6 +49,8 @@ GUARDED = set(
         "api.finance:put_config",
         "api.home_assistant:create_link",
         "api.hardware:delete_hardware",
+        "api.hardware:delete_source",
+        "api.hardware_stock:delete_stock",
         "api.home_assistant:delete_link",
         "api.home_assistant:patch_link",
         "api.home_assistant:put_ha_settings",
@@ -118,6 +120,11 @@ GUARDED = set(
         "services.drying_settings:set_drying_config",
         "services.ha_config:set_ha_config",
         "services.hardware:delete",
+        "services.hardware:delete_source",
+        "services.hardware_stock:delete",
+        "services.guide_builds:finish",
+        "services.guide_builds:put",
+        "services.guide_builds:undo",
         "services.library:_hard_delete_file_row",
         "services.library:bulk_hard_delete_models",
         "services.library:delete_file",
@@ -200,6 +207,9 @@ _EXEMPT: dict[str, str] = {
     "a comment on a guide; session only": """
         api.guides:delete_comment
         services.guide_comments:remove
+    """,
+    "works out a price; changes nothing": """
+        services.guide_builds:_run_price
     """,
     "a project's bill of materials, filled from a guide; session only": """
         services.projects:add_from_guide

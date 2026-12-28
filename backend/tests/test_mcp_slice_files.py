@@ -70,6 +70,8 @@ async def test_each_scope_lists_its_own_tools(app, person):  # noqa: F811
             "list_materials",
             "create_material",
             "add_hardware",
+            "list_hardware_stock",
+            "save_hardware_stock",
         },
         "slice": {"start_slice", "get_slice", "cancel_slice", "compare_slices", "list_recipes"},
         "files": {"move_files", "copy_file", "set_cover", "create_category"},

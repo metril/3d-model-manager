@@ -44,7 +44,7 @@ from app.models.enums import (
     ProfileKind,
     ProfileSource,
 )
-from app.models.guides import HardwareItem
+from app.models.guides import HardwareItem, HardwareSource, HardwareStock
 from app.models.inventory import (
     ColorCatalogEntry,
     LocationHaSensor,
@@ -161,6 +161,26 @@ class World:
                 bed_type="textured_plate",
                 options={},
                 fanout=Fanout.SINGLE,
+                created_by_user_id=self.owner.id,
+            )
+        )
+
+    async def nut(self) -> HardwareItem:
+        spec = {"category": "nut", "style": "hex", "thread": "M3"}
+        key = "nut|style=hex|thread=m3"
+        return await self.add(HardwareItem(key=key, category="nut", spec=spec, name="Nut"))
+
+    async def stock(self) -> HardwareStock:
+        item = await self.nut()
+        return await self.add(HardwareStock(user_id=self.owner.id, hardware_id=item.id, quantity=3))
+
+    async def source(self) -> HardwareSource:
+        item = await self.nut()
+        return await self.add(
+            HardwareSource(
+                hardware_id=item.id,
+                brand="Acme",
+                maker_key="acme|",
                 created_by_user_id=self.owner.id,
             )
         )
@@ -1166,6 +1186,27 @@ async def _delete_hardware(w):
 
 
 # -- the tests --------------------------------------------------------------------
+
+# -- hardware stock and makers --------------------------------------------------
+
+simple(
+    "PATCH /api/hardware-stock/{stock_id}",
+    "stock",
+    lambda s: f"/api/hardware-stock/{s.id}",
+    json={"add": 1},
+)
+simple("DELETE /api/hardware-stock/{stock_id}", "stock", lambda s: f"/api/hardware-stock/{s.id}")
+simple(
+    "PATCH /api/hardware/{hardware_id}/sources/{source_id}",
+    "source",
+    lambda s: f"/api/hardware/{s.hardware_id}/sources/{s.id}",
+    json={"notes": "changed"},
+)
+simple(
+    "DELETE /api/hardware/{hardware_id}/sources/{source_id}",
+    "source",
+    lambda s: f"/api/hardware/{s.hardware_id}/sources/{s.id}",
+)
 
 _MCP = {e for e in rules.entries("OWNED") if e[0] == "MCP"}
 _OWNED = [e for e in rules.entries("OWNED") if e not in _MCP]

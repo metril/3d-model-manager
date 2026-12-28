@@ -24,6 +24,10 @@ PUT /api/revisions/{revision_id}/guide
 PATCH /api/guide-comments/{comment_id}
 DELETE /api/guide-comments/{comment_id}
 POST /api/projects/{project_id}/items/from-guide
+PATCH /api/hardware-stock/{stock_id}
+DELETE /api/hardware-stock/{stock_id}
+PATCH /api/hardware/{hardware_id}/sources/{source_id}
+DELETE /api/hardware/{hardware_id}/sources/{source_id}
 PATCH /api/revisions/{revision_id}/guide
 DELETE /api/files/{file_id}
 PATCH /api/files/{file_id}
@@ -164,6 +168,10 @@ POST /api/materials
 POST /api/hardware
 POST /api/ext/v2/library/hardware
 MCP add_hardware
+POST /api/hardware/{hardware_id}/sources
+POST /api/hardware-stock
+POST /api/ext/v2/library/hardware-stock
+MCP save_hardware_stock
 POST /api/suppliers
 POST /api/storage-locations
 POST /api/storage-locations/{location_id}/sensors
@@ -223,6 +231,7 @@ PUT /api/revisions/{revision_id}/guide/build
 POST /api/revisions/{revision_id}/guide/build/finish
 POST /api/guide-builds/{build_id}/undo
 MCP find_hardware
+MCP list_hardware_stock
 MCP get_design_source
 MCP get_upload_instructions
 MCP get_download_url
@@ -515,6 +524,7 @@ FOREIGN = {
     ("POST", "/api/models/{model_id}/prints"): "adds the caller's own entry to the model's log",
     ("POST", "/api/notes"): "adds the caller's own note",
     ("POST", "/api/revisions/{revision_id}/guide/comments"): "adds the caller's own remark",
+    ("POST", "/api/hardware/{hardware_id}/sources"): "adds a maker to the shared catalogue",
     ("POST", "/api/recipes"): _REFERS,
     ("POST", "/api/slicer-pipelines"): _REFERS,
     ("POST", "/api/projects"): _REFERS,

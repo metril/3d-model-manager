@@ -4,8 +4,10 @@ only, and only of a model the person can read."""
 
 from __future__ import annotations
 
+import csv
 import functools
 import hashlib
+import io
 import logging
 import math
 from collections.abc import Iterable, Sequence
@@ -34,15 +36,28 @@ from app.schemas.builds import (
     BuildPart,
     BuildPrint,
     BuildPutIn,
+    BuildStock,
     BuildUnpriced,
+    BuildUsed,
+    FinishedBuild,
+    FinishedBuilds,
 )
-from app.services import events, guides, library, print_match
+from app.schemas.hardware import HardwareSourceOut
+from app.services import (
+    events,
+    guides,
+    hardware_match,
+    hardware_stock,
+    library,
+    print_match,
+)
 from app.services.app_config import get_app_config
 from app.services.costing import CostRates, estimate_cost
 from app.services.library import OpError
 from app.services.library_ops import Actor, readable_version
 from app.services.mcp_guard import deny_over_mcp
 from app.services.redis_pool import get_async_redis
+from app.text import csv_safe
 
 logger = logging.getLogger(__name__)
 
@@ -319,13 +334,32 @@ def _run_price(plate: _Plate, history: dict, rates: CostRates) -> Decimal | None
     return None if found is None else Decimal(str(found))
 
 
+def _maker_of(o: hardware_match.Owned, sources: dict) -> HardwareSourceOut:
+    """The source of a stock row; one of another entry carries less."""
+    return sources.get(o.source_id) or HardwareSourceOut(
+        id=o.source_id,
+        brand=o.brand or "",
+        part_number=o.part_number,
+        hole_mm=None,
+        url=o.url,
+        notes=None,
+    )
+
+
 def _money(value: Decimal) -> float:
     return float(value.quantize(Decimal("0.01")))
 
 
 async def _build(
-    db: AsyncSession, settings: Settings, actor: Actor, model, revision_id: int, row
+    db: AsyncSession,
+    settings: Settings,
+    actor: Actor,
+    model,
+    revision_id: int,
+    row,
+    shopping: list | None = None,
 ) -> BuildOut:
+    """``shopping`` is filled with ``(guide item, BuildItem, unit price)``."""
     ctx = await guides._context(db, actor, model, revision_id, row.version, row.doc)
     build, since = await _mine(db, model.id, actor.user_id)
     copies = build.copies if build is not None else 1
@@ -457,22 +491,54 @@ async def _build(
 
     bought = Decimal(0)
     items = []
+    wanted = [(i.hardware_id, i.source_id) for i in ctx.items]
+    owned = await hardware_match.matching_ids(
+        db, actor.user_id, [w for w in wanted if w[0] is not None]
+    )
+    needs = [guides._exact(item.quantity) * copies for item in ctx.items]
+    found = [owned.get(w) or hardware_match.Found() for w in wanted]
+    shares = hardware_match.allocate(list(zip(needs, found, strict=True)))
     for i, item in enumerate(ctx.items):
-        need = guides._exact(item.quantity) * copies
+        need, rows, kept = needs[i], found[i].rows, shares[i]
+        ticked = ("item", item.id) in ticks
+        have = None if item.hardware_id is None else sum((n for _, n in kept), Decimal(0))
+        to_buy = Decimal(0) if ticked else max(Decimal(0), need - (have or 0))
+        price = None
+        if item.unit_cost is not None:
+            price = guides._exact(item.unit_cost)
+        else:
+            price = next((o.unit_cost for o in rows if o.unit_cost is not None), None)
         cost = None
-        if item.unit_cost is None:
+        if price is None:
             leave_out("item", i, "no_price")
         else:
-            cost = guides._exact(item.unit_cost) * need
+            cost = price * need
             bought += cost
-        items.append(
-            BuildItem(
-                id=item.id,
-                needed=float(need),
-                ticked=("item", item.id) in ticks,
-                cost=None if cost is None else _money(cost),
-            )
+        sources = {s.id: s for s in item.hardware.sources} if item.hardware else {}
+        line = BuildItem(
+            id=item.id,
+            needed=float(need),
+            ticked=ticked,
+            cost=None if cost is None else _money(cost),
+            hardware_id=item.hardware_id,
+            source=item.source,
+            unknown_maker=float(found[i].unknown),
+            have=None if have is None else float(have),
+            to_buy=float(to_buy),
+            stock=[
+                BuildStock(
+                    stock_id=o.stock_id,
+                    name=o.name,
+                    source=None if o.source_id is None else _maker_of(o, sources),
+                    material=o.material,
+                    quantity=float(n),
+                )
+                for o, n in kept
+            ],
         )
+        items.append(line)
+        if shopping is not None:
+            shopping.append((item, line, price))
 
     unread = await _unread(db, model.id)
     return BuildOut(
@@ -543,6 +609,34 @@ async def read(db: AsyncSession, settings: Settings, actor: Actor, revision_id: 
     return out
 
 
+async def to_buy_csv(
+    db: AsyncSession, settings: Settings, actor: Actor, revision_id: int
+) -> tuple[str, bytes]:
+    """``(file name, content)``: the bought lines with something left to buy."""
+    shopping: list = []
+    async with guides.snapshot(db):
+        model, revision_id, row = await _guide(db, actor, revision_id)
+        await _build(db, settings, actor, model, revision_id, row, shopping)
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(("name", "standard", "maker", "part_number", "to buy", "unit", "price", "link"))
+    for item, line, price in shopping:
+        if line.to_buy <= 0:
+            continue
+        cells = (
+            item.name,
+            item.hardware.standard if item.hardware else None,
+            line.source.brand if line.source else None,
+            line.source.part_number if line.source else None,
+            guides._plain(guides._exact(line.to_buy)),
+            item.unit,
+            None if price is None else guides._plain(price),
+            item.url or (line.source.url if line.source else None),
+        )
+        w.writerow([csv_safe(v) if isinstance(v, str) else v for v in cells])
+    return f"{model.name}-to-buy.csv", ("\ufeff" + buf.getvalue()).encode("utf-8", "replace")
+
+
 def answer(out: BuildOut, if_none_match: str | None) -> tuple[str, bytes | None]:
     """``(ETag, body)``; no body when the caller's copy is current."""
     body = out.model_dump_json().encode()
@@ -607,22 +701,55 @@ async def finish(
             model_id=model_id, user_id=actor.user_id, copies=body.copies, started_at=since
         )
         db.add(row)
+    takes = [(t.item_id, t.stock_id, t.quantity) for t in body.take]
+    taken = await hardware_stock.take(db, actor.user_id, takes) if takes else []
     ticks = await db.execute(
         delete(GuideProgress)
         .where(GuideProgress.revision_id == revision_id, GuideProgress.user_id == actor.user_id)
         .returning(GuideProgress.kind, GuideProgress.item_id)
     )
-    row.taken = {"ticks": [list(t) for t in ticks]}
+    row.taken = {"ticks": [list(t) for t in ticks], "stock": taken}
     row.revision_id = revision_id
     row.finished_at = datetime.now(UTC)
     await db.flush()
-    out = BuildFinishOut(id=row.id, finished_at=row.finished_at)
+    out = BuildFinishOut(id=row.id, finished_at=row.finished_at, used=_used(row.taken))
     cleared = bool(row.taken["ticks"])
     await db.commit()
     await _announce(settings, actor, model_id)
     if cleared:
         await _ticks_changed(settings, actor, revision_id)
+    if taken:
+        await hardware_stock.announce(settings, actor.user_id)
     return out
+
+
+def _used(taken: dict | None) -> list[BuildUsed]:
+    keys = ("hardware_id", "name", "maker", "quantity")
+    return [
+        BuildUsed(item_id=t["item"], **{k: t[k] for k in keys})
+        for t in (taken or {}).get("stock") or []
+    ]
+
+
+async def finished(
+    db: AsyncSession, actor: Actor, revision_id: int, cursor: int | None, limit: int
+) -> FinishedBuilds:
+    """The person's finished builds of the model, newest first."""
+    model, _, _ = await _guide(db, actor, revision_id)
+    limit = guides._limit(limit, 20, 100)
+    stmt = select(GuideBuild).where(
+        GuideBuild.model_id == model.id,
+        GuideBuild.user_id == actor.user_id,
+        GuideBuild.finished_at.is_not(None),
+    )
+    if cursor is not None:
+        stmt = stmt.where(GuideBuild.id < min(cursor, 2**63 - 1))
+    rows = list(await db.scalars(stmt.order_by(GuideBuild.id.desc()).limit(limit + 1)))
+    items = [
+        FinishedBuild(id=r.id, finished_at=r.finished_at, copies=r.copies, used=_used(r.taken))
+        for r in rows[:limit]
+    ]
+    return FinishedBuilds(items=items, next_cursor=items[-1].id if len(rows) > limit else None)
 
 
 async def _ticks_changed(settings: Settings, actor: Actor, revision_id: int) -> None:
@@ -672,6 +799,9 @@ async def undo(db: AsyncSession, settings: Settings, actor: Actor, build_id: int
             )
             .on_conflict_do_nothing()
         )
+    taken = (row.taken or {}).get("stock") or []
+    if taken:
+        await hardware_stock.give_back(db, actor.user_id, taken)
     await db.execute(
         update(GuideBuild).where(GuideBuild.id == build_id).values(finished_at=None, taken=None)
     )
@@ -679,4 +809,6 @@ async def undo(db: AsyncSession, settings: Settings, actor: Actor, build_id: int
     await _announce(settings, actor, model_id)
     if restored:
         await _ticks_changed(settings, actor, revision_id)
+    if taken:
+        await hardware_stock.announce(settings, actor.user_id)
     return await read(db, settings, actor, revision_id)

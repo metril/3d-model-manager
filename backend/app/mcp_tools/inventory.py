@@ -1,11 +1,11 @@
-"""The ``inventory`` scope: spools, materials and new hardware. A person's own spools only,
-and nothing that feeds a printer's tray data."""
+"""The ``inventory`` scope: spools, materials, new hardware and hardware stock. A person's
+own spools only, and nothing that feeds a printer's tray data."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI
 from mcp.server.mcpserver import Context
@@ -15,15 +15,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
 from app.mcp_tools.common import body_param, read, write
+from app.mcp_tools.guide_answers import compact
 from app.models.inventory import Spool, SpoolSlot
 from app.models.library import Material
-from app.schemas.hardware import HardwareAddIn
+from app.schemas.hardware import Category, HardwareAddIn
+from app.schemas.hardware_stock import StockSaveIn
 from app.schemas.inventory import MAX_GRAMS, SpoolCreate
 from app.schemas.materials import MaterialCreate, MaterialOut
 from app.services import (
     assemblies,
     file_ops,
     hardware,
+    hardware_stock,
     library,
     materials,
     spool_ops,
@@ -139,6 +142,10 @@ async def _save(
             "(colour may be changed here)",
         )
     return await spool_ops.update(db, settings, spool, data)
+
+
+def _json(value: dict[str, Any]) -> str:
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
 def register(tool: Callable, app: FastAPI) -> None:
@@ -265,6 +272,101 @@ def register(tool: Callable, app: FastAPI) -> None:
                 if r.error:
                     entry["error"] = r.error[:200]
                 results.append(entry)
-            return json.dumps({"results": results}, ensure_ascii=False, separators=(",", ":"))
+            return _json({"results": results})
 
         return await write(app, ctx, "add_hardware", op)
+
+    @tool(
+        "How many of each hardware part people have, by category and name. owner 'me' is the "
+        "signed-in person, whose stock builds and projects count; 'all' is everyone's. Rows: "
+        "hardware_id, name, owner, total, and parts, one per maker (id, source_id, maker, "
+        "quantity, price, place; no source_id: maker not known). A long list ends with "
+        "next_cursor: pass it back as cursor.",
+        title="List hardware stock",
+        read_only=True,
+        structured=False,
+    )
+    async def list_hardware_stock(
+        ctx: Context,
+        query: Annotated[str | None, Field(description="Search text, such as m3 8")] = None,
+        category: Annotated[Category | None, Field(description="Only this category")] = None,
+        owner: Annotated[Literal["me", "all"], Field(description="Whose stock")] = "me",
+        cursor: Annotated[
+            str | None, Field(description="next_cursor of the last answer, with the same filters")
+        ] = None,
+        limit: Annotated[int, Field(description="Rows in one answer, 1-200")] = 50,
+    ) -> str:
+        async def op(db: AsyncSession, settings: Settings, actor: Actor) -> str:
+            found = await hardware_stock.page(
+                db,
+                actor.user_id,
+                lambda _: False,
+                owner=owner,
+                q=query,
+                category=category,
+                cursor=cursor,
+                limit=limit,
+            )
+            rows = [
+                {
+                    "hardware_id": s.hardware.id,
+                    "name": s.hardware.name,
+                    "owner": s.owner.name,
+                    "total": s.total,
+                    "parts": [
+                        compact(
+                            {
+                                "id": p.id,
+                                "source_id": p.source and p.source.id,
+                                "maker": hardware.maker(p.source),
+                                "quantity": p.quantity,
+                                "price": p.unit_cost,
+                                "place": p.location and p.location.name,
+                            }
+                        )
+                        for p in s.parts
+                    ],
+                }
+                for s in found.items
+            ]
+            out = {"total": found.total, "items": rows, "next_cursor": found.next_cursor}
+            return _json(out)
+
+        return await read(app, ctx, op)
+
+    @tool(
+        "Save amounts of the signed-in person's own hardware stock, counted per maker. Name a "
+        "part by hardware_id (find_hardware) or by spec, which adds it to the catalogue, and "
+        "its maker by source_id or brand and part_number (none: not known). Use `quantity` after a "
+        "count, `add` after buying. Never lower stock because of a build: the person does that "
+        "with Finish build. Only the fields given change. Each entry answers saved or invalid.",
+        title="Save hardware stock",
+        idempotent=False,
+        structured=False,
+    )
+    async def save_hardware_stock(
+        ctx: Context, stock: body_param(StockSaveIn, "The amounts to save")
+    ) -> str:
+        async def op(db: AsyncSession, settings: Settings, actor: Actor) -> str:
+            user_id = actor.user_id
+            done = await hardware_stock.save(
+                db, settings, user_id, lambda o: o == user_id, stock, added_by_ai=True
+            )
+            results = []
+            for r in done.results:
+                entry: dict[str, Any] = {"index": r.index, "status": r.status}
+                if r.stock:
+                    part = next(p for p in r.stock.parts if p.id == r.stock_id)
+                    entry |= {
+                        "id": r.stock_id,
+                        "hardware_id": r.stock.hardware.id,
+                        "name": r.stock.hardware.name,
+                        "quantity": part.quantity,
+                        "total": r.stock.total,
+                    }
+                if r.error:
+                    entry |= {"code": r.error.code, "error": r.error.message[:200]}
+                results.append(entry)
+            return _json({"results": results})
+
+        return await write(app, ctx, "save_hardware_stock", op)

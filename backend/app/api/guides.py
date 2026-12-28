@@ -13,7 +13,13 @@ from app.api.ext_library_assemblies import expected, picture_response, read_body
 from app.api.ext_library_guides import csv_response, ready, whole_guide
 from app.config import Settings, get_settings
 from app.db import get_db
-from app.schemas.builds import BuildFinishIn, BuildFinishOut, BuildOut, BuildPutIn
+from app.schemas.builds import (
+    BuildFinishIn,
+    BuildFinishOut,
+    BuildOut,
+    BuildPutIn,
+    FinishedBuilds,
+)
 from app.schemas.guides import (
     GUIDE_MAX_BODY,
     CommentIn,
@@ -232,6 +238,28 @@ async def get_build(
 ):
     out = await guide_builds.read(db, settings, session_actor(ctx), revision_id)
     return await _build_answer(request, out)
+
+
+@router.get("/revisions/{revision_id}/guide/build/to-buy.csv", response_class=Response)
+async def get_to_buy_csv(
+    revision_id: int,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    actor = session_actor(ctx)
+    return csv_response(await guide_builds.to_buy_csv(db, settings, actor, revision_id))
+
+
+@router.get("/revisions/{revision_id}/guide/builds", response_model=FinishedBuilds)
+async def list_finished_builds(
+    revision_id: int,
+    cursor: int | None = None,
+    limit: int = 20,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+):
+    return await guide_builds.finished(db, session_actor(ctx), revision_id, cursor, limit)
 
 
 @router.put("/revisions/{revision_id}/guide/build", response_model=BuildOut)

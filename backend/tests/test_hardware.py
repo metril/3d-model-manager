@@ -129,9 +129,9 @@ async def test_admin_only_change_and_delete(client, member, make_user, login_as)
     assert (await member.patch(url, json={"notes": "n"})).status_code == 403
     assert (await member.delete(url)).status_code == 403
     admin = await login_as(await make_user("admin"))
-    r = await admin.patch(url, json={"brand": "Acme", "spec": screw(12)["spec"]})
+    r = await admin.patch(url, json={"notes": "n", "spec": screw(12)["spec"]})
     assert r.status_code == 200, r.text
-    assert r.json()["name"] == "Screw, socket head, M3 x 12" and r.json()["brand"] == "Acme"
+    assert r.json()["name"] == "Screw, socket head, M3 x 12" and r.json()["notes"] == "n"
     r = await admin.patch(url, json={"spec": screw(10)["spec"]})
     assert r.status_code == 409
 

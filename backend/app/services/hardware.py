@@ -4,6 +4,7 @@ it. Callers hold no rules."""
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any
 
 from fastapi import status
@@ -13,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.models import HardwareItem, RevisionGuide
+from app.models import HardwareItem, HardwareSource, HardwareStock, RevisionGuide
 from app.schemas.hardware import (
     HardwareAddOut,
     HardwareBatch,
@@ -22,6 +23,8 @@ from app.schemas.hardware import (
     HardwarePage,
     HardwarePatchIn,
     HardwareResult,
+    HardwareSourceIn,
+    HardwareSourceOut,
     Spec,
     thread_form,
 )
@@ -153,7 +156,8 @@ def _word(word: str) -> str:
 def _matches(row: HardwareItem, query: list[str]) -> bool:
     spec = row.spec
     alias = _ALIASES.get((row.category, spec.get("head") or spec.get("style")), "")
-    text = (row.name, row.standard, row.brand, row.part_number, spec.get("code"), alias)
+    makers = [t for s in row.sources for t in (s.brand, s.part_number)]
+    text = (row.name, row.standard, *makers, spec.get("code"), alias)
     words = _words(" ".join(t for t in text if t))
     words += [w[3:] for w in words if re.match(r"(din|iso)\d", w)]  # "4762" alone
     return all(
@@ -217,10 +221,49 @@ async def search(
     return pages[0]
 
 
+def maker_key(brand: str | None, part_number: str | None) -> str:
+    """What makes two makers' entries one: case and extra spaces do not count."""
+    return "|".join(" ".join((v or "").split()).lower() for v in (brand, part_number))
+
+
+def maker(source: Any) -> str:
+    """How a source is called; empty for none."""
+    if source is None:
+        return ""
+    return " ".join(t for t in (source.brand, source.part_number) if t)
+
+
+async def ensure_sources(
+    db: AsyncSession, user_id: int, wanted: list[tuple[int, dict]]
+) -> dict[tuple[int, str], int]:
+    """``(entry id, maker_key) -> source id`` of ``(entry id, fields)``, making
+    what is missing. The caller commits."""
+    if not wanted:
+        return {}
+    rows: dict[tuple[int, str], dict] = {}
+    for hardware_id, fields in wanted:
+        key = maker_key(fields.get("brand"), fields.get("part_number"))
+        row = {c: fields.get(c) for c in ("part_number", "hole_mm", "url", "notes")}
+        row |= {"hardware_id": hardware_id, "maker_key": key, "created_by_user_id": user_id}
+        rows.setdefault((hardware_id, key), row | {"brand": fields.get("brand") or ""})
+    stmt = insert(HardwareSource).values([rows[k] for k in sorted(rows)])
+    await db.execute(stmt.on_conflict_do_nothing(index_elements=["hardware_id", "maker_key"]))
+    found = await db.execute(
+        select(HardwareSource.hardware_id, HardwareSource.maker_key, HardwareSource.id).where(
+            HardwareSource.hardware_id.in_({h for h, _ in rows})
+        )
+    )
+    return {(h, k): i for h, k, i in found if (h, k) in rows}
+
+
 def short(item: HardwareOut) -> dict[str, Any]:
     """What tells an entry apart; the name already carries the spec."""
-    keys = ("id", "name", "brand", "part_number", "hole_mm", "notes")
-    out = {k: v for k in keys if (v := getattr(item, k)) is not None}
+    out = {k: v for k in ("id", "name", "notes") if (v := getattr(item, k)) is not None}
+    keys = ("id", "brand", "part_number", "hole_mm")
+    if item.sources:
+        out["sources"] = [
+            {k: v for k in keys if (v := getattr(s, k)) not in (None, "")} for s in item.sources
+        ]
     if len(out.get("notes", "")) > 300:
         out["notes"] = out["notes"][:300] + "..."
     return out
@@ -280,11 +323,12 @@ async def add(
         claim[key] = index
         new[key] = {
             **built,
-            **entry.model_dump(exclude={"spec"}),
+            "notes": entry.notes,
             "created_by_user_id": user_id,
             "added_by_ai": added_by_ai,
         }
     added: set[str] = set()
+    sourced: set[str] = set()
     if new:
         stmt = (
             insert(HardwareItem)
@@ -293,18 +337,41 @@ async def add(
             .returning(HardwareItem.key)
         )
         added = set(await db.scalars(stmt))
-        await db.commit()
-    rows = {
-        r.key: r for r in await db.scalars(select(HardwareItem).where(HardwareItem.key.in_(keys)))
-    }
+    ids = dict(
+        (
+            await db.execute(
+                select(HardwareItem.key, HardwareItem.id).where(HardwareItem.key.in_(keys))
+            )
+        )
+        .tuples()
+        .all()
+    )
+    makers = []
+    for index, (built, entry) in good.items():
+        fields = entry.model_dump(include={"brand", "part_number", "hole_mm"})
+        if index not in results and any(v not in (None, "") for v in fields.values()):
+            makers.append((ids[built["key"]], fields))
+            sourced.add(built["key"])
+    before = set()
+    if makers:
+        stmt = select(HardwareSource.id).where(
+            HardwareSource.hardware_id.in_({i for i, _ in makers})
+        )
+        before = set(await db.scalars(stmt))
+    made = await ensure_sources(db, user_id, makers)
+    await db.commit()
+    stmt = select(HardwareItem).where(HardwareItem.key.in_(keys))
+    rows = {r.key: r for r in await db.scalars(stmt.execution_options(populate_existing=True))}
     for index, (built, _) in good.items():
         if index in results:
             continue
         key = built["key"]
         state = "added" if key in added and claim.get(key) == index else "exists"
         results[index] = HardwareResult(index=index, status=state, item=out(rows[key]))
-    if added:
-        await _announce(settings, sorted(rows[key].id for key in added))
+    changed = {rows[key].id for key in added}
+    changed |= {hardware_id for (hardware_id, _), i in made.items() if i not in before}
+    if changed:
+        await _announce(settings, sorted(changed))
     return HardwareAddOut(results=[results[i] for i in sorted(results)])
 
 
@@ -369,6 +436,113 @@ async def delete(db: AsyncSession, settings: Settings, is_admin: bool, hardware_
     )
     if used is not None:
         raise OpError(status.HTTP_409_CONFLICT, "in_use", "an assembly guide uses this entry")
+    stocked = select(HardwareStock.id).where(HardwareStock.hardware_id == row.id).limit(1)
+    if await db.scalar(stocked) is not None:
+        raise OpError(status.HTTP_409_CONFLICT, "in_use", "someone has this entry in stock")
+    await db.delete(row)
+    await db.commit()
+    await _announce(settings, [hardware_id])
+
+
+# -- makers ---------------------------------------------------------------
+
+
+def source_out(row: HardwareSource) -> HardwareSourceOut:
+    return HardwareSourceOut.model_validate(row, from_attributes=True)
+
+
+def _same_maker() -> OpError:
+    return OpError(status.HTTP_409_CONFLICT, "exists", "this maker is listed already")
+
+
+def _named(brand: str | None, part_number: str | None) -> None:
+    if not maker_key(brand, part_number).strip("|"):
+        raise ValidationOpError("invalid", [(("brand",), "needs a brand or a part_number")])
+
+
+async def add_source(
+    db: AsyncSession, settings: Settings, user_id: int, hardware_id: int, body: bytes | dict
+) -> HardwareSourceOut:
+    fields = parse_body(HardwareSourceIn, body).model_dump()
+    _named(fields["brand"], fields["part_number"])
+    await _locked(db, hardware_id)
+    row = HardwareSource(
+        **fields | {"brand": fields["brand"] or ""},
+        hardware_id=hardware_id,
+        maker_key=maker_key(fields["brand"], fields["part_number"]),
+        created_by_user_id=user_id,
+    )
+    db.add(row)
+    try:
+        await db.flush()
+    except IntegrityError:
+        raise _same_maker() from None
+    result = source_out(row)
+    await db.commit()
+    await _announce(settings, [hardware_id])
+    return result
+
+
+async def _own_source(
+    db: AsyncSession, can_change: Callable[[int | None], bool], hardware_id: int, source_id: int
+) -> HardwareSource:
+    await _locked(db, hardware_id)
+    row = None
+    if 0 < source_id < 2**63:
+        row = await db.get(HardwareSource, source_id, with_for_update=True, populate_existing=True)
+    if row is None or row.hardware_id != hardware_id:
+        raise OpError(status.HTTP_404_NOT_FOUND, "not_found", "no such maker of this entry")
+    if not can_change(row.created_by_user_id):
+        message = "only the person who added this maker or an admin can change it"
+        raise OpError(status.HTTP_403_FORBIDDEN, "not_owner", message)
+    return row
+
+
+async def update_source(
+    db: AsyncSession,
+    settings: Settings,
+    can_change: Callable[[int | None], bool],
+    hardware_id: int,
+    source_id: int,
+    body: bytes | dict,
+) -> HardwareSourceOut:
+    patch = parse_body(HardwareSourceIn, body).model_dump(exclude_unset=True)
+    row = await _own_source(db, can_change, hardware_id, source_id)
+    if "brand" in patch:
+        patch["brand"] = patch["brand"] or ""
+    for field, value in patch.items():
+        setattr(row, field, value)
+    _named(row.brand, row.part_number)
+    row.maker_key = maker_key(row.brand, row.part_number)
+    try:
+        await db.flush()
+    except IntegrityError:
+        raise _same_maker() from None
+    result = source_out(row)
+    await db.commit()
+    await _announce(settings, [hardware_id])
+    return result
+
+
+async def delete_source(
+    db: AsyncSession,
+    settings: Settings,
+    can_change: Callable[[int | None], bool],
+    hardware_id: int,
+    source_id: int,
+) -> None:
+    deny_over_mcp()
+    row = await _own_source(db, can_change, hardware_id, source_id)
+    used = await db.scalar(
+        select(RevisionGuide.id)
+        .where(RevisionGuide.doc["items"].contains([{"source_id": row.id}]))
+        .limit(1)
+    )
+    if used is not None:
+        raise OpError(status.HTTP_409_CONFLICT, "in_use", "an assembly guide names this maker")
+    stocked = select(HardwareStock.id).where(HardwareStock.source_id == row.id).limit(1)
+    if await db.scalar(stocked) is not None:
+        raise OpError(status.HTTP_409_CONFLICT, "in_use", "someone has this maker's in stock")
     await db.delete(row)
     await db.commit()
     await _announce(settings, [hardware_id])

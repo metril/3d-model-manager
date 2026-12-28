@@ -8,7 +8,7 @@ from typing import Annotated, Any, ClassVar, Literal
 
 from pydantic import AfterValidator, BaseModel, Field, model_validator
 
-from app.schemas.assemblies import _In, _text
+from app.schemas.assemblies import _check_url, _In, _text
 
 Category = Literal["screw", "nut", "washer", "insert", "standoff", "magnet", "bearing"]
 MAX_BATCH = 100
@@ -170,13 +170,33 @@ class HardwareBatch(_In):
 
 
 class HardwarePatchIn(_In):
-    """Only the fields sent change."""
+    """Only the fields sent change. A maker's fields are its source's."""
 
     spec: Spec | None = None
-    brand: Brand | None = None
-    part_number: PartNumber | None = None
-    hole_mm: Mm | None = None
     notes: Notes | None = None
+
+
+Url = Annotated[_text(2000), AfterValidator(_check_url)]
+
+
+class HardwareSourceIn(_In):
+    """One maker's version of an entry. Only the fields sent change."""
+
+    brand: Brand | None = Field(None, description="Maker")
+    part_number: PartNumber | None = Field(None, description="The maker's number")
+    hole_mm: Mm | None = Field(None, description="Hole to model for it, mm")
+    url: Url | None = Field(None, description="Where to buy (http/https)")
+    notes: Notes | None = Field(None, description="Anything else")
+
+
+class HardwareSourceOut(BaseModel):
+    id: int
+    brand: str
+    part_number: str | None
+    hole_mm: float | None
+    url: str | None
+    notes: str | None
+    created_by_user_id: int | None = None
 
 
 class HardwareOut(BaseModel):
@@ -185,16 +205,23 @@ class HardwareOut(BaseModel):
     spec: dict[str, Any]
     name: str
     standard: str | None
-    brand: str | None
-    part_number: str | None
-    hole_mm: float | None
     notes: str | None
     added_by_ai: bool
     builtin: bool
+    sources: list[HardwareSourceOut] = Field(default_factory=list, description="Its makers")
 
 
 class HardwarePage(BaseModel):
     items: list[HardwareOut]
+    total: int
+
+
+class HardwareListed(HardwareOut):
+    mine: float = 0
+
+
+class HardwareListedPage(BaseModel):
+    items: list[HardwareListed]
     total: int
 
 

@@ -27,7 +27,7 @@ from app.schemas.assemblies import (
     _In,
     _text,
 )
-from app.schemas.hardware import HardwareOut
+from app.schemas.hardware import Brand, HardwareOut, HardwareSourceOut, PartNumber
 
 # A guide's own ceiling, for the stored document and a request body. Nothing
 # counts its steps or actions.
@@ -72,6 +72,13 @@ class GuideItem(_In):
     name: ItemName | None = Field(
         None, description="Name of a bought part that is not in the catalogue"
     )
+    source_id: Annotated[int, Field(ge=1, lt=2**63)] | None = Field(
+        None, description="This maker only, from the entry's sources; none: any maker"
+    )
+    brand: Brand | None = Field(
+        None, description="This maker only, in place of source_id: must be listed on the entry"
+    )
+    part_number: PartNumber | None = Field(None, description="The maker's number, with brand")
     details: _text(500) | None = Field(None, description="Size or variant")
     quantity: Annotated[float, Field(gt=0, le=100000, allow_inf_nan=False)] = Field(
         description="Total the steps use"
@@ -89,12 +96,14 @@ class GuideItem(_In):
     def _named(self) -> GuideItem:
         if self.hardware_id is None and self.name is None:
             raise ValueError("needs hardware_id or name")
+        if self.hardware_id is None and (self.source_id or self.brand or self.part_number):
+            raise ValueError("a maker goes with hardware_id")
         return self
 
     @model_validator(mode="before")
     @classmethod
     def _read_only(cls, data):
-        return _without(data, "hardware")
+        return _without(data, "hardware", "source")
 
 
 class GuideTool(_In):
@@ -260,6 +269,10 @@ class GuidePartOut(GuidePart):
 
 
 class GuideItemOut(GuideItem):
+    # Write only: a read gives source_id and source.
+    brand: str | None = Field(None, exclude=True)
+    part_number: str | None = Field(None, exclude=True)
+    source: HardwareSourceOut | None = None
     hardware: HardwareOut | None = None
 
     @model_validator(mode="before")
