@@ -222,6 +222,30 @@ async def _start_over(w, f):
     return await _guided(w), {}
 
 
+async def _built(w) -> tuple[str, int]:
+    """The owner's build of a model with a guide: ``(its address, id)``."""
+    url = (await _guided(w)).removesuffix("/progress") + "/build"
+    out = await w.ok(await w.api.put(url, json={"copies": 2}))
+    return url, out["id"]
+
+
+@case("PUT", "/api/revisions/{revision_id}/guide/build")
+async def _copies(w, f):
+    return (await _built(w))[0], {"json": {"copies": 5}}
+
+
+@case("POST", "/api/revisions/{revision_id}/guide/build/finish")
+async def _finish(w, f):
+    url, _ = await _built(w)
+    return f"{url}/finish", {"json": {"build": None, "copies": 1, "take": []}}
+
+
+@case("POST", "/api/guide-builds/{build_id}/undo", refused=404)
+async def _undo(w, f):
+    _, build = await _built(w)
+    return f"/api/guide-builds/{build}/undo", {}
+
+
 async def _stepped(w) -> tuple[int, str]:
     """The owner's version with a guide of one step: ``(version, step id)``."""
     rid = (await w.model())["rid"]

@@ -219,6 +219,9 @@ MCP get_guide_step_image
 MCP get_assembly_guide
 PUT /api/revisions/{revision_id}/guide/progress
 DELETE /api/revisions/{revision_id}/guide/progress
+PUT /api/revisions/{revision_id}/guide/build
+POST /api/revisions/{revision_id}/guide/build/finish
+POST /api/guide-builds/{build_id}/undo
 MCP find_hardware
 MCP get_design_source
 MCP get_upload_instructions
@@ -494,6 +497,9 @@ _REFERS = "the new item only refers to it"
 FOREIGN = {
     ("PUT", "/api/revisions/{revision_id}/guide/progress"): "the caller's own tick",
     ("DELETE", "/api/revisions/{revision_id}/guide/progress"): "clears the caller's own ticks",
+    ("PUT", "/api/revisions/{revision_id}/guide/build"): "the caller's own build",
+    ("POST", "/api/revisions/{revision_id}/guide/build/finish"): "finishes the caller's own build",
+    ("POST", "/api/guide-builds/{build_id}/undo"): "another's build is not found",
     ("POST", "/api/files/{file_id}/slicer-link"): "a link that opens the file",
     ("POST", "/api/slicer-pipelines/{pipeline_id}/run"): "slicing into a model is owner-checked",
     ("POST", "/api/print/plan"): "works out a print, saves nothing",

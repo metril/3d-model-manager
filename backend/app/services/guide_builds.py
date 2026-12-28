@@ -358,11 +358,13 @@ async def _build(
     for run in runs:
         if run.printed:
             fid, plate = run.printed[0], run.plate or 1
-            succeeded.setdefault((fid, plate), run.created_at)  # newest first
+            if run.created_at is not None:
+                succeeded.setdefault((fid, plate), run.created_at)  # newest first
             if run.total_cost is not None and fid in matcher.files:
                 key = (matcher.files[fid].blob_hash, plate)
                 history.setdefault(key, []).append(Decimal(str(run.total_cost)))
-        if (since is None or run.created_at > since) and run.by_user_id not in others:
+        new = since is None or (run.created_at is not None and run.created_at > since)
+        if new and run.by_user_id not in others:
             _give(matcher.units(rows, run.printed, run.file_ids, run.plate), needed, done, [done])
     for bucket, is_printing in ((printing, True), (queued, False)):
         for item in pending:

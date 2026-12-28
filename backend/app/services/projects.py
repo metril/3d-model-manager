@@ -109,9 +109,11 @@ async def _completed_archives(
     if not model_ids:
         return await print_match.runs(db, own, ctx)
     theirs = PrintArchive.project_id.is_(None) & PrintArchive.model_id.in_(model_ids)
-    return await print_match.runs(
-        db, own | theirs, ctx, lambda ran_at: own | (ran_at >= project.created_at)
-    )
+
+    def since_it_began(a: PrintArchive, ran_at: datetime | None) -> bool:
+        return a.project_id == project.id or (ran_at is not None and ran_at >= project.created_at)
+
+    return await print_match.runs(db, own | theirs, ctx, since_it_began)
 
 
 async def _parts(db: AsyncSession, project_id: int) -> list[ProjectItem]:

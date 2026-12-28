@@ -5,9 +5,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
-from sqlalchemy import BigInteger, ColumnElement, case, func, literal, select
+from sqlalchemy import BigInteger, ColumnElement, func, literal, select
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,7 +27,7 @@ class Run:
     total_cost: float | None
     explicit: bool
     result: str
-    created_at: datetime
+    created_at: datetime | None  # when it ran
     print_job_id: int  # this run's job
     latest: bool  # the run the archive row itself describes
     file_ids: frozenset[int] = frozenset()  # the file sent and the one it was sliced from
@@ -107,68 +107,98 @@ async def file_families(db: AsyncSession, ids: set[int]) -> dict[int, frozenset[
     return out
 
 
+def _among(column, values: Iterable[int | None]) -> ColumnElement[bool]:
+    return column == func.any(literal([v for v in values if v is not None], ARRAY(BigInteger)))
+
+
 async def runs(
     db: AsyncSession,
     scope: ColumnElement[bool],
     ctx: AuthContext | None = None,
-    when: Callable[[ColumnElement], ColumnElement[bool]] | None = None,
+    when: Callable[[PrintArchive, datetime | None], bool] | None = None,
 ) -> list[Run]:
     """One row per run (a reprint folded into an earlier archive is its own run),
-    newest first; an archive with no logged run counts once."""
-    eff = func.coalesce(PrintArchive.result_override, PrintArchive.result)
-    run_job = func.coalesce(Print.print_job_id, PrintArchive.print_job_id)
-    # The later of when the run printed and, for the archive's own run, when it was archived.
-    ran_at = func.greatest(
-        Print.printed_at, case((run_job == PrintArchive.print_job_id, PrintArchive.created_at))
-    )
-    stmt = (
-        select(
-            PrintArchive,
-            Print,
-            eff.label("eff"),
-            run_job.label("run_job"),
-            ran_at.label("ran_at"),
-            PrintJob.file_id,
-            PrintJob.created_by_user_id.label("by_user"),
+    newest first; an archive with no logged run counts once. ``scope`` is about
+    ``print_archives`` alone.
+
+    Ids first, one table at a time: a join of archives to their runs has an OR
+    in it, which compares every run with every archive while the planner has no
+    statistics (after an import or a restore)."""
+    archives = list(await db.scalars(select(PrintArchive).where(scope)))
+    logged: dict[int, list[Print]] = {}
+    if archives:
+        for run in await db.scalars(
+            select(Print).where(_among(Print.archive_id, [a.id for a in archives]))
+        ):
+            logged.setdefault(run.archive_id, []).append(run)
+    by_job: dict[int, Print] = {}
+    if job_ids := [a.print_job_id for a in archives if a.print_job_id is not None]:
+        found = await db.scalars(
+            select(Print).where(_among(Print.print_job_id, job_ids), Print.archive_id.is_(None))
         )
-        .outerjoin(
-            Print,
-            (Print.archive_id == PrintArchive.id)
-            | (Print.archive_id.is_(None) & (Print.print_job_id == PrintArchive.print_job_id)),
-        )
-        .outerjoin(PrintJob, PrintJob.id == run_job)
-        .where(scope)
-        .order_by(ran_at.desc(), PrintArchive.id.desc(), Print.id.desc())
+        by_job = {run.print_job_id: run for run in found}
+    pairs = []  # (archive, run or None, its job, when it ran)
+    for a in archives:
+        mine = list(logged.get(a.id, ()))
+        if a.print_job_id in by_job:
+            mine.append(by_job[a.print_job_id])
+        for run in mine or [None]:
+            job_id = a.print_job_id
+            if run is not None and run.print_job_id is not None:
+                job_id = run.print_job_id
+            # The later of when the run printed and, for the archive's own run,
+            # when it was archived.
+            times = [run.printed_at] if run is not None else []
+            if job_id is not None and job_id == a.print_job_id:
+                times.append(a.created_at)
+            pairs.append((a, run, job_id, max(times, default=None)))
+    stmt = select(PrintJob.id, PrintJob.file_id, PrintJob.created_by_user_id).where(
+        _among(PrintJob.id, {p[2] for p in pairs})
     )
     visible = visible_jobs(ctx) if ctx is not None else None
     if visible is not None:
         stmt = stmt.where(visible)
+    jobs = {j.id: j for j in await db.execute(stmt)} if pairs else {}
+    if visible is not None:
+        pairs = [p for p in pairs if p[2] in jobs]
     if when is not None:
-        stmt = stmt.where(when(ran_at))
-    rows = (await db.execute(stmt)).all()
-    job_ids = {r.run_job for r in rows}
+        pairs = [p for p in pairs if when(p[0], p[3])]
+    oldest = datetime.min.replace(tzinfo=UTC)
+    pairs.sort(
+        key=lambda p: (
+            p[3] is None,
+            p[3] or oldest,
+            p[0].id,
+            p[1] is None,
+            p[1].id if p[1] is not None else 0,
+        ),
+        reverse=True,
+    )
     queued_from: dict[int, set[int]] = {}
-    if job_ids:
+    if jobs:
         for job_id, file_id, sliced_id in await db.execute(
             select(
                 PrintQueueEntry.print_job_id,
                 PrintQueueEntry.file_id,
                 PrintQueueEntry.sliced_file_id,
-            ).where(PrintQueueEntry.print_job_id.in_(job_ids))
+            ).where(_among(PrintQueueEntry.print_job_id, jobs))
         ):
             queued_from.setdefault(job_id, set()).update({file_id, sliced_id} - {None})
-    families = await file_families(db, {r.file_id for r in rows if r.file_id is not None})
+    families = await file_families(db, {j.file_id for j in jobs.values() if j.file_id is not None})
     out = []
-    for a, run, res, job_id, when, file_id, by_user in rows:
+    for a, run, job_id, ran_at in pairs:
+        job = jobs.get(job_id)
+        file_id = job.file_id if job else None
         latest = job_id == a.print_job_id
         if latest:
-            result = str(res.value if hasattr(res, "value") else res)
+            result = str(a.result_override or a.result)
         else:
             ok = run is not None and run.result == PrintResult.SUCCESS
             result = (ArchiveResult.COMPLETED if ok else ArchiveResult.FAILED).value
         duration = a.duration_s
         if not latest:
             duration = run.duration_min * 60 if run and run.duration_min is not None else None
+        files = families.get(file_id, frozenset()) | queued_from.get(job_id, set())
         out.append(
             Run(
                 a.id,
@@ -179,12 +209,12 @@ async def runs(
                 run.total_cost if run else None,
                 a.project_id is not None,
                 result,
-                when,
+                ran_at,
                 job_id,
                 latest,
-                files := families.get(file_id, frozenset()) | queued_from.get(job_id, set()),
+                files,
                 tuple(sorted(files, key=lambda f: (f != file_id, f))),
-                by_user,
+                job.created_by_user_id if job else None,
             )
         )
     return out
