@@ -1,4 +1,4 @@
-"""What file operations do to assemblies and design sources.
+"""What file operations do to assemblies, guides and design sources.
 
 Plain SQL statements, usable from sync and async sessions, so that
 ``services.library`` and the workers can run them in their own transaction.
@@ -10,7 +10,7 @@ from __future__ import annotations
 from sqlalchemy import Executable, delete, func, insert, literal, select
 from sqlalchemy.orm import Session
 
-from app.models import DesignSource, RevisionAssembly
+from app.models import DesignSource, RevisionAssembly, RevisionGuide
 
 _SOURCE_COPY = (
     "rel_path",
@@ -33,10 +33,11 @@ NEXT_SOURCE_VERSION = func.nextval(func.pg_get_serial_sequence("design_sources",
 
 
 def copy_statements(old_revision_id: int, new_revision_id: int) -> list[Executable]:
-    """Copy both tables to a new version; ``version`` starts again at 1."""
+    """Copy all three tables to a new version; ``version`` starts again at 1."""
     out = []
     for table, columns in (
         (RevisionAssembly, ("doc", "updated_by_user_id")),
+        (RevisionGuide, ("doc", "updated_by_user_id")),
         (DesignSource, _SOURCE_COPY),
     ):
         rows = select(
@@ -48,10 +49,33 @@ def copy_statements(old_revision_id: int, new_revision_id: int) -> list[Executab
 
 def forget_file(revision_id: int, rel_path: str) -> Executable:
     """A file deleted in the app loses its design source. Assembly components
-    keep the reference and report it ``missing``."""
+    and guides keep the reference and report it
+    ``missing``."""
     return delete(DesignSource).where(
         DesignSource.revision_id == revision_id, DesignSource.rel_path == rel_path
     )
+
+
+def _moved_in_guide(doc: dict, old: str, new: str) -> dict:
+    """Part refs and photo paths."""
+
+    def move(ref: dict) -> dict:
+        return {**ref, "path": new} if ref["path"] == old else ref
+
+    return {
+        **doc,
+        "parts": [{**p, "ref": move(p["ref"])} for p in doc["parts"]],
+        "sections": [
+            {
+                **section,
+                "steps": [
+                    {**step, "photos": [move(x) for x in step["photos"]]}
+                    for step in section["steps"]
+                ],
+            }
+            for section in doc["sections"]
+        ],
+    }
 
 
 def rename_file(s: Session, revision_id: int, old: str, new: str) -> None:
@@ -72,6 +96,18 @@ def rename_file(s: Session, revision_id: int, old: str, new: str) -> None:
             assembly.doc = {**assembly.doc, "components": components}
             assembly.version += 1
             assembly.updated_at = func.now()
+
+    guide = s.scalar(
+        select(RevisionGuide)
+        .where(RevisionGuide.revision_id == revision_id)
+        .execution_options(populate_existing=True)
+    )
+    if guide is not None:
+        doc = _moved_in_guide(guide.doc, old, new)
+        if doc != guide.doc:
+            guide.doc = doc
+            guide.version += 1
+            guide.updated_at = func.now()
 
     sources = list(
         s.scalars(

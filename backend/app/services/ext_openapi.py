@@ -22,8 +22,9 @@ TAGS = [
     {"name": "Upload and import", "description": "Add models and files, or import from a URL."},
     {
         "name": "Library",
-        "description": "Models, versions, files and assemblies. A key can read every model but "
-        "change only its owner's. Nothing here prints, deletes or overwrites a file.",
+        "description": "Models, versions, files, assemblies, guides and hardware. A key can read "
+        "every model but change only its owner's. Nothing here prints, deletes or overwrites "
+        "a file.",
     },
 ]
 
@@ -111,7 +112,7 @@ def _operation(op: dict, route, schemas: dict) -> None:
         responses.setdefault(code, {"description": text})
     if "422" in responses and responses["422"].get("description") == "Validation Error":
         responses["422"]["description"] = _INVALID
-    if scope == "library":
+    if scope in ("library", "inventory"):  # both are library routes
         for code, response in responses.items():
             if code.startswith(("4", "5")) and code != "409":
                 response["content"] = {"application/json": {"schema": _LIBRARY_ERROR}}

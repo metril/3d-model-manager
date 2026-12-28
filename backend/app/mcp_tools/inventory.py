@@ -1,4 +1,4 @@
-"""The ``inventory`` scope: spools and materials. A person's own spools only,
+"""The ``inventory`` scope: spools, materials and new hardware. A person's own spools only,
 and nothing that feeds a printer's tray data."""
 
 from __future__ import annotations
@@ -16,9 +16,18 @@ from app.config import Settings
 from app.mcp_tools.common import body_param, read, write
 from app.models.inventory import Spool, SpoolSlot
 from app.models.library import Material
+from app.schemas.hardware import HardwareAddIn, HardwareAddOut
 from app.schemas.inventory import MAX_GRAMS, SpoolCreate
 from app.schemas.materials import MaterialCreate, MaterialOut
-from app.services import assemblies, file_ops, library, materials, spool_ops, spoolman
+from app.services import (
+    assemblies,
+    file_ops,
+    hardware,
+    library,
+    materials,
+    spool_ops,
+    spoolman,
+)
 from app.services.library_ops import Actor, OpError
 from app.services.spool_inventory import is_low_stock, remaining_g
 
@@ -228,3 +237,19 @@ def register(tool: Callable, app: FastAPI) -> None:
             return await materials.create_material(db, **body.model_dump())
 
         return await write(app, ctx, "create_material", op)
+
+    @tool(
+        "Add common parts to the shared hardware catalogue, up to 100 at once. Check "
+        "find_hardware first. Each entry answers added, exists or invalid; key and name are "
+        "built from the spec. Entries are never changed here. Lengths are millimetres.",
+        idempotent=True,
+    )
+    async def add_hardware(
+        ctx: Context, hardware_list: body_param(HardwareAddIn)
+    ) -> HardwareAddOut:
+        return await write(
+            app,
+            ctx,
+            "add_hardware",
+            lambda db, s, a: hardware.add(db, s, a.user_id, hardware_list, added_by_ai=True),
+        )

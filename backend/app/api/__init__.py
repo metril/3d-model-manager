@@ -60,11 +60,14 @@ from app.api import (
     ext,
     ext_library,
     ext_library_assemblies,
+    ext_library_guides,
     ext_v2,
     external_links,
     features,
     files,
     finance,
+    guides,
+    hardware,
     home_assistant,
     housekeeping,
     imports,
@@ -129,6 +132,7 @@ api_router.include_router(ext.router)
 api_router.include_router(ext_v2.router)
 api_router.include_router(ext_library.router)
 api_router.include_router(ext_library_assemblies.router)
+api_router.include_router(ext_library_guides.router)
 api_router.include_router(events.router)
 api_router.include_router(slicer.router)
 api_router.include_router(metrics.router)
@@ -161,6 +165,8 @@ protected_router.include_router(trash.router)
 protected_router.include_router(blobs.router)
 protected_router.include_router(revisions.router)
 protected_router.include_router(assemblies.router)
+protected_router.include_router(guides.router)
+protected_router.include_router(hardware.router)
 protected_router.include_router(files.router)
 protected_router.include_router(tags.router)
 protected_router.include_router(notes.router)

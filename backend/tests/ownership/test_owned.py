@@ -44,6 +44,7 @@ from app.models.enums import (
     ProfileKind,
     ProfileSource,
 )
+from app.models.guides import HardwareItem
 from app.models.inventory import (
     ColorCatalogEntry,
     LocationHaSensor,
@@ -1079,6 +1080,43 @@ async def _lib_assembly(w):
     return "PUT", url, {"json": {"components": []}, "headers": h}
 
 
+@case("PUT /api/revisions/{revision_id}/guide")
+async def _guide(w):
+    m = await w.model()
+    url = f"/api/revisions/{m['rid']}/guide"
+    return "PUT", url, {"json": {}, "headers": {"If-None-Match": "*"}}
+
+
+@case("PUT /api/ext/v2/library/versions/{version_id}/guide", **_STRICT)
+async def _lib_guide(w):
+    m = await w.model()
+    h = {**await w.key("library"), "If-None-Match": "*"}
+    url = f"/api/ext/v2/library/versions/{m['rid']}/guide"
+    return "PUT", url, {"json": {}, "headers": h}
+
+
+async def _hardware(w) -> HardwareItem:
+    return await w.add(
+        HardwareItem(
+            key="nut|style=hex|thread=M99",
+            category="nut",
+            spec={"category": "nut", "style": "hex", "thread": "M99"},
+            name="Nut, hex, M99",
+            created_by_user_id=w.owner.id,
+        )
+    )
+
+
+@case("PATCH /api/hardware/{hardware_id}")
+async def _patch_hardware(w):
+    return "PATCH", f"/api/hardware/{(await _hardware(w)).id}", {"json": {"notes": "x"}}
+
+
+@case("DELETE /api/hardware/{hardware_id}")
+async def _delete_hardware(w):
+    return "DELETE", f"/api/hardware/{(await _hardware(w)).id}", {}
+
+
 # -- the tests --------------------------------------------------------------------
 
 _MCP = {e for e in rules.entries("OWNED") if e[0] == "MCP"}
@@ -1203,6 +1241,7 @@ async def test_mcp_write_tools_refuse_others(people, db_session, app, tool):  # 
             "assembly": {"components": []},
             "expected_version": 1,
         },
+        "set_assembly_guide": {"version_id": m["rid"], "guide": {}, "expected_version": 0},
         "set_design_source": {
             "file_id": fid,
             "design_source": {"tool": "cad"},

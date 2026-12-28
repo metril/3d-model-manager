@@ -1,4 +1,4 @@
-"""The ``library`` scope: models, versions, assemblies and design sources, as
+"""The ``library`` scope: models, versions, assemblies, guides and design sources, as
 under ``/api/ext/v2/library``. No file bytes pass through MCP."""
 
 from __future__ import annotations
@@ -42,7 +42,17 @@ from app.schemas.ext_library import (
     VersionDetail,
     VersionOut,
 )
-from app.services import assemblies, assembly_views, design_sources, library_ops, transfer_tickets
+from app.schemas.guides import GuideIn, GuideOut
+from app.schemas.hardware import Category, HardwarePage
+from app.services import (
+    assemblies,
+    assembly_views,
+    design_sources,
+    guides,
+    hardware,
+    library_ops,
+    transfer_tickets,
+)
 from app.services.key_auth import KeyAuth
 from app.services.library_ops import Actor
 from app.services.transfer_tickets import download_target, upload_target
@@ -176,6 +186,28 @@ def register(tool: Callable, app: FastAPI) -> None:
             await anyio.sleep(retry)
 
     @tool(
+        "A version's assembly guide: notes, printed and bought parts, tools, steps, warnings, "
+        "and its version number for set_assembly_guide. Error code no_guide means there is "
+        "none yet.",
+        read_only=True,
+    )
+    async def get_assembly_guide(ctx: Context, version_id: int) -> GuideOut:
+        return await read(app, ctx, lambda db, s, a: guides.get_guide(db, s, a, version_id))
+
+    @tool(
+        "Search the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, "
+        "magnets, bearings), such as q='m3 8' or q='608'. Use an entry's id as hardware_id in "
+        "a guide.",
+        read_only=True,
+    )
+    async def find_hardware(
+        ctx: Context, q: str | None = None, category: Category | None = None, page: int = 1
+    ) -> HardwarePage:
+        return await read(
+            app, ctx, lambda db, s, a: hardware.search(db, q=q, category=category, page=page)
+        )
+
+    @tool(
         "The CAD design details of a file, with the version number for set_design_source.",
         read_only=True,
     )
@@ -253,6 +285,23 @@ def register(tool: Callable, app: FastAPI) -> None:
             lambda db, s, a: assemblies.put_assembly(
                 db, s, a, version_id, assembly, expected_version
             ),
+        )
+
+    @tool(
+        "Save an assembly guide with its parts list, replacing the whole guide of the current "
+        "version: call get_assembly_guide first. expected_version is the version you read, 0 "
+        "to create. Parts point at files; actions name components of the assembly. Fix the "
+        "returned warnings.",
+        idempotent=True,
+    )
+    async def set_assembly_guide(
+        ctx: Context, version_id: int, guide: body_param(GuideIn), expected_version: int
+    ) -> GuideOut:
+        return await write(
+            app,
+            ctx,
+            "set_assembly_guide",
+            lambda db, s, a: guides.put_guide(db, s, a, version_id, guide, expected_version),
         )
 
     @tool(

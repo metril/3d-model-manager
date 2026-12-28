@@ -114,6 +114,12 @@ You view assemblies on the **Assembly** tab of the viewer, where you can show, h
 
 Lengths are in millimeters with Z up. A new revision copies the assembly. Components whose file has changed or gone are marked **Changed** or **Missing**.
 
+## Assembly guides and parts lists
+
+A revision can also hold one assembly guide: notes, printed parts, bought parts, tools and numbered steps with photos. It is written through the [API](api.md) or an [AI tool over MCP](mcp.md), and the parts list downloads as CSV. A new revision copies the guide. Problems such as a missing file or a count that does not add up are listed as warnings.
+
+Bought parts can point at the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, magnets and bearings). Anyone who can edit spools can add to it; only an admin can change or delete an entry, and not delete one a guide uses.
+
 ## Record the original design
 
 If a file was made from a CAD design, choose **Design source…** in the file's menu. You can note the CAD tool and version, an `https` link, units, key parameters and which parts came from it. The app never opens the design file or fetches the link.
