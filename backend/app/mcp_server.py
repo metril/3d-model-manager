@@ -38,10 +38,12 @@ _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 _PORTS = {"http": 80, "https": 443}
 
 _INSTRUCTIONS = """\
-A library of 3D-print models. Nothing here prints, deletes or overwrites.
+A library of 3D-print models. Nothing here prints, queues a print or deletes files. Uploads \
+never overwrite a file; tools that replace other data say so.
+A long answer ends with next_cursor: call the same tool with it as cursor.
 Order: create_model, then upload each file (get_upload_instructions, then send the HTTP \
-request yourself), then poll get_version until conversion.state is ready and conversion.parts \
-is not pending, then set_assembly, then check it with get_assembly_image.
+request yourself), then poll get_version until neither conversion.state nor \
+conversion.parts is pending, then set_assembly, then check it with get_assembly_image.
 Frame and units: millimetres, Z up, as the files have them. Placements and moves are in that \
 frame; rotation is a quaternion [x,y,z,w]; identity means "where the file has it".
 To change a file: create_version with replace_paths and base_version_id BEFORE uploading, then \

@@ -370,6 +370,12 @@ It can rename models, change their details, replace a model's tags, and replace 
 
 Writes are recorded in the audit log. You can revoke a key or remove a connected tool under **Settings > API** at any time, and it stops working at once. Changing your password removes all your keys and connections.
 
+## Answers
+
+Every tool answers once, as compact JSON text. Empty fields are left out of models, versions, assemblies, design sources, spools, materials and slices.
+
+A long answer stays under 50,000 characters and ends with `next_cursor`. The AI calls the same tool again with it as `cursor`. If an assembly changed in between, it has to start over.
+
 ## How uploads and downloads work
 
 File contents do not pass through MCP. The AI asks for instructions, gets back an HTTP request, and sends the file itself. With a key, the request uses your key. With sign-in, the instructions include a header that works for that one kind of request and expires after 10 minutes.

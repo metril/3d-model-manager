@@ -74,8 +74,7 @@ def _refs(node) -> Iterator[str]:
 
 
 def _field_docs(op: dict, route, schemas: dict) -> None:
-    """Apply a body model's ``field_docs``: descriptions kept off the model
-    itself, because MCP builds its tool inputs from it."""
+    """Apply a body model's ``field_docs`` (MCP does the same)."""
     model = getattr(route.endpoint, "body_model", None)
     if model is None and route.body_field is not None:
         model = route.body_field.field_info.annotation

@@ -6,16 +6,23 @@ A module has a ``SCOPE`` and a ``register(tool, app)``; list it in ``MODULES``.
 
 from __future__ import annotations
 
+import functools
 import json
 from typing import Any
 
 from fastapi import FastAPI
-from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver import Context, Image, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 
-from app.mcp_tools import files, inventory, library, profiles, slicing
-from app.mcp_tools.common import audit_call, request_state, session, tool_scope
+from app.mcp_tools import answers, files, inventory, library, profiles, slicing
+from app.mcp_tools.common import (
+    audit_call,
+    request_state,
+    session,
+    tool_name,
+    tool_scope,
+)
 from app.services import api_tokens, mcp_guard
 
 MODULES = (library, inventory, slicing, files, profiles)
@@ -40,6 +47,21 @@ def _bad_text(value: object, key: str = "") -> str | None:
             if reason := _bad_text(v, key):
                 return reason
     return None
+
+
+def _as_text(fn):
+    """``fn`` answering compact JSON; text and pictures go as they are."""
+
+    @functools.wraps(fn)
+    async def answer(*args: Any, **kwargs: Any) -> Any:
+        out = await fn(*args, **kwargs)
+        if isinstance(out, str):
+            return out
+        if isinstance(out, list) and all(isinstance(v, str | Image) for v in out):
+            return out
+        return answers.text(out)
+
+    return answer
 
 
 class ScopedServer(MCPServer):
@@ -67,14 +89,15 @@ class ScopedServer(MCPServer):
             destructive: bool = False,
             read_only: bool = False,
             idempotent: bool | None = None,
-            structured: bool | None = None,
             also: tuple[str, ...] = (),
         ):
-            """``also``: further scopes, any one of which opens the tool."""
+            """``also``: further scopes, any one of which opens the tool.
+            ``destructive``: it can change or remove what is there."""
             register = self.tool(
                 title=title,
                 description=description,
-                structured_output=structured,
+                # One answer, as text: no output schema.
+                structured_output=False,
                 annotations=ToolAnnotations(
                     read_only_hint=read_only,
                     destructive_hint=destructive,
@@ -85,7 +108,8 @@ class ScopedServer(MCPServer):
 
             def add(fn):
                 self.tool_scopes[fn.__name__] = (scope, *also)
-                return register(fn)
+                register(_as_text(fn))
+                return fn
 
             return add
 
@@ -124,7 +148,9 @@ class ScopedServer(MCPServer):
         if reason := _bad_text(parsed):
             raise ToolError(json.dumps({"status": 422, "code": "invalid", "detail": reason}))
         token = tool_scope.set(self._scope(auth, name) or "")
+        named = tool_name.set(name)
         try:
             return await super().call_tool(name, arguments, context)
         finally:
             tool_scope.reset(token)
+            tool_name.reset(named)
