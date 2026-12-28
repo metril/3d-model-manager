@@ -7,7 +7,7 @@ import type { AssemblyViewState } from "@/components/viewer/assembly/useAssembly
 import {
   actionDuration,
   actionFrame,
-  visibleBounds,
+  visibleBoxes,
   type FlatAction,
   type PlacementMotion,
 } from "@/components/viewer/guide/guideMath";
@@ -23,7 +23,7 @@ export interface GuideScene {
   motions: ReadonlyMap<number, PlacementMotion>;
   duration: number;
   /** Of what shows, in assembly coordinates. */
-  bounds: Box | null;
+  boxes: Box[];
 }
 
 export function useGuideScene(
@@ -85,7 +85,7 @@ export function useGuideScene(
       camera,
       motions,
       duration: actionDuration(frame),
-      bounds: visibleBounds(model.instances, model.shift, frame),
+      boxes: visibleBoxes(model.instances, model.shift, frame),
     };
     return { ...model, selected: marked, playback, guide };
   }, [frame, model, playback, actions, playing, run, camera, motions, selected, waiting, last.run]);

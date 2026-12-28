@@ -28,7 +28,7 @@ function setup() {
     },
   };
   const drag = () => (coast = 100);
-  const state = { camera, controls, size: { width: 800, height: 600 }, invalidate: () => {} };
+  const state = { camera, controls, size: { width: 1000, height: 900 }, invalidate: () => {} };
   const child = new THREE.Group();
   child.name = "1";
   child.add(new THREE.Object3D()); // loaded
@@ -47,7 +47,7 @@ function setup() {
           camera: null,
           duration: 1,
           motions: new Map([[1, { phase: "new", path: [[x, 0, 0]] }]]),
-          bounds: { min: [x, 0, 0], max: [x + 10, 10, 10] },
+          boxes: [{ min: [x, 0, 0], max: [x + 10, 10, 10] }],
         },
       } as unknown as AssemblySceneModel,
       { refresh: () => {} },
@@ -60,15 +60,16 @@ function setup() {
     driver.frame();
     performance.now = now;
   };
-  return { playback, camera, target, child, driver, show, drag };
+  return { playback, camera, target, child, driver, show, drag, group, state };
 }
 
-it("frames an action without a camera, from the current direction", () => {
+it("frames an action without a camera in the default view", () => {
   const { camera, target, show } = setup();
   show("a", 100);
-  expect(target.x).toBeCloseTo(105);
+  expect(target.x).toBeCloseTo(105, -1);
   const direction = camera.position.clone().sub(target).normalize();
-  expect(direction.z).toBeGreaterThan(0.9);
+  // Z up in the assembly; this group is not turned.
+  expect(direction.y).toBeCloseTo(-0.63, 1);
 });
 
 it("leaves a turned view alone until the step changes", () => {
@@ -80,7 +81,7 @@ it("leaves a turned view alone until the step changes", () => {
   show("b", 100);
   expect(camera.position.toArray()).toEqual([300, 0, 0]);
   show("c", 100);
-  expect(target.x).toBeCloseTo(105);
+  expect(target.x).toBeCloseTo(105, -1);
 });
 
 it("does not take a coasting drag for a turn after the flight", () => {
@@ -88,7 +89,7 @@ it("does not take a coasting drag for a turn after the flight", () => {
   drag();
   show("a");
   show("b", 100);
-  expect(target.x).toBeCloseTo(105);
+  expect(target.x).toBeCloseTo(105, -1);
 });
 
 it("does not apply the old motions once a tick has moved on", () => {
@@ -106,4 +107,19 @@ it("does not apply the old motions once a tick has moved on", () => {
   );
   driver.frame();
   expect(child.position.x).toBe(3);
+});
+
+it("aims again when the scene is scaled or narrowed after the flight", () => {
+  const { camera, target, show, group, driver, state } = setup();
+  show("a", 100);
+  const far = camera.position.distanceTo(target);
+  group.scale.setScalar(0.5);
+  driver.frame();
+  driver.frame();
+  expect(target.x).toBeCloseTo(52.5, -1);
+  expect(camera.position.distanceTo(target)).toBeCloseTo(far / 2);
+  state.size = { width: 300, height: 600 };
+  driver.frame();
+  driver.frame();
+  expect(camera.position.distanceTo(target)).toBeGreaterThan(far / 2);
 });

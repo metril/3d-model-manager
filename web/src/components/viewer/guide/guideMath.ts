@@ -223,13 +223,13 @@ export function actionDuration(frame: ActionFrame): number {
   return Math.min(4, Math.max(0.8, longest / MM_PER_SECOND));
 }
 
-/** Box, in assembly coordinates, of everything shown during the action (all
- * path points, so the whole motion is in frame). */
-export function visibleBounds(
+/** Boxes, in assembly coordinates, of everything shown during the action, at
+ * every path point, so the whole motion is in frame. */
+export function visibleBoxes(
   instances: Pick<Instance, "componentId" | "index" | "box">[],
   shift: GuideVector,
   frame: ActionFrame,
-): Box | null {
+): Box[] {
   const boxes: Box[] = [];
   for (const { componentId, index, box } of instances) {
     const slot = frame.get(componentId)?.[index];
@@ -243,5 +243,9 @@ export function visibleBounds(
       boxes.push({ min: [lo[0], 0 - hi[2], lo[1]], max: [hi[0], 0 - lo[2], hi[1]] });
     }
   }
-  return unionBoxes(boxes);
+  return boxes;
+}
+
+export function visibleBounds(...of: Parameters<typeof visibleBoxes>): Box | null {
+  return unionBoxes(visibleBoxes(...of));
 }
