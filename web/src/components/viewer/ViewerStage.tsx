@@ -36,6 +36,7 @@ import { openPrint } from "@/components/print/printDialogStore";
 import { PlateSelector } from "@/components/viewer/PlateSelector";
 import { AssemblyControls } from "@/components/viewer/assembly/AssemblyControls";
 import { AssemblyPartsTree } from "@/components/viewer/assembly/AssemblyPartsTree";
+import { PlaybackBar } from "@/components/viewer/guide/PlaybackBar";
 import type { AssemblySceneModel, AssemblyViewState } from "@/components/viewer/assembly/useAssemblyView";
 import type { FileOut, PlateOut } from "@/api/types";
 import { handlePlateKey, type PlateLayout, type ViewerPlateFile } from "@/components/viewer/plates";
@@ -722,7 +723,12 @@ export function ViewerStage({
         />
         {assembly && (
           <div className="pointer-events-none absolute inset-x-0 top-11 flex justify-center px-2">
-            <AssemblyControls state={assembly} />
+            {/* The guide places the parts itself: the view controls would be dead. */}
+            {assembly.scene.guide && assembly.scene.playback ? (
+              <PlaybackBar playback={assembly.scene.playback} actions={assembly.scene.guide.actions} />
+            ) : (
+              <AssemblyControls state={assembly} />
+            )}
           </div>
         )}
         {plateInfo ? (

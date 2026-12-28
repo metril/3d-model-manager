@@ -3339,3 +3339,153 @@ export interface ScheduleJobIn {
   every_min?: number;
   extra?: Record<string, number>;
 }
+
+// Assembly guides and the hardware catalogue. Lengths are mm, Z-up.
+export type HardwareCategory = "screw" | "nut" | "washer" | "insert" | "standoff" | "magnet" | "bearing";
+interface HardwareFinish {
+  material?: string | null;
+  finish?: string | null;
+}
+export type HardwareSpec = HardwareFinish &
+  (
+    | {
+        category: "screw";
+        head: "socket" | "button" | "countersunk" | "pan" | "hex" | "set";
+        thread: string;
+        length: number;
+        self_tapping?: boolean;
+        drive?: "hex" | "torx" | "phillips" | "slotted" | "pozidriv" | null;
+      }
+    | { category: "nut"; style: "hex" | "lock" | "square" | "square_thin" | "flange" | "t_slot"; thread: string }
+    | { category: "washer"; style: "flat" | "large" | "spring"; thread: string }
+    | { category: "insert"; thread: string; length: number; outside_diameter: number }
+    | { category: "standoff"; ends: "male_female" | "female_female"; thread: string; length: number }
+    | {
+        category: "magnet";
+        shape: "disc" | "block";
+        thickness: number;
+        diameter?: number | null;
+        length?: number | null;
+        width?: number | null;
+        grade?: string | null;
+      }
+    | { category: "bearing"; code: string; bore: number; outside_diameter: number; width: number }
+  );
+export interface HardwareOut {
+  id: number;
+  key: string;
+  category: HardwareCategory;
+  spec: HardwareSpec;
+  name: string;
+  standard: string | null;
+  brand: string | null;
+  part_number: string | null;
+  hole_mm: number | null;
+  notes: string | null;
+  created_by_user_id: number | null;
+  added_by_ai: boolean;
+  builtin: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export type GuideVector = [number, number, number];
+export interface GuideCamera {
+  /** From the target towards the camera. */
+  direction: GuideVector;
+  up?: GuideVector | null;
+  target?: GuideVector | null;
+  distance?: number | null;
+}
+export interface GuideAdd {
+  component: string;
+  /** 0-based placement indices; absent = all. */
+  placements?: number[] | null;
+}
+export interface GuideMove extends GuideAdd {
+  /** Offsets from the assembled place; first = start, last = rest. */
+  path: GuideVector[];
+}
+export interface GuideAction {
+  id: string;
+  text: string;
+  adds: GuideAdd[];
+  moves: GuideMove[];
+  camera?: GuideCamera | null;
+}
+export interface GuideStep {
+  id: string;
+  title: string;
+  text?: string | null;
+  minutes?: number | null;
+  difficulty?: "easy" | "medium" | "hard" | null;
+  warnings: string[];
+  photos: { path: string; caption?: string | null }[];
+  hardware: { item: string; quantity: number; where?: string | null }[];
+  parts: { part: string; quantity: number }[];
+  actions: GuideAction[];
+}
+export interface GuideSection {
+  id: string;
+  title: string;
+  steps: GuideStep[];
+}
+export interface GuideNote {
+  id: string;
+  title: string;
+  text: string;
+}
+export interface GuidePart {
+  id: string;
+  name: string;
+  ref: { path: string; part?: string | null };
+  quantity: number;
+  material?: string | null;
+  color?: string | null;
+  print_notes?: string | null;
+}
+export interface GuideItem {
+  id: string;
+  hardware_id?: number | null;
+  name?: string | null;
+  details?: string | null;
+  quantity: number;
+  unit?: string | null;
+  unit_cost?: number | null;
+  url?: string | null;
+  notes?: string | null;
+}
+export interface GuideTool {
+  id: string;
+  name: string;
+  used_for?: string | null;
+}
+export interface GuideIn {
+  notes: GuideNote[];
+  parts: GuidePart[];
+  items: GuideItem[];
+  tools: GuideTool[];
+  sections: GuideSection[];
+}
+export interface GuideWarning {
+  code:
+    | "part_unused"
+    | "part_count"
+    | "item_unused"
+    | "item_count"
+    | "file_missing"
+    | "file_changed"
+    | "photo_missing"
+    | "component_missing"
+    | "component_unused";
+  message: string;
+  where: { section?: string; step?: string; action?: string; part?: string; item?: string };
+}
+export interface GuideOut extends Omit<GuideIn, "parts" | "items"> {
+  version: number;
+  revision_id: number;
+  parts: (GuidePart & { status: "ok" | "changed" | "missing" | "pending"; file_id: number | null })[];
+  items: (GuideItem & { name: string; hardware: HardwareOut | null })[];
+  warnings: GuideWarning[];
+  can_edit: boolean;
+}

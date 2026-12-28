@@ -1,8 +1,8 @@
+import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "@/api/auth";
-import { useAssembly } from "@/api/assemblies";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useAssemblyView } from "@/components/viewer/assembly/useAssemblyView";
+import { useViewerState } from "@/components/model-detail/dock/viewerState";
 import { canEditModel } from "@/components/model-detail/permissions";
 import { useCanPrintModel } from "@/components/model-detail/useCanPrintModel";
 import { useViewerScene } from "@/components/viewer/useViewerScene";
@@ -39,13 +39,14 @@ function StudioWorkspaceGeneration({
   /** Fill the host's height (dock panel) rather than the fixed inline stage. */
   fill?: boolean;
 }) {
-  const saved = useAssembly(model.current_revision?.id);
-  const assembly = useAssemblyView(saved.data, model.current_revision?.files ?? []);
+  const { assembly, assemblyLoading } = useViewerState();
+  const clearFailed = assembly?.clearFailed;
+  useEffect(() => clearFailed, [clearFailed]);
   // The saved assembly is the default until the user picks something else.
   const showSaved = assembly !== null && (!chosen || selection?.type === "saved");
   // "saved" picked, but this version has none: show what a fresh page would.
   const shown =
-    selection?.type === "saved" && !assembly && !saved.isLoading ? defaultSelection(glbable, others) : selection;
+    selection?.type === "saved" && !assembly && !assemblyLoading ? defaultSelection(glbable, others) : selection;
   const auth = useAuth();
   const coverUrl = model.cover_blob_hash ? `/api/blobs/${model.cover_blob_hash}/thumb?size=1024` : null;
   const { stageProps } = useViewerScene({
@@ -72,7 +73,7 @@ function StudioWorkspaceGeneration({
   // Whether the saved assembly or the file view comes up isn't known yet: don't
   // mount (and download) the file view only to replace it. A failed request
   // ends the wait and shows the file view.
-  if (saved.isLoading) {
+  if (assemblyLoading) {
     return <Skeleton className={fill ? "h-full w-full rounded-lg" : "h-[450px] w-full rounded-lg"} />;
   }
 

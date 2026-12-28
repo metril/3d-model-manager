@@ -95,6 +95,11 @@ export function CaptureBridge({
   return null;
 }
 
+function isShown(object: THREE.Object3D | null): boolean {
+  for (let o = object; o; o = o.parent) if (!o.visible) return false;
+  return true;
+}
+
 /**
  * Sets the orbit target to whatever's under the pointer on double-click. A
  * manual `dblclick` listener on `gl.domElement` rather than an R3F
@@ -130,7 +135,8 @@ export function DoubleClickTarget() {
       pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
       raycaster.setFromCamera(pointer, camera);
-      const [hit] = raycaster.intersectObjects(scene.children, true);
+      // The raycaster hits hidden objects too.
+      const hit = raycaster.intersectObjects(scene.children, true).find((h) => isShown(h.object));
       if (!hit) return;
 
       activeControls.target.copy(hit.point);

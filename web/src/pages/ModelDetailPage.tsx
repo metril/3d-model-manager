@@ -14,6 +14,7 @@ import { addPanelAtDefault, buildDefaultLayout, hasProfileContent } from "@/comp
 import { resetLayout } from "@/components/model-detail/dock/layoutStore";
 import { PANEL_IDS, PANEL_TITLE_KEYS } from "@/components/model-detail/dock/panelMeta";
 import { StackedPanels } from "@/components/model-detail/dock/StackedPanels";
+import { ViewerStateProvider } from "@/components/model-detail/dock/ViewerStateContext";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError } from "@/api/client";
 import { useMediaQuery } from "@/lib/useMediaQuery";
@@ -101,7 +102,7 @@ export function ModelDetailPage() {
           }
         />
         <ArchivedBanner model={model} />
-        {docked ? <ModelDetailDock onApi={setDockApi} /> : <StackedPanels />}
+        <ViewerStateProvider>{docked ? <ModelDetailDock onApi={setDockApi} /> : <StackedPanels />}</ViewerStateProvider>
       </div>
     </ModelDetailProvider>
   );

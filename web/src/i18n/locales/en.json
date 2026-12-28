@@ -2891,6 +2891,16 @@
       "layerOf": "Layer {{layer}} / {{total}}",
       "start": "Start"
     },
+    "guide": {
+      "play": "Play",
+      "pause": "Pause",
+      "replay": "Replay",
+      "previous": "Previous action",
+      "next": "Next action",
+      "scrub": "Position in this step",
+      "action": "Action {{n}} of {{total}}",
+      "close": "Leave the guide"
+    },
     "assembly": {
       "tab": "Assembly",
       "parts": "Parts",
