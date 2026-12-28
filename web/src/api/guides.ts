@@ -94,7 +94,9 @@ export function useGuideTick(revisionId: number) {
     onError: (_error, tick) => void apply({ ...tick, done: !tick.done }),
     onSettled: () => {
       // Not while another waits: the answer would undo what it shows.
-      if (queryClient.isMutating({ mutationKey: key }) === 1) void queryClient.invalidateQueries({ queryKey: key });
+      if (queryClient.isMutating({ mutationKey: key }) !== 1) return;
+      void queryClient.invalidateQueries({ queryKey: key });
+      void queryClient.invalidateQueries({ queryKey: ["guide-build"] });
     },
   });
 }
@@ -114,7 +116,11 @@ export function useResetGuideProgress(revisionId: number) {
       return { before };
     },
     onError: (_error, _variables, context) => void queryClient.setQueryData(key, context?.before),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
+    onSettled: () =>
+      Promise.all([
+        queryClient.invalidateQueries({ queryKey: key }),
+        queryClient.invalidateQueries({ queryKey: ["guide-build"] }),
+      ]),
   });
 }
 
@@ -403,6 +409,7 @@ export function usePatchGuide(revisionId: number) {
       emptied.delete(revision);
       void queryClient.invalidateQueries({ queryKey: guideKey(revision) });
       void queryClient.invalidateQueries({ queryKey: warningsKey(revision) });
+      void queryClient.invalidateQueries({ queryKey: ["guide-build"] });
     },
   });
 }

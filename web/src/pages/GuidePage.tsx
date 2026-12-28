@@ -248,7 +248,7 @@ function Reader({ model, guide }: { model: ModelDetail; guide: GuideOutline }) {
               <PartsCsvButton revisionId={guide.revision_id} />
             </div>
             <GuideWarnings guide={guide} />
-            <PartsList guide={guide} onStep={go} />
+            <PartsList model={model} guide={guide} onStep={go} />
           </TabsContent>
           <TabsContent value="notes" className="min-w-0 space-y-4">
             <GuideNotes notes={guide.notes} />

@@ -6,7 +6,7 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "Find models, newest change first. page_size is at most 100.",
+  "description": "Find models in the library (everyone's, without trashed and archived ones), newest change first. Use it for any question about which models exist, and before create_model. Returns total and items: id, name, description, category_id, tags, current_version_id and editable (whether you may change it). Filters combine. A long answer ends with next_cursor: call again with it as cursor.",
   "inputSchema": {
    "properties": {
     "category_id": {
@@ -18,18 +18,34 @@
        "type": "null"
       }
      ],
-     "default": null
+     "default": null,
+     "description": "Category id, from list_categories"
+    },
+    "cursor": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "next_cursor of the last answer, to read on; else leave out"
     },
     "mine": {
      "default": false,
+     "description": "Only models you created",
      "type": "boolean"
     },
     "page": {
      "default": 1,
+     "description": "From 1",
      "type": "integer"
     },
     "page_size": {
      "default": 50,
+     "description": "Models per page, 1-100",
      "type": "integer"
     },
     "q": {
@@ -41,7 +57,8 @@
        "type": "null"
       }
      ],
-     "default": null
+     "default": null,
+     "description": "Text in the name or description, any letter case"
     },
     "tag": {
      "anyOf": [
@@ -52,107 +69,13 @@
        "type": "null"
       }
      ],
-     "default": null
+     "default": null,
+     "description": "A whole tag name from list_tags, any letter case"
     }
    },
    "type": "object"
   },
   "name": "search_models",
-  "outputSchema": {
-   "$defs": {
-    "LibraryModelSummary": {
-     "properties": {
-      "category_id": {
-       "anyOf": [
-        {
-         "type": "integer"
-        },
-        {
-         "type": "null"
-        }
-       ]
-      },
-      "created_at": {
-       "format": "date-time",
-       "type": "string"
-      },
-      "current_version_id": {
-       "anyOf": [
-        {
-         "type": "integer"
-        },
-        {
-         "type": "null"
-        }
-       ]
-      },
-      "description": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ]
-      },
-      "editable": {
-       "type": "boolean"
-      },
-      "id": {
-       "type": "integer"
-      },
-      "name": {
-       "type": "string"
-      },
-      "slug": {
-       "type": "string"
-      },
-      "tags": {
-       "items": {
-        "type": "string"
-       },
-       "type": "array"
-      },
-      "updated_at": {
-       "format": "date-time",
-       "type": "string"
-      }
-     },
-     "required": [
-      "id",
-      "slug",
-      "name",
-      "description",
-      "category_id",
-      "tags",
-      "created_at",
-      "updated_at",
-      "current_version_id",
-      "editable"
-     ],
-     "title": "LibraryModelSummary",
-     "type": "object"
-    }
-   },
-   "properties": {
-    "items": {
-     "items": {
-      "$ref": "#/$defs/LibraryModelSummary"
-     },
-     "type": "array"
-    },
-    "total": {
-     "type": "integer"
-    }
-   },
-   "required": [
-    "items",
-    "total"
-   ],
-   "title": "LibraryModelPage",
-   "type": "object"
-  },
   "title": "Search models"
  },
  {
@@ -162,10 +85,23 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "One model, with current_version_id. You can change it only if editable is true.",
+  "description": "One model: name, description, category, tags, metadata, current_version_id, cover_file_id (the file shown as cover, if it is one of the model's) and editable. For its files call get_version with current_version_id. Only an editable model can be changed. A long answer ends with next_cursor: call again with it as cursor.",
   "inputSchema": {
    "properties": {
+    "cursor": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "next_cursor of the last answer, to read on; else leave out"
+    },
     "model_id": {
+     "description": "Model id, from search_models",
      "type": "integer"
     }
    },
@@ -175,135 +111,6 @@
    "type": "object"
   },
   "name": "get_model",
-  "outputSchema": {
-   "$defs": {
-    "ModelCategoryOut": {
-     "description": "The nested `category` a `ModelSummary`/`ModelDetail` carries -- the\nfull CRUD shape (with `model_count`) lives in `app.schemas.categories`.",
-     "properties": {
-      "color": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "id": {
-       "type": "integer"
-      },
-      "name": {
-       "type": "string"
-      }
-     },
-     "required": [
-      "id",
-      "name"
-     ],
-     "title": "ModelCategoryOut",
-     "type": "object"
-    }
-   },
-   "properties": {
-    "category": {
-     "anyOf": [
-      {
-       "$ref": "#/$defs/ModelCategoryOut"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "category_id": {
-     "anyOf": [
-      {
-       "type": "integer"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "created_at": {
-     "format": "date-time",
-     "type": "string"
-    },
-    "current_version_id": {
-     "anyOf": [
-      {
-       "type": "integer"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "description": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "editable": {
-     "type": "boolean"
-    },
-    "id": {
-     "type": "integer"
-    },
-    "metadata": {
-     "anyOf": [
-      {
-       "additionalProperties": {
-        "type": "string"
-       },
-       "type": "object"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "name": {
-     "type": "string"
-    },
-    "slug": {
-     "type": "string"
-    },
-    "tags": {
-     "items": {
-      "type": "string"
-     },
-     "type": "array"
-    },
-    "updated_at": {
-     "format": "date-time",
-     "type": "string"
-    }
-   },
-   "required": [
-    "id",
-    "slug",
-    "name",
-    "description",
-    "category_id",
-    "tags",
-    "created_at",
-    "updated_at",
-    "current_version_id",
-    "editable",
-    "category",
-    "metadata"
-   ],
-   "title": "LibraryModelDetail",
-   "type": "object"
-  },
   "title": "Get a model"
  },
  {
@@ -313,10 +120,23 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "A model's versions; is_current marks the only writable one.",
+  "description": "A model's versions, oldest first, as items: id, number, name, note and is_current. Only the current one can be changed; get_model already gives its id, so use this for the history. A long answer ends with next_cursor: call again with it as cursor.",
   "inputSchema": {
    "properties": {
+    "cursor": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "next_cursor of the last answer, to read on; else leave out"
+    },
     "model_id": {
+     "description": "Model id, from search_models",
      "type": "integer"
     }
    },
@@ -326,69 +146,6 @@
    "type": "object"
   },
   "name": "list_versions",
-  "outputSchema": {
-   "$defs": {
-    "VersionOut": {
-     "properties": {
-      "created_at": {
-       "format": "date-time",
-       "type": "string"
-      },
-      "id": {
-       "type": "integer"
-      },
-      "is_current": {
-       "type": "boolean"
-      },
-      "name": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ]
-      },
-      "note": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ]
-      },
-      "number": {
-       "type": "integer"
-      }
-     },
-     "required": [
-      "id",
-      "number",
-      "name",
-      "note",
-      "created_at",
-      "is_current"
-     ],
-     "title": "VersionOut",
-     "type": "object"
-    }
-   },
-   "properties": {
-    "result": {
-     "items": {
-      "$ref": "#/$defs/VersionOut"
-     },
-     "type": "array"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "type": "object"
-  },
   "title": "List versions"
  },
  {
@@ -398,10 +155,23 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "A version's files (id, path, size, hash, design_source) and their conversion state. Poll this after uploading.",
+  "description": "A version's files: id, path, size in bytes, hash, format, design_source (if marked) and conversion. After uploading, call it again until each file's conversion.state is not pending (ready, failed, or none for a file that is not 3D) and conversion.parts is not pending. A long answer ends with next_cursor: call again with it as cursor.",
   "inputSchema": {
    "properties": {
+    "cursor": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "next_cursor of the last answer, to read on; else leave out"
+    },
     "version_id": {
+     "description": "Version id, from get_model",
      "type": "integer"
     }
    },
@@ -411,179 +181,6 @@
    "type": "object"
   },
   "name": "get_version",
-  "outputSchema": {
-   "$defs": {
-    "BlobFormat": {
-     "description": "File format of a blob (SPEC ``blobs.format``).",
-     "enum": [
-      "stl",
-      "3mf",
-      "obj",
-      "step",
-      "iges",
-      "gcode_3mf",
-      "gcode",
-      "png",
-      "jpg",
-      "webp",
-      "pdf",
-      "md",
-      "txt",
-      "docx",
-      "mp4",
-      "avi",
-      "other"
-     ],
-     "title": "BlobFormat",
-     "type": "string"
-    },
-    "ConversionOut": {
-     "properties": {
-      "error": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "parts": {
-       "default": "none",
-       "enum": [
-        "pending",
-        "ok",
-        "single",
-        "too_large",
-        "failed",
-        "none"
-       ],
-       "type": "string"
-      },
-      "state": {
-       "enum": [
-        "pending",
-        "ready",
-        "failed",
-        "none"
-       ],
-       "type": "string"
-      }
-     },
-     "required": [
-      "state"
-     ],
-     "title": "ConversionOut",
-     "type": "object"
-    },
-    "LibraryFileOut": {
-     "properties": {
-      "conversion": {
-       "$ref": "#/$defs/ConversionOut"
-      },
-      "design_source": {
-       "anyOf": [
-        {
-         "additionalProperties": true,
-         "type": "object"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "format": {
-       "$ref": "#/$defs/BlobFormat"
-      },
-      "hash": {
-       "type": "string"
-      },
-      "id": {
-       "type": "integer"
-      },
-      "path": {
-       "type": "string"
-      },
-      "size": {
-       "type": "integer"
-      }
-     },
-     "required": [
-      "id",
-      "path",
-      "size",
-      "hash",
-      "format",
-      "conversion"
-     ],
-     "title": "LibraryFileOut",
-     "type": "object"
-    }
-   },
-   "properties": {
-    "created_at": {
-     "format": "date-time",
-     "type": "string"
-    },
-    "editable": {
-     "type": "boolean"
-    },
-    "files": {
-     "items": {
-      "$ref": "#/$defs/LibraryFileOut"
-     },
-     "type": "array"
-    },
-    "id": {
-     "type": "integer"
-    },
-    "is_current": {
-     "type": "boolean"
-    },
-    "model_id": {
-     "type": "integer"
-    },
-    "name": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "note": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "number": {
-     "type": "integer"
-    }
-   },
-   "required": [
-    "id",
-    "number",
-    "name",
-    "note",
-    "created_at",
-    "is_current",
-    "model_id",
-    "editable",
-    "files"
-   ],
-   "title": "VersionDetail",
-   "type": "object"
-  },
   "title": "Get a version"
  },
  {
@@ -593,44 +190,25 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "Category ids and names.",
+  "description": "All categories (id and name), as items. A model has at most one. A long answer ends with next_cursor: call again with it as cursor.",
   "inputSchema": {
-   "properties": {},
+   "properties": {
+    "cursor": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "next_cursor of the last answer, to read on; else leave out"
+    }
+   },
    "type": "object"
   },
   "name": "list_categories",
-  "outputSchema": {
-   "$defs": {
-    "NamedOut": {
-     "properties": {
-      "id": {
-       "type": "integer"
-      },
-      "name": {
-       "type": "string"
-      }
-     },
-     "required": [
-      "id",
-      "name"
-     ],
-     "title": "NamedOut",
-     "type": "object"
-    }
-   },
-   "properties": {
-    "result": {
-     "items": {
-      "$ref": "#/$defs/NamedOut"
-     },
-     "type": "array"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "type": "object"
-  },
   "title": "List categories"
  },
  {
@@ -640,44 +218,25 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "Existing tags.",
+  "description": "All tags (id and name), as items. A model can have several; reuse one of these before making a new spelling. A long answer ends with next_cursor: call again with it as cursor.",
   "inputSchema": {
-   "properties": {},
+   "properties": {
+    "cursor": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "next_cursor of the last answer, to read on; else leave out"
+    }
+   },
    "type": "object"
   },
   "name": "list_tags",
-  "outputSchema": {
-   "$defs": {
-    "NamedOut": {
-     "properties": {
-      "id": {
-       "type": "integer"
-      },
-      "name": {
-       "type": "string"
-      }
-     },
-     "required": [
-      "id",
-      "name"
-     ],
-     "title": "NamedOut",
-     "type": "object"
-    }
-   },
-   "properties": {
-    "result": {
-     "items": {
-      "$ref": "#/$defs/NamedOut"
-     },
-     "type": "array"
-    }
-   },
-   "required": [
-    "result"
-   ],
-   "type": "object"
-  },
   "title": "List tags"
  },
  {
@@ -687,10 +246,23 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "The parts inside a file. Use a part's key as ref.part in an assembly. If status is pending, try again shortly.",
+  "description": "The parts inside a 3MF or STEP file, for assemblies and guides: use a part's key as ref.part. Each has key, name, path (its place in the file's tree), bbox ([min,max] in mm, in the file's frame), triangles, transform (4x4, row by row) and color. status pending: try again shortly. single, none, too_large or failed: there are no parts, so refer to the whole file. A long answer ends with next_cursor: call again with it as cursor.",
   "inputSchema": {
    "properties": {
+    "cursor": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "next_cursor of the last answer, to read on; else leave out"
+    },
     "file_id": {
+     "description": "File id, from get_version",
      "type": "integer"
     }
    },
@@ -700,94 +272,6 @@
    "type": "object"
   },
   "name": "get_parts",
-  "outputSchema": {
-   "$defs": {
-    "PartOut": {
-     "properties": {
-      "bbox": {
-       "items": {
-        "items": {
-         "type": "number"
-        },
-        "type": "array"
-       },
-       "type": "array"
-      },
-      "color": {
-       "type": "string"
-      },
-      "key": {
-       "type": "string"
-      },
-      "name": {
-       "type": "string"
-      },
-      "path": {
-       "items": {
-        "type": "string"
-       },
-       "type": "array"
-      },
-      "transform": {
-       "items": {
-        "type": "number"
-       },
-       "type": "array"
-      },
-      "triangles": {
-       "type": "integer"
-      }
-     },
-     "required": [
-      "key",
-      "name",
-      "path",
-      "bbox",
-      "triangles",
-      "transform",
-      "color"
-     ],
-     "title": "PartOut",
-     "type": "object"
-    }
-   },
-   "properties": {
-    "error": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "parts": {
-     "items": {
-      "$ref": "#/$defs/PartOut"
-     },
-     "type": "array"
-    },
-    "status": {
-     "enum": [
-      "pending",
-      "ok",
-      "single",
-      "too_large",
-      "failed",
-      "none"
-     ],
-     "type": "string"
-    }
-   },
-   "required": [
-    "status",
-    "error",
-    "parts"
-   ],
-   "title": "FilePartsOut",
-   "type": "object"
-  },
   "title": "List the parts of a file"
  },
  {
@@ -797,10 +281,23 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "A version's assembly: components, placements, saved exploded views, and its version number for set_assembly. Error code no_assembly means there is none yet.",
+  "description": "A version's assembly: groups, components with their placements, saved exploded views, and version (send it to set_assembly as expected_version). Each component has a status (ok; changed: the file differs since it was placed; missing; pending) and bbox: [min,max] in mm in the component's own frame, before its placements (transforms) move it. A ref without part is the whole file. Error no_assembly: none yet. For a picture use get_assembly_image. A long answer ends with next_cursor: call again with it as cursor.",
   "inputSchema": {
    "properties": {
+    "cursor": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "next_cursor of the last answer, to read on; else leave out"
+    },
     "version_id": {
+     "description": "Version id, from get_model",
      "type": "integer"
     }
    },
@@ -810,323 +307,6 @@
    "type": "object"
   },
   "name": "get_assembly",
-  "outputSchema": {
-   "$defs": {
-    "ComponentOut": {
-     "properties": {
-      "bbox": {
-       "anyOf": [
-        {
-         "items": {
-          "items": {
-           "type": "number"
-          },
-          "type": "array"
-         },
-         "type": "array"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "blob_hash": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "file_id": {
-       "anyOf": [
-        {
-         "type": "integer"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "format": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "group": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ]
-      },
-      "id": {
-       "type": "string"
-      },
-      "name": {
-       "type": "string"
-      },
-      "node": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "placements": {
-       "items": {
-        "$ref": "#/$defs/Placement"
-       },
-       "type": "array"
-      },
-      "ref": {
-       "$ref": "#/$defs/Ref"
-      },
-      "status": {
-       "enum": [
-        "ok",
-        "changed",
-        "missing",
-        "pending"
-       ],
-       "type": "string"
-      }
-     },
-     "required": [
-      "id",
-      "name",
-      "group",
-      "ref",
-      "placements",
-      "status"
-     ],
-     "title": "ComponentOut",
-     "type": "object"
-    },
-    "Group": {
-     "additionalProperties": false,
-     "properties": {
-      "id": {
-       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-       "type": "string"
-      },
-      "name": {
-       "maxLength": 200,
-       "minLength": 1,
-       "type": "string"
-      },
-      "parent": {
-       "anyOf": [
-        {
-         "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      }
-     },
-     "required": [
-      "id",
-      "name"
-     ],
-     "title": "Group",
-     "type": "object"
-    },
-    "Move": {
-     "additionalProperties": false,
-     "properties": {
-      "component": {
-       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-       "type": "string"
-      },
-      "direction": {
-       "items": {
-        "maximum": 100000,
-        "minimum": -100000,
-        "type": "number"
-       },
-       "maxItems": 3,
-       "minItems": 3,
-       "type": "array"
-      },
-      "distance": {
-       "maximum": 100000,
-       "minimum": 0,
-       "type": "number"
-      },
-      "step": {
-       "anyOf": [
-        {
-         "maximum": 999,
-         "minimum": 1,
-         "type": "integer"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      }
-     },
-     "required": [
-      "component",
-      "direction",
-      "distance"
-     ],
-     "title": "Move",
-     "type": "object"
-    },
-    "Placement": {
-     "additionalProperties": false,
-     "properties": {
-      "position": {
-       "default": [
-        0.0,
-        0.0,
-        0.0
-       ],
-       "items": {
-        "maximum": 100000,
-        "minimum": -100000,
-        "type": "number"
-       },
-       "maxItems": 3,
-       "minItems": 3,
-       "type": "array"
-      },
-      "rotation": {
-       "default": [
-        0.0,
-        0.0,
-        0.0,
-        1.0
-       ],
-       "items": {
-        "maximum": 100000,
-        "minimum": -100000,
-        "type": "number"
-       },
-       "maxItems": 4,
-       "minItems": 4,
-       "type": "array"
-      }
-     },
-     "title": "Placement",
-     "type": "object"
-    },
-    "Ref": {
-     "additionalProperties": false,
-     "properties": {
-      "part": {
-       "anyOf": [
-        {
-         "maxLength": 500,
-         "minLength": 1,
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "path": {
-       "maxLength": 1024,
-       "minLength": 1,
-       "type": "string"
-      }
-     },
-     "required": [
-      "path"
-     ],
-     "title": "Ref",
-     "type": "object"
-    },
-    "View": {
-     "additionalProperties": false,
-     "properties": {
-      "id": {
-       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-       "type": "string"
-      },
-      "moves": {
-       "items": {
-        "$ref": "#/$defs/Move"
-       },
-       "maxItems": 500,
-       "type": "array"
-      },
-      "name": {
-       "maxLength": 200,
-       "minLength": 1,
-       "type": "string"
-      }
-     },
-     "required": [
-      "id",
-      "name"
-     ],
-     "title": "View",
-     "type": "object"
-    }
-   },
-   "properties": {
-    "components": {
-     "items": {
-      "$ref": "#/$defs/ComponentOut"
-     },
-     "type": "array"
-    },
-    "groups": {
-     "items": {
-      "$ref": "#/$defs/Group"
-     },
-     "type": "array"
-    },
-    "revision_id": {
-     "type": "integer"
-    },
-    "version": {
-     "type": "integer"
-    },
-    "views": {
-     "items": {
-      "$ref": "#/$defs/View"
-     },
-     "type": "array"
-    }
-   },
-   "required": [
-    "version",
-    "revision_id",
-    "groups",
-    "components",
-    "views"
-   ],
-   "title": "AssemblyOut",
-   "type": "object"
-  },
   "title": "Get an assembly"
  },
  {
@@ -1136,10 +316,11 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "A picture of a version's assembly, seen from the front right and above: assembled, or with view (a view id from get_assembly) fully exploded. Use it to check an assembly. Components it had to leave out are named. If it is still being drawn, call again after the time given.",
+  "description": "A picture of a version's assembly from the front right and above: assembled, or with view fully exploded. Use it to check an assembly after writing it. Components it had to leave out are named. If it is still being drawn, call again after the time given.",
   "inputSchema": {
    "properties": {
     "version_id": {
+     "description": "Version id, from get_model",
      "type": "integer"
     },
     "view": {
@@ -1151,7 +332,8 @@
        "type": "null"
       }
      ],
-     "default": null
+     "default": null,
+     "description": "A view id from get_assembly; leave out for assembled"
     }
    },
    "required": [
@@ -1169,7 +351,7 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "The picture of one action of an assembly guide (an action id from get_assembly_guide): what it adds or moves is highlighted where it starts, with arrows to where it goes; with end, the state after it. Use it to check a guide. Components it had to leave out are named. If it is still being drawn, call again after the time given.",
+  "description": "The picture of one action of an assembly guide (an action id from get_assembly_guide): what it adds or moves is highlighted where it starts, with arrows to where it goes; with end, the state after it. The arrows are only in this picture: the app moves the part instead, without arrows. Use it to check a guide: pictures are large, so ask for the ones to check, not all by habit. Components it had to leave out are named. If it is still being drawn, call again after the time given.",
   "inputSchema": {
    "properties": {
     "action_id": {
@@ -1180,6 +362,13 @@
      "default": false,
      "description": "The state after the action",
      "type": "boolean"
+    },
+    "size": {
+     "default": 1024,
+     "description": "Width and height in pixels; 512 saves much",
+     "maximum": 1024,
+     "minimum": 256,
+     "type": "integer"
     },
     "version_id": {
      "description": "Version id, from get_model",
@@ -1356,10 +545,23 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "The CAD design details of a file, with the version number for set_design_source.",
+  "description": "The CAD design recorded for a file: tool, units, url, notes, parameters, the files it produced (links), and version (send it to set_design_source as expected_version). Error no_design_source: the file is not marked. get_version shows which files are. A long answer ends with next_cursor: call again with it as cursor.",
   "inputSchema": {
    "properties": {
+    "cursor": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "next_cursor of the last answer, to read on; else leave out"
+    },
     "file_id": {
+     "description": "File id, from get_version",
      "type": "integer"
     }
    },
@@ -1369,167 +571,6 @@
    "type": "object"
   },
   "name": "get_design_source",
-  "outputSchema": {
-   "$defs": {
-    "Ref": {
-     "additionalProperties": false,
-     "properties": {
-      "part": {
-       "anyOf": [
-        {
-         "maxLength": 500,
-         "minLength": 1,
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "path": {
-       "maxLength": 1024,
-       "minLength": 1,
-       "type": "string"
-      }
-     },
-     "required": [
-      "path"
-     ],
-     "title": "Ref",
-     "type": "object"
-    }
-   },
-   "description": "``marked: false`` (after unmarking) carries no other details.",
-   "properties": {
-    "design_name": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "extra": {
-     "additionalProperties": true,
-     "default": {},
-     "type": "object"
-    },
-    "file_id": {
-     "type": "integer"
-    },
-    "label": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "links": {
-     "default": [],
-     "items": {
-      "$ref": "#/$defs/Ref"
-     },
-     "type": "array"
-    },
-    "marked": {
-     "type": "boolean"
-    },
-    "notes": {
-     "default": "",
-     "type": "string"
-    },
-    "parameters": {
-     "additionalProperties": true,
-     "default": {},
-     "type": "object"
-    },
-    "path": {
-     "type": "string"
-    },
-    "tool": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "tool_version": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "units": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "updated_at": {
-     "anyOf": [
-      {
-       "format": "date-time",
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "url": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "version": {
-     "anyOf": [
-      {
-       "type": "integer"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    }
-   },
-   "required": [
-    "marked",
-    "file_id",
-    "path"
-   ],
-   "title": "DesignSourceOut",
-   "type": "object"
-  },
   "title": "Get a design source"
  },
  {
@@ -1539,11 +580,12 @@
    "openWorldHint": false,
    "readOnlyHint": false
   },
-  "description": "Create an empty model that you own. Search first to avoid a duplicate. Returns current_version_id to upload to.",
+  "description": "Create an empty model that you own. Search first to avoid a duplicate. Returns the model; upload files to its current_version_id (get_upload_instructions). Each call makes another model.",
   "inputSchema": {
    "properties": {
     "model": {
      "additionalProperties": false,
+     "description": "The new model",
      "properties": {
       "category_id": {
        "anyOf": [
@@ -1555,6 +597,7 @@
         }
        ],
        "default": null,
+       "description": "A category id, from the category list.",
        "title": "Category Id"
       },
       "description": {
@@ -1568,6 +611,7 @@
         }
        ],
        "default": null,
+       "description": "Model description.",
        "title": "Description"
       },
       "metadata": {
@@ -1583,9 +627,11 @@
         }
        ],
        "default": null,
+       "description": "Your own key and value pairs, at most 50.",
        "title": "Metadata"
       },
       "name": {
+       "description": "Model name.",
        "maxLength": 200,
        "minLength": 1,
        "title": "Name",
@@ -1607,6 +653,7 @@
         }
        ],
        "default": null,
+       "description": "Tag names; new ones are created.",
        "title": "Tags"
       }
      },
@@ -1623,135 +670,6 @@
    "type": "object"
   },
   "name": "create_model",
-  "outputSchema": {
-   "$defs": {
-    "ModelCategoryOut": {
-     "description": "The nested `category` a `ModelSummary`/`ModelDetail` carries -- the\nfull CRUD shape (with `model_count`) lives in `app.schemas.categories`.",
-     "properties": {
-      "color": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "id": {
-       "type": "integer"
-      },
-      "name": {
-       "type": "string"
-      }
-     },
-     "required": [
-      "id",
-      "name"
-     ],
-     "title": "ModelCategoryOut",
-     "type": "object"
-    }
-   },
-   "properties": {
-    "category": {
-     "anyOf": [
-      {
-       "$ref": "#/$defs/ModelCategoryOut"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "category_id": {
-     "anyOf": [
-      {
-       "type": "integer"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "created_at": {
-     "format": "date-time",
-     "type": "string"
-    },
-    "current_version_id": {
-     "anyOf": [
-      {
-       "type": "integer"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "description": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "editable": {
-     "type": "boolean"
-    },
-    "id": {
-     "type": "integer"
-    },
-    "metadata": {
-     "anyOf": [
-      {
-       "additionalProperties": {
-        "type": "string"
-       },
-       "type": "object"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "name": {
-     "type": "string"
-    },
-    "slug": {
-     "type": "string"
-    },
-    "tags": {
-     "items": {
-      "type": "string"
-     },
-     "type": "array"
-    },
-    "updated_at": {
-     "format": "date-time",
-     "type": "string"
-    }
-   },
-   "required": [
-    "id",
-    "slug",
-    "name",
-    "description",
-    "category_id",
-    "tags",
-    "created_at",
-    "updated_at",
-    "current_version_id",
-    "editable",
-    "category",
-    "metadata"
-   ],
-   "title": "LibraryModelDetail",
-   "type": "object"
-  },
   "title": "Create a model"
  },
  {
@@ -1761,16 +679,19 @@
    "openWorldHint": false,
    "readOnlyHint": false
   },
-  "description": "Make a new version before uploading changed files: list them in replace_paths (they are left out of the new version; upload them to it). base_version_id is the current version. The old version stays as it is.",
+  "description": "Start a new version of your own model, to change or remove files without touching what is there: the old version stays, the new one becomes current. It starts as a copy (files, assembly, guide, design sources) without replace_paths; upload those to the new version. Components and guide parts whose file then differs show changed: accept_changed true (set_assembly, update_assembly_guide) accepts them. Do this before uploading over an existing path. Returns the new id and awaiting_paths (when too long, the first of them and awaiting_paths_total: the rest are your other replace_paths).",
   "inputSchema": {
    "properties": {
     "model_id": {
+     "description": "Model id, from search_models",
      "type": "integer"
     },
     "new_version": {
      "additionalProperties": false,
+     "description": "What to start from",
      "properties": {
       "base_version_id": {
+       "description": "The model's current version id (current_version_id).",
        "title": "Base Version Id",
        "type": "integer"
       },
@@ -1785,6 +706,7 @@
         }
        ],
        "default": null,
+       "description": "Version name.",
        "title": "Name"
       },
       "note": {
@@ -1798,9 +720,11 @@
         }
        ],
        "default": null,
+       "description": "What changed.",
        "title": "Note"
       },
       "replace_paths": {
+       "description": "Paths of current files to leave out, to change or drop them.",
        "items": {
         "type": "string"
        },
@@ -1823,75 +747,21 @@
    "type": "object"
   },
   "name": "create_version",
-  "outputSchema": {
-   "properties": {
-    "awaiting_paths": {
-     "items": {
-      "type": "string"
-     },
-     "type": "array"
-    },
-    "created_at": {
-     "format": "date-time",
-     "type": "string"
-    },
-    "id": {
-     "type": "integer"
-    },
-    "is_current": {
-     "type": "boolean"
-    },
-    "name": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "note": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "number": {
-     "type": "integer"
-    }
-   },
-   "required": [
-    "id",
-    "number",
-    "name",
-    "note",
-    "created_at",
-    "is_current",
-    "awaiting_paths"
-   ],
-   "title": "VersionCreated",
-   "type": "object"
-  },
   "title": "Create a version"
  },
  {
   "annotations": {
-   "destructiveHint": false,
+   "destructiveHint": true,
    "idempotentHint": true,
    "openWorldHint": false,
    "readOnlyHint": false
   },
-  "description": "Change a model's name, description, category, tags or metadata. Only the fields sent change; tags replaces the whole set. Call get_model first.",
+  "description": "Change your own model's name, description, category, tags or metadata. Fields you leave out stay; a field you send replaces the old value, so tags and metadata are whole sets: read them with get_model and send what you keep too. null clears description, category_id or metadata. The replaced values are not kept: no undo. Returns the model. Files are changed with create_version and uploads, not here.",
   "inputSchema": {
    "properties": {
     "changes": {
      "additionalProperties": false,
-     "description": "Only the fields sent are applied; ``tags`` replaces the model's set.",
+     "description": "The fields to change",
      "properties": {
       "category_id": {
        "anyOf": [
@@ -1903,6 +773,7 @@
         }
        ],
        "default": null,
+       "description": "A category id, from the category list.",
        "title": "Category Id"
       },
       "description": {
@@ -1916,6 +787,7 @@
         }
        ],
        "default": null,
+       "description": "Model description.",
        "title": "Description"
       },
       "metadata": {
@@ -1931,6 +803,7 @@
         }
        ],
        "default": null,
+       "description": "Your own key and value pairs, at most 50. Replaces all of them.",
        "title": "Metadata"
       },
       "name": {
@@ -1945,6 +818,7 @@
         }
        ],
        "default": null,
+       "description": "New name.",
        "title": "Name"
       },
       "tags": {
@@ -1963,6 +837,7 @@
         }
        ],
        "default": null,
+       "description": "Tag names; replaces the model's tags.",
        "title": "Tags"
       }
      },
@@ -1970,6 +845,7 @@
      "type": "object"
     },
     "model_id": {
+     "description": "Model id, from search_models",
      "type": "integer"
     }
    },
@@ -1980,156 +856,30 @@
    "type": "object"
   },
   "name": "update_model",
-  "outputSchema": {
-   "$defs": {
-    "ModelCategoryOut": {
-     "description": "The nested `category` a `ModelSummary`/`ModelDetail` carries -- the\nfull CRUD shape (with `model_count`) lives in `app.schemas.categories`.",
-     "properties": {
-      "color": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "id": {
-       "type": "integer"
-      },
-      "name": {
-       "type": "string"
-      }
-     },
-     "required": [
-      "id",
-      "name"
-     ],
-     "title": "ModelCategoryOut",
-     "type": "object"
-    }
-   },
-   "properties": {
-    "category": {
-     "anyOf": [
-      {
-       "$ref": "#/$defs/ModelCategoryOut"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "category_id": {
-     "anyOf": [
-      {
-       "type": "integer"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "created_at": {
-     "format": "date-time",
-     "type": "string"
-    },
-    "current_version_id": {
-     "anyOf": [
-      {
-       "type": "integer"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "description": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "editable": {
-     "type": "boolean"
-    },
-    "id": {
-     "type": "integer"
-    },
-    "metadata": {
-     "anyOf": [
-      {
-       "additionalProperties": {
-        "type": "string"
-       },
-       "type": "object"
-      },
-      {
-       "type": "null"
-      }
-     ]
-    },
-    "name": {
-     "type": "string"
-    },
-    "slug": {
-     "type": "string"
-    },
-    "tags": {
-     "items": {
-      "type": "string"
-     },
-     "type": "array"
-    },
-    "updated_at": {
-     "format": "date-time",
-     "type": "string"
-    }
-   },
-   "required": [
-    "id",
-    "slug",
-    "name",
-    "description",
-    "category_id",
-    "tags",
-    "created_at",
-    "updated_at",
-    "current_version_id",
-    "editable",
-    "category",
-    "metadata"
-   ],
-   "title": "LibraryModelDetail",
-   "type": "object"
-  },
   "title": "Update a model"
  },
  {
   "annotations": {
-   "destructiveHint": false,
+   "destructiveHint": true,
    "idempotentHint": true,
    "openWorldHint": false,
    "readOnlyHint": false
   },
-  "description": "Replace the current version's whole assembly. Call get_assembly first and send everything you want to keep. expected_version is the version you read, 0 to create. Millimetres, Z up. accept_changed clears 'changed' warnings; use it only after checking those parts.",
+  "description": "Replace the whole assembly of the current version of your own model: what you leave out is gone, with no undo. Read it with get_assembly first and send what you keep, without the fields a read adds (version, revision_id, status, file_id, blob_hash, format, node, bbox), which are refused. Units are mm, Z up, as the files have them; a placement with zero position and rotation [0,0,0,1] puts a part where its file has it. Returns the saved assembly (of a long one only a part: get_assembly reads it all). Check it with get_assembly_image.",
   "inputSchema": {
    "properties": {
     "assembly": {
      "additionalProperties": false,
+     "description": "The whole assembly",
      "properties": {
       "accept_changed": {
        "default": false,
+       "description": "Accept referenced files that changed, clearing their changed status. Only after checking those parts.",
        "title": "Accept Changed",
        "type": "boolean"
       },
       "components": {
+       "description": "Parts and where they sit. At most 500.",
        "items": {
         "additionalProperties": false,
         "properties": {
@@ -2144,20 +894,24 @@
            }
           ],
           "default": null,
+          "description": "id of an entry in groups",
           "title": "Group"
          },
          "id": {
+          "description": "Your own id: a-z, 0-9, _ and -, unique among components; keep it",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
           "title": "Id",
           "type": "string"
          },
          "name": {
+          "description": "Name to show",
           "maxLength": 200,
           "minLength": 1,
           "title": "Name",
           "type": "string"
          },
          "placements": {
+          "description": "One per copy of the part; 2000 in all",
           "items": {
            "additionalProperties": false,
            "properties": {
@@ -2167,6 +921,7 @@
               0.0,
               0.0
              ],
+             "description": "[x,y,z] offset in mm, Z up",
              "items": {
               "maximum": 100000,
               "minimum": -100000,
@@ -2184,6 +939,7 @@
               0.0,
               1.0
              ],
+             "description": "Unit quaternion [x,y,z,w], applied before the offset",
              "items": {
               "maximum": 100000,
               "minimum": -100000,
@@ -2205,6 +961,7 @@
          },
          "ref": {
           "additionalProperties": false,
+          "description": "The file or part it shows",
           "properties": {
            "part": {
             "anyOf": [
@@ -2218,9 +975,11 @@
              }
             ],
             "default": null,
+            "description": "Part key from get_parts; null: the whole file",
             "title": "Part"
            },
            "path": {
+            "description": "File path in the version, as get_version lists it",
             "maxLength": 1024,
             "minLength": 1,
             "title": "Path",
@@ -2247,15 +1006,18 @@
        "type": "array"
       },
       "groups": {
+       "description": "Named groups of components, to show or hide together.",
        "items": {
         "additionalProperties": false,
         "properties": {
          "id": {
+          "description": "Your own id: a-z, 0-9, _ and -, unique among groups",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
           "title": "Id",
           "type": "string"
          },
          "name": {
+          "description": "Name to show",
           "maxLength": 200,
           "minLength": 1,
           "title": "Name",
@@ -2272,6 +1034,7 @@
            }
           ],
           "default": null,
+          "description": "id of the group it is in; 8 deep at most",
           "title": "Parent"
          }
         },
@@ -2287,24 +1050,29 @@
        "type": "array"
       },
       "views": {
+       "description": "Exploded views. At most 20.",
        "items": {
         "additionalProperties": false,
         "properties": {
          "id": {
+          "description": "Your own id, unique among views",
           "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
           "title": "Id",
           "type": "string"
          },
          "moves": {
+          "description": "What moves; the rest stays",
           "items": {
            "additionalProperties": false,
            "properties": {
             "component": {
+             "description": "id of a component; once per view",
              "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
              "title": "Component",
              "type": "string"
             },
             "direction": {
+             "description": "[x,y,z] way it moves, Z up; any length but zero",
              "items": {
               "maximum": 100000,
               "minimum": -100000,
@@ -2316,6 +1084,7 @@
              "type": "array"
             },
             "distance": {
+             "description": "mm moved when fully exploded",
              "maximum": 100000,
              "minimum": 0,
              "title": "Distance",
@@ -2333,6 +1102,7 @@
               }
              ],
              "default": null,
+             "description": "Order when stepping through, low first; parts of later steps are hidden until their turn",
              "title": "Step"
             }
            },
@@ -2349,6 +1119,7 @@
           "type": "array"
          },
          "name": {
+          "description": "Name to show, unique among views",
           "maxLength": 200,
           "minLength": 1,
           "title": "Name",
@@ -2371,9 +1142,11 @@
      "type": "object"
     },
     "expected_version": {
+     "description": "version from get_assembly; 0 when there is none yet",
      "type": "integer"
     },
     "version_id": {
+     "description": "Version id, from get_model",
      "type": "integer"
     }
    },
@@ -2385,323 +1158,6 @@
    "type": "object"
   },
   "name": "set_assembly",
-  "outputSchema": {
-   "$defs": {
-    "ComponentOut": {
-     "properties": {
-      "bbox": {
-       "anyOf": [
-        {
-         "items": {
-          "items": {
-           "type": "number"
-          },
-          "type": "array"
-         },
-         "type": "array"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "blob_hash": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "file_id": {
-       "anyOf": [
-        {
-         "type": "integer"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "format": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "group": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ]
-      },
-      "id": {
-       "type": "string"
-      },
-      "name": {
-       "type": "string"
-      },
-      "node": {
-       "anyOf": [
-        {
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "placements": {
-       "items": {
-        "$ref": "#/$defs/Placement"
-       },
-       "type": "array"
-      },
-      "ref": {
-       "$ref": "#/$defs/Ref"
-      },
-      "status": {
-       "enum": [
-        "ok",
-        "changed",
-        "missing",
-        "pending"
-       ],
-       "type": "string"
-      }
-     },
-     "required": [
-      "id",
-      "name",
-      "group",
-      "ref",
-      "placements",
-      "status"
-     ],
-     "title": "ComponentOut",
-     "type": "object"
-    },
-    "Group": {
-     "additionalProperties": false,
-     "properties": {
-      "id": {
-       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-       "type": "string"
-      },
-      "name": {
-       "maxLength": 200,
-       "minLength": 1,
-       "type": "string"
-      },
-      "parent": {
-       "anyOf": [
-        {
-         "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      }
-     },
-     "required": [
-      "id",
-      "name"
-     ],
-     "title": "Group",
-     "type": "object"
-    },
-    "Move": {
-     "additionalProperties": false,
-     "properties": {
-      "component": {
-       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-       "type": "string"
-      },
-      "direction": {
-       "items": {
-        "maximum": 100000,
-        "minimum": -100000,
-        "type": "number"
-       },
-       "maxItems": 3,
-       "minItems": 3,
-       "type": "array"
-      },
-      "distance": {
-       "maximum": 100000,
-       "minimum": 0,
-       "type": "number"
-      },
-      "step": {
-       "anyOf": [
-        {
-         "maximum": 999,
-         "minimum": 1,
-         "type": "integer"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      }
-     },
-     "required": [
-      "component",
-      "direction",
-      "distance"
-     ],
-     "title": "Move",
-     "type": "object"
-    },
-    "Placement": {
-     "additionalProperties": false,
-     "properties": {
-      "position": {
-       "default": [
-        0.0,
-        0.0,
-        0.0
-       ],
-       "items": {
-        "maximum": 100000,
-        "minimum": -100000,
-        "type": "number"
-       },
-       "maxItems": 3,
-       "minItems": 3,
-       "type": "array"
-      },
-      "rotation": {
-       "default": [
-        0.0,
-        0.0,
-        0.0,
-        1.0
-       ],
-       "items": {
-        "maximum": 100000,
-        "minimum": -100000,
-        "type": "number"
-       },
-       "maxItems": 4,
-       "minItems": 4,
-       "type": "array"
-      }
-     },
-     "title": "Placement",
-     "type": "object"
-    },
-    "Ref": {
-     "additionalProperties": false,
-     "properties": {
-      "part": {
-       "anyOf": [
-        {
-         "maxLength": 500,
-         "minLength": 1,
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "path": {
-       "maxLength": 1024,
-       "minLength": 1,
-       "type": "string"
-      }
-     },
-     "required": [
-      "path"
-     ],
-     "title": "Ref",
-     "type": "object"
-    },
-    "View": {
-     "additionalProperties": false,
-     "properties": {
-      "id": {
-       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
-       "type": "string"
-      },
-      "moves": {
-       "items": {
-        "$ref": "#/$defs/Move"
-       },
-       "maxItems": 500,
-       "type": "array"
-      },
-      "name": {
-       "maxLength": 200,
-       "minLength": 1,
-       "type": "string"
-      }
-     },
-     "required": [
-      "id",
-      "name"
-     ],
-     "title": "View",
-     "type": "object"
-    }
-   },
-   "properties": {
-    "components": {
-     "items": {
-      "$ref": "#/$defs/ComponentOut"
-     },
-     "type": "array"
-    },
-    "groups": {
-     "items": {
-      "$ref": "#/$defs/Group"
-     },
-     "type": "array"
-    },
-    "revision_id": {
-     "type": "integer"
-    },
-    "version": {
-     "type": "integer"
-    },
-    "views": {
-     "items": {
-      "$ref": "#/$defs/View"
-     },
-     "type": "array"
-    }
-   },
-   "required": [
-    "version",
-    "revision_id",
-    "groups",
-    "components",
-    "views"
-   ],
-   "title": "AssemblyOut",
-   "type": "object"
-  },
   "title": "Set an assembly"
  },
  {
@@ -2876,9 +1332,11 @@
                   }
                  ],
                  "default": null,
+                 "description": "Part key from get_parts; null: the whole file",
                  "title": "Part"
                 },
                 "path": {
+                 "description": "File path in the version, as get_version lists it",
                  "maxLength": 1024,
                  "minLength": 1,
                  "title": "Path",
@@ -3447,7 +1905,7 @@
                  "type": "string"
                 },
                 "moves": {
-                 "description": "Components that slide into place",
+                 "description": "Components that slide into place. A part stays at its path's last offset in later actions, until moved again",
                  "items": {
                   "additionalProperties": false,
                   "properties": {
@@ -3840,17 +2298,17 @@
  },
  {
   "annotations": {
-   "destructiveHint": false,
+   "destructiveHint": true,
    "idempotentHint": true,
    "openWorldHint": false,
    "readOnlyHint": false
   },
-  "description": "Mark a file as the CAD source of a design, replacing the whole record: call get_design_source first. expected_version is the version you read, 0 to create. {\"marked\": false} unmarks. The file is never touched and url is never fetched.",
+  "description": "Mark a file of your own model's current version as the CAD source of a design, or update the mark. It replaces the whole record, with no undo: read it with get_design_source first and send what you keep, without file_id, path, version, label and updated_at, which are refused. {\"marked\": false} alone removes the record. The file is never changed and url is never fetched.",
   "inputSchema": {
    "properties": {
     "design_source": {
      "additionalProperties": false,
-     "description": "The whole record; a field left out is cleared. ``{\"marked\": false}``\nunmarks the file.",
+     "description": "The whole record",
      "properties": {
       "design_name": {
        "anyOf": [
@@ -3864,14 +2322,17 @@
         }
        ],
        "default": null,
+       "description": "Name of the design.",
        "title": "Design Name"
       },
       "extra": {
        "additionalProperties": true,
+       "description": "Other values, name to text, number or boolean. At most 200.",
        "title": "Extra",
        "type": "object"
       },
       "links": {
+       "description": "Files of this version that the design produced.",
        "items": {
         "additionalProperties": false,
         "properties": {
@@ -3887,9 +2348,11 @@
            }
           ],
           "default": null,
+          "description": "Part key from get_parts; null: the whole file",
           "title": "Part"
          },
          "path": {
+          "description": "File path in the version, as get_version lists it",
           "maxLength": 1024,
           "minLength": 1,
           "title": "Path",
@@ -3908,6 +2371,7 @@
       },
       "marked": {
        "default": true,
+       "description": "false unmarks the file; send nothing else then.",
        "title": "Marked",
        "type": "boolean"
       },
@@ -3923,10 +2387,12 @@
         }
        ],
        "default": null,
+       "description": "Free text.",
        "title": "Notes"
       },
       "parameters": {
        "additionalProperties": true,
+       "description": "Design parameters, name to text, number or boolean. At most 200.",
        "title": "Parameters",
        "type": "object"
       },
@@ -3942,6 +2408,7 @@
         }
        ],
        "default": null,
+       "description": "CAD tool, such as OpenSCAD.",
        "title": "Tool"
       },
       "tool_version": {
@@ -3956,6 +2423,7 @@
         }
        ],
        "default": null,
+       "description": "Version of the tool.",
        "title": "Tool Version"
       },
       "units": {
@@ -3977,6 +2445,7 @@
         }
        ],
        "default": null,
+       "description": "Units, for information only.",
        "title": "Units"
       },
       "url": {
@@ -3991,6 +2460,7 @@
         }
        ],
        "default": null,
+       "description": "https address of the design. Never fetched.",
        "title": "Url"
       }
      },
@@ -3998,9 +2468,11 @@
      "type": "object"
     },
     "expected_version": {
+     "description": "version from get_design_source; 0 to mark a file anew",
      "type": "integer"
     },
     "file_id": {
+     "description": "File id, from get_version",
      "type": "integer"
     }
    },
@@ -4012,167 +2484,6 @@
    "type": "object"
   },
   "name": "set_design_source",
-  "outputSchema": {
-   "$defs": {
-    "Ref": {
-     "additionalProperties": false,
-     "properties": {
-      "part": {
-       "anyOf": [
-        {
-         "maxLength": 500,
-         "minLength": 1,
-         "type": "string"
-        },
-        {
-         "type": "null"
-        }
-       ],
-       "default": null
-      },
-      "path": {
-       "maxLength": 1024,
-       "minLength": 1,
-       "type": "string"
-      }
-     },
-     "required": [
-      "path"
-     ],
-     "title": "Ref",
-     "type": "object"
-    }
-   },
-   "description": "``marked: false`` (after unmarking) carries no other details.",
-   "properties": {
-    "design_name": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "extra": {
-     "additionalProperties": true,
-     "default": {},
-     "type": "object"
-    },
-    "file_id": {
-     "type": "integer"
-    },
-    "label": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "links": {
-     "default": [],
-     "items": {
-      "$ref": "#/$defs/Ref"
-     },
-     "type": "array"
-    },
-    "marked": {
-     "type": "boolean"
-    },
-    "notes": {
-     "default": "",
-     "type": "string"
-    },
-    "parameters": {
-     "additionalProperties": true,
-     "default": {},
-     "type": "object"
-    },
-    "path": {
-     "type": "string"
-    },
-    "tool": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "tool_version": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "units": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "updated_at": {
-     "anyOf": [
-      {
-       "format": "date-time",
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "url": {
-     "anyOf": [
-      {
-       "type": "string"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    },
-    "version": {
-     "anyOf": [
-      {
-       "type": "integer"
-      },
-      {
-       "type": "null"
-      }
-     ],
-     "default": null
-    }
-   },
-   "required": [
-    "marked",
-    "file_id",
-    "path"
-   ],
-   "title": "DesignSourceOut",
-   "type": "object"
-  },
   "title": "Set a design source"
  },
  {
@@ -4182,13 +2493,15 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "How to upload one NEW path to the current version: send the returned request with the file as the raw body. Where Authorization says <your key>, put your API key there. An existing path is refused: call create_version with replace_paths first. If the upload answers 409 'duplicate' (another model has the same bytes) and that is intended, add &allow_duplicate=true.",
+  "description": "How to add one NEW file to the current version of your own model: returns method, url, headers and max_bytes. Send that HTTP request yourself with the file as the raw body; no bytes pass through MCP. Where Authorization says <your key>, put your API key there; a ticket given instead works for this request only, for 10 minutes. An existing path is refused: call create_version with replace_paths first. If the upload answers 409 'duplicate' (another model has the same bytes) and that is intended, add &allow_duplicate=true.",
   "inputSchema": {
    "properties": {
     "path": {
+     "description": "Where the file goes in the version, such as parts/lid.stl",
      "type": "string"
     },
     "version_id": {
+     "description": "Version id, from get_model",
      "type": "integer"
     }
    },
@@ -4199,33 +2512,6 @@
    "type": "object"
   },
   "name": "get_upload_instructions",
-  "outputSchema": {
-   "properties": {
-    "headers": {
-     "additionalProperties": {
-      "type": "string"
-     },
-     "type": "object"
-    },
-    "max_bytes": {
-     "type": "integer"
-    },
-    "method": {
-     "type": "string"
-    },
-    "url": {
-     "type": "string"
-    }
-   },
-   "required": [
-    "method",
-    "url",
-    "headers",
-    "max_bytes"
-   ],
-   "title": "UploadTransfer",
-   "type": "object"
-  },
   "title": "Get upload instructions"
  },
  {
@@ -4235,10 +2521,11 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "How to download a file: send the returned request. Where Authorization says <your key>, put your API key there.",
+  "description": "How to download one file: returns method, url and headers. Send that HTTP request yourself; no bytes pass through MCP. Where Authorization says <your key>, put your API key there; a ticket given instead works for this file only, for 10 minutes.",
   "inputSchema": {
    "properties": {
     "file_id": {
+     "description": "File id, from get_version",
      "type": "integer"
     }
    },
@@ -4248,30 +2535,6 @@
    "type": "object"
   },
   "name": "get_download_url",
-  "outputSchema": {
-   "description": "An HTTP request for the client to send itself.",
-   "properties": {
-    "headers": {
-     "additionalProperties": {
-      "type": "string"
-     },
-     "type": "object"
-    },
-    "method": {
-     "type": "string"
-    },
-    "url": {
-     "type": "string"
-    }
-   },
-   "required": [
-    "method",
-    "url",
-    "headers"
-   ],
-   "title": "Transfer",
-   "type": "object"
-  },
   "title": "Get a download link"
  }
 ]

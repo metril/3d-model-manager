@@ -14,9 +14,10 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
+from app.mcp_tools import answers
 from app.mcp_tools.common import body_param, read, write
 from app.mcp_tools.guide_answers import compact
-from app.models.inventory import Spool, SpoolSlot
+from app.models.inventory import Spool, SpoolSlot, StorageLocation
 from app.models.library import Material
 from app.schemas.hardware import Category, HardwareAddIn
 from app.schemas.hardware_stock import StockSaveIn
@@ -38,7 +39,12 @@ from app.services.spool_inventory import is_low_stock, remaining_g
 SCOPE = "inventory"
 _PAGE = 100
 MAX_NEW_PER_HOUR = 30
-_Grams = Field(None, ge=0, le=MAX_GRAMS, allow_inf_nan=False)
+
+
+def _grams(description: str) -> Any:
+    return Field(None, ge=0, le=MAX_GRAMS, allow_inf_nan=False, description=description)
+
+
 _TRAY_FIELDS = {
     "tray_uuid",
     "tray_info_idx",
@@ -55,17 +61,31 @@ class SpoolFields(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    material_type: str | None = Field(None, min_length=1, max_length=64)
-    material_id: int | None = Field(None, gt=0, lt=2**63)
-    brand: str | None = Field(None, max_length=128)
-    color_name: str | None = Field(None, max_length=128)
-    color_hex: str | None = Field(None, pattern=r"^#[0-9A-Fa-f]{6}$")
-    label_weight_g: float | None = _Grams
-    empty_weight_g: float | None = _Grams
-    weight_used_g: float | None = _Grams
-    low_stock_g: float | None = _Grams
-    cost_per_kg: float | None = _Grams
-    location_id: int | None = Field(None, gt=0, lt=2**63)
+    material_type: str | None = Field(
+        None,
+        min_length=1,
+        max_length=64,
+        description="Such as PLA or PETG. A new spool needs it",
+    )
+    material_id: int | None = Field(
+        None, gt=0, lt=2**63, description="Entry of the material list, from list_materials"
+    )
+    brand: str | None = Field(None, max_length=128, description="Maker")
+    color_name: str | None = Field(None, max_length=128, description="Such as Galaxy Black")
+    color_hex: str | None = Field(
+        None, pattern=r"^#[0-9A-Fa-f]{6}$", description="Color as #RRGGBB"
+    )
+    label_weight_g: float | None = _grams("Filament on a full spool, grams. New: 1000")
+    empty_weight_g: float | None = _grams("Weight of the empty reel, grams")
+    weight_used_g: float | None = _grams("Total used so far (not the last print), grams. New: 0")
+    low_stock_g: float | None = _grams("Low stock below this many grams left. New: 100")
+    cost_per_kg: float | None = _grams("Price per kg")
+    location_id: int | None = Field(
+        None,
+        gt=0,
+        lt=2**63,
+        description="Storage place, an id from the locations of list_spools",
+    )
 
 
 def _row(s: Spool, loaded: bool, user_id: int) -> dict[str, Any]:
@@ -150,18 +170,29 @@ def _json(value: dict[str, Any]) -> str:
 
 def register(tool: Callable, app: FastAPI) -> None:
     @tool(
-        f"Filament spools with remaining grams, {_PAGE} per page. editable marks your own; "
-        "q matches brand, colour or material.",
+        f"Filament spools, everyone's, {_PAGE} per page, by id. Each has material, brand, "
+        "color, weights in grams with remaining_g, low_stock, location, loaded_in_printer and "
+        "editable (true: yours, so save_spool can change it). Returns total, items and locations:"
+        " every storage place (id, name), for location_id. A long page ends with next_cursor: "
+        "pass it back as cursor.",
         title="List filament spools",
         read_only=True,
     )
     async def list_spools(
         ctx: Context,
-        q: str | None = None,
-        mine: bool = False,
-        archived: bool = False,
-        page: int = 1,
-    ) -> dict[str, Any]:
+        q: Annotated[
+            str | None,
+            Field(description="Text in the brand, color name or material type"),
+        ] = None,
+        mine: Annotated[bool, Field(description="Only spools you added")] = False,
+        archived: Annotated[
+            bool, Field(description="The archived spools instead of the current ones")
+        ] = False,
+        page: Annotated[int, Field(description="From 1")] = 1,
+        cursor: Annotated[
+            str | None, Field(description="next_cursor of the last answer, with the same page")
+        ] = None,
+    ) -> str:
         async def op(db: AsyncSession, settings: Settings, actor: Actor) -> dict[str, Any]:
             if not 1 <= page <= 1_000_000 or (q is not None and "\x00" in q):
                 raise OpError(422, "invalid", "page must be 1 or more, and q plain text")
@@ -187,50 +218,84 @@ def register(tool: Callable, app: FastAPI) -> None:
                     select(SpoolSlot.spool_id).where(SpoolSlot.spool_id.in_([s.id for s in rows]))
                 )
             )
+            places = await db.execute(
+                select(StorageLocation.id, StorageLocation.name).order_by(StorageLocation.name_key)
+            )
             return {
                 "items": [_row(s, s.id in loaded, actor.user_id) for s in rows],
                 "total": total or 0,
+                "locations": [{"id": i, "name": name} for i, name in places],
             }
 
-        return await read(app, ctx, op)
+        return answers.paged(
+            await read(app, ctx, op),
+            ("items", "locations"),
+            cursor,
+            of=("list_spools", q, mine, archived, page),
+            by_id=True,
+        )
 
     @tool(
-        "Add a spool of your own (leave spool_id out; needs material_type), or change one you "
-        "added: only the fields given. Weights are grams; to record filament used, set "
+        "Add a filament spool of your own (leave spool_id out; material_type is needed), or "
+        "change one you added: only the fields given change, and their old values are not "
+        "kept (no undo). To record filament used, set "
         "weight_used_g to the new total. Refused: others' spools, tray and slicer preset "
-        "fields, nozzle temperatures, loading into a printer and changing a loaded spool's "
-        "material_type.",
+        "fields, nozzle temperatures, loading into a printer, changing a loaded spool's "
+        "material_type, and used weight that Spoolman owns. Returns the spool.",
         title="Add or change a filament spool",
+        destructive=True,
         idempotent=False,
     )
     async def save_spool(
-        ctx: Context, spool: body_param(SpoolFields), spool_id: int | None = None
+        ctx: Context,
+        spool: body_param(SpoolFields, "The fields to set"),
+        spool_id: Annotated[
+            int | None,
+            Field(description="From list_spools; leave out to add a new spool"),
+        ] = None,
     ) -> dict[str, Any]:
         async def op(db: AsyncSession, settings: Settings, actor: Actor) -> dict[str, Any]:
             row = await _save(db, settings, actor, spool_id, _checked(spool))
             loaded = bool(await spool_ops.slot_printer_ids(db, row.id))
-            return _row(row, loaded, actor.user_id)
+            return answers.compact(_row(row, loaded, actor.user_id))
 
         return await write(app, ctx, "save_spool", op)
 
-    @tool(f"The shared material list, {_PAGE} per page.", title="List materials", read_only=True)
-    async def list_materials(ctx: Context, page: int = 1) -> dict[str, Any]:
+    @tool(
+        f"The material list everyone shares, {_PAGE} per page, by id: id, name, kind, color, "
+        "vendor, notes. Use an id as a spool's material_id. A long page ends with "
+        "next_cursor: pass it back as cursor.",
+        title="List materials",
+        read_only=True,
+    )
+    async def list_materials(
+        ctx: Context,
+        page: Annotated[int, Field(description="From 1")] = 1,
+        cursor: Annotated[
+            str | None, Field(description="next_cursor of the last answer, with the same page")
+        ] = None,
+    ) -> str:
         async def op(db: AsyncSession, settings: Settings, actor: Actor) -> dict[str, Any]:
             if not 1 <= page <= 1_000_000:
                 raise OpError(422, "invalid", "page must be 1 or more")
-            rows = await materials.list_materials(db)  # a short catalog: paged here
+            # A short catalog: paged here, by id so that a new one shifts nothing.
+            rows = sorted(await materials.list_materials(db), key=lambda m: m.id)
             items = rows[(page - 1) * _PAGE : page * _PAGE]
             return {"items": [m.model_dump() for m in items], "total": len(rows)}
 
-        return await read(app, ctx, op)
+        found = await read(app, ctx, op)
+        return answers.paged(found, ("items",), cursor, of=("list_materials", page), by_id=True)
 
     @tool(
-        "Add a material to the shared list. Check list_materials first: an existing name is "
-        "refused, and entries are never changed here. At most 30 an hour.",
+        "Add a material to the list everyone shares. Check list_materials first: an existing "
+        "name is refused, and entries are never changed or removed here. At most 30 an hour. "
+        "Returns the entry.",
         title="Create a material",
         idempotent=False,
     )
-    async def create_material(ctx: Context, material: body_param(MaterialCreate)) -> MaterialOut:
+    async def create_material(
+        ctx: Context, material: body_param(MaterialCreate, "The new material")
+    ) -> MaterialOut:
         async def op(db: AsyncSession, settings: Settings, actor: Actor) -> MaterialOut:
             body = assemblies.parse_body(MaterialCreate, material)
             taken = await db.scalar(
@@ -256,7 +321,6 @@ def register(tool: Callable, app: FastAPI) -> None:
         "from the spec. Lengths in mm.",
         title="Add hardware",
         idempotent=True,
-        structured=False,
     )
     async def add_hardware(
         ctx: Context, hardware_list: body_param(HardwareAddIn, "The parts to add")
@@ -284,7 +348,6 @@ def register(tool: Callable, app: FastAPI) -> None:
         "next_cursor: pass it back as cursor.",
         title="List hardware stock",
         read_only=True,
-        structured=False,
     )
     async def list_hardware_stock(
         ctx: Context,
@@ -342,7 +405,6 @@ def register(tool: Callable, app: FastAPI) -> None:
         "with Finish build. Only the fields given change. Each entry answers saved or invalid.",
         title="Save hardware stock",
         idempotent=False,
-        structured=False,
     )
     async def save_hardware_stock(
         ctx: Context, stock: body_param(StockSaveIn, "The amounts to save")

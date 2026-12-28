@@ -53,6 +53,11 @@ export function startAxis(path: GuideVector[] | undefined): GuideVector {
 /** The path with its first point shifted, to half a millimetre. */
 export function moveStart(path: GuideVector[], delta: GuideVector): GuideVector[] {
   const start = path[0].map((v, a) => (delta[a] ? Math.round((v + delta[a]) * 2) / 2 || 0 : v)) as GuideVector;
+  // On the point it moves to, the direction would be lost: half a millimetre short.
+  if (path[1] && start.every((v, a) => Math.abs(v - path[1][a]) < 0.5)) {
+    const axis = startAxis(path);
+    return [path[1].map((v, a) => tidy(v + axis[a] / 2)) as GuideVector, ...path.slice(1)];
+  }
   return [start, ...path.slice(1)];
 }
 

@@ -337,6 +337,19 @@ async def get_model(
     return _detail(await _load_model(db, actor, model_id), actor)
 
 
+async def cover_file_id(db: AsyncSession, model_id: int) -> int | None:
+    """The file of the model that is its cover, of the current version if there
+    is one. ``None``: no cover, or one that is no file of this model."""
+    return await db.scalar(
+        select(File.id)
+        .join(Revision, File.revision_id == Revision.id)
+        .join(Model, Model.id == Revision.model_id)
+        .where(Model.id == model_id, File.blob_hash == Model.cover_blob_hash)
+        .order_by((Revision.id == Model.current_revision_id).desc(), File.id.desc())
+        .limit(1)
+    )
+
+
 async def _require_category(db: AsyncSession, category_id: int | None) -> None:
     if category_id is not None and (
         not _is_id(category_id) or await db.get(Category, category_id) is None

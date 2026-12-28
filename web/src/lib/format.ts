@@ -175,3 +175,12 @@ export function formatCost(value: number | null | undefined): string {
   const rounded = Math.round(value * m) / m;
   return fmt.format(rounded === 0 ? 0 : rounded);
 }
+
+/** A sum that leaves lines out: unknown, not zero, when nothing of it is known. */
+export function knownCost(
+  cost: { complete: boolean; unpriced: { kind: string }[] },
+  value: number,
+  kind?: string,
+): string {
+  return value === 0 && cost.unpriced.some((u) => !kind || u.kind === kind) ? EMPTY_VALUE : formatCost(value);
+}

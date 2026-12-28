@@ -245,12 +245,18 @@ export function conflicts(
     if (!mine || !their || (mine === "deleted" && their === "deleted")) continue;
     out.push({ id, title: draft.steps[id]?.title ?? step.title, mine, theirs: their });
   }
+  // A section's title, or deleting one they renamed or added a step to.
   for (const section of was.sections) {
-    const mine = draft.sections.find((s) => s.id === section.id)?.title;
-    const their = next.sections.find((s) => s.id === section.id)?.title;
-    if (mine === undefined || their === undefined || mine === their) continue;
-    if (mine !== section.title && their !== section.title)
-      out.push({ id: conflictId("sections", section.id), title: mine, mine: "edited", theirs: "edited" });
+    const mine = draft.sections.find((s) => s.id === section.id);
+    const their = next.sections.find((s) => s.id === section.id);
+    const found = (title: string, mine: Conflict["mine"], theirs: Conflict["theirs"]) =>
+      out.push({ id: conflictId("sections", section.id), title, mine, theirs });
+    const renamed = (s: DraftSection) => s.title !== section.title;
+    if (mine && their) {
+      if (renamed(mine) && renamed(their) && mine.title !== their.title) found(mine.title, "edited", "edited");
+    } else if (their) {
+      if (renamed(their) || their.steps.some((id) => !base.has(id))) found(their.title, "deleted", "edited");
+    } else if (mine && renamed(mine)) found(mine.title, "edited", "deleted");
   }
   for (const key of LISTS) out.push(...listConflicts(key, was, draft, next));
   return out;
@@ -338,18 +344,26 @@ export function rebase(
     if (back.length) Object.assign(out, { [key]: [...out[key], ...back] });
   }
 
-  let sections = next.sections.map((s) => ({
-    ...s,
-    steps: s.steps.filter((id) => !(deleted.has(id) && choices[id] !== "theirs")),
-  }));
+  const sectionChoice = (id: string) => choices[conflictId("sections", id)];
   const oldTitles = new Map(base.sections.map((s) => [s.id, s.title]));
   const mine = new Map(draft.sections.map((s) => [s.id, s]));
-  sections = sections
+  const removed = (id: string) => oldTitles.has(id) && !mine.has(id);
+  const old = new Set(base.sections.flatMap((s) => s.steps));
+  let sections = next.sections
+    .map((s) => ({
+      ...s,
+      steps: s.steps.filter(
+        (id) =>
+          !(deleted.has(id) && choices[id] !== "theirs") &&
+          // Their new steps go with a section deleted by choice.
+          !(removed(s.id) && sectionChoice(s.id) === "mine" && !old.has(id)),
+      ),
+    }))
     // A section I removed stays while it holds their steps.
-    .filter((s) => !(oldTitles.has(s.id) && !mine.has(s.id) && !s.steps.length))
+    .filter((s) => !(removed(s.id) && !s.steps.length && sectionChoice(s.id) !== "theirs"))
     .map((s) => {
       const title = mine.get(s.id)?.title;
-      const mineWins = choices[conflictId("sections", s.id)] !== "theirs";
+      const mineWins = sectionChoice(s.id) !== "theirs";
       return mineWins && title !== undefined && title !== oldTitles.get(s.id) ? { ...s, title } : s;
     });
   const mineOrder = draft.sections.map((s) => s.id);
@@ -360,7 +374,11 @@ export function rebase(
   }
   mineOrder.forEach((id, i) => {
     const section = mine.get(id)!;
-    const needed = !oldTitles.has(id) || section.steps.some((step) => place.has(step));
+    const needed =
+      !oldTitles.has(id) ||
+      section.steps.some((step) => place.has(step)) ||
+      // They deleted it, and my title for it is kept.
+      (sectionChoice(id) === "mine" && section.title !== oldTitles.get(id));
     if (!needed || sections.some((s) => s.id === id)) return;
     const at = i ? sections.findIndex((s) => s.id === mineOrder[i - 1]) + 1 : 0;
     sections.splice(at, 0, { id, title: section.title, steps: [] });

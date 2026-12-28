@@ -18,7 +18,7 @@ from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
-from app.mcp_tools import guide_answers
+from app.mcp_tools import answers, guide_answers
 from app.mcp_tools.common import (
     Transfer,
     UploadTransfer,
@@ -29,21 +29,12 @@ from app.mcp_tools.common import (
 )
 from app.schemas.assemblies import (
     AssemblyIn,
-    AssemblyOut,
     DesignSourceIn,
-    DesignSourceOut,
-    FilePartsOut,
 )
 from app.schemas.ext_library import (
     LibraryModelCreate,
-    LibraryModelDetail,
-    LibraryModelPage,
     LibraryModelPatch,
-    NamedOut,
     VersionCreate,
-    VersionCreated,
-    VersionDetail,
-    VersionOut,
 )
 from app.schemas.guides import GuidePatchIn
 from app.schemas.hardware import Category
@@ -72,14 +63,22 @@ _API = "/api/ext/v2/library"
 _KEY_PLACEHOLDER = "Bearer <your key>"
 
 
-def _fit(png: bytes) -> bytes:
+def _fit(png: bytes, size: int = 1024) -> bytes:
+    """``png`` at most ``size`` pixels wide and high, and small enough to send.
+    Pictures are drawn 1024 wide, so that size needs no look inside."""
+    if size < 1024:
+        png = _scaled(png, size)
     while len(png) > _MAX_IMAGE:
-        picture = PILImage.open(io.BytesIO(png))
-        picture.thumbnail((picture.width * 3 // 4, picture.height * 3 // 4))
-        out = io.BytesIO()
-        picture.save(out, format="PNG")
-        png = out.getvalue()
+        png = _scaled(png, max(PILImage.open(io.BytesIO(png)).size) * 3 // 4)
     return png
+
+
+def _scaled(png: bytes, size: int) -> bytes:
+    picture = PILImage.open(io.BytesIO(png))
+    picture.thumbnail((size, size))
+    out = io.BytesIO()
+    picture.save(out, format="PNG")
+    return out.getvalue()
 
 
 def _authorization(auth: KeyAuth, settings: Settings, target: list) -> str:
@@ -102,7 +101,12 @@ def _on_light(png: bytes) -> bytes:
 
 
 async def _picture(
-    app: FastAPI, ctx: Context, lookup: Callable, caption: str, prepare: Callable = bytes
+    app: FastAPI,
+    ctx: Context,
+    lookup: Callable,
+    caption: str,
+    size: int = 1024,
+    prepare: Callable = bytes,
 ) -> list:
     deadline = time.monotonic() + _IMAGE_WAIT_S
     while True:
@@ -117,7 +121,7 @@ async def _picture(
             with contextlib.suppress(FileNotFoundError):
                 data = await anyio.Path(image.result).read_bytes()
                 data = await anyio.to_thread.run_sync(prepare, data)
-                data = await anyio.to_thread.run_sync(_fit, data)
+                data = await anyio.to_thread.run_sync(_fit, data, size)
                 return [Image(data=data, format="png"), f"{caption}{left_out}"]
         if time.monotonic() + retry > deadline:
             return [f"The picture is being drawn: ask again in {retry} s.{left_out}"]
@@ -125,25 +129,55 @@ async def _picture(
 
 
 VersionNo = Annotated[int, Field(description="Version id, from get_model")]
+ModelId = Annotated[int, Field(description="Model id, from search_models")]
+FileId = Annotated[int, Field(description="File id, from get_version")]
+Cursor = Annotated[
+    str | None, Field(description="next_cursor of the last answer, to read on; else leave out")
+]
+_PAGES = " A long answer ends with next_cursor: call again with it as cursor."
 
 
 def register(tool: Callable, app: FastAPI) -> None:
+    async def paged(
+        ctx: Context,
+        op: Callable,
+        keys: tuple[str, ...],
+        cursor: str | None,
+        of: object = None,
+        by_id: bool = False,
+    ) -> str:
+        return answers.paged(await read(app, ctx, op), keys, cursor, of=of, by_id=by_id)
+
+    async def items(ctx: Context, op: Callable, cursor: str | None, of: object) -> str:
+        found = {"items": await read(app, ctx, op)}
+        return answers.paged(found, ("items",), cursor, of=of, by_id=True)
+
     @tool(
-        "Find models, newest change first. page_size is at most 100.",
+        "Find models in the library (everyone's, without trashed and archived ones), newest "
+        "change first. Use it for any question about which models exist, and before "
+        "create_model. Returns total and items: id, name, description, category_id, tags, "
+        "current_version_id and editable (whether you may change it). Filters combine." + _PAGES,
         title="Search models",
         read_only=True,
     )
     async def search_models(
         ctx: Context,
-        q: str | None = None,
-        tag: str | None = None,
-        category_id: int | None = None,
-        mine: bool = False,
-        page: int = 1,
-        page_size: int = 50,
-    ) -> LibraryModelPage:
-        return await read(
-            app,
+        q: Annotated[
+            str | None,
+            Field(description="Text in the name or description, any letter case"),
+        ] = None,
+        tag: Annotated[
+            str | None, Field(description="A whole tag name from list_tags, any letter case")
+        ] = None,
+        category_id: Annotated[
+            int | None, Field(description="Category id, from list_categories")
+        ] = None,
+        mine: Annotated[bool, Field(description="Only models you created")] = False,
+        page: Annotated[int, Field(description="From 1")] = 1,
+        page_size: Annotated[int, Field(description="Models per page, 1-100")] = 50,
+        cursor: Cursor = None,
+    ) -> str:
+        return await paged(
             ctx,
             lambda db, s, a: library_ops.list_models(
                 db,
@@ -156,69 +190,129 @@ def register(tool: Callable, app: FastAPI) -> None:
                 page=page,
                 page_size=page_size,
             ),
+            ("items",),
+            cursor,
+            of=("search_models", q, tag, category_id, mine, page, page_size),
         )
 
     @tool(
-        "One model, with current_version_id. You can change it only if editable is true.",
+        "One model: name, description, category, tags, metadata, current_version_id, "
+        "cover_file_id (the file shown as cover, if it is one of the model's) and editable. "
+        "For its files call get_version with current_version_id. Only an editable model can "
+        "be changed." + _PAGES,
         title="Get a model",
         read_only=True,
     )
-    async def get_model(ctx: Context, model_id: int) -> LibraryModelDetail:
-        return await read(app, ctx, lambda db, s, a: library_ops.get_model(db, s, a, model_id))
+    async def get_model(ctx: Context, model_id: ModelId, cursor: Cursor = None) -> str:
+        async def op(db: AsyncSession, settings: Settings, actor: Actor) -> dict:
+            model = await library_ops.get_model(db, settings, actor, model_id)
+            cover = await library_ops.cover_file_id(db, model_id)
+            return model.model_dump() | {"cover_file_id": cover}
+
+        return await paged(ctx, op, ("metadata",), cursor, of=("get_model", model_id), by_id=True)
 
     @tool(
-        "A model's versions; is_current marks the only writable one.",
+        "A model's versions, oldest first, as items: id, number, name, note and is_current. "
+        "Only the current one can be changed; get_model already gives its id, so use this "
+        "for the history." + _PAGES,
         title="List versions",
         read_only=True,
     )
-    async def list_versions(ctx: Context, model_id: int) -> list[VersionOut]:
-        return await read(app, ctx, lambda db, s, a: library_ops.list_versions(db, s, a, model_id))
+    async def list_versions(ctx: Context, model_id: ModelId, cursor: Cursor = None) -> str:
+        return await items(
+            ctx,
+            lambda db, s, a: library_ops.list_versions(db, s, a, model_id),
+            cursor,
+            ("list_versions", model_id),
+        )
 
     @tool(
-        "A version's files (id, path, size, hash, design_source) and their conversion state. "
-        "Poll this after uploading.",
+        "A version's files: id, path, size in bytes, hash, format, design_source (if marked) "
+        "and conversion. After uploading, call it again until each file's conversion.state is "
+        "not pending (ready, failed, or none for a file that is not 3D) and conversion.parts "
+        "is not pending." + _PAGES,
         title="Get a version",
         read_only=True,
     )
-    async def get_version(ctx: Context, version_id: int) -> VersionDetail:
-        return await read(app, ctx, lambda db, s, a: library_ops.get_version(db, s, a, version_id))
-
-    @tool("Category ids and names.", title="List categories", read_only=True)
-    async def list_categories(ctx: Context) -> list[NamedOut]:
-        return await read(app, ctx, library_ops.list_categories)
-
-    @tool("Existing tags.", title="List tags", read_only=True)
-    async def list_tags(ctx: Context) -> list[NamedOut]:
-        return await read(app, ctx, library_ops.list_tags)
+    async def get_version(ctx: Context, version_id: VersionNo, cursor: Cursor = None) -> str:
+        return await paged(
+            ctx,
+            lambda db, s, a: library_ops.get_version(db, s, a, version_id),
+            ("files",),
+            cursor,
+            of=("get_version", version_id),
+            by_id=True,
+        )
 
     @tool(
-        "The parts inside a file. Use a part's key as ref.part in an assembly. "
-        "If status is pending, try again shortly.",
+        "All categories (id and name), as items. A model has at most one." + _PAGES,
+        title="List categories",
+        read_only=True,
+    )
+    async def list_categories(ctx: Context, cursor: Cursor = None) -> str:
+        return await items(ctx, library_ops.list_categories, cursor, "list_categories")
+
+    @tool(
+        "All tags (id and name), as items. A model can have several; reuse "
+        "one of these before making a new spelling." + _PAGES,
+        title="List tags",
+        read_only=True,
+    )
+    async def list_tags(ctx: Context, cursor: Cursor = None) -> str:
+        return await items(ctx, library_ops.list_tags, cursor, "list_tags")
+
+    @tool(
+        "The parts inside a 3MF or STEP file, for assemblies and guides: use a part's key as "
+        "ref.part. Each has key, name, path (its place in the file's tree), bbox ([min,max] "
+        "in mm, in the file's frame), triangles, transform (4x4, row by row) and color. "
+        "status pending: try again shortly. single, none, too_large or failed: there are no "
+        "parts, so refer to the whole file." + _PAGES,
         title="List the parts of a file",
         read_only=True,
     )
-    async def get_parts(ctx: Context, file_id: int) -> FilePartsOut:
-        return await read(app, ctx, lambda db, s, a: assemblies.get_file_parts(db, s, a, file_id))
+    async def get_parts(ctx: Context, file_id: FileId, cursor: Cursor = None) -> str:
+        return await paged(
+            ctx,
+            lambda db, s, a: assemblies.get_file_parts(db, s, a, file_id),
+            ("parts",),
+            cursor,
+            of=("get_parts", file_id),
+        )
 
     @tool(
-        "A version's assembly: components, placements, saved exploded views, and its version "
-        "number for set_assembly. Error code no_assembly means there is none yet.",
+        "A version's assembly: groups, components with their placements, saved exploded "
+        "views, and version (send it to set_assembly as expected_version). Each component has "
+        "a status (ok; changed: the file differs since it was placed; missing; pending) and "
+        "bbox: [min,max] in mm in the component's own frame, before its placements "
+        "(transforms) move it. A ref without part is the whole file. Error no_assembly: none "
+        "yet. For a picture use get_assembly_image." + _PAGES,
         title="Get an assembly",
         read_only=True,
     )
-    async def get_assembly(ctx: Context, version_id: int) -> AssemblyOut:
-        return await read(app, ctx, lambda db, s, a: assemblies.get_assembly(db, s, a, version_id))
+    async def get_assembly(ctx: Context, version_id: VersionNo, cursor: Cursor = None) -> str:
+        return await paged(
+            ctx,
+            lambda db, s, a: assemblies.get_assembly(db, s, a, version_id),
+            ("groups", "components", "views"),
+            cursor,
+            of=("get_assembly", version_id),
+        )
 
     @tool(
-        "A picture of a version's assembly, seen from the front right and above: assembled, "
-        "or with view (a view id from get_assembly) fully exploded. Use it to check an "
-        "assembly. Components it had to leave out are named. If it is still being drawn, "
-        "call again after the time given.",
+        "A picture of a version's assembly from the front right and above: assembled, or with "
+        "view fully exploded. Use it to check an assembly after writing it. Components it had "
+        "to leave out are named. If it is still being drawn, call again after the time given.",
         title="Picture of an assembly",
         read_only=True,
-        structured=False,
     )
-    async def get_assembly_image(ctx: Context, version_id: int, view: str | None = None) -> list:
+    async def get_assembly_image(
+        ctx: Context,
+        version_id: VersionNo,
+        view: Annotated[
+            str | None,
+            Field(description="A view id from get_assembly; leave out for assembled"),
+        ] = None,
+    ) -> list:
         state = f"view {view}, exploded" if view else "assembled"
         return await _picture(
             app,
@@ -230,23 +324,28 @@ def register(tool: Callable, app: FastAPI) -> None:
     @tool(
         "The picture of one action of an assembly guide (an action id from get_assembly_guide): "
         "what it adds or moves is highlighted where it starts, with arrows to where it goes; "
-        "with end, the state after it. Use it to check a guide. Components it had to leave "
-        "out are named. If it is still being drawn, call again after the time given.",
+        "with end, the state after it. The arrows are only in this picture: the app moves the "
+        "part instead, without arrows. Use it to check a guide: pictures are large, so ask "
+        "for the ones to check, not all by habit. Components it had to leave out are named. If "
+        "it is still being drawn, call again after the time given.",
         title="Picture of a guide step",
         read_only=True,
-        structured=False,
     )
     async def get_guide_step_image(
         ctx: Context,
         version_id: VersionNo,
         action_id: Annotated[str, Field(description="Id of an action in a step")],
         end: Annotated[bool, Field(description="The state after the action")] = False,
+        size: Annotated[
+            int, Field(ge=256, le=1024, description="Width and height in pixels; 512 saves much")
+        ] = 1024,
     ) -> list:
         return await _picture(
             app,
             ctx,
             lambda db, s, a: step_views.lookup(db, s, a, version_id, action_id, end),
             f"Action {action_id}, {'after' if end else 'at the start'}.",
+            size,
             _on_light,
         )
 
@@ -262,7 +361,6 @@ def register(tool: Callable, app: FastAPI) -> None:
         "finish it. Error no_guide: none yet.",
         title="Read an assembly guide",
         read_only=True,
-        structured=False,
     )
     async def get_assembly_guide(
         ctx: Context,
@@ -306,7 +404,6 @@ def register(tool: Callable, app: FastAPI) -> None:
         "to come, an answer has next_cursor: pass it back as cursor, with that one q.",
         title="Search hardware",
         read_only=True,
-        structured=False,
     )
     async def find_hardware(
         ctx: Context,
@@ -349,25 +446,33 @@ def register(tool: Callable, app: FastAPI) -> None:
         return await read(app, ctx, op)
 
     @tool(
-        "The CAD design details of a file, with the version number for set_design_source.",
+        "The CAD design recorded for a file: tool, units, url, notes, parameters, the files "
+        "it produced (links), and version (send it to set_design_source as expected_version). "
+        "Error no_design_source: the file is not marked. get_version shows which files are."
+        + _PAGES,
         title="Get a design source",
         read_only=True,
     )
-    async def get_design_source(ctx: Context, file_id: int) -> DesignSourceOut:
-        return await read(
-            app, ctx, lambda db, s, a: design_sources.get_design_source(db, s, a, file_id)
+    async def get_design_source(ctx: Context, file_id: FileId, cursor: Cursor = None) -> str:
+        return await paged(
+            ctx,
+            lambda db, s, a: design_sources.get_design_source(db, s, a, file_id),
+            ("parameters", "extra", "links"),
+            cursor,
+            of=("get_design_source", file_id),
         )
 
     @tool(
-        "Create an empty model that you own. Search first to avoid a duplicate. Returns "
-        "current_version_id to upload to.",
+        "Create an empty model that you own. Search first to avoid a duplicate. Returns the "
+        "model; upload files to its current_version_id (get_upload_instructions). Each call "
+        "makes another model.",
         title="Create a model",
         idempotent=False,
     )
     async def create_model(
-        ctx: Context, model: body_param(LibraryModelCreate)
-    ) -> LibraryModelDetail:
-        return await write(
+        ctx: Context, model: body_param(LibraryModelCreate, "The new model")
+    ) -> str:
+        out = await write(
             app,
             ctx,
             "create_model",
@@ -375,18 +480,26 @@ def register(tool: Callable, app: FastAPI) -> None:
                 db, s, a, assemblies.parse_body(LibraryModelCreate, model)
             ),
         )
+        return answers.written(out, ("metadata",), "get_model")
 
     @tool(
-        "Make a new version before uploading changed files: list them in replace_paths (they "
-        "are left out of the new version; upload them to it). base_version_id is the current "
-        "version. The old version stays as it is.",
+        "Start a new version of your own model, to change or remove files without touching "
+        "what is there: the old version stays, the new one becomes current. It starts as a "
+        "copy (files, assembly, guide, design sources) without replace_paths; upload those "
+        "to the new version. Components and guide parts whose file then differs show changed: "
+        "accept_changed true (set_assembly, update_assembly_guide) accepts them. Do this "
+        "before uploading over an existing path. Returns the new id and awaiting_paths (when "
+        "too long, the first of them and awaiting_paths_total: the rest are your other "
+        "replace_paths).",
         title="Create a version",
         idempotent=False,
     )
     async def create_version(
-        ctx: Context, model_id: int, new_version: body_param(VersionCreate)
-    ) -> VersionCreated:
-        return await write(
+        ctx: Context,
+        model_id: ModelId,
+        new_version: body_param(VersionCreate, "What to start from"),
+    ) -> str:
+        out = await write(
             app,
             ctx,
             "create_version",
@@ -394,17 +507,24 @@ def register(tool: Callable, app: FastAPI) -> None:
                 db, s, a, model_id, assemblies.parse_body(VersionCreate, new_version)
             ),
         )
+        return answers.first_of(out, "awaiting_paths")
 
     @tool(
-        "Change a model's name, description, category, tags or metadata. Only the fields sent "
-        "change; tags replaces the whole set. Call get_model first.",
+        "Change your own model's name, description, category, tags or metadata. Fields you "
+        "leave out stay; a field you send replaces the old value, so tags and metadata are "
+        "whole sets: read them with get_model and send what you keep too. null clears "
+        "description, category_id or metadata. The replaced values are not kept: no undo. "
+        "Returns the model. Files are changed with create_version and uploads, not here.",
         title="Update a model",
+        destructive=True,
         idempotent=True,
     )
     async def update_model(
-        ctx: Context, model_id: int, changes: body_param(LibraryModelPatch)
-    ) -> LibraryModelDetail:
-        return await write(
+        ctx: Context,
+        model_id: ModelId,
+        changes: body_param(LibraryModelPatch, "The fields to change"),
+    ) -> str:
+        out = await write(
             app,
             ctx,
             "update_model",
@@ -412,19 +532,29 @@ def register(tool: Callable, app: FastAPI) -> None:
                 db, s, a, model_id, assemblies.parse_body(LibraryModelPatch, changes)
             ),
         )
+        return answers.written(out, ("metadata",), "get_model")
 
     @tool(
-        "Replace the current version's whole assembly. Call get_assembly first and send "
-        "everything you want to keep. expected_version is the version you read, 0 to create. "
-        "Millimetres, Z up. accept_changed clears 'changed' warnings; use it only after "
-        "checking those parts.",
+        "Replace the whole assembly of the current version of your own model: what you leave out "
+        "is gone, with no undo. Read it with get_assembly first and send what you keep, without "
+        "the fields a read adds (version, revision_id, status, file_id, blob_hash, format, node, "
+        "bbox), which are refused. Units are mm, Z up, as the files have them; a placement with "
+        "zero position and rotation [0,0,0,1] puts a part where its file has it. Returns the "
+        "saved assembly (of a long one only a part: get_assembly reads it all). Check it with "
+        "get_assembly_image.",
         title="Set an assembly",
+        destructive=True,
         idempotent=True,
     )
     async def set_assembly(
-        ctx: Context, version_id: int, assembly: body_param(AssemblyIn), expected_version: int
-    ) -> AssemblyOut:
-        return await write(
+        ctx: Context,
+        version_id: VersionNo,
+        assembly: body_param(AssemblyIn, "The whole assembly"),
+        expected_version: Annotated[
+            int, Field(description="version from get_assembly; 0 when there is none yet")
+        ],
+    ) -> str:
+        out = await write(
             app,
             ctx,
             "set_assembly",
@@ -432,6 +562,7 @@ def register(tool: Callable, app: FastAPI) -> None:
                 db, s, a, version_id, assembly, expected_version
             ),
         )
+        return answers.written(out, ("groups", "components", "views"), "get_assembly")
 
     @tool(
         "Write the current version's assembly guide: operations applied in order, all or "
@@ -443,7 +574,6 @@ def register(tool: Callable, app: FastAPI) -> None:
         title="Edit an assembly guide",
         destructive=True,
         idempotent=False,
-        structured=False,
     )
     async def update_assembly_guide(
         ctx: Context,
@@ -458,16 +588,25 @@ def register(tool: Callable, app: FastAPI) -> None:
         return await write(app, ctx, "update_assembly_guide", op)
 
     @tool(
-        "Mark a file as the CAD source of a design, replacing the whole record: call "
-        "get_design_source first. expected_version is the version you read, 0 to create. "
-        '{"marked": false} unmarks. The file is never touched and url is never fetched.',
+        "Mark a file of your own model's current version as the CAD source of a design, or "
+        "update the mark. It replaces the whole record, with no undo: read it with "
+        "get_design_source first "
+        "and send what you keep, without file_id, path, version, label and updated_at, which "
+        'are refused. {"marked": false} alone removes the record. The file is never changed '
+        "and url is never fetched.",
         title="Set a design source",
+        destructive=True,
         idempotent=True,
     )
     async def set_design_source(
-        ctx: Context, file_id: int, design_source: body_param(DesignSourceIn), expected_version: int
-    ) -> DesignSourceOut:
-        return await write(
+        ctx: Context,
+        file_id: FileId,
+        design_source: body_param(DesignSourceIn, "The whole record"),
+        expected_version: Annotated[
+            int, Field(description="version from get_design_source; 0 to mark a file anew")
+        ],
+    ) -> str:
+        out = await write(
             app,
             ctx,
             "set_design_source",
@@ -475,17 +614,27 @@ def register(tool: Callable, app: FastAPI) -> None:
                 db, s, a, file_id, design_source, expected_version
             ),
         )
+        return answers.written(out, ("parameters", "extra", "links"), "get_design_source")
 
     @tool(
-        "How to upload one NEW path to the current version: send the returned request with the "
-        "file as the raw body. Where Authorization says <your key>, put your API key there. "
-        "An existing path is refused: call "
-        "create_version with replace_paths first. If the upload answers 409 'duplicate' "
-        "(another model has the same bytes) and that is intended, add &allow_duplicate=true.",
+        "How to add one NEW file to the current version of your own model: returns method, "
+        "url, headers and max_bytes. Send that HTTP request yourself with the file as the raw "
+        "body; no bytes pass through MCP. Where Authorization says <your key>, put your API "
+        "key there; a ticket given instead works for this request only, for 10 minutes. An "
+        "existing path is refused: call create_version with replace_paths first. If the "
+        "upload answers 409 'duplicate' (another model has the same bytes) and that is "
+        "intended, add &allow_duplicate=true.",
         title="Get upload instructions",
         read_only=True,
     )
-    async def get_upload_instructions(ctx: Context, version_id: int, path: str) -> UploadTransfer:
+    async def get_upload_instructions(
+        ctx: Context,
+        version_id: VersionNo,
+        path: Annotated[
+            str,
+            Field(description="Where the file goes in the version, such as parts/lid.stl"),
+        ],
+    ) -> UploadTransfer:
         state = request_state(ctx)
 
         async def build(db: AsyncSession, settings: Settings, actor: Actor) -> UploadTransfer:
@@ -506,12 +655,13 @@ def register(tool: Callable, app: FastAPI) -> None:
         return await write(app, ctx, "get_upload_instructions", build, audit=False)
 
     @tool(
-        "How to download a file: send the returned request. Where Authorization says "
-        "<your key>, put your API key there.",
+        "How to download one file: returns method, url and headers. Send that HTTP request "
+        "yourself; no bytes pass through MCP. Where Authorization says <your key>, put your "
+        "API key there; a ticket given instead works for this file only, for 10 minutes.",
         title="Get a download link",
         read_only=True,
     )
-    async def get_download_url(ctx: Context, file_id: int) -> Transfer:
+    async def get_download_url(ctx: Context, file_id: FileId) -> Transfer:
         state = request_state(ctx)
 
         async def build(db: AsyncSession, settings: Settings, actor: Actor) -> Transfer:

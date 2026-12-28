@@ -44,7 +44,7 @@ import { PageContainer } from "@/components/ui/page-container";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { formatCost, formatDateTime, humanizeBytes, humanizeDuration, useDebouncedValue } from "@/lib/format";
+import { formatCost, formatDateTime, humanizeBytes, humanizeDuration, useDebouncedValue, knownCost } from "@/lib/format";
 import { nativeSelectClass } from "@/components/ui/native-select";
 
 function NumberCell({
@@ -718,14 +718,28 @@ export function ProjectDetailPage() {
             <dt className="text-muted-foreground">{t("projectDetail.cost.time")}</dt>
             <dd>{humanizeDuration(p.cost.print_time_s)}</dd>
             <dt className="text-muted-foreground">{t("projectDetail.cost.print")}</dt>
-            <dd>{formatCost(p.cost.print_cost)}</dd>
+            <dd>{knownCost(p.cost, p.cost.print_cost, "part")}</dd>
             <dt className="text-muted-foreground">{t("projectDetail.cost.purchased")}</dt>
-            <dd>{formatCost(p.cost.purchased_cost)}</dd>
-            <dt className="font-medium">{t("projectDetail.cost.total")}</dt>
-            <dd className="font-medium">{formatCost(p.cost.total_cost)}</dd>
+            <dd>{knownCost(p.cost, p.cost.purchased_cost, "item")}</dd>
+            <dt className="font-medium">
+              {p.cost.complete
+                ? t("projectDetail.cost.total")
+                : t("guideBuild.cost.totalWithout", { count: p.cost.unpriced.length })}
+            </dt>
+            <dd className="font-medium">{knownCost(p.cost, p.cost.total_cost)}</dd>
             <dt className="text-muted-foreground">{t("projectDetail.cost.remaining")}</dt>
-            <dd>{formatCost(p.cost.estimated_remaining_cost)}</dd>
+            <dd>{knownCost(p.cost, p.cost.estimated_remaining_cost, "part")}</dd>
           </dl>
+          {p.cost.unpriced.length > 0 && (
+            <ul className="text-sm sm:col-start-2">
+              {p.cost.unpriced.map((u) => (
+                <li key={`${u.kind}:${u.id}`} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4">
+                  <span className="truncate" title={u.name}>{u.name}</span>
+                  <span className="text-xs text-muted-foreground">{t(`guideBuild.cost.reason.${u.reason}`)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </CardContent>
       </Card>
       <BomCard project={p} canWrite={canWrite} />

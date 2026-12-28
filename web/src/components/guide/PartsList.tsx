@@ -1,15 +1,21 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useGuideBuild } from "@/api/guideBuild";
 import { useGuideProgress, useGuideTick } from "@/api/guides";
-import type { GuideOutline, GuideTickKind } from "@/api/types";
+import type { GuideOutline, GuideTickKind, ModelDetail } from "@/api/types";
+import { BuildBar } from "@/components/guide/BuildBar";
+import { BuildCostBlock } from "@/components/guide/BuildCostBlock";
 import { partComponents, showInScroller, stepsUsing } from "@/components/guide/guideParts";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useGuideState } from "@/components/model-detail/dock/viewerState";
 import { cn } from "@/lib/utils";
 
-/** Header and rows share it. */
-const COLUMNS = "grid grid-cols-[1.5rem_minmax(0,1fr)_4rem] gap-2";
+/** Header and rows share it; all three tables, so they line up. Narrower than
+ * 42rem, the state has a line of its own under the row; the narrowest also
+ * leave out a printed part's quantity, which "done/needed" says. */
+const COLUMNS =
+  "grid grid-cols-[1.5rem_minmax(0,1fr)_4.5rem] gap-x-2 @2xs:grid-cols-[1.5rem_minmax(0,1fr)_3.5rem_4.5rem] @2xl:grid-cols-[1.5rem_minmax(0,1fr)_4rem_4.5rem_15rem]";
 
 interface Row {
   id: string;
@@ -20,10 +26,20 @@ interface Row {
 
 /** Printed parts, bought items and tools, ticked as gathered. A printed part
  * lights up in 3D and lists its steps; a part picked in 3D lights up its row. */
-export function PartsList({ guide, onStep }: { guide: GuideOutline; onStep: (stepId: string) => void }) {
+export function PartsList({
+  model,
+  guide,
+  onStep,
+}: {
+  model: ModelDetail;
+  guide: GuideOutline;
+  onStep: (stepId: string) => void;
+}) {
   const { t } = useTranslation();
   const { components, playback } = useGuideState();
   const progress = useGuideProgress(guide.revision_id);
+  const build = useGuideBuild(model.id, guide.revision_id).data;
+  const root = useRef<HTMLDivElement>(null);
   const tick = useGuideTick(guide.revision_id);
   const selected = useSyncExternalStore(playback.subscribe, () => playback.getSnapshot().selected);
   const [pickedId, setPickedId] = useState<string | null>(null);
@@ -48,8 +64,23 @@ export function PartsList({ guide, onStep }: { guide: GuideOutline; onStep: (ste
     playback.select(closing ? [] : partComponents(part, components));
   }
 
+  function show(kind: "part" | "item", id: string) {
+    const row = root.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(`${kind}:${id}`)}"]`);
+    if (!row) return;
+    row.scrollIntoView({ block: "nearest" });
+    row.focus({ preventScroll: true });
+  }
+
+  const copies = build?.copies ?? 1;
+  const perCopy = (quantity: string) => (copies > 1 ? t("guideBuild.perCopy", { n: quantity }) : null);
+  /** For all copies, once the build is read. */
+  const amount = (needed: number | undefined, one: number) => Number((needed ?? one).toFixed(6));
+
   function table(kind: GuideTickKind, title: string, heading: string, rows: Row[]) {
     if (rows.length === 0) return null;
+    // The third column of the narrowest panels: a part's count, else the quantity.
+    const quantityAt = kind === "part" ? "hidden text-right @2xs:block" : "text-right";
+    const doneAt = kind === "part" ? "text-right" : "hidden @2xs:block";
     return (
       <section className="min-w-0">
         <h3 className="mb-1 text-sm font-semibold">{title}</h3>
@@ -57,11 +88,19 @@ export function PartsList({ guide, onStep }: { guide: GuideOutline; onStep: (ste
           <div role="row" className={cn(COLUMNS, "border-b border-border px-1 pb-1 text-xs text-muted-foreground")}>
             <span role="columnheader" />
             <span role="columnheader">{heading}</span>
-            <span role="columnheader" className="text-right">{kind === "tool" ? "" : t("guidePage.qty")}</span>
+            <span role="columnheader" className={quantityAt}>{kind === "tool" ? "" : t("guidePage.qty")}</span>
+            <span role="columnheader" className={doneAt}>{kind === "part" ? t("guideBuild.done") : ""}</span>
+            <span role="columnheader" className="hidden @2xl:block">{kind === "part" ? t("guideBuild.state") : ""}</span>
           </div>
           {rows.map((row) => {
             const isOpen = kind === "part" && open?.id === row.id;
             const steps = isOpen ? stepsUsing(guide, open, components) : [];
+            const made = kind === "part" ? build?.parts.find((p) => p.id === row.id) : undefined;
+            // Every piece not done yet, so the counts add up.
+            const pending = (["printing", "queued", "missing"] as const).flatMap((key) =>
+              made?.[key] ? [t(`guideBuild.states.${key}`, { n: made[key] })] : [],
+            );
+            const state = made ? pending.join(", ") || t("guideBuild.states.done") : "\u00a0";
             const text = (
               <>
                 <span className="block">{row.name}</span>
@@ -72,7 +111,12 @@ export function PartsList({ guide, onStep }: { guide: GuideOutline; onStep: (ste
               <div
                 key={row.id}
                 ref={isOpen ? openRow : undefined}
-                className={cn("rounded-sm border-b border-border/50 last:border-0", isOpen && "bg-muted")}
+                data-row={`${kind}:${row.id}`}
+                tabIndex={-1}
+                className={cn(
+                  "rounded-sm border-b border-border/50 outline-none last:border-0 focus:ring-2 focus:ring-ring",
+                  isOpen && "bg-muted",
+                )}
               >
                 <div role="row" className={cn(COLUMNS, "items-center px-1")}>
                   <span role="cell" className="flex justify-center">
@@ -97,7 +141,15 @@ export function PartsList({ guide, onStep }: { guide: GuideOutline; onStep: (ste
                       <span className="flex min-h-11 flex-col justify-center py-1">{text}</span>
                     )}
                   </span>
-                  <span role="cell" className="text-right tabular-nums">{row.quantity}</span>
+                  <span role="cell" className={cn(quantityAt, "tabular-nums")}>{row.quantity}</span>
+                  <span role="cell" className={cn(doneAt, "tabular-nums")}>{made && `${made.done}/${made.needed}`}</span>
+                  <span role="cell" className="hidden truncate @2xl:block">{kind === "part" && state}</span>
+                  {kind === "part" && (
+                    // Two lines kept in the narrowest, where one may not do.
+                    <span role="cell" className="col-start-2 -col-end-1 line-clamp-2 min-h-8 pb-1 text-xs font-medium @2xs:line-clamp-1 @2xs:min-h-4 @2xl:hidden">
+                      {state}
+                    </span>
+                  )}
                 </div>
                 {steps.length > 0 && (
                   <div className="flex flex-wrap items-center gap-1 pr-1 pb-2 pl-9 text-xs">
@@ -127,7 +179,8 @@ export function PartsList({ guide, onStep }: { guide: GuideOutline; onStep: (ste
   }
 
   return (
-    <div className="min-w-0 space-y-4">
+    <div ref={root} className="@container min-w-0 space-y-4">
+      {guide.parts.length + guide.items.length > 0 && <BuildBar model={model} guide={guide} />}
       {table(
         "part",
         t("guidePage.printed"),
@@ -135,29 +188,33 @@ export function PartsList({ guide, onStep }: { guide: GuideOutline; onStep: (ste
         guide.parts.map((p) => ({
           id: p.id,
           name: p.name,
-          detail: [p.material, p.color, p.print_notes].filter(Boolean).join(" · "),
-          quantity: String(p.quantity),
+          detail: [perCopy(String(p.quantity)), p.material, p.color, p.print_notes].filter(Boolean).join(" · "),
+          quantity: String(amount(build?.parts.find((b) => b.id === p.id)?.needed, p.quantity)),
         })),
       )}
       {table(
         "item",
         t("guidePage.bought"),
         t("guidePage.item"),
-        guide.items.map((i) => ({
-          id: i.id,
-          name: i.name,
-          detail: (i.details || i.notes || i.url) && (
-            <>
-              {[i.details, i.notes].filter(Boolean).join(" · ")}
-              {i.url && (
-                <a href={i.url} target="_blank" rel="noreferrer" className="block break-all text-primary underline">
-                  {i.url}
-                </a>
-              )}
-            </>
-          ),
-          quantity: `${i.quantity}${i.unit ? ` ${i.unit}` : ""}`,
-        })),
+        guide.items.map((i) => {
+          const unit = i.unit ? ` ${i.unit}` : "";
+          const one = perCopy(`${i.quantity}${unit}`);
+          return {
+            id: i.id,
+            name: i.name,
+            detail: (one || i.details || i.notes || i.url) && (
+              <>
+                {[one, i.details, i.notes].filter(Boolean).join(" · ")}
+                {i.url && (
+                  <a href={i.url} target="_blank" rel="noreferrer" className="block break-all text-primary underline">
+                    {i.url}
+                  </a>
+                )}
+              </>
+            ),
+            quantity: `${amount(build?.items.find((b) => b.id === i.id)?.needed, i.quantity)}${unit}`,
+          };
+        }),
       )}
       {table(
         "tool",
@@ -165,6 +222,7 @@ export function PartsList({ guide, onStep }: { guide: GuideOutline; onStep: (ste
         t("guidePage.tool"),
         guide.tools.map((tool) => ({ id: tool.id, name: tool.name, detail: tool.used_for })),
       )}
+      {build && guide.parts.length + guide.items.length > 0 && <BuildCostBlock build={build} onShow={show} />}
     </div>
   );
 }
