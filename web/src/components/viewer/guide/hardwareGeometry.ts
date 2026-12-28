@@ -125,20 +125,29 @@ export function pieceRotation(axis: GuideVector, turn = 0, out = new THREE.Quate
 
 const marks = new Map<string, THREE.BufferGeometry>();
 
-/** A light ring in a dark one around a named piece: a shape, not only a colour.
- * Drawn over everything, so a part sunk in a hole is found too. */
-export function ringGeometry(radius: number, z: number): THREE.BufferGeometry {
-  const key = `${radius}|${z}`;
+/** A thin ring in the highlight colour between two light lines, around where a
+ * named piece belongs: a shape and a light edge, not only a colour. It lies on
+ * the surface at `z`. */
+export function ringGeometry(radius: number, z: number, colour: string): THREE.BufferGeometry {
+  const key = `${radius}|${z}|${colour}`;
   let geometry = marks.get(key);
   if (!geometry) {
-    const ring = (r: number, tube: number, shade: number) => {
-      const torus = new THREE.TorusGeometry(r, tube, 6, 32);
-      const colors = new Float32Array(torus.getAttribute("position").count * 3).fill(shade);
+    const ring = (r: number, tube: number, shade: THREE.Color) => {
+      const torus = new THREE.TorusGeometry(r, tube, 6, 48);
+      const { count } = torus.getAttribute("position");
+      const colors = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) shade.toArray(colors, i * 3);
       torus.setAttribute("color", new THREE.BufferAttribute(colors, 3));
       return torus;
     };
-    const merged = mergeGeometries([ring(radius, radius * 0.1, 1), ring(radius * 1.2, radius * 0.1, 0)])!;
-    marks.set(key, (geometry = merged.translate(0, 0, z)));
+    const tube = radius * 0.06;
+    const light = new THREE.Color("#ffffff");
+    const merged = mergeGeometries([
+      ring(radius - tube * 1.6, tube * 0.6, light),
+      ring(radius, tube, new THREE.Color(colour)),
+      ring(radius + tube * 1.6, tube * 0.6, light),
+    ])!;
+    marks.set(key, (geometry = merged.translate(0, 0, z + tube)));
   }
   return geometry;
 }

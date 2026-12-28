@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { useAuth } from "@/api/auth";
 import { useBuildActions, useGuideBuild } from "@/api/guideBuild";
+import { useGuideProgress } from "@/api/guides";
 import type { GuideOutline, ModelDetail } from "@/api/types";
 import { FinishDialog } from "@/components/guide/FinishDialog";
 import { PrintRestDialog } from "@/components/guide/PrintRestDialog";
@@ -39,7 +40,12 @@ export function BuildBar({ model, guide }: { model: ModelDetail; guide: GuideOut
   // Finish stays focusable while off, so that focus has a way back to it, and
   // enabled while things save: the click that blurred the field must still land.
   const finishButton = useRef<HTMLButtonElement>(null);
-  const empty = !!build && !build.parts.some((p) => p.done > 0 || p.ticked) && !build.items.some((i) => i.ticked);
+  const stepped = !!useGuideProgress(guide.revision_id).data?.step?.length;
+  const empty = !!build && !stepped && !build.parts.some((p) => p.done > 0 || p.ticked) && !build.items.some((i) => i.ticked);
+  // The one to take back: this session's, or after a reload the newest while
+  // nothing new is begun. One's own finish also says whether stock was taken.
+  const last = build?.last_finished;
+  const back = build?.id !== null ? null : finished ?? (last?.can_undo && empty ? { id: last.id, stock: false } : null);
   const id = `build-copies-${guide.revision_id}`;
 
   return (
@@ -101,12 +107,12 @@ export function BuildBar({ model, guide }: { model: ModelDetail; guide: GuideOut
           </>
         ) : build?.reading ? (
           <span className="truncate">{t("guideBuild.reading")}</span>
-        ) : finished !== null && build?.id === null ? (
+        ) : back ? (
           <>
-            <span className="truncate">{t(finished.stock ? "guideBuild.finishedStock" : "guideBuild.finished")}</span>
+            <span className="truncate">{t(back.stock ? "guideBuild.finishedStock" : "guideBuild.finished")}</span>
             <Button type="button" variant="link" size="xs" onClick={() => {
-                const { stock } = finished;
-                undo.send(finished.id, () => toast.success(t(stock ? "guideBuild.stockBack" : "guideBuild.undone")));
+                const { stock } = back;
+                undo.send(back.id, () => toast.success(t(stock ? "guideBuild.stockBack" : "guideBuild.undone")));
                 // The button goes away.
                 finishButton.current?.focus();
               }}>

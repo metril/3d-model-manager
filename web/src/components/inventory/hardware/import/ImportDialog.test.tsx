@@ -24,6 +24,7 @@ const base = {
   stock_only: 1,
   guessed: null,
   applied: 0,
+  undoable_parts: 3,
   phase: null,
   undo: null,
   picked: 0,
@@ -240,6 +241,10 @@ describe("import dialog", () => {
     expect(await dialog.findByText("Added to the catalogue.")).toBeTruthy();
 
     await press("Undo");
+    const ask = within(await screen.findByRole("dialog", { name: "Undo this import?" }));
+    expect(ask.getByText("3 parts are removed.")).toBeTruthy();
+    expect(server.sent.at(-1)?.[0]).not.toContain("undo");
+    fireEvent.click(ask.getByRole("button", { name: "Undo" }));
     expect(await dialog.findByText("Removing what was added.")).toBeTruthy();
     moved({ state: "undone", done: 0 });
     expect(await dialog.findByText("Undone", { selector: "p" })).toBeTruthy();

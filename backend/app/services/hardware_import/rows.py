@@ -149,7 +149,9 @@ class Reader:
             column = Column(name, column.field, unit, column.values)
         if unit := self.units.get(name):
             column = replace(column, unit=unit)
-        self.read_as[name] = column.field
+        # A pack's own key column names its rows: kept, and not an unknown column.
+        if column.field is not None or name not in table.key:
+            self.read_as[name] = column.field
         return column
 
     def read(self, table: Table, known: dict[str, Column], raw: dict) -> Read:

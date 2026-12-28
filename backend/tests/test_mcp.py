@@ -191,7 +191,7 @@ async def test_whole_flow(app, rest, make_key, db_session):
         model, _ = await call(client, "create_model", model={"name": "Panel", "tags": ["hub"]})
         vid = model["current_version_id"]
         how, _ = await call(client, "get_upload_instructions", version_id=vid, path="a b.scad")
-        assert how["headers"]["Authorization"] == "Bearer <your key>"
+        assert how["headers"]["Authorization"].startswith("Bearer tdmm_tk_k")
         assert how["url"] == f"http://localhost{BASE}/versions/{vid}/files?path=a%20b.scad"
         r = await rest.put(how["url"], content=b"cube(1);", headers={**how["headers"], **h})
         assert r.status_code == 201, r.text

@@ -65,9 +65,19 @@ async def authenticate(
     key = await api_tokens.verify(db, token)
     if key is None:
         raise await _expired(db, token) or _unauthenticated_bearer()
+    return await admit(db, settings, key, response)
+
+
+async def admit(
+    db: AsyncSession, settings: Settings, key: ApiToken, response: Response | None = None
+) -> KeyAuth:
+    """A key that is known to be live, as its owner: what ``authenticate``
+    checks after the secret, with the rate-limit hit."""
+    from app.api.deps import _unauthenticated_bearer
+
     if key.scopes is None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "legacy extension tokens are not API keys")
-    owner = await db.get(User, key.user_id)
+    owner = await db.get(User, key.user_id, populate_existing=True)
     if owner is None or not owner.is_active:
         raise _unauthenticated_bearer()
 

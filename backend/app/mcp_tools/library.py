@@ -51,7 +51,6 @@ from app.services import (
     step_views,
     transfer_tickets,
 )
-from app.services.key_auth import KeyAuth
 from app.services.library_ops import Actor
 from app.services.transfer_tickets import download_target, upload_target
 
@@ -62,7 +61,6 @@ _IMAGE_WAIT_S = 20.0
 _MAX_IMAGE = 1_400_000
 _LIGHT = (244, 245, 247, 255)  # behind transparent pictures
 _API = "/api/ext/v2/library"
-_KEY_PLACEHOLDER = "Bearer <your key>"
 
 
 def _fit(png: bytes, size: int = 1024) -> bytes:
@@ -81,13 +79,6 @@ def _scaled(png: bytes, size: int) -> bytes:
     out = io.BytesIO()
     picture.save(out, format="PNG")
     return out.getvalue()
-
-
-def _authorization(auth: KeyAuth, settings: Settings, target: list) -> str:
-    """A signed-in connection gets a ticket; a key's owner fills in the key."""
-    if auth.kind == "key":
-        return _KEY_PLACEHOLDER
-    return f"Bearer {transfer_tickets.mint(settings, auth.key.id, target)}"
 
 
 def _on_light(png: bytes) -> bytes:
@@ -574,7 +565,7 @@ def register(tool: Callable, app: FastAPI) -> None:
 
     @tool(
         "How to download a file of a catalogue entry (find_hardware lists them): send the "
-        "returned request. Where Authorization says <your key>, put your API key there.",
+        "returned request as it is.",
         title="Get a hardware file",
         read_only=True,
     )
@@ -587,11 +578,8 @@ def register(tool: Callable, app: FastAPI) -> None:
 
         async def build(db: AsyncSession, settings: Settings, actor: Actor) -> Transfer:
             await hardware_cad.stored(db, settings, hardware_id, file_id)
-            auth = state["mcp_auth"]
-            authorization = "Bearer <your key>"
-            if auth.kind != "key":
-                target = transfer_tickets.hardware_download_target(hardware_id, file_id)
-                authorization = f"Bearer {transfer_tickets.mint(settings, auth.key.id, target)}"
+            target = transfer_tickets.hardware_download_target(hardware_id, file_id)
+            authorization = transfer_tickets.authorization(settings, state["mcp_auth"], target)
             url = f"{state['mcp_origin']}/api/ext/v2/library/hardware/{hardware_id}/files/{file_id}"
             return Transfer(method="GET", url=url, headers={"Authorization": authorization})
 
@@ -777,8 +765,8 @@ def register(tool: Callable, app: FastAPI) -> None:
     @tool(
         "How to add one NEW file to the current version of your own model: returns method, "
         "url, headers and max_bytes. Send that HTTP request yourself with the file as the raw "
-        "body; no bytes pass through MCP. Where Authorization says <your key>, put your API "
-        "key there; a ticket given instead works for this request only, for 10 minutes. An "
+        "body; no bytes pass through MCP. Its Authorization works for this request only, "
+        "for 10 minutes. An "
         "existing path is refused: call create_version with replace_paths first. If the "
         "upload answers 409 'duplicate' (another model has the same bytes) and that is "
         "intended, add &allow_duplicate=true.",
@@ -802,8 +790,8 @@ def register(tool: Callable, app: FastAPI) -> None:
                 method="PUT",
                 url=url,
                 headers={
-                    "Authorization": _authorization(
-                        state["mcp_auth"], settings, upload_target(version_id, path)
+                    "Authorization": transfer_tickets.authorization(
+                        settings, state["mcp_auth"], upload_target(version_id, path)
                     ),
                     "Content-Type": "application/octet-stream",
                 },
@@ -814,8 +802,8 @@ def register(tool: Callable, app: FastAPI) -> None:
 
     @tool(
         "How to download one file: returns method, url and headers. Send that HTTP request "
-        "yourself; no bytes pass through MCP. Where Authorization says <your key>, put your "
-        "API key there; a ticket given instead works for this file only, for 10 minutes.",
+        "yourself; no bytes pass through MCP. Its Authorization works for this file only, "
+        "for 10 minutes.",
         title="Get a download link",
         read_only=True,
     )
@@ -828,8 +816,8 @@ def register(tool: Callable, app: FastAPI) -> None:
                 method="GET",
                 url=f"{state['mcp_origin']}{_API}/files/{file_id}/content",
                 headers={
-                    "Authorization": _authorization(
-                        state["mcp_auth"], settings, download_target(file_id)
+                    "Authorization": transfer_tickets.authorization(
+                        settings, state["mcp_auth"], download_target(file_id)
                     )
                 },
             )

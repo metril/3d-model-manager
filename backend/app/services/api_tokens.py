@@ -224,11 +224,16 @@ async def verify(db: AsyncSession, token: str) -> ApiToken | None:
     now = datetime.now(UTC)
     if row.expires_at is not None and row.expires_at <= now:
         return None
+    await touch(db, row)
+    return row
+
+
+async def touch(db: AsyncSession, row: ApiToken) -> None:
+    """Note that the key was used, at most once a minute."""
+    now = datetime.now(UTC)
     if row.last_used_at is None or now - row.last_used_at > LAST_USED_THROTTLE:
         row.last_used_at = now
         await db.commit()
-
-    return row
 
 
 async def list_tokens(

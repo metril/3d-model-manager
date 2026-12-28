@@ -6,7 +6,7 @@ import type { GuideBuild, GuideOutline, ModelDetail } from "@/api/types";
 import { BuildBar } from "@/components/guide/BuildBar";
 import "@/i18n";
 
-const { calls, server } = vi.hoisted(() => ({ calls: [] as [string, string, unknown][], server: { copies: 1, done: 1 } }));
+const { calls, server } = vi.hoisted(() => ({ calls: [] as [string, string, unknown][], server: { copies: 1, done: 1, steps: [] as string[], last: null as object | null } }));
 
 const build = (): GuideBuild => ({
   id: null,
@@ -15,13 +15,14 @@ const build = (): GuideBuild => ({
   reading: false,
   parts: [{ id: "a", needed: 2, done: server.done, printing: 0, queued: 0, missing: 1, ticked: false, print: null }],
   items: [],
+  last_finished: server.last as never,
   cost: { print: 0, bought: 0, total: 0, complete: true, currency: "EUR", unpriced: [] },
 });
 
 vi.mock("@/api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/client")>()),
   api: {
-    get: async () => build(),
+    get: async (url: string) => (url.endsWith("/progress") ? { step: server.steps, part: [], item: [], tool: [] } : build()),
     put: async (url: string, body: { copies: number }) => {
       calls.push(["put", url, body]);
       await new Promise((done) => setTimeout(done, 20));
@@ -54,6 +55,8 @@ describe("BuildBar", () => {
     calls.length = 0;
     server.copies = 1;
     server.done = 1;
+    server.steps = [];
+    server.last = null;
   });
 
   it("finishes and undoes once, however often it is clicked", async () => {
@@ -92,5 +95,26 @@ describe("BuildBar", () => {
     fireEvent.click(finish);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("status").textContent).toBe("Nothing printed or ticked yet.");
+  });
+
+  it("finishes a build with only steps ticked", async () => {
+    server.done = 0;
+    server.steps = ["s1"];
+    await show();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Finish build" }).getAttribute("aria-disabled")).toBeNull());
+  });
+
+  it("offers Undo for the finished build after a reload, while it can be undone", async () => {
+    server.done = 0;
+    server.last = { id: 9, finished_at: "2026-01-03T00:00:00Z", can_undo: true };
+    await show();
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(calls.at(-1)?.[1]).toBe("/guide-builds/9/undo"));
+  });
+
+  it("offers no Undo once something new was started", async () => {
+    server.last = { id: 9, finished_at: "2026-01-03T00:00:00Z", can_undo: true };
+    await show();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 });

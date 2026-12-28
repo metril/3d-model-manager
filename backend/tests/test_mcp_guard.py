@@ -417,6 +417,7 @@ _EXEMPT: dict[str, str] = {
         services.hardware_imports:_start
         services.hardware_import.run:_reindex
         services.hardware_import.run:_run_of
+        services.hardware_import.run:_take_back_note
         services.hardware_import.run:_take_back_stock
         services.hardware_import.run:_undo_batch
         tasks.assembly_views:queue_import_cad

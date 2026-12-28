@@ -137,6 +137,9 @@ async def _out(db: AsyncSession, row: HardwareImport, **said: int) -> ImportOut:
         guessed=row.guessed,
         phase=_phase(row),
         applied=await _count_rows(db, mine, HardwareImportRow.applied),
+        undoable_parts=await _count_rows(
+            db, mine, HardwareImportRow.applied, HardwareImportRow.made.has_key("entry")
+        ),
         undo=undone,
         **totals,
     )
@@ -468,7 +471,8 @@ async def apply(db: AsyncSession, viewer: Viewer, import_id: int, body: bytes | 
     row.done = await _count_rows(db, mine, R.picked, R.applied, ~R.take)
     admin = viewer[1] and row.user_id == viewer[0]
     number = (row.options or {}).get("run", 0) + 1  # a worker at it starts over
-    row.options = {"admin": admin, "stock": wanted.stock, "run": number}
+    note = {k: v for k, v in (row.options or {}).items() if k in ("pack_before", "pack_wrote")}
+    row.options = note | {"admin": admin, "stock": wanted.stock, "run": number}
     row.state = "applying"
     await db.commit()
     await _announce(row)

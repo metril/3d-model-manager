@@ -389,18 +389,11 @@ The AI gets the ids it needs from the answers: your recipe list also names the p
 
 ## How uploads and downloads work
 
-File contents do not pass through MCP. The AI asks for instructions, gets back an HTTP request, and sends the file itself. With a key, the request uses your key. With sign-in, the instructions include a header that works for that one kind of request and expires after 10 minutes.
+File contents do not pass through MCP. The AI asks for instructions, gets back an HTTP request, and sends the file itself. The request includes a header that works for that one request and expires after 10 minutes, with a key as with sign-in, so the AI never needs your key. The header stops working at once when the key is revoked, rotated or expires, or the sign-in is removed.
 
 The request is a `PUT` with the file as the raw body. It adds one new path to the model's current version. If the path already exists, the AI has to create a new version first and name the path in `replace_paths`.
 
 If another model already holds the same file, the upload is refused as a duplicate. If you meant to do that, the AI can add `&allow_duplicate=true` to the address.
-
-With a key, Claude Code may refuse to run a `curl` command that contains `$MODELS_MCP_KEY`. Put the header in a file that only you can read, and tell it to use that file:
-
-```sh
-(umask 077; echo "Authorization: Bearer $MODELS_MCP_KEY" > ~/.3d-models-header)
-curl -H @"$HOME/.3d-models-header" -T hook.stl "<address from the instructions>"
-```
 
 The upload size limit is 4 GiB unless you changed **Max upload (MB)** under **Settings > Server**.
 

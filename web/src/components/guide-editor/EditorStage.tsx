@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { MeshCanvas } from "@/components/viewer/ViewerStage";
 import { PlaybackBar } from "@/components/viewer/guide/PlaybackBar";
 import { useViewerScene } from "@/components/viewer/useViewerScene";
+import { useMediaQuery } from "@/lib/useMediaQuery";
 import { glbFiles } from "@/components/viewer/viewable";
 import { useEditor } from "./context";
 import { updateAction } from "./draft";
@@ -94,6 +95,8 @@ export function EditorStage({ step, onDrag }: { step: GuideStep | undefined; onD
     profilesHidden: true,
   });
   useDrag(step, onDrag);
+  // As on the guide page: on a phone the cube would cover the model.
+  const wide = useMediaQuery("(min-width: 640px)", true);
   const movable = view.steps.some((s) => Object.keys(s.components).length > 0);
 
   if (!assembly) {
@@ -143,7 +146,7 @@ export function EditorStage({ step, onDrag }: { step: GuideStep | undefined; onD
           onPartLoaded={noop}
           onExplodeModeChange={noop}
           onCameraPresetClear={noop}
-          viewCube
+          viewCube={wide}
           hasCoverThumbnail={false}
         />
       </div>

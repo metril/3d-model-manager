@@ -679,3 +679,21 @@ async def test_a_slice_records_every_plate(env, tmp_path, db_session):
     assert (
         await env.db.get(File, fid, populate_existing=True)
     ).plate_parts_v == file_parts.PLATE_PARTS_V
+
+
+async def test_ticked_steps_alone_can_be_finished(env):
+    url, _ = await _setup(env)
+    progress = f"/api/revisions/{env.vid}/guide/progress"
+    assert (await _get(env, url))["last_finished"] is None
+    r = await env.session.put(progress, json={"kind": "step", "id": "one", "done": True})
+    assert r.status_code < 300, r.text
+    r = await _finish(env, url)
+    assert r.status_code == 200, r.text
+    assert (await env.session.get(progress)).json()["step"] == []
+
+    last = (await _get(env, url))["last_finished"]
+    assert (last["id"], last["can_undo"]) == (r.json()["id"], True)
+    assert last["finished_at"] == r.json()["finished_at"]
+    assert (await env.session.put(url, json={"copies": 2})).json()["last_finished"][
+        "can_undo"
+    ] is False  # one is open

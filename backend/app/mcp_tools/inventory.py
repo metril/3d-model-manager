@@ -375,7 +375,7 @@ def register(tool: Callable, app: FastAPI) -> None:
     @tool(
         "How to give a catalogue entry a file (CAD, data sheet, picture); the first STL, 3MF, "
         "OBJ, STEP or IGES one is drawn in guides: send the returned request with the file as the "
-        "raw body. Where Authorization says <your key>, put your API key there. Only a file the "
+        "raw body. Only a file the "
         "user has or has asked you to send; never collect files from supplier sites. The server "
         "does not download from addresses. source_id: a file of that maker's version only. "
         "Only who added the entry, or that maker, can; the same name replaces.",
@@ -396,11 +396,8 @@ def register(tool: Callable, app: FastAPI) -> None:
             require_write(actor)
             viewer = (actor.user_id, False)
             await hardware_cad.check(db, viewer, hardware_id, filename, source_id)
-            auth = state["mcp_auth"]
-            authorization = "Bearer <your key>"
-            if auth.kind != "key":
-                target = transfer_tickets.hardware_upload_target(hardware_id, filename, source_id)
-                authorization = f"Bearer {transfer_tickets.mint(settings, auth.key.id, target)}"
+            target = transfer_tickets.hardware_upload_target(hardware_id, filename, source_id)
+            authorization = transfer_tickets.authorization(settings, state["mcp_auth"], target)
             url = f"{state['mcp_origin']}/api/ext/v2/library/hardware/{hardware_id}/files"
             of = "" if source_id is None else f"&source_id={source_id}"
             return UploadTransfer(

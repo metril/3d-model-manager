@@ -72,20 +72,37 @@ function Instances({
   const count = batch.pieces.length;
   const ref = useRef<THREE.InstancedMesh>(null);
   const rings = useRef<THREE.InstancedMesh>(null);
+  const hidden = useRef<THREE.InstancedMesh>(null);
   const named = batch.look === "selected";
-  const ringMaterial = useMemo(
-    () => new THREE.MeshBasicMaterial({ vertexColors: true, depthTest: false, transparent: true }),
-    [],
+  // Full where seen; faint where a part is in front, so a sunk place is found
+  // without its ring seeming to lie on the wall before it.
+  const ringMaterials = useMemo(() => {
+    const seen = new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, toneMapped: false });
+    const covered = seen.clone();
+    covered.depthFunc = THREE.GreaterDepth;
+    covered.depthWrite = false;
+    covered.opacity = 0.35;
+    return { seen, covered };
+  }, []);
+  useEffect(
+    () => () => {
+      ringMaterials.seen.dispose();
+      ringMaterials.covered.dispose();
+    },
+    [ringMaterials],
   );
-  useEffect(() => () => ringMaterial.dispose(), [ringMaterial]);
+  const ring = ringGeometry(Math.max(r * 1.25, 2), to, SELECTED);
+  // Where the piece ends up, not where it is on its way.
+  const end = batch.path?.[batch.path.length - 1];
 
   // What the matrices are made of, so an unrelated render writes nothing.
   const written = batch.pieces
     .map((p) => `${p.place.id},${p.index},${p.place.at[p.index]},${p.place.axis},${p.place.turn},${p.offset}`)
+    .concat(String(end))
     .join(";");
-  const pieces = useRef(batch.pieces);
+  const pieces = useRef({ list: batch.pieces, end });
   useLayoutEffect(() => {
-    pieces.current = batch.pieces;
+    pieces.current = { list: batch.pieces, end };
   });
   useLayoutEffect(() => {
     const mesh = ref.current!;
@@ -93,18 +110,22 @@ function Instances({
     const rotation = new THREE.Quaternion();
     const position = new THREE.Vector3();
     const one = new THREE.Vector3(1, 1, 1);
-    mesh.userData.places = pieces.current.map(({ place, index, offset }, i) => {
+    const { list, end } = pieces.current;
+    const marked = [rings.current, hidden.current].filter((m) => m !== null);
+    mesh.userData.places = list.map(({ place, index, offset }, i) => {
       const at = place.at[index];
       position.set(at[0] + offset[0], at[1] + offset[1], at[2] + offset[2]);
       mesh.setMatrixAt(i, matrix.compose(position, pieceRotation(place.axis, place.turn ?? 0, rotation), one));
-      rings.current?.setMatrixAt(i, matrix);
+      const [x, y, z] = end ?? offset;
+      position.set(at[0] + x, at[1] + y, at[2] + z);
+      for (const mark of marked) mark.setMatrixAt(i, matrix.compose(position, rotation, one));
       return place.id;
     });
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
-    if (rings.current) {
-      rings.current.instanceMatrix.needsUpdate = true;
-      rings.current.computeBoundingSphere();
+    for (const mark of marked) {
+      mark.instanceMatrix.needsUpdate = true;
+      mark.computeBoundingSphere();
     }
     invalidate();
   }, [geometry, material, count, named, written, invalidate]);
@@ -121,18 +142,19 @@ function Instances({
   }, [path, turn, playback, invalidate]);
 
   return (
-    <group ref={group} userData={data}>
-      {/* `userData.places`: which place each instance is of, for picking. */}
-      <instancedMesh ref={ref} args={[geometry, material, count]} />
+    <>
+      <group ref={group} userData={data}>
+        {/* `userData.places`: which place each instance is of, for picking. */}
+        <instancedMesh ref={ref} args={[geometry, material, count]} />
+      </group>
+      {/* Outside the moving group: they mark the place, not the flying piece. */}
       {named && (
-        <instancedMesh
-          ref={rings}
-          args={[ringGeometry(Math.max(r * 1.6, 2.5), to), ringMaterial, count]}
-          renderOrder={10}
-          raycast={() => {}}
-        />
+        <>
+          <instancedMesh ref={rings} args={[ring, ringMaterials.seen, count]} renderOrder={10} raycast={() => {}} />
+          <instancedMesh ref={hidden} args={[ring, ringMaterials.covered, count]} renderOrder={10} raycast={() => {}} />
+        </>
       )}
-    </group>
+    </>
   );
 }
 
