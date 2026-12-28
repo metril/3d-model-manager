@@ -511,16 +511,19 @@ async def test_more_than_32767_ids(env):
     change = {"op": "put_step", "section": "a", "step": plain(0, actions=actions)}
     r = await patch(env, [change], match(1))
     assert r.status_code == 200, r.text[:300]
+    # A small step to copy: 33,000 copies of the one above fill the disk.
+    r = await patch(env, [{"op": "put_step", "section": "a", "step": plain(0)}], match(2))
+    assert r.status_code == 200, r.text[:300]
     await env.db.execute(
         text(
             "insert into guide_steps (revision_id, step_id, section_id, position, content, "
             "summary, motion, size, version) select revision_id, 'n' || n, section_id, "
-            "position + n, content, summary, motion, 1, 2 from guide_steps, "
+            "position + n, content, summary, motion, 1, 3 from guide_steps, "
             "generate_series(1, 33000) n where step_id = 's0'"
         )
     )
     await env.db.commit()
-    r = await env.put({"sections": []}, match(2))
+    r = await env.put({"sections": []}, match(3))
     assert r.status_code == 200, r.text[:300]
 
 
