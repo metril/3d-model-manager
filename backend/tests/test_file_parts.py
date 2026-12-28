@@ -211,3 +211,15 @@ async def test_api_shape_new_revision_and_replace(
     assert copy_print["parts"][0]["file_id"] == copy_part["id"]
     assert copy_part["printed_in"] == [copy_print["id"]]
     assert copy_print["id"] != pr.file_id
+
+
+def test_a_print_records_every_plate_and_announces_the_queue(tmp_path: Path, events):  # noqa: F811
+    mid, rid = _model("M")
+    a = _part(tmp_path, mid, rid, "a.stl")
+    b = _part(tmp_path, mid, rid, "b.stl")
+    data = _3mf({1: [("a.stl", False)], 2: [("b.stl", False)]})
+    res = _print(tmp_path, _cfg(_sess(mid, rid, {})), "p_plate_2.gcode.3mf", data, {"plate_idx": 2})
+    with base.sync_session() as s:
+        rows = s.scalars(select(FilePart).where(FilePart.file_id == res.file_id))
+        assert sorted((r.plate, r.part_file_id) for r in rows) == [(1, a), (2, b)]
+    assert {"type": "queue.updated", "model_ids": [mid]} in events

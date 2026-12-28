@@ -43,6 +43,8 @@ class OnPlate:
     part_key: str | None
     plate: int | None  # None: any plate
     count: int
+    part_hash: str | None = None  # its content when printed; None: what it holds now
+    part_print: str | None = None
 
 
 async def plate_rows(db: AsyncSession, file_ids: Iterable[int]) -> dict[int, list[OnPlate]]:
@@ -58,24 +60,27 @@ async def plate_rows(db: AsyncSession, file_ids: Iterable[int]) -> dict[int, lis
         FilePart.part_key,
         FilePart.plate,
         FilePart.count,
+        FilePart.part_hash,
+        FilePart.part_print,
     ).where(FilePart.file_id == func.any(literal(ids, ARRAY(BigInteger))))
-    for fid, part_file_id, key, plate, count in await db.execute(stmt):
-        out.setdefault(fid, []).append(OnPlate(part_file_id or 0, key, plate, count))
+    for fid, part_file_id, *rest in await db.execute(stmt):
+        out.setdefault(fid, []).append(OnPlate(part_file_id or 0, *rest))
     return out
 
 
 def parts_on(
     rows: dict[int, list[OnPlate]], files: Sequence[int], plate: int | None
-) -> dict[tuple[int, str | None], int]:
-    """``(part file, part key) -> copies`` on ``plate`` of the first of ``files``
+) -> dict[tuple[int, str | None, str | None, str | None], int]:
+    """``(part file, part key, content, fingerprint) -> copies`` on ``plate`` of the
+    first of ``files``
     that has it recorded; empty when none has."""
     for fid in files:
         found = [r for r in rows.get(fid, ()) if r.plate is None or r.plate == (plate or 1)]
         if found:
-            out: dict[tuple[int, str | None], int] = {}
+            out: dict[tuple[int, str | None, str | None, str | None], int] = {}
             for r in found:
                 if r.part_file_id:
-                    key = (r.part_file_id, r.part_key)
+                    key = (r.part_file_id, r.part_key, r.part_hash, r.part_print)
                     out[key] = out.get(key, 0) + r.count
             return out
     return {}

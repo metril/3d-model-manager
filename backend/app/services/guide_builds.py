@@ -36,7 +36,7 @@ from app.schemas.builds import (
     BuildPutIn,
     BuildUnpriced,
 )
-from app.services import events, guides, library, print_match
+from app.services import events, file_parts, guides, library, print_match
 from app.services.app_config import get_app_config
 from app.services.costing import CostRates, estimate_cost
 from app.services.library import OpError
@@ -78,8 +78,14 @@ class _Matcher:
     lines: dict[tuple[str, str | None], tuple[list[int], str, str | None]]
     files: dict[int, _File]  # of this model
     prints: dict[tuple[str, str], str] = field(default_factory=dict)  # fingerprints by blob
+    # sliced file -> (the file it was sliced from, what that held)
+    sliced_from: dict[int, tuple[int, str]] = field(default_factory=dict)
 
-    def match(self, fid: int, key: str | None) -> list[int]:
+    def match(
+        self, fid: int, key: str | None, content: str | None = None, printed: str | None = None
+    ) -> list[int]:
+        """``content`` and ``printed``: what the file held, and the part's fingerprint,
+        when it was printed."""
         file = self.files.get(fid)
         if file is None:
             return []
@@ -87,9 +93,10 @@ class _Matcher:
         if found is None:
             return []
         lines, blob, fingerprint = found
-        if file.blob_hash == blob:
+        content = content or file.blob_hash
+        if content == blob:
             return lines
-        same = key is not None and self.prints.get((file.blob_hash, key)) == fingerprint
+        same = key is not None and (printed or self.prints.get((content, key))) == fingerprint
         return lines if same else []
 
     def units(
@@ -98,9 +105,11 @@ class _Matcher:
         """What one run gives, as ``(lines, copies)``: every part recorded on
         the plate, else one of the whole file printed or sliced."""
         on_plate = print_match.parts_on(rows, printed, plate)
-        out = [(found, n) for (fid, key), n in on_plate.items() if (found := self.match(fid, key))]
+        out = [(found, n) for row, n in on_plate.items() if (found := self.match(*row))]
+        recorded = {(fid, key) for fid, key, *_ in on_plate}
+        held = dict(self.sliced_from[f] for f in printed if f in self.sliced_from)
         for fid in (*printed, *sorted(set(files) - set(printed))):
-            if (fid, None) not in on_plate and (found := self.match(fid, None)):
+            if (fid, None) not in recorded and (found := self.match(fid, None, held.get(fid))):
                 out.append((found, 1))
                 break
         return out
@@ -249,8 +258,14 @@ async def _matcher(db: AsyncSession, ctx: guides.Context, model_id: int, ids: se
             fingerprint = found[key].fingerprint
         lines.setdefault((part.ref.path, key), ([], file.blob_hash, fingerprint))[0].append(i)
     matcher = _Matcher(lines, files)
+    for fid, meta in await db.execute(
+        select(File.id, File.source_meta).where(File.id == _any(ids))
+    ):
+        src = (meta or {}).get("sliced_from") or {}
+        if src.get("file_id") is not None and src.get("blob_hash"):
+            matcher.sliced_from[fid] = (src["file_id"], src["blob_hash"])
     keyed = {
-        files[r.part_file_id].blob_hash
+        r.part_hash or files[r.part_file_id].blob_hash
         for found in rows.values()
         for r in found
         if r.part_key is not None and r.part_file_id in files
@@ -291,8 +306,14 @@ def _plates(sliced: list, matcher: _Matcher, rows: dict) -> list[_Plate]:
     out = []
     for fid, blob, created_at, meta, blob_meta in sliced:
         raw = {p.get("index") or 1: p for p in library._raw_plates(blob_meta) or []}
+        source = _source(meta)
+        by_plate: dict = {}
+        for r in rows.get(fid, ()):
+            by_plate.setdefault(r.plate, []).append(r)
         for plate, data in sorted((raw or {1: {}}).items()):
-            units = matcher.units(rows, (fid,), _source(meta), plate)
+            mine = {f: rows.get(f, ()) for f in source}
+            mine[fid] = by_plate.get(plate, []) + by_plate.get(None, [])
+            units = matcher.units(mine, (fid,), source, plate)
             if not units:
                 continue
             found = _Plate(fid, plate, blob, created_at, data, units)
@@ -319,8 +340,12 @@ def _run_price(plate: _Plate, history: dict, rates: CostRates) -> Decimal | None
     return None if found is None else Decimal(str(found))
 
 
+def _cents(value: Decimal) -> Decimal:
+    return value.quantize(Decimal("0.01"))
+
+
 def _money(value: Decimal) -> float:
-    return float(value.quantize(Decimal("0.01")))
+    return float(_cents(value))
 
 
 async def _build(
@@ -338,6 +363,23 @@ async def _build(
             )
         )
     )
+    closed: dict[int, list] = {}  # another's finished builds: their prints stay in them
+    for user_id, start, end in await db.execute(
+        select(GuideBuild.user_id, GuideBuild.started_at, GuideBuild.finished_at).where(
+            GuideBuild.model_id == model.id,
+            GuideBuild.finished_at.is_not(None),
+            GuideBuild.user_id != actor.user_id,
+        )
+    ):
+        closed.setdefault(user_id, []).append((start, end))
+
+    def theirs(run: print_match.Run) -> bool:
+        at = run.created_at
+        return run.by_user_id in others or (
+            at is not None
+            and any((s is None or at > s) and at <= e for s, e in closed.get(run.by_user_id, ()))
+        )
+
     # every finished run, of any time: the older ones say what a plate costs
     runs = [
         r
@@ -364,7 +406,7 @@ async def _build(
                 key = (matcher.files[fid].blob_hash, plate)
                 history.setdefault(key, []).append(Decimal(str(run.total_cost)))
         new = since is None or (run.created_at is not None and run.created_at > since)
-        if new and run.by_user_id not in others:
+        if new and not theirs(run):
             _give(matcher.units(rows, run.printed, run.file_ids, run.plate), needed, done, [done])
     for bucket, is_printing in ((printing, True), (queued, False)):
         for item in pending:
@@ -428,11 +470,12 @@ async def _build(
 
     cfg = await get_app_config(db, settings)
     rates = CostRates.from_config(cfg)
-    unpriced: list[BuildUnpriced] = []
+    unpriced: dict[tuple[str, str], BuildUnpriced] = {}
 
     def leave_out(kind: str, at: int, reason: str) -> None:
         line = ctx.parts[at] if kind == "part" else ctx.items[at]
-        unpriced.append(BuildUnpriced(kind=kind, id=line.id, name=line.name, reason=reason))
+        found = BuildUnpriced(kind=kind, id=line.id, name=line.name, reason=reason)
+        unpriced.setdefault((kind, line.id), found)
 
     printed_cost = Decimal(0)
     covered = [0] * len(needed)
@@ -463,14 +506,14 @@ async def _build(
         if item.unit_cost is None:
             leave_out("item", i, "no_price")
         else:
-            cost = guides._exact(item.unit_cost) * need
+            cost = _cents(guides._exact(item.unit_cost) * need)
             bought += cost
         items.append(
             BuildItem(
                 id=item.id,
                 needed=float(need),
                 ticked=("item", item.id) in ticks,
-                cost=None if cost is None else _money(cost),
+                cost=None if cost is None else float(cost),
             )
         )
 
@@ -485,10 +528,10 @@ async def _build(
         cost=BuildCost(
             print=_money(printed_cost),
             bought=_money(bought),
-            total=_money(printed_cost + bought),
+            total=_money(_cents(printed_cost) + bought),
             complete=not unpriced,
             currency=cfg.currency,
-            unpriced=unpriced,
+            unpriced=list(unpriced.values()),
         ),
     )
 
@@ -503,7 +546,8 @@ async def _unread(db: AsyncSession, model_id: int) -> list[int]:
             .where(
                 Revision.model_id == model_id,
                 Blob.format == BlobFormat.GCODE_3MF,
-                File.plate_parts_v.is_(None),
+                File.verified_at.is_not(None),
+                file_parts.unread(),
             )
             .distinct()
         )
@@ -595,13 +639,37 @@ async def finish(
     db: AsyncSession, settings: Settings, actor: Actor, revision_id: int, body: BuildFinishIn
 ) -> BuildFinishOut:
     """Close the build the person sees; the next count starts now. Their ticks
-    on this version are cleared, and kept for ``undo``."""
+    on this version are cleared, and kept for ``undo``. The same finish sent
+    again is answered as the first was; a build with nothing in it stays open."""
     deny_over_mcp()
-    model, revision_id, _ = await _guide(db, actor, revision_id)
+    model, revision_id, guide = await _guide(db, actor, revision_id)
     model_id = model.id
     row, since = await _locked(db, model_id, actor.user_id)
-    if body.build != (row.id if row else None) or body.copies != (row.copies if row else 1):
+    last = await db.scalar(
+        select(GuideBuild)
+        .where(
+            GuideBuild.model_id == model_id,
+            GuideBuild.user_id == actor.user_id,
+            GuideBuild.finished_at.is_not(None),
+        )
+        .order_by(GuideBuild.finished_at.desc())
+        .limit(1)
+    )
+    if (
+        last is not None
+        and last.started_at == body.started_at
+        and last.copies == body.copies
+        and body.build in (None, last.id)
+    ):
+        return BuildFinishOut(id=last.id, finished_at=last.finished_at)
+    seen = (row.id if row else None, row.copies if row else 1, since)
+    if (body.build, body.copies, body.started_at) != seen:
         raise OpError(status.HTTP_409_CONFLICT, "build_changed", "the build changed: read it again")
+    now = await _build(db, settings, actor, model, revision_id, guide)
+    if not any(p.done or p.ticked for p in now.parts) and not any(i.ticked for i in now.items):
+        raise OpError(
+            status.HTTP_409_CONFLICT, "empty_build", "nothing is printed or ticked in this build"
+        )
     if row is None:
         row = GuideBuild(
             model_id=model_id, user_id=actor.user_id, copies=body.copies, started_at=since

@@ -586,6 +586,8 @@ class File(Base):
     replaces_hash: Mapped[str | None] = mapped_column(CHAR(64))
     # ``file_parts.PLATE_PARTS_V`` once a sliced file's plates have been recorded
     plate_parts_v: Mapped[int | None] = mapped_column(SmallInteger)
+    plate_parts_error: Mapped[str | None] = mapped_column(Text)  # why that version could not
+    plate_parts_tries: Mapped[int | None] = mapped_column(SmallInteger)  # readings begun
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
     # Importer-supplied provenance (e.g. MakerWorld profile metadata).
     source_meta: Mapped[dict | None] = mapped_column(JSONB)
@@ -623,3 +625,6 @@ class FilePart(Base):
     plate: Mapped[int | None] = mapped_column(Integer)  # NULL: any plate of the file
     # the part inside ``part_file_id``, when that file holds several
     part_key: Mapped[str | None] = mapped_column(String(500))
+    # what ``part_file_id`` held when printed; NULL: what it holds now
+    part_hash: Mapped[str | None] = mapped_column(CHAR(64))
+    part_print: Mapped[str | None] = mapped_column(Text)  # the fingerprint of ``part_key``

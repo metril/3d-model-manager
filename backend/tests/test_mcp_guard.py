@@ -118,6 +118,9 @@ GUARDED = set(
         "services.drying_settings:set_drying_config",
         "services.ha_config:set_ha_config",
         "services.hardware:delete",
+        "services.guide_builds:finish",
+        "services.guide_builds:put",
+        "services.guide_builds:undo",
         "services.library:_hard_delete_file_row",
         "services.library:bulk_hard_delete_models",
         "services.library:delete_file",
@@ -200,6 +203,12 @@ _EXEMPT: dict[str, str] = {
     "a comment on a guide; session only": """
         api.guides:delete_comment
         services.guide_comments:remove
+    """,
+    "works out a price; changes nothing": """
+        services.guide_builds:_run_price
+    """,
+    "forgets what a sliced file's plates held once the scanner finds it changed": """
+        services.file_parts:forget_sync
     """,
     "a project's bill of materials, filled from a guide; session only": """
         services.projects:add_from_guide
