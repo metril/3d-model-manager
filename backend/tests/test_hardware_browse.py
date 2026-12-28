@@ -8,6 +8,7 @@ import zipfile
 
 import pytest
 
+from app.services import hardware_search
 from tests.test_hardware import add, member, mint, rds  # noqa: F401  (fixtures)
 
 pytestmark = pytest.mark.usefixtures("library_root", "data_dir")
@@ -241,3 +242,99 @@ async def test_export_with_a_key(client, member):  # noqa: F811
     # one's own stock is inventory
     r = await client.post(url, json={"match": {"mine": True}}, headers=key)
     assert r.status_code == 403, r.text
+
+
+# -- review fixes ----------------------------------------------------------
+
+ODD = [
+    screw("2/0 AWG", 8),
+    screw("1/0-20", 8),
+    screw("1/4-20", 8),
+    screw("#4-40", 8),
+    custom("Wire", "2/0 AWG"),
+    custom("Wire", "1/0"),
+    custom("Wire", "1/4 in"),
+    custom("Wire", "# 0"),
+]
+
+
+async def test_any_size_text_still_groups(authenticated_client):
+    results = await add(authenticated_client, *ODD)
+    assert [r for r in results if r["status"] == "invalid"] == []
+    found = await groups(authenticated_client)
+    assert found["total"] == len(ODD)
+    assert len(found["threads"]) == 4
+    for group in found["groups"]:
+        assert (await opened(authenticated_client, group))["total"] == group["count"], group
+    # a label is not a thread: it sorts as text
+    labels = [g["size"] for g in found["groups"] if g["category"] == "custom"]
+    assert labels == sorted(labels, key=lambda v: hardware_search.natural(v.lower()))
+
+
+SPELLINGS = [
+    ("Clip\u00a0A", "clip a"),
+    ("\u039f\u0394\u039f\u03a3", "\u03bf\u03b4\u03bf\u03c3"),
+    ("\u0130ris", "iris"),
+    ("Wide  gap", "wide gap"),
+]
+
+
+@pytest.mark.parametrize("first,second", SPELLINGS)
+async def test_counts_lists_and_export_read_a_spelling_alike(authenticated_client, first, second):
+    client = authenticated_client
+    await add(client, custom(first, first), custom(second, second), custom(first, "other"))
+    found = await groups(client)
+    assert sum(g["count"] for g in found["groups"]) == found["total"]
+    for group in found["groups"]:
+        of = {"category": "custom", "kind": group["kind"], "key": group["key"]}
+        assert (await opened(client, group))["total"] == group["count"], group
+        counted = await export(client, {"groups": [of], "count": True})
+        assert counted.json()["parts"] == group["count"], group
+    for kind in await get(client, "/api/hardware/kinds"):
+        params = {"category": "custom", "kind": kind["kind"]}
+        assert (await get(client, "/api/hardware", **params))["total"] == kind["count"]
+        counted = await export(client, {"match": params, "count": True})
+        assert counted.json()["parts"] == kind["count"]
+
+
+async def test_kinds_are_counted_under_the_search_but_not_the_kind(filled):
+    found = await groups(filled, q="m3", category="screw")
+    counts = {(k["category"], (k["kind"] or "").lower()): k["count"] for k in found["kinds"]}
+    assert counts[("screw", "")] == found["total"]
+    assert counts[("insert", "")] == 1
+    assert counts[("bearing", "")] == 0
+    every = await get(filled, "/api/hardware/kinds")
+    assert [(k["category"], k["kind"]) for k in found["kinds"]] == [
+        (k["category"], k["kind"]) for k in every
+    ]
+
+
+async def test_a_short_search_names_each_groups_parts(filled):
+    found = await groups(filled, q="m3")
+    listed = await ids_of(filled, q="m3")
+    assert sorted(i for g in found["groups"] for i in g["ids"]) == sorted(listed)
+    assert all(len(g["ids"]) == g["count"] for g in found["groups"])
+
+
+@pytest.mark.parametrize("bad", [0, -1, 2**70])
+async def test_a_keys_export_bounds_its_ids(client, member, bad):  # noqa: F811
+    key = await mint(member, "library")
+    url = "/api/ext/v2/library/hardware/export"
+    r = await client.get(url, params={"ids": bad}, headers=key)
+    assert r.status_code == 422, r.text
+    r = await client.post(url, json={"ids": [bad]}, headers=key)
+    assert r.status_code == 422, r.text
+
+
+async def test_export_of_a_keys_own_stock(client, member):  # noqa: F811
+    added = await add(member, screw("M3", 8), screw("M3", 10))
+    body = {"entries": [{"hardware_id": added[0]["item"]["id"], "quantity": 2}]}
+    key = await mint(member, "library", "inventory")
+    r = await client.post("/api/ext/v2/library/hardware-stock", json=body, headers=key)
+    assert r.status_code == 200, r.text
+    url = "/api/ext/v2/library/hardware/export"
+    r = await export(client, {"match": {"mine": True}, "count": True}, url, headers=key)
+    assert r.json()["parts"] == 1
+    group = {"category": "screw", "key": "socket|M3", "mine": True}
+    r = await export(client, {"groups": [group]}, url, headers=key)
+    assert rows_of(r.content) == 1

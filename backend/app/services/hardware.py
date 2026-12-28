@@ -24,6 +24,7 @@ from sqlalchemy import (
     literal,
     or_,
     select,
+    true,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, insert
 from sqlalchemy.exc import IntegrityError
@@ -578,9 +579,15 @@ class Filters:
         return out
 
 
-def _normal(column):
-    """``_text_key`` in SQL, for text stored stripped."""
-    return func.lower(func.regexp_replace(column, r"\s+", " ", "g"))
+def _normal(value):
+    """The one spelling custom kinds and labels are compared in. The database reads
+    both sides of a comparison, so counts, lists and exports cannot disagree."""
+    spaces = r"[\s\u00a0\u2007\u202f]+"
+    return func.btrim(func.lower(func.regexp_replace(value, spaces, " ", "g")))
+
+
+def _is_kind(kind: str):
+    return _normal(HardwareItem.spec["kind"].astext) == _normal(literal(kind, String))
 
 
 def matching(
@@ -594,7 +601,7 @@ def matching(
     if category:
         narrow.append(HardwareItem.category == category)
     if kind:
-        narrow.append(_normal(HardwareItem.spec["kind"].astext) == _text_key(kind))
+        narrow.append(_is_kind(kind))
     order = [HardwareItem.rank, HardwareItem.category, HardwareItem.sort_key, HardwareItem.id]
     if filters.length_to is not None:  # "the longest that fits"
         order.insert(0, cast(HardwareItem.spec["length"].astext, Float).desc())
@@ -611,6 +618,7 @@ def matching(
 
 # -- groups ---------------------------------------------------------------
 
+ONE_PAGE = 100  # parts: what a list asks for at once
 _THREADED = ("screw", "nut", "washer", "insert", "standoff", "threaded_rod")
 
 
@@ -639,29 +647,39 @@ def _grouped() -> dict[str, Any]:
     }
 
 
-def group_identity():
-    """One text per group; ``group_of`` writes the same."""
+def in_groups(category: str, kind: str | None, keys: list[str]):
+    """The parts of these groups of one category, and of one kind of a custom one."""
     of = _grouped()
-    sep = "\x1f"
-    return func.concat(of["category"], sep, of["kind"], sep, of["variant"], "|", of["size"])
+    identity = func.concat(of["variant"], "|", of["size"])
+    where = [HardwareItem.category == category]
+    where.append(identity == func.any(literal(list(keys), ARRAY(String))))
+    if category == "custom":
+        where.append(_is_kind(kind) if kind else HardwareItem.spec["kind"].astext.is_(None))
+    return and_(*where)
 
 
-def group_of(category: str, kind: str | None, key: str) -> str:
-    return "\x1f".join((category, _text_key(kind or ""), key))
+def _inches(thread: str) -> float | None:
+    """The diameter of an inch thread; None where the text does not give one."""
+    if not hardware_search.is_inch(thread):
+        return None
+    if gauge := re.match(r"#(\d+)", thread):
+        return 0.06 + 0.013 * int(gauge[1])
+    parts = re.match(r"(?:(\d+)-(?=\d+/))?(\d+)(?:/(\d+))?", thread)
+    if parts is None:
+        return None
+    whole, top, bottom = parts.groups()
+    if bottom is not None and not int(bottom):  # "2/0 AWG" is a wire gauge
+        return None
+    return int(whole or 0) + int(top) / int(bottom or 1)
 
 
-def _size_key(size: str | None) -> tuple:
-    """M2, M2.5, M3, M10; inch threads by diameter; none last."""
+def _size_key(size: str | None, thread: bool = True) -> tuple:
+    """M2, M2.5, M3, M10; inch threads by diameter; none last. Takes any text."""
     if size is None:
         return (2,)
-    if not hardware_search.is_inch(size):
+    inches = _inches(size) if thread else None
+    if inches is None:
         return (0, 0.0, hardware_search.natural(size))
-    if gauge := re.match(r"#(\d+)", size):
-        inches = 0.06 + 0.013 * int(gauge[1])
-    else:
-        parts = re.match(r"(?:(\d+)-(?=\d+/))?(\d+)(?:/(\d+))?", size)
-        whole, top, bottom = parts.groups() if parts else (None, "0", None)
-        inches = int(whole or 0) + int(top) / int(bottom or 1)
     return (1, inches, hardware_search.natural(size))
 
 
@@ -671,7 +689,9 @@ def _group_order(group: HardwareGroup) -> tuple:
         (group.kind or "").lower(),
         group.variant is None,
         group.variant or "",
-        _size_key(group.size),
+        _size_key(group.size, group.category in _THREADED),
+        group.kind_key or "",
+        group.key,  # a last, unique word: pages neither repeat nor skip
     )
 
 
@@ -705,6 +725,7 @@ async def groups(
     where, _ = matching(q, category, kind, filters)
     spec = HardwareItem.spec
     columns = [column.label(name) for name, column in _grouped().items()]
+    columns.append(HardwareItem.id.label("id"))
     columns += [spec["kind"].astext.label("spelled"), spec["label"].astext.label("label")]
     rows = select(*columns).where(*where).subquery()
     by = [rows.c[name] for name in _grouped()]
@@ -718,6 +739,7 @@ async def groups(
         HardwareGroup(
             category=of,
             kind=spelled if same is not None else None,
+            kind_key=same,
             key=f"{variant or ''}|{size or ''}",
             variant=variant,
             size=label if of == "custom" else size,
@@ -729,6 +751,11 @@ async def groups(
     page = HardwareGroupPage(
         groups=found[start : start + page_size], total=sum(g.count for g in found)
     )
+    if page.total <= ONE_PAGE:  # one page of parts can then be split by group
+        stmt = select(*by, func.array_agg(rows.c.id)).group_by(*by)
+        ids = {(c, k, f"{v or ''}|{s or ''}"): i for c, k, v, s, i in await db.execute(stmt)}
+        for group in page.groups:
+            group.ids = ids.get((group.category, group.kind_key, group.key))
     if start + page_size < len(found):
         page.next_cursor = str(start + page_size)
     if start == 0:
@@ -736,6 +763,7 @@ async def groups(
         thread = spec["thread"].astext
         held = await db.scalars(select(thread).where(*anywhere, thread.is_not(None)).distinct())
         page.threads = sorted(held, key=_size_key)
+        page.kinds = await kinds(db, matching(q, None, None, filters)[0])
         page.suggested, page.understood = await _offered(db, q, page.total, category, filters)
     return page
 
@@ -766,7 +794,7 @@ async def _page(
 ) -> HardwarePage:
     where, order = matching(q, category, kind, filters)
     if group is not None:
-        where.append(group_identity() == group_of(category, kind, group))
+        where.append(in_groups(category, kind, [group]))
     if sort == "length":
         length = cast(HardwareItem.spec["length"].astext, Float)
         order = [length, HardwareItem.sort_key, HardwareItem.id]
@@ -926,13 +954,16 @@ async def _announce(settings: Settings, ids: list[int]) -> None:
     await events.publish_event(settings.redis_url, {"type": "hardware.updated", "ids": ids})
 
 
-async def kinds(db: AsyncSession) -> list[HardwareKind]:
+async def kinds(db: AsyncSession, where: list | None = None) -> list[HardwareKind]:
     """What the catalogue holds: each built-in kind, and each free one as most
-    often written (case and spaces aside), with how many entries."""
+    often written (case and spaces aside), with how many entries; with ``where``,
+    how many of them match it, none too."""
     spelled = HardwareItem.spec["kind"].astext
-    same = func.lower(func.regexp_replace(spelled, r"\s+", " ", "g"))
-    stmt = select(HardwareItem.category, func.mode().within_group(spelled), func.count()).group_by(
-        HardwareItem.category, same
+    count = func.count()
+    if where is not None:
+        count = count.filter(and_(true(), *where))
+    stmt = select(HardwareItem.category, func.mode().within_group(spelled), count).group_by(
+        HardwareItem.category, _normal(spelled)
     )
     found = [
         HardwareKind(category=category, kind=kind, count=count)

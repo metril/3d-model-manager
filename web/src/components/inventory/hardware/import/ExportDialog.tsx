@@ -77,7 +77,8 @@ export function ExportDialog({
       setBusy(false);
     }
   };
-  const found = count.data;
+  // Not the numbers of the choice before.
+  const found = count.isPlaceholderData ? undefined : count.data;
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent>

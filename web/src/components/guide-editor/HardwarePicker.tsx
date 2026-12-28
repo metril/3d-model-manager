@@ -74,8 +74,9 @@ export function HardwarePicker({
     close();
     onPick(hardware);
   });
-  // Else cmdk takes these keys from the controls below and picks an entry.
-  const own = (event: KeyboardEvent) => event.key !== "Escape" && event.stopPropagation();
+  // Else cmdk takes these keys from the controls below and picks an entry. Tab
+  // goes on: the popover keeps it going round inside.
+  const own = (event: KeyboardEvent) => !["Escape", "Tab"].includes(event.key) && event.stopPropagation();
   const create = () => setCreating({ start: page?.understood ?? null });
 
   return (

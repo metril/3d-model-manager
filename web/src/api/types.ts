@@ -3686,10 +3686,14 @@ export interface HardwareExportCount {
 export interface HardwareGroup {
   category: HardwareCategory;
   kind: string | null;
+  /** The kind as kinds are compared. */
+  kind_key?: string | null;
   key: string;
   variant: string | null;
   size: string | null;
   count: number;
+  /** Its parts, when all groups' fit one page. */
+  ids?: number[] | null;
 }
 
 export interface HardwareGroupPage {
@@ -3697,6 +3701,8 @@ export interface HardwareGroupPage {
   total: number;
   next_cursor: string | null;
   threads: string[];
+  /** Every kind, with how many match the search. */
+  kinds?: HardwareKindCount[];
   suggested: HardwareSuggestion[];
   understood: Record<string, unknown> | null;
 }

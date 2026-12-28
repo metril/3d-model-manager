@@ -3,14 +3,14 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { useHardwareKinds } from "@/api/hardware";
-import type { HardwareCategory } from "@/api/types";
+import type { HardwareCategory, HardwareKindCount } from "@/api/types";
 import { COMPACT } from "@/components/guide-editor/fields";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { nativeSelectClass } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
-import type { HardwareSearch } from "@/pages/hardwareSearch";
+import { parseLength, type HardwareSearch } from "@/pages/hardwareSearch";
 import { KindSelect, SearchFilter } from "./filters";
 import { kindKey, readKind } from "./kindKey";
 
@@ -46,10 +46,12 @@ export function CatalogueFilters({
   search,
   onSearch,
   threads,
+  kinds,
 }: {
   search: HardwareSearch;
   onSearch: (patch: Partial<HardwareSearch>) => void;
   threads: string[];
+  kinds?: HardwareKindCount[];
 }) {
   const { t } = useTranslation();
   const kind = readKind(search.kind);
@@ -75,7 +77,7 @@ export function CatalogueFilters({
   const length = (id: string, label: string, value: string, change: (v: string) => void) => (
     <div className="flex flex-col gap-1.5">
       <Label htmlFor={id}>{label}</Label>
-      <Input id={id} inputMode="decimal" className={cn(COMPACT, "tabular-nums")} maxLength={9} placeholder="mm" value={value} onChange={(e) => change(e.target.value.replace(",", "."))} />
+      <Input id={id} inputMode="decimal" className={cn(COMPACT, "tabular-nums")} maxLength={12} placeholder="mm" aria-invalid={parseLength(value) === null || undefined} value={value} onChange={(e) => change(e.target.value.replace(",", "."))} />
     </div>
   );
   return (
@@ -83,7 +85,7 @@ export function CatalogueFilters({
       <SearchFilter value={q} onChange={setQ} />
       <div className="flex w-full flex-col gap-1.5 @2xl:hidden">
         <Label htmlFor="hardware-category">{t("guideEditor.spec.category")}</Label>
-        <KindSelect id="hardware-category" value={kind} onChange={(v) => onSearch({ kind: v && kindKey(v), head: undefined })} />
+        <KindSelect id="hardware-category" counted={kinds} value={kind} onChange={(v) => onSearch({ kind: v && kindKey(v), head: undefined })} />
       </div>
       {select("hardware-thread", t("guideEditor.spec.thread"), search.thread, offered(threads, search.thread), String, (thread) => onSearch({ thread }))}
       {select("hardware-head", t("hardwarePage.headStyle"), search.head, offered(variants, search.head), (o) => t(`guideEditor.option.${o}`, o), (head) => onSearch({ head }))}
@@ -97,10 +99,21 @@ export function CatalogueFilters({
   );
 }
 
-/** The kinds held, each with its count; a dropdown stands in when narrow. */
-export function KindNav({ value, onChange }: { value: string | undefined; onChange: (value: string | undefined) => void }) {
+/** The kinds held, each with how many the search matches; a dropdown stands in when narrow. */
+export function KindNav({
+  value,
+  counted,
+  onChange,
+  style,
+}: {
+  value: string | undefined;
+  counted?: HardwareKindCount[];
+  onChange: (value: string | undefined) => void;
+  style?: React.CSSProperties;
+}) {
   const { t } = useTranslation();
-  const kinds = useHardwareKinds().data ?? [];
+  const held = useHardwareKinds().data;
+  const kinds = counted ?? held ?? [];
   const chosen = readKind(value);
   const current = chosen && kindKey(chosen);
   const items = [
@@ -108,13 +121,17 @@ export function KindNav({ value, onChange }: { value: string | undefined; onChan
     ...kinds.map((k) => ({ key: kindKey(k), name: k.kind ?? t(`guideEditor.option.${k.category}`), count: k.count })),
   ];
   return (
-    <nav aria-label={t("hardwarePage.kinds")} className="hidden flex-col gap-0.5 self-start @2xl:flex">
+    <nav aria-label={t("hardwarePage.kinds")} style={style} className="sticky -m-1 hidden flex-col gap-0.5 self-start overflow-y-auto p-1 @2xl:flex">
       {items.map((k) => (
         <button
           key={k.key ?? ""}
           type="button"
           aria-current={k.key === current ? "true" : undefined}
-          className="flex min-h-8 items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-sm outline-none hover:bg-foreground/8 focus-visible:ring-3 focus-visible:ring-ring/50 aria-current:bg-primary/15"
+          // None under this search: there, only fainter, so the list does not move.
+          className={cn(
+            "flex min-h-8 shrink-0 items-center justify-between gap-2 rounded-lg px-2 py-1 text-left text-sm outline-none hover:bg-foreground/8 focus-visible:ring-3 focus-visible:ring-ring/50 aria-current:bg-primary/15",
+            !k.count && "text-muted-foreground",
+          )}
           onClick={() => onChange(k.key)}
         >
           <span className="min-w-0 break-words">{k.name}</span>

@@ -10,12 +10,12 @@ import { ROW_LINE } from "@/components/ui/row-line";
 import { Skeleton } from "@/components/ui/skeleton";
 import { brands, failure } from "@/lib/hardware";
 import { cn } from "@/lib/utils";
-import { groupState, partTicked, toggleGroup, togglePart, type Selection } from "./catalogueSelection";
+import { groupId, groupState, partTicked, toggleGroup, togglePart, type Selection } from "./catalogueSelection";
 import { Heading, LoadMore } from "./shared";
 
 /** Heading, group lines and rows share it. */
 const COLUMNS =
-  "grid grid-cols-[1rem_minmax(0,1fr)_5rem] items-center gap-x-2 px-3 @3xl:grid-cols-[1rem_minmax(0,1fr)_8rem_12rem_5rem_5rem]";
+  "grid grid-cols-[1rem_minmax(0,1fr)_4rem] items-center gap-x-2 px-2 @md:px-3 @3xl:grid-cols-[1rem_minmax(0,1fr)_8rem_12rem_5rem_5rem]";
 const WIDE = "hidden min-w-0 truncate text-muted-foreground @3xl:block";
 
 const SIZE_NAMES: Partial<Record<HardwareGroup["category"], "bore" | "diameter" | "innerDiameter" | "outerDiameter">> = {
@@ -29,12 +29,13 @@ const SIZE_NAMES: Partial<Record<HardwareGroup["category"], "bore" | "diameter" 
 
 function useGroupName() {
   const { t } = useTranslation();
-  return (g: HardwareGroup) => {
+  return (g: HardwareGroup, withKind = true) => {
     const named = SIZE_NAMES[g.category];
     const size = g.size && named ? t(`hardwarePage.${named}`, { size: g.size }) : g.size;
     const variant = g.variant && t(`guideEditor.option.${g.variant}`, g.variant);
     const rest = [variant, size].filter(Boolean);
-    return [g.kind ?? t(`guideEditor.option.${g.category}`), ...(rest.length ? rest : [t("hardwarePage.groupOther")])].join(" · ");
+    const kind = withKind ? [g.kind ?? t(`guideEditor.option.${g.category}`)] : [];
+    return [...kind, ...(rest.length ? rest : [t("hardwarePage.groupOther")])].join(" · ");
   };
 }
 
@@ -44,16 +45,20 @@ interface Actions {
   onSelection: (change: (old: Selection) => Selection) => void;
   onOpen: (hardware: HardwareOut, from: HTMLElement) => void;
   onStock?: (hardware: HardwareOut) => void;
+  /** Everything matched, fetched once: groups that name their parts take them from it. */
+  whole?: { items: HardwareOut[] | undefined; isError: boolean; error: unknown };
 }
 
 /** A click on a row, but not on what has a job of its own. */
 const onRow = (event: React.MouseEvent) =>
   event.currentTarget.contains(event.target as Node) && !(event.target as Element).closest("button, a, input, label, [role=checkbox]");
 
-function Parts({ group, match, selection, onSelection, onOpen, onStock }: Actions & { group: HardwareGroup }) {
+function Parts({ group, match, selection, onSelection, onOpen, onStock, whole }: Actions & { group: HardwareGroup }) {
   const { t } = useTranslation();
-  const list = useHardwareGroupParts(match, group);
-  const items = list.data?.pages.flatMap((p) => p.items) ?? [];
+  const ids = whole && group.ids ? new Set(group.ids) : null;
+  const own = useHardwareGroupParts(match, group, !ids);
+  const list = ids ? { isLoading: !whole!.items && !whole!.isError, isError: whole!.isError, error: whole!.error } : own;
+  const items = ids ? (whole!.items?.filter((hw) => ids.has(hw.id)) ?? []) : (own.data?.pages.flatMap((p) => p.items) ?? []);
   if (list.isLoading) return <Skeleton className="mx-3 my-2 h-8 rounded-lg" />;
   if (list.isError && !items.length)
     return (
@@ -67,7 +72,8 @@ function Parts({ group, match, selection, onSelection, onOpen, onStock }: Action
         <div
           role="row"
           key={hw.id}
-          className={cn(COLUMNS, ROW_LINE, "min-h-12 cursor-pointer py-1.5 hover:bg-foreground/5")}
+          // Set in under its group.
+          className={cn(COLUMNS, ROW_LINE, "min-h-12 cursor-pointer py-1.5 pl-7 last:border-b hover:bg-foreground/5 @md:pl-10")}
           onClick={(e) => {
             const name = e.currentTarget.querySelector<HTMLElement>("[data-name]");
             if (onRow(e) && name) onOpen(hw, name);
@@ -105,7 +111,7 @@ function Parts({ group, match, selection, onSelection, onOpen, onStock }: Action
           </span>
         </div>
       ))}
-      <LoadMore more={list.hasNextPage} loading={list.isFetching} failed={list.isError} onMore={() => void list.fetchNextPage()} />
+      {!ids && <LoadMore more={own.hasNextPage} loading={own.isFetching} failed={own.isError} onMore={() => void own.fetchNextPage()} />}
     </>
   );
 }
@@ -136,12 +142,14 @@ export function CatalogueGroups({
         </Heading>
         {groups.map((group) => {
           const name = nameOf(group);
+          // Where one kind is chosen, saying it on every line only takes room.
+          const shown = match.kind || (match.category && match.category !== "custom") ? nameOf(group, false) : name;
           const open = isOpen(group);
           return (
-            <div role="rowgroup" key={`${group.category}:${group.kind}:${group.key}`}>
+            <div role="rowgroup" key={groupId(group)} className="[&:last-child>*:last-child]:border-b-0">
               <div
                 role="row"
-                className={cn(COLUMNS, ROW_LINE, "min-h-10 cursor-pointer py-1 font-medium hover:bg-foreground/5")}
+                className={cn(COLUMNS, ROW_LINE, "min-h-10 cursor-pointer py-1 font-medium last:border-b hover:bg-foreground/5")}
                 onClick={(e) => onRow(e) && onToggle(group)}
               >
                 <span role="cell">
@@ -151,7 +159,7 @@ export function CatalogueGroups({
                     onCheckedChange={() => onSelection((old) => toggleGroup(old, group, match))}
                   />
                 </span>
-                <span role="cell" className="min-w-0 @3xl:col-span-4">
+                <span role="cell" className="col-span-2 min-w-0 @md:col-span-1 @3xl:col-span-4">
                   <button
                     type="button"
                     aria-expanded={open}
@@ -159,10 +167,13 @@ export function CatalogueGroups({
                     onClick={() => onToggle(group)}
                   >
                     <ChevronRightIcon className={cn("size-4 shrink-0", open && "rotate-90")} />
-                    <span className="min-w-0 break-words">{name}</span>
+                    <span className="min-w-0 break-words">{shown}</span>
                   </button>
                 </span>
-                <span role="cell" className="text-center text-muted-foreground tabular-nums">{group.count}</span>
+                {/* Under the name where there is no room for a column beside it. */}
+                <span role="cell" className="col-span-2 col-start-2 pl-5.5 text-xs font-normal whitespace-nowrap text-muted-foreground tabular-nums @md:col-span-1 @md:col-start-auto @md:pl-0 @md:text-center">
+                  {t("hardwarePage.parts", { count: group.count })}
+                </span>
               </div>
               {open && <Parts group={group} {...actions} />}
             </div>

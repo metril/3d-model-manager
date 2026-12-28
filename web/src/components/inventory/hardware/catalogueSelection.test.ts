@@ -31,4 +31,37 @@ describe("catalogue selection", () => {
     expect(selected(togglePart(s, 3, group, {}))).toBeNull();
     expect(selected(toggleGroup(toggleGroup(s, group, {}), group, {}))).toBeNull();
   });
+
+  it("is the same ticking whichever kind is chosen", () => {
+    const s = toggleGroup(NOTHING, group, {});
+    expect(groupState(s, group, { category: "screw" })).toBe(true);
+    expect(partTicked(s, 7, group, { category: "screw", kind: "x" })).toBe(true);
+    expect(selected(toggleGroup(s, group, { category: "screw" }))).toBeNull();
+  });
+
+  it("shows a group ticked whole as ticked under any search", () => {
+    const s = toggleGroup(NOTHING, group, {});
+    expect(groupState(s, group, { q: "m3" })).toBe(true);
+    expect(partTicked(s, 7, group, { length_to: 8 })).toBe(true);
+    expect(selected(togglePart(s, 7, group, { q: "m3" }))?.exclude).toEqual([7]);
+  });
+
+  it("keeps ticked parts and exclusions when ticked under a narrower search", () => {
+    let s = togglePart(NOTHING, 3, group, {});
+    s = toggleGroup(s, group, { length_to: 8 });
+    expect(selected(s)?.ids).toEqual([3]);
+    s = togglePart(toggleGroup(NOTHING, group, { q: "m3" }), 7, group, { q: "m3" });
+    s = toggleGroup(s, group, { length_to: 8 });
+    expect(selected(s)?.exclude).toEqual([7]);
+    expect(selected(s)?.groups).toHaveLength(2);
+    // ticked again where it already is: all of it goes
+    expect(selected(toggleGroup(s, group, { length_to: 8 }))).toBeNull();
+  });
+
+  it("drops both when the whole group is ticked", () => {
+    let s = togglePart(toggleGroup(NOTHING, group, { q: "m3" }), 7, group, { q: "m3" });
+    s = togglePart(s, 9, { ...group }, {});
+    s = toggleGroup(s, group, {});
+    expect(selected(s)).toEqual({ ids: [], groups: [{ category: "screw", key: "socket|M3" }], exclude: [] });
+  });
 });

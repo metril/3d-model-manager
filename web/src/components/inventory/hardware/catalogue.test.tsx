@@ -96,6 +96,34 @@ describe("catalogue", () => {
     await waitFor(() => expect(server.got).toContain("/hardware/7"));
   });
 
+  it("asks once for the parts of a short search's groups", async () => {
+    const other = entry({ id: 8, name: "Screw, button head, M3 x 8", category: "screw" });
+    Object.assign(server, { groups: [{ ...M3, ids: [7] }, { ...M3, key: "button|M3", variant: "button", ids: [8] }], parts: [bolt, other] });
+    wrap(<Catalogue start={{ q: "m3" }} />);
+    expect(await screen.findByRole("button", { name: other.name })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: bolt.name })).toHaveLength(1);
+    const asked = server.got.filter((u) => u.startsWith("/hardware?"));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).not.toContain("group=");
+  });
+
+  it("leaves the kind out of a group's name where one is chosen", async () => {
+    Object.assign(server, { groups: [M3] });
+    wrap(<Catalogue start={{ kind: "screw" }} />);
+    expect(await screen.findByRole("button", { name: "Socket · M3" })).toBeTruthy();
+  });
+
+  it("marks a length it cannot read, and takes one with mm", async () => {
+    Object.assign(server, { groups: [M3] });
+    wrap(<Catalogue start={{ from: "abc", to: "10mm" }} />);
+    expect(screen.getByLabelText("Length from").getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByLabelText("Length to").getAttribute("aria-invalid")).toBeNull();
+    await screen.findByRole("button", { name: "Screw · Socket · M3" });
+    expect(server.got.find((u) => u.startsWith("/hardware/groups"))).toContain("length_to=10");
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+    expect((await screen.findByRole("option", { name: "Matching search" })).hasAttribute("disabled")).toBe(true);
+  });
+
   it("ticks a whole group without loading it, and counts it", async () => {
     Object.assign(server, { groups: [M3] });
     wrap(<Catalogue />);
@@ -112,6 +140,19 @@ describe("catalogue", () => {
     fireEvent.click(await screen.findByRole("option", { name: /Bearing 608/ }));
     await waitFor(() => expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ id: 4 })));
     expect(server.posted).toEqual([{ items: [{ spec: { category: "bearing", code: "608" } }] }]);
+  });
+
+  it("lets Tab out of the popup's buttons, so that it can go round", async () => {
+    wrap(<HardwarePicker onPick={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    const button = await screen.findByRole("button", { name: "Import" });
+    const reached: string[] = [];
+    const hear = (e: Event) => reached.push((e as KeyboardEvent).key);
+    window.addEventListener("keydown", hear);
+    fireEvent.keyDown(button, { key: "Tab" });
+    fireEvent.keyDown(button, { key: "Enter" });
+    window.removeEventListener("keydown", hear);
+    expect(reached).toEqual(["Tab"]);
   });
 
   it("has a form for every category", () => {

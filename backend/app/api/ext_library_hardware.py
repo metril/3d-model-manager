@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Query, Request
+from pydantic import Field
 
 from app.api.ext_library import DB, Config, Key, LibraryRoute
 from app.api.ext_library_assemblies import read_body
@@ -108,7 +109,10 @@ async def export_ticked(
 async def export_hardware(
     actor: Key,
     settings: Config,
-    ids: Annotated[list[int] | None, Query(description="Only these entries.")] = None,
+    ids: Annotated[
+        list[Annotated[int, Field(ge=1, lt=2**63)]] | None,
+        Query(description="Only these entries; each id is 1 or more."),
+    ] = None,
     files: Annotated[
         bool | ExportFiles, Query(description="Their files: none, cad or all (true).")
     ] = True,

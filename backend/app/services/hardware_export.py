@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import BigInteger, String, and_, func, literal, or_, select, true
+from sqlalchemy import BigInteger, and_, func, literal, or_, select, true
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
@@ -366,15 +366,16 @@ def selection(wanted: ExportIn, user_id: int) -> list:
     left_out = [HardwareItem.id != func.all(out)] if wanted.exclude else []
     if wanted.ids is None and wanted.groups is None and wanted.match is None:
         return left_out
-    # Groups picked under the same search go into one list, however many.
-    searches: dict[str, tuple[ExportMatch, list[str]]] = {}
+    # Groups of one kind picked under one search go into one list, however many.
+    together: dict[tuple, tuple[ExportMatch, list[str]]] = {}
     for group in wanted.groups or ():
         of = ExportMatch(**group.model_dump(exclude={"key", "category", "kind"}))
-        _, identities = searches.setdefault(of.model_dump_json(), (of, []))
-        identities.append(hardware.group_of(group.category, group.kind, group.key))
+        kind = group.kind if group.category == "custom" else None
+        where = (of.model_dump_json(), group.category, kind)
+        together.setdefault(where, (of, []))[1].append(group.key)
     found = [
-        and_(any_of(hardware.group_identity(), identities, String), *_matching(of, user_id))
-        for of, identities in searches.values()
+        and_(hardware.in_groups(category, kind, keys), *_matching(of, user_id))
+        for (_, category, kind), (of, keys) in together.items()
     ]
     if wanted.match is not None:
         found.append(and_(true(), *_matching(wanted.match, user_id)))

@@ -29,3 +29,11 @@ export function parseHardwareSearch(search: Record<string, unknown>): HardwareSe
     mine: search.mine === true ? true : undefined,
   };
 }
+
+/** A length filter as typed, `8` or `8mm`; undefined: none, null: not a length. */
+export function parseLength(value: string | undefined): number | null | undefined {
+  const typed = value?.trim();
+  if (!typed) return undefined;
+  const found = /^(\d+(?:\.\d*)?|\.\d+)\s*(?:mm)?$/i.exec(typed);
+  return found ? Number(found[1]) : null;
+}

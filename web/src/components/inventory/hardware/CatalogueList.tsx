@@ -1,16 +1,16 @@
-import { useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { DownloadIcon, PlusIcon, UploadIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { useAuth } from "@/api/auth";
-import { useExportCount, useHardwareGroups } from "@/api/hardware";
+import { useExportCount, useHardwareGroups, useHardwareWhole } from "@/api/hardware";
 import { RUNNING, useImports } from "@/api/hardwareImports";
 import type { HardwareExportMatch, HardwareOut } from "@/api/types";
 import { NewHardwareDialog } from "@/components/guide-editor/NewHardwareDialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { failure } from "@/lib/hardware";
-import type { HardwareSearch } from "@/pages/hardwareSearch";
+import { parseLength, type HardwareSearch } from "@/pages/hardwareSearch";
 import { AddStockDialog } from "./AddStockDialog";
 import { CatalogueFilters, KindNav } from "./CatalogueFilters";
 import { CatalogueGroups } from "./CatalogueGroups";
@@ -29,18 +29,36 @@ const ONE_PAGE = 100;
 /** The search and filters of an address, as the server takes them. */
 function matchOf(search: HardwareSearch): HardwareExportMatch {
   const kind = readKind(search.kind);
-  const number = (v: string | undefined) => (v && Number.isFinite(Number(v)) ? Number(v) : undefined);
   const all: HardwareExportMatch = {
     q: search.q,
     category: kind?.category,
     kind: kind?.kind ?? undefined,
     thread: search.thread,
     head: search.head,
-    length_from: number(search.from),
-    length_to: number(search.to),
+    length_from: parseLength(search.from) ?? undefined,
+    length_to: parseLength(search.to) ?? undefined,
     mine: search.mine,
   };
   return Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined));
+}
+
+/** Where the kinds stay while the list scrolls: under the filters where those stay too. */
+function useBelowFilters() {
+  const [style, setStyle] = useState<React.CSSProperties>({ top: 0 });
+  const ref = useCallback((node: HTMLElement | null) => {
+    const view = node?.ownerDocument.defaultView;
+    const scroller = node?.closest("main");
+    if (!node || !view?.ResizeObserver || !scroller) return;
+    const observer = new view.ResizeObserver(() => {
+      const padding = parseFloat(view.getComputedStyle(scroller).paddingTop) || 0;
+      const held = view.getComputedStyle(node).position === "sticky" ? node.offsetHeight : padding;
+      setStyle({ top: held - padding, maxHeight: scroller.clientHeight - held });
+    });
+    observer.observe(node);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, style] as const;
 }
 
 export function CatalogueList({
@@ -74,12 +92,16 @@ export function CatalogueList({
   const suggested = canWrite ? (page?.suggested ?? []) : [];
   const narrowed = Object.keys(match).length > 0;
   const searched = Object.keys(match).some((k) => k !== "category" && k !== "kind");
+  // A length that cannot be read narrows nothing: not a set to export as "matching".
+  const unread = parseLength(search.from) === null || parseLength(search.to) === null;
   const startOpen = searched && total !== undefined && total <= ONE_PAGE && !list.isPlaceholderData;
   // Opened or closed by hand, for the search it was done under.
   const [toggled, setToggled] = useState<{ of: string; groups: Record<string, boolean> }>({ of: signature, groups: {} });
   const byHand = toggled.of === signature ? toggled.groups : {};
   const chosen = selected(selection);
   const ticked = useExportCount(chosen && { ...chosen, files: "none" }).data?.parts;
+  const whole = useHardwareWhole(match, startOpen);
+  const [filtersRef, navStyle] = useBelowFilters();
   const newButton = useRef<HTMLButtonElement>(null);
   // The row or button that added a part is gone or away: focus comes back here.
   const openAdded = (hw: HardwareOut) => {
@@ -109,8 +131,8 @@ export function CatalogueList({
         )}
       </div>
       {/* Stays in view while the list scrolls, where the window is tall enough for both. */}
-      <div className="-mx-1 flex flex-col gap-2 bg-background px-1 py-2 [@media(min-height:40rem)]:sticky [@media(min-height:40rem)]:-top-6 [@media(min-height:40rem)]:z-10">
-        <CatalogueFilters search={search} onSearch={onSearch} threads={page?.threads ?? []} />
+      <div ref={filtersRef} className="-mx-1 flex flex-col gap-2 bg-background px-1 py-2 [@media(min-height:40rem)]:sticky [@media(min-height:40rem)]:-top-6 [@media(min-height:40rem)]:z-10">
+        <CatalogueFilters search={search} onSearch={onSearch} threads={page?.threads ?? []} kinds={page?.kinds} />
         {/* One line of fixed height: what comes and goes moves nothing. */}
         <div className="flex h-5 items-center justify-between gap-3 text-sm text-muted-foreground">
           <p role="status" className="shrink-0">
@@ -134,7 +156,7 @@ export function CatalogueList({
         </div>
       </div>
       <div className="grid grid-cols-[minmax(0,1fr)] gap-3 @2xl:grid-cols-[11rem_minmax(0,1fr)]">
-        <KindNav value={search.kind} onChange={(kind) => onSearch({ kind, head: undefined })} />
+        <KindNav value={search.kind} counted={page?.kinds} style={navStyle} onChange={(kind) => onSearch({ kind, head: undefined })} />
         <div className="flex min-w-0 flex-col gap-3">
       {suggested.map((s) => (
         <div key={s.name} className="flex items-center gap-2 rounded-xl border border-dashed border-border px-3 py-2">
@@ -175,6 +197,7 @@ export function CatalogueList({
             setOpenId(hw.id);
           }}
           onStock={canWrite ? setAdding : undefined}
+          whole={startOpen ? { items: whole.data?.items, isError: whole.isError, error: whole.error } : undefined}
         />
       )}
           <LoadMore more={list.hasNextPage} loading={list.isFetching} failed={list.isError} onMore={() => void list.fetchNextPage()} />
@@ -183,7 +206,7 @@ export function CatalogueList({
       {importing && (
         <ImportDialog open={importing.open} start={importing.id} onClose={() => setImporting({ ...importing, open: false })} />
       )}
-      {exporting && <ExportDialog selected={chosen} match={narrowed ? match : null} onClose={() => setExporting(false)} />}
+      {exporting && <ExportDialog selected={chosen} match={narrowed && !unread ? match : null} onClose={() => setExporting(false)} />}
       <EntrySheet opener={opener} id={openId} onClose={() => setOpenId(null)} />
       {adding && <AddStockDialog hardware={adding} onClose={() => setAdding(null)} />}
       {creating && (

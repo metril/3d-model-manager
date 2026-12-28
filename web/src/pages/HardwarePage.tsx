@@ -39,7 +39,7 @@ export function HardwarePage() {
         value={tab}
         onValueChange={(v) => void navigate({ to: "/inventory/hardware", search: { tab: v === "mine" ? undefined : v } })}
       >
-        <TabsList aria-label={t("hardwarePage.title")} className="max-w-full justify-start overflow-x-auto [&>*]:flex-none">
+        <TabsList aria-label={t("hardwarePage.title")} className="max-w-full justify-start overflow-x-auto [&>*]:flex-none max-[359px]:[&>*]:px-0.5">
           {TABS.map((x) => (
             <TabsTrigger key={x} value={x}>
               {t(`hardwarePage.tab.${x}`)}

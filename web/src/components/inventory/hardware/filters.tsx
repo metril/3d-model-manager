@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 
 import { useHardwareKinds, type KindFilterValue } from "@/api/hardware";
-import type { HardwareCategory } from "@/api/types";
+import type { HardwareCategory, HardwareKindCount } from "@/api/types";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { nativeSelectClass } from "@/components/ui/native-select";
@@ -46,17 +46,21 @@ export function KindSelect({
   value,
   onChange,
   className,
+  counted,
   ...props
 }: {
   value: KindFilterValue | undefined;
   onChange: (value: KindFilterValue | undefined) => void;
   className?: string;
+  /** The kinds with other counts, such as under a search. */
+  counted?: HardwareKindCount[];
   id?: string;
   "aria-label"?: string;
   onKeyDown?: (event: React.KeyboardEvent) => void;
 }) {
   const { t } = useTranslation();
-  const kinds = useHardwareKinds().data ?? [];
+  const held = useHardwareKinds().data;
+  const kinds = counted ?? held ?? [];
   // The chosen one stays offered when its last entry goes.
   const shown = value && !kinds.some((k) => kindKey(k) === kindKey(value)) ? [...kinds, { ...value, kind: value.kind ?? null, count: 0 }] : kinds;
   return (

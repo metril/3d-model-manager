@@ -443,7 +443,11 @@ def register(tool: Callable, app: FastAPI) -> None:
         category: Annotated[Category | None, Field(description="Only this kind")] = None,
         thread: Annotated[str | None, Field(description="Such as M3")] = None,
         head: Annotated[
-            str | None, Field(description="Screw head (socket, button...) or nut/washer style")
+            str | None,
+            Field(
+                description="Screw head (socket, button...), nut/washer style or insert "
+                "style (heat_set, wood)"
+            ),
         ] = None,
         length_from: Annotated[float | None, Field(description="Least length, mm")] = None,
         length_to: Annotated[float | None, Field(description="Longest length, mm")] = None,

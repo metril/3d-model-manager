@@ -517,10 +517,12 @@ class HardwareGroup(BaseModel):
 
     category: Category
     kind: str | None = None  # of a custom one, as most often written
+    kind_key: str | None = None  # the same, as kinds are compared
     key: str
     variant: str | None = None  # head, style, ends or shape
     size: str | None = None  # thread, a diameter in mm, or a custom label
     count: int
+    ids: list[int] | None = None  # its parts, when all groups' fit one page
 
 
 class HardwareGroupPage(BaseModel):
@@ -528,6 +530,7 @@ class HardwareGroupPage(BaseModel):
     total: int  # parts in all groups
     next_cursor: str | None = None
     threads: list[str] = []  # held, of this kind and search, any thread
+    kinds: list[HardwareKind] = []  # every kind, with how many match the search
     suggested: list[HardwareSuggestion] = []
     understood: dict[str, Any] | None = None
 

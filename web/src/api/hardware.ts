@@ -80,10 +80,21 @@ export function useHardwareGroups(match: HardwareExportMatch) {
   });
 }
 
+/** All that a search matches, when it fits one page: its groups are split from it. */
+export function useHardwareWhole(match: HardwareExportMatch, enabled: boolean) {
+  const of = { ...match, sort: "length", page_size: 100 };
+  return useQuery({
+    queryKey: ["hardware", "whole", of],
+    queryFn: ({ signal }) => api.get<HardwarePage>(`/hardware?${params(of)}`, { signal }),
+    enabled,
+  });
+}
+
 /** An opened group's parts, shortest first. */
-export function useHardwareGroupParts(match: HardwareExportMatch, group: HardwareGroup) {
+export function useHardwareGroupParts(match: HardwareExportMatch, group: HardwareGroup, enabled = true) {
   const of = { ...match, category: group.category, kind: group.kind, group: group.key, sort: "length", page_size: 100 };
   return useInfiniteQuery({
+    enabled,
     queryKey: ["hardware", "group", of],
     queryFn: ({ pageParam, signal }) => api.get<HardwarePage>(`/hardware?${params({ ...of, cursor: pageParam })}`, { signal }),
     initialPageParam: "",
