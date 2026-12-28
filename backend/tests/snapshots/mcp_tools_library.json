@@ -612,7 +612,7 @@
       }
      ],
      "default": null,
-     "description": "Screw head (socket, button...) or nut/washer style"
+     "description": "Screw head (socket, button...), nut/washer style or insert style (heat_set, wood)"
     },
     "length_from": {
      "anyOf": [

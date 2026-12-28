@@ -1,12 +1,10 @@
-/** Typed sizes: adding what was recognised, and examples to start from. */
+/** Typed sizes: adding what was recognised. */
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 
 import { useAddHardware } from "@/api/hardware";
 import type { HardwareOut, HardwareSuggestion } from "@/api/types";
 import { failure } from "@/lib/hardware";
-
-export const EXAMPLES = ["M3x8 socket head", "608 bearing", "insert M3 4 4.6"];
 
 export function useAddSuggestion(onAdded: (hardware: HardwareOut) => void) {
   const { t } = useTranslation();

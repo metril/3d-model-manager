@@ -379,7 +379,10 @@ async def list_hardware(
     page_size: Annotated[int, Query(description="Entries per page, up to 200.")] = 100,
     cursor: Annotated[str | None, Query(description="next_cursor of an earlier page.")] = None,
     thread: Annotated[str | None, Query(description="Such as M3.")] = None,
-    head: Annotated[str | None, Query(description="Screw head, or nut or washer style.")] = None,
+    head: Annotated[
+        str | None,
+        Query(description="Screw head, nut or washer style, or insert style (heat_set, wood)."),
+    ] = None,
     length_from: Annotated[float | None, Query(description="Least length, mm.")] = None,
     length_to: Annotated[
         float | None, Query(description="Longest length, mm; longest entries first.")

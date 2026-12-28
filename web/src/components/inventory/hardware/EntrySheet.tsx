@@ -15,12 +15,13 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { failure, makerName } from "@/lib/hardware";
 import { cn } from "@/lib/utils";
 import { HardwareFiles } from "./HardwareFiles";
+import { ExportDialog } from "./import/ExportDialog";
 import { useUploads } from "./uploads";
 
 // three.js stays out of the page until a file is looked at.
 const CadDialog = lazy(() => import("./CadDialog").then((m) => ({ default: m.CadDialog })));
 
-type Open = { kind: "source"; source: HardwareSource | null } | { kind: "entry" } | { kind: "cad"; sourceId: number | null } | null;
+type Open = { kind: "source"; source: HardwareSource | null } | { kind: "entry" } | { kind: "cad"; sourceId: number | null } | { kind: "export" } | null;
 
 const nameOf = (el: Element) => el.getAttribute("aria-label") ?? el.textContent;
 
@@ -135,6 +136,9 @@ export function EntrySheet({
                 )}
               </section>
               <HardwareFiles hardware={hardware} uploads={uploads} onView={(sourceId) => show({ kind: "cad", sourceId })} />
+              <Button type="button" variant="outline" className="shrink-0" onClick={() => show({ kind: "export" })}>
+                {t("hardwareImport.export.button")}
+              </Button>
               {hardware.can_edit && can("inventory:write") ? (
                 <div className="flex gap-2">
                   <Button type="button" variant="outline" className="flex-1" onClick={() => show({ kind: "entry" })}>
@@ -153,6 +157,7 @@ export function EntrySheet({
       </Sheet>
       {hardware && open?.kind === "source" && <SourceDialog hardwareId={hardware.id} source={open.source} onClose={() => setOpen(null)} />}
       {hardware && open?.kind === "entry" && <NewHardwareDialog editing={hardware} onClose={() => setOpen(null)} />}
+      {hardware && open?.kind === "export" && <ExportDialog part={hardware.id} onClose={() => setOpen(null)} />}
       {hardware && open?.kind === "cad" && (
         <Suspense fallback={null}>
           <CadDialog hardware={hardware} sourceId={open.sourceId} onClose={() => setOpen(null)} />

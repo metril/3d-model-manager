@@ -124,8 +124,10 @@ export function LoadMore({ more, loading, failed, onMore }: { more: boolean; loa
   }, []);
   if (!more) return null;
   return (
-    // Keyed by loading so a short page that stays in view reads on again.
-    <div key={String(loading)} ref={watch} className="flex justify-center">
+    <div className="relative flex justify-center">
+      {/* Keyed by loading so a short page that stays in view reads on again. The
+          button is not: remounting it would drop the focus on it. */}
+      <span key={String(loading)} ref={watch} aria-hidden className="pointer-events-none absolute inset-0" />
       <Button type="button" variant="outline" aria-disabled={loading || undefined} onClick={() => !loading && onMore()}>
         {t("hardwarePage.loadMore")}
       </Button>
