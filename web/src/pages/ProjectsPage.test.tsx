@@ -61,7 +61,7 @@ function project(over: Partial<ProjectSummary>): ProjectSummary {
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     progress: { parts_total: 4, parts_done: 2, parts_queued: 0, purchased_total: 0, purchased_acquired: 0, percent: 50 },
-    cost: { filament_g: 0, print_time_s: 0, print_cost: 0, purchased_cost: 0, total_cost: 12.5, estimated_remaining_cost: 0 },
+    cost: { filament_g: 0, print_time_s: 0, print_cost: 0, purchased_cost: 0, total_cost: 12.5, estimated_remaining_cost: 0, complete: true, unpriced: [] },
     ...over,
   };
 }

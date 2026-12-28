@@ -36,7 +36,7 @@ vi.mock("@/api/projects", async (orig) => ({
       attachments: [],
       tag_refs: [],
       progress: { percent: 0, parts_done: 0, parts_total: 0, purchased_total: 0, purchased_acquired: 0 },
-      cost: { filament_g: 0, print_time_s: 0, print_cost: 0, purchased_cost: 0, total_cost: 0, estimated_remaining_cost: 0 },
+      cost: { filament_g: 0, print_time_s: 0, print_cost: 0, purchased_cost: 0, total_cost: 0, estimated_remaining_cost: 0, complete: true, unpriced: [] },
     },
   }),
   useProjectArchives: () => ({ data: [] }),

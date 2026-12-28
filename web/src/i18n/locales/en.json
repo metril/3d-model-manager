@@ -6416,5 +6416,54 @@
     "copies": "Copies",
     "result": "Added {{added}}, updated {{updated}}, unchanged {{unchanged}}.",
     "open": "Open project"
+  },
+  "guideBuild": {
+    "copies": "Copies",
+    "printed_one": "{{done}} of {{count}} part printed",
+    "printed_other": "{{done}} of {{count}} parts printed",
+    "printRest": "Print the rest",
+    "finish": "Finish build",
+    "finishTitle": "Finish this build?",
+    "finishBody": "Counting starts over and your ticks are cleared.",
+    "finished": "Build finished.",
+    "undo": "Undo",
+    "reading": "Reading older plates...",
+    "loadError": "Couldn't load your progress.",
+    "nothingLeft": "Nothing left to print.",
+    "done": "Done",
+    "state": "State",
+    "states": {
+      "missing": "Missing {{n}}",
+      "printing": "Printing",
+      "queued": "Queued",
+      "done": "Done"
+    },
+    "plates": "Plates to print",
+    "fileColumn": "File",
+    "plate": "Plate",
+    "runs": "Runs",
+    "plateRuns_one": "Plate {{plate}} · {{count}} run",
+    "plateRuns_other": "Plate {{plate}} · {{count}} runs",
+    "gives": "{{name}} x{{n}}",
+    "print": "Print...",
+    "printPlate": "Print {{name}}, plate {{plate}}",
+    "notSliced": "Not sliced yet",
+    "files": "Files",
+    "file": "File {{id}}",
+    "cost": {
+      "title": "Cost",
+      "print": "Printing",
+      "bought": "Bought parts",
+      "total": "Total",
+      "totalWithout_one": "Total without {{count}} unpriced",
+      "totalWithout_other": "Total without {{count}} unpriced",
+      "unpriced_one": "{{count}} unpriced",
+      "unpriced_other": "{{count}} unpriced",
+      "reason": {
+        "not_sliced": "Not sliced",
+        "no_cost": "No cost data",
+        "no_price": "No price"
+      }
+    }
   }
 }
