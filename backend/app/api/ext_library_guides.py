@@ -224,9 +224,9 @@ async def get_guide_warnings(
     )
 
 
-async def _item_specs(db, settings, actor: Actor, auth: KeyAuth, body: bytes):
+def _item_specs(settings, actor: Actor, auth: KeyAuth) -> hardware.ItemSpecs:
     may = auth.has_scope("inventory")
-    return await hardware.add_item_specs(db, settings, actor.user_id, body, may_add=may)
+    return hardware.ItemSpecs(settings, actor.user_id, may_add=may)
 
 
 @router.put(
@@ -258,8 +258,8 @@ async def put_guide(
     version = expected(request)
     await db.commit()  # hold nothing while the body arrives
     body = await read_body(request, GUIDE_MAX_BODY)
-    body = await _item_specs(db, settings, actor, auth, body)
-    await guides.replace_guide(db, actor, version_id, body, version)
+    specs = _item_specs(settings, actor, auth)
+    await guides.replace_guide(db, actor, version_id, body, version, specs)
     return await whole_guide(request, db, actor, version_id)
 
 
@@ -295,8 +295,8 @@ async def patch_guide(
     version = expected(request)
     await db.commit()
     body = await read_body(request, GUIDE_MAX_BODY)
-    body = await _item_specs(db, settings, actor, auth, body)
-    saved = await guides.change_guide(db, actor, version_id, body, version)
+    specs = _item_specs(settings, actor, auth)
+    saved = await guides.change_guide(db, actor, version_id, body, version, specs)
     return await ready(request, f'"v{saved.version}"', guides.saved_json(saved))
 
 
@@ -363,7 +363,10 @@ async def get_step_image(
     response_model=HardwarePage,
     summary="Search hardware",
     description="The shared catalogue of bought parts, common sizes first. A typed size that no "
-    "entry is comes back in suggested: add its spec to use it.",
+    "entry is comes back in suggested: add its spec to use it. To design with a standard "
+    "part, say its size in q ('m3x8 shcs', 'm3 nut', 'insert m3', '608', 'magnet 6x3'): it "
+    "need not be in the catalogue, and the filters narrow entries only. Of several inserts "
+    "suggested, the first is the common full-length one.",
     response_description="One page of entries.",
 )
 async def list_hardware(
@@ -390,8 +393,8 @@ async def list_hardware(
     ] = False,
     auth: KeyAuth = Depends(require_key),
 ):
-    if mine:
-        hardware.require_inventory(auth.has_scope("inventory"))
+    left_out = mine and not auth.has_scope("inventory")
+    mine = mine and not left_out
     found = await hardware.search(
         db,
         q=q,
@@ -412,6 +415,8 @@ async def list_hardware(
     )
     for item in found.items:
         _library_urls(item)
+    if left_out:
+        found.hint = " ".join(filter(None, (hardware.NOT_MINE, found.hint)))
     return found
 
 
@@ -471,8 +476,9 @@ async def get_typed_shape(
     fmt: ShapeFormat,
     spec: Annotated[str, Query(description="'m3x8 shcs', or the spec in JSON as suggested has it")],
     actor: TransferKey,
+    db: DB,
 ):
-    return shape_response(await hardware_cad.spec_file(spec, fmt))
+    return shape_response(await hardware_cad.spec_file(db, spec, fmt))
 
 
 @router.get(

@@ -26,9 +26,15 @@ from app.models import HardwareFile, HardwareItem, HardwareSource
 from app.models.enums import BlobKind
 from app.models.library import Blob
 from app.pipeline import hardware_cad as cad
-from app.pipeline import hardware_step
 from app.schemas.hardware import CadPoseIn, HardwareOut
-from app.services import hardware, hardware_dimensions, hardware_shapes, layout, spool
+from app.services import (
+    hardware,
+    hardware_build,
+    hardware_dimensions,
+    hardware_shapes,
+    layout,
+    spool,
+)
 from app.services.assemblies import parse_body
 from app.services.library import OpError
 from app.services.mcp_guard import deny_over_mcp
@@ -373,15 +379,13 @@ async def _drawn(fmt: str, category: str, spec: dict, name: str) -> Drawn:
     if inner and spec.get("outside_diameter", inner + 1) <= inner and category == "spacer":
         raise _missing("shape: the inside is not smaller than the outside")
 
-    def build() -> bytes:
-        if fmt == "step":
-            return hardware_step.step(shape, name)
-        return hardware_step.stl(shape)
-
     try:
-        body = await anyio.to_thread.run_sync(build)
+        body = await hardware_build.build(fmt, shape, name)
     except ValueError:
         raise _missing("shape: its sizes make no solid") from None
+    except hardware_build.BuildFailed:
+        message = "the CAD of this part could not be made: model it from its dimensions"
+        raise OpError(status.HTTP_503_SERVICE_UNAVAILABLE, "cad_failed", message) from None
     estimated = hardware_dimensions.estimated(category, spec)
     return Drawn(body, f"{_safe(name)} (simplified).{fmt}", estimated)
 
@@ -389,10 +393,12 @@ async def _drawn(fmt: str, category: str, spec: dict, name: str) -> Drawn:
 async def shape_file(db: AsyncSession, hardware_id: int, fmt: str) -> Drawn:
     """An entry's drawn shape as a stand-in for people's own CAD."""
     entry = await hardware.get(db, hardware_id, None)
+    await db.commit()  # hold no connection while it is made
     return await _drawn(fmt, entry.category, entry.spec, entry.name)
 
 
-async def spec_file(text: str, fmt: str) -> Drawn:
+async def spec_file(db: AsyncSession, text: str, fmt: str) -> Drawn:
     """The same of a part that need not be in the catalogue."""
     built = hardware.from_text(text)
+    await db.commit()
     return await _drawn(fmt, built["category"], built["spec"], built["name"])

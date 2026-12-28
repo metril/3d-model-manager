@@ -703,7 +703,7 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "Everything to design with a standard part, one call for all parts of a joint: dimensions, holes to model (clearance, tap drill, counterbore, countersink, nut trap, insert pilot, magnet and bearing seat), its files, and requests that fetch its CAD as STEP or STL (mm, seat at 0, axis +z, no threads): send them yourself. Each number says from: standard, entry or estimate (check estimates); what has no source is left out. Holes are nominal: add print_allowance yourself. Nothing has to be in the catalogue. A screw into an insert: length = what is under its head plus at most the insert's length and any deeper hole you model. To record the parts in a guide, give update_assembly_guide items the hardware_id, or the spec.",
+  "description": "Everything to design with a standard part, one call for all parts of a joint: dimensions, holes to model (clearance, tap drill, counterbore, countersink, nut trap, insert pilot, magnet and bearing seat), its files, and requests that fetch its CAD as STEP or STL (mm, seat at 0, axis +z, no threads): send them yourself. Each number says from: standard, entry (the part's own spec) or estimate (check estimates); of several inserts the first is the common one; what has no source is left out. Holes are nominal: add print_allowance yourself. Nothing has to be in the catalogue. A screw into an insert: length = what is under its head plus at most the insert's length and any deeper hole you model. To record the parts in a guide, give update_assembly_guide items the hardware_id, or the spec.",
   "inputSchema": {
    "properties": {
     "cursor": {

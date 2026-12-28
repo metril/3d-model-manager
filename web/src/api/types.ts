@@ -3502,6 +3502,10 @@ export interface HardwareOut {
   dimensions?: Record<string, HardwareSize>;
   /** Nominal, without print allowance. */
   holes?: Record<string, HardwareSize>;
+  /** Which holes have no sourced size. */
+  holes_note?: string | null;
+  /** Where z = 0 of its CAD is on the part. */
+  seat?: string | null;
   id: number;
   category: HardwareCategory;
   spec: HardwareSpec;
@@ -3690,6 +3694,8 @@ export interface HardwareSuggestion {
   note?: string | null;
   dimensions?: Record<string, HardwareSize>;
   holes?: Record<string, HardwareSize>;
+  holes_note?: string | null;
+  seat?: string | null;
 }
 /** `GET /api/hardware?q=&category=&kind=&cursor=&page_size=`, common sizes first. */
 export interface HardwarePage {

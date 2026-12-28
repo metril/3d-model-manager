@@ -139,6 +139,9 @@ def read(text: str) -> tuple[dict[str, Any] | None, dict[str, Any]]:
 
 def _finish(found: dict, numbers: list[float], inch: bool, sure: bool):
     hex_ = found.pop("hex", False)
+    # A bearing's number alone ("608") is the bearing.
+    if sure and not (found or hex_) and len(numbers) == 1 and f"{numbers[0]:g}" in _BORES:
+        found["code"] = f"{numbers.pop():g}"
     category = found.get("category")
     if category is None and ("head" in found or hex_):
         category = found["category"] = "screw"

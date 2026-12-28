@@ -469,8 +469,7 @@ def register(tool: Callable, app: FastAPI) -> None:
         auth = request_state(ctx)["mcp_auth"]
 
         async def op(db: AsyncSession, settings: Settings, actor: Actor) -> str:
-            if mine:
-                hardware.require_inventory(auth.has_scope("inventory"))
+            own = mine and auth.has_scope("inventory")
             queries = q if isinstance(q, list) else [q]
             filters = hardware.Filters(
                 thread=thread,
@@ -478,7 +477,7 @@ def register(tool: Callable, app: FastAPI) -> None:
                 length_from=length_from,
                 length_to=length_to,
                 max_outside_diameter=max_outside_diameter,
-                in_stock_of=actor.user_id if mine else None,
+                in_stock_of=actor.user_id if own else None,
             )
             found = await hardware.search_many(
                 db,
@@ -489,7 +488,7 @@ def register(tool: Callable, app: FastAPI) -> None:
                 cursor=cursor,
             )
             owned = {}
-            if mine:
+            if own:
                 ids = [i.id for p in found for i in p.items]
                 owned = await hardware_stock.own_exact(db, actor.user_id, ids)
             start = int(cursor or 0)
@@ -498,7 +497,7 @@ def register(tool: Callable, app: FastAPI) -> None:
                 out = []
                 for p in found:
                     items = [
-                        hardware.short(i) | ({"mine": owned.get(i.id, 0)} if mine else {})
+                        hardware.short(i) | ({"mine": owned.get(i.id, 0)} if own else {})
                         for i in p.items[:size]
                     ]
                     entry: dict = {"total": p.total, "items": items}
@@ -518,6 +517,8 @@ def register(tool: Callable, app: FastAPI) -> None:
                     answer = {"results": [{"q": t} | r for t, r in zip(q, out, strict=True)]}
                 else:
                     answer = out[0]
+                if mine and not own:
+                    answer = {"note": hardware.NOT_MINE} | answer
                 text = guide_answers.dumps(answer)
                 if len(text) <= guide_answers.BUDGET or size == 1:
                     return text
@@ -530,7 +531,8 @@ def register(tool: Callable, app: FastAPI) -> None:
         "dimensions, holes to model (clearance, tap drill, counterbore, countersink, nut "
         "trap, insert pilot, magnet and bearing seat), its files, and requests that fetch "
         "its CAD as STEP or STL (mm, seat at 0, axis +z, no threads): send them yourself. "
-        "Each number says from: standard, entry or estimate (check estimates); what has no "
+        "Each number says from: standard, entry (the part's own spec) or estimate (check "
+        "estimates); of several inserts the first is the common one; what has no "
         "source is left out. Holes are nominal: add print_allowance yourself. Nothing has to "
         "be in the catalogue. A screw into an insert: length = what is under its head plus at "
         "most the insert's length and any deeper hole you model. To record the parts in a guide, "
@@ -735,10 +737,10 @@ def register(tool: Callable, app: FastAPI) -> None:
 
         async def op(db: AsyncSession, settings: Settings, actor: Actor) -> str:
             may = auth.has_scope("inventory")
-            body = await hardware.add_item_specs(
-                db, settings, actor.user_id, changes, may_add=may, added_by_ai=True
+            specs = hardware.ItemSpecs(settings, actor.user_id, may_add=may, added_by_ai=True)
+            saved = await guides.change_guide(
+                db, actor, version_id, changes, expected_version, specs
             )
-            saved = await guides.change_guide(db, actor, version_id, body, expected_version)
             return guide_answers.saved(saved)
 
         return await write(app, ctx, "update_assembly_guide", op)

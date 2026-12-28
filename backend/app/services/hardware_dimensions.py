@@ -9,6 +9,11 @@ here are frozen, a test per row in ``tests/test_hardware_dimensions.py``:
 - clearance holes: ISO 273 (checked against IS 1821, its identical adoption; up
   to M10 they match bd_warehouse, which differs from M12 on);
 - tap drills, coarse threads: ISO 2306 (bd_warehouse agrees but M12);
+- fine metric tap drills: ISO 2306 table 2, where bd_warehouse gives the same;
+- inch clearance holes: ASME B18.2.8, as bd_warehouse and
+  amesweb.info/screws/Clearance-Hole-Chart.aspx both give it;
+- inch tap drills (75 % thread): bd_warehouse and LittleMachineShop.com's "Tap
+  & Clearance Drill Sizes" chart, row for row;
 - counterbores: DIN 974-1 row 1, from published charts of it, not the standard;
 - countersinks: ISO 10642, theoretical maximum head diameter;
 - drive depths: the t min of ISO 4762, 7380-1 and 10642 (bd_warehouse);
@@ -19,6 +24,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from fractions import Fraction
 from typing import Any
 
 from app.schemas.hardware import COARSE_PITCH, HardwareSize
@@ -33,6 +39,41 @@ CLEARANCE = {  # ISO 273: close (fine), normal (medium), loose (coarse)
 }  # fmt: skip
 TAP_DRILL = {  # ISO 2306, coarse pitch
     1.6: 1.25, 2: 1.6, 2.5: 2.05, 3: 2.5, 4: 3.3, 5: 4.2, 6: 5, 8: 6.8, 10: 8.5, 12: 10.2,
+}  # fmt: skip
+TAP_DRILL_FINE = {  # ISO 2306 table 2
+    "M8x1": 7, "M9x1": 8, "M10x1": 9, "M10x1.25": 8.8, "M12x1.25": 10.8, "M12x1.5": 10.5,
+    "M14x1.25": 12.8, "M14x1.5": 12.5, "M15x1.5": 13.5, "M16x1.5": 14.5, "M17x1.5": 15.5,
+    "M18x1.5": 16.5, "M18x2": 16,
+}  # fmt: skip
+INCH_CLEARANCE = {  # ASME B18.2.8 drills: close, normal, loose
+    "#0": ("#51", "#48", "3/32"), "#1": ("#46", "#43", "#37"), "#2": ("3/32", "#38", "#32"),
+    "#3": ("#36", "#32", "#30"), "#4": ("#31", "#30", "#27"), "#5": ("9/64", "5/32", "11/64"),
+    "#6": ("#23", "#18", "#13"), "#8": ("#15", "#9", "#3"), "#10": ("#5", "#2", "B"),
+    "1/4": ("17/64", "9/32", "19/64"), "5/16": ("21/64", "11/32", "23/64"),
+    "3/8": ("25/64", "13/32", "27/64"), "7/16": ("29/64", "15/32", "31/64"),
+    "1/2": ("17/32", "9/16", "39/64"), "5/8": ("21/32", "11/16", "47/64"),
+    "3/4": ("25/32", "13/16", "29/32"), "7/8": ("29/32", "15/16", "1 1/32"),
+}  # fmt: skip
+INCH_TAP = {  # 75 % thread
+    "#0-80": "3/64", "#1-64": "#53", "#1-72": "#53", "#2-56": "#50", "#2-64": "#50",
+    "#3-48": "#47", "#3-56": "#45", "#4-40": "#43", "#4-48": "#42", "#5-40": "#38",
+    "#5-44": "#37", "#6-32": "#36", "#6-40": "#33", "#8-32": "#29", "#8-36": "#29",
+    "#10-24": "#25", "#10-32": "#21", "#12-24": "#16", "#12-28": "#14", "#12-32": "#13",
+    "1/4-20": "#7", "1/4-28": "#3", "1/4-32": "7/32", "5/16-18": "F", "5/16-24": "I",
+    "5/16-32": "9/32", "3/8-16": "5/16", "3/8-24": "Q", "3/8-32": "11/32", "7/16-14": "U",
+    "7/16-20": "25/64", "7/16-28": "Y", "1/2-13": "27/64", "1/2-20": "29/64",
+    "1/2-28": "15/32", "9/16-12": "31/64", "9/16-18": "33/64", "9/16-24": "33/64",
+    "5/8-11": "17/32", "5/8-18": "37/64", "5/8-24": "37/64", "11/16-24": "41/64",
+    "3/4-10": "21/32", "3/4-16": "11/16", "3/4-20": "45/64", "13/16-20": "49/64",
+    "7/8-9": "49/64", "7/8-14": "13/16", "7/8-20": "53/64", "15/16-20": "57/64",
+}  # fmt: skip
+DRILL_INCH = {  # number and letter drills, diameter in inches
+    "#53": 0.0595, "#51": 0.067, "#50": 0.07, "#48": 0.076, "#47": 0.0785, "#46": 0.081,
+    "#45": 0.082, "#43": 0.089, "#42": 0.0935, "#38": 0.1015, "#37": 0.104, "#36": 0.1065,
+    "#33": 0.113, "#32": 0.116, "#31": 0.12, "#30": 0.1285, "#29": 0.136, "#27": 0.144,
+    "#25": 0.1495, "#23": 0.154, "#21": 0.159, "#18": 0.1695, "#16": 0.177, "#15": 0.18,
+    "#14": 0.182, "#13": 0.185, "#9": 0.196, "#7": 0.201, "#5": 0.2055, "#3": 0.213,
+    "#2": 0.221, "B": 0.238, "F": 0.257, "I": 0.272, "Q": 0.332, "U": 0.368, "Y": 0.404,
 }  # fmt: skip
 COUNTERBORE = {  # DIN 974-1 row 1, for ISO 4762 without washer
     2: 4.4, 2.5: 5.5, 3: 6.5, 4: 8, 5: 10, 6: 11, 8: 15, 10: 18, 12: 20,
@@ -77,12 +118,13 @@ _HEADS = {
     "countersunk": ("ISO 10642", shapes.COUNTERSUNK), "pan": ("DIN 7985", shapes.PAN_HEAD),
     "hex": ("ISO 4017", shapes.HEX_HEAD),
 }  # fmt: skip
+_FLUSH = "the part's own height: flush; add to it what should sit below the face"
 PRINT_ALLOWANCE = HardwareSize(
     value=0.2,
     origin="estimate",
-    note="For FDM printing, added to the diameter of clearance, counterbore and seat holes, "
-    "not of an insert's hole (makers give that as the size to model). In no size above; test "
-    "your printer.",
+    note="For FDM printing, add it to the diameter you model for clearance, counterbore and "
+    "seat holes, clearance_normal too: no size above holds it. Not to an insert's hole, which "
+    "makers give as the size to model. Test your printer.",
 )
 
 
@@ -187,8 +229,22 @@ def dimensions(category: str, spec: dict[str, Any]) -> dict[str, HardwareSize]:
     return out
 
 
+def drill_mm(drill: str) -> float:
+    """Of a number, letter or fraction drill (``1 1/32``)."""
+    if drill in DRILL_INCH:
+        return DRILL_INCH[drill] * 25.4
+    return float(sum(Fraction(part) for part in drill.split())) * 25.4
+
+
+def _drilled(drill: str, note: str) -> HardwareSize:
+    return _std(drill_mm(drill), f"{drill} drill, {note}")
+
+
 def _clearance(thread: str, out: dict) -> None:
     if (d := _metric(thread)) is None:
+        if row := INCH_CLEARANCE.get(thread.partition("-")[0]):
+            for name, drill in zip(("close", "normal", "loose"), row, strict=True):
+                out[f"clearance_{name}"] = _drilled(drill, "ASME B18.2.8")
         return
     if row := CLEARANCE.get(d):
         for name, value in zip(("close", "normal", "loose"), row, strict=True):
@@ -237,9 +293,11 @@ def holes(
         out["shoulder_hole"] = _size(spec["shoulder_diameter"], note="nominal; the fit is yours")
     if thread and category != "insert":
         _clearance(thread, out)
-    tapped = category in ("screw", "threaded_rod") and thread and "x" not in thread
-    if tapped and (drill := TAP_DRILL.get(d)):
-        out["tap_drill"] = _std(drill, "ISO 2306, to cut a thread")
+    if category in ("screw", "threaded_rod") and thread and not spec.get("self_tapping"):
+        if drill := INCH_TAP.get(thread):
+            out["tap_drill"] = _drilled(drill, "to cut a thread, 75 %: US tap drill charts")
+        elif drill := TAP_DRILL_FINE.get(thread) if "x" in thread else TAP_DRILL.get(d):
+            out["tap_drill"] = _std(drill, "ISO 2306, to cut a thread")
     match category:
         case "screw" if found := _head_row(spec):
             standard, row = found
@@ -269,13 +327,36 @@ def holes(
             else:
                 out["seat_length"] = _size(spec["length"])
                 out["seat_width"] = _size(spec["width"])
-            out["seat_depth"] = _size(spec["thickness"])
+            out["seat_depth"] = _size(spec["thickness"], note=_FLUSH)
         case "bearing":
             out["seat_diameter"] = _size(spec["outside_diameter"])
-            out["seat_depth"] = _size(spec["width"])
+            out["seat_depth"] = _size(spec["width"], note=_FLUSH)
         case "pin":
             out["pin_hole"] = _size(spec["diameter"], note="nominal; the fit is yours")
     return out
+
+
+def unsourced(category: str, spec: dict[str, Any], found: dict) -> str | None:
+    """Which holes of a threaded part have no sourced size, to be said."""
+    if not spec.get("thread") or spec.get("self_tapping"):
+        return None
+    wanted: list[tuple[str, str]] = []
+    if category in ("screw", "nut", "washer", "insert", "threaded_rod"):
+        wanted.append(("clearance_normal", "clearance"))
+    if category in ("screw", "threaded_rod"):
+        wanted.append(("tap_drill", "tap drill"))
+    if category == "screw" and spec["head"] == "socket":
+        wanted.append(("counterbore_diameter", "counterbore"))
+    if category == "screw" and spec["head"] == "countersunk":
+        wanted.append(("countersink_diameter", "countersink"))
+    if category == "nut" and spec["style"] != "flange":
+        wanted.append(("nut_trap_across_flats", "nut trap"))
+    if category == "insert":
+        wanted.append(("insert_hole_diameter", "insert hole"))
+    missing = [said for name, said in wanted if name not in found]
+    if not missing:
+        return None
+    return f"No sourced size for: {', '.join(missing)}. Take it from the maker or measure."
 
 
 def seat(category: str, spec: dict[str, Any]) -> str:

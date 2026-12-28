@@ -193,9 +193,7 @@ def build_spec(spec: dict) -> dict[str, Any]:
     return build(parse_body(HardwareEntryIn, {"spec": spec}).spec)
 
 
-def require_inventory(has: bool) -> None:
-    if not has:
-        raise OpError(403, "missing_scope", "mine: needs a key with the inventory scope")
+NOT_MINE = "mine left out, so this is not only your stock: it needs the inventory scope."
 
 
 def from_text(text: str) -> dict[str, Any]:
@@ -272,7 +270,17 @@ def out(
     files: list[HardwareFileOut] | None = None,
 ) -> HardwareOut:
     """``viewer``: ``(user id, is admin)``."""
-    computed = ("shape", "cad", "files", "can_edit", "sources", "dimensions", "holes")
+    computed = (
+        "shape",
+        "cad",
+        "files",
+        "can_edit",
+        "sources",
+        "dimensions",
+        "holes",
+        "holes_note",
+        "seat",
+    )
     fields = [f for f in HardwareOut.model_fields if f not in computed]
     found = HardwareOut(**{f: getattr(row, f) for f in fields})
     found.shape = hardware_shapes.shape(row.category, row.spec)
@@ -286,6 +294,9 @@ def out(
     found.dimensions = hardware_dimensions.dimensions(row.category, row.spec)
     makers = [(maker(s), s.hole_mm) for s in row.sources if s.hole_mm is not None]
     found.holes = hardware_dimensions.holes(row.category, row.spec, makers)
+    found.holes_note = hardware_dimensions.unsourced(row.category, row.spec, found.holes)
+    if found.shape is not None:
+        found.seat = hardware_dimensions.seat(row.category, row.spec)
     found.can_edit = viewer is not None and may_edit(row, *viewer)
     return found
 
@@ -391,14 +402,17 @@ def _maker_inserts(understood: dict) -> list[tuple[dict, str]]:
 def suggestion(one: dict, note: str | None = None) -> HardwareSuggestion:
     """``one``: a built entry that the catalogue need not hold."""
     category, spec = one["category"], one["spec"]
+    drawn = hardware_shapes.shape(category, spec)
     return HardwareSuggestion(
         spec=spec,
         name=one["name"],
         standard=one["standard"],
-        shape=hardware_shapes.shape(category, spec),
+        shape=drawn,
+        seat=hardware_dimensions.seat(category, spec) if drawn else None,
         note=note,
         dimensions=hardware_dimensions.dimensions(category, spec),
-        holes=hardware_dimensions.holes(category, spec),
+        holes=(holes := hardware_dimensions.holes(category, spec)),
+        holes_note=hardware_dimensions.unsourced(category, spec, holes),
     )
 
 
@@ -488,6 +502,8 @@ async def _page(
     if q and start == 0 and filters.in_stock_of is None:
         page.suggested, understood = await suggestions(db, q)
         page.understood = understood or None
+    elif not (q or total or filters.in_stock_of) and category == "insert" and filters.thread:
+        page.suggested, _ = await suggestions(db, f"insert {filters.thread}")
     if not total and not page.suggested:
         page.hint = _NOTHING
     return page
@@ -657,6 +673,7 @@ async def add(
     body: bytes | dict,
     *,
     added_by_ai: bool = False,
+    commit: bool = True,
 ) -> HardwareAddOut:
     """One result per entry; a bad one never blocks the others. The new ones are
     inserted in one statement in key order, so concurrent batches cannot deadlock."""
@@ -714,7 +731,8 @@ async def add(
         )
         before = set(await db.scalars(stmt))
     made = await ensure_sources(db, user_id, makers)
-    await db.commit()
+    if commit:
+        await db.commit()
     stmt = select(HardwareItem).where(wanted_keys)
     rows = {r.key: r for r in await db.scalars(stmt.execution_options(populate_existing=True))}
     for index, (built, _) in good.items():
@@ -725,7 +743,7 @@ async def add(
         results[index] = HardwareResult(index=index, status=state, item=out(rows[key]))
     changed = {rows[key].id for key in added}
     changed |= {hardware_id for (hardware_id, _), i in made.items() if i not in before}
-    if changed:
+    if changed and commit:
         await _announce(settings, sorted(changed))
     return HardwareAddOut(results=[results[i] for i in sorted(results)])
 
@@ -967,55 +985,54 @@ async def delete_source(
     await _announce(settings, [hardware_id])
 
 
-def _spec_items(doc: Any) -> list[dict]:
-    """The guide items of a write that give a ``spec`` in place of an id."""
-    if not isinstance(doc, dict):
-        return []
-    ops = doc.get("operations")
-    holders = [doc, *(ops if isinstance(ops, list) else [])]
-    return [
-        item
-        for holder in holders
-        if isinstance(holder, dict) and isinstance(holder.get("items"), list)
-        for item in holder["items"]
-        if isinstance(item, dict) and item.get("spec") is not None
-    ]
+class ItemSpecs:
+    """Turns the ``spec`` of a guide write's items into the ``hardware_id`` of
+    its entry, adding what the catalogue lacks, in the write's own transaction:
+    a write that fails adds nothing. ``announce`` once it is committed."""
+
+    def __init__(
+        self, settings: Settings, user_id: int, *, may_add: bool, added_by_ai: bool = False
+    ) -> None:
+        self.settings, self.user_id = settings, user_id
+        self.may_add, self.added_by_ai = may_add, added_by_ai
+        self.added: list[int] = []
+
+    async def resolve(self, db: AsyncSession, items: list) -> None:
+        """``items``: ``GuideItem`` models or their dumps, changed in place."""
+        asked = [(item, spec) for item in items if (spec := _field(item, "spec")) is not None]
+        if not asked:
+            return
+        if not self.may_add:
+            message = "an item's spec adds to the catalogue: needs a key with the inventory scope"
+            raise OpError(403, "missing_scope", message)
+        entries = []
+        for item, spec in asked:
+            if _field(item, "hardware_id") is not None:
+                raise OpError(422, "invalid", "an item takes hardware_id or spec, not both")
+            entries.append({"spec": from_text(spec)["spec"] if isinstance(spec, str) else spec})
+        done = await add(
+            db,
+            self.settings,
+            self.user_id,
+            {"items": entries},
+            added_by_ai=self.added_by_ai,
+            commit=False,
+        )
+        for (item, _), result in zip(asked, done.results, strict=True):
+            if result.item is None:
+                message = f"item {_field(item, 'id')!r}: spec: {result.error}"
+                raise OpError(422, "invalid", message)
+            if isinstance(item, dict):
+                item["spec"], item["hardware_id"] = None, result.item.id
+            else:
+                item.spec, item.hardware_id = None, result.item.id
+            if result.status == "added":
+                self.added.append(result.item.id)
+
+    async def announce(self) -> None:
+        if self.added:
+            await _announce(self.settings, sorted(self.added))
 
 
-async def add_item_specs(
-    db: AsyncSession,
-    settings: Settings,
-    user_id: int,
-    body: bytes | dict,
-    *,
-    may_add: bool,
-    added_by_ai: bool = False,
-) -> bytes | dict:
-    """A guide write with every item's ``spec`` turned into the ``hardware_id``
-    of the entry it is, adding what the catalogue lacks."""
-    doc = body
-    if isinstance(body, bytes):
-        if b'"spec"' not in body:
-            return body
-        try:
-            doc = json.loads(body)
-        except (ValueError, RecursionError):
-            return body  # the guide's own parsing says what is wrong
-    if not (items := _spec_items(doc)):
-        return body
-    if not may_add:
-        message = "an item's spec adds to the catalogue: needs a key with the inventory scope"
-        raise OpError(403, "missing_scope", message)
-    entries = []
-    for item in items:
-        if item.get("hardware_id") is not None:
-            raise OpError(422, "invalid", "an item takes hardware_id or spec, not both")
-        spec = item["spec"]
-        entries.append({"spec": from_text(spec)["spec"] if isinstance(spec, str) else spec})
-    done = await add(db, settings, user_id, {"items": entries}, added_by_ai=added_by_ai)
-    for item, result in zip(items, done.results, strict=True):
-        if result.item is None:
-            raise OpError(422, "invalid", f"item {item.get('id')!r}: spec: {result.error}")
-        del item["spec"]
-        item["hardware_id"] = result.item.id
-    return doc
+def _field(item, name: str):
+    return item[name] if isinstance(item, dict) else getattr(item, name)

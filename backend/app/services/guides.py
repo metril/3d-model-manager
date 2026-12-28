@@ -1307,7 +1307,12 @@ def _prepare(body: bytes | dict) -> tuple[GuideIn, dict]:
 
 
 async def replace_guide(
-    db: AsyncSession, actor: Actor, version_id: int, body: bytes | dict, expected_version: int
+    db: AsyncSession,
+    actor: Actor,
+    version_id: int,
+    body: bytes | dict,
+    expected_version: int,
+    specs: hardware.ItemSpecs | None = None,
 ) -> int:
     """Create (``expected_version`` 0) or replace the current version's guide;
     returns the new version. Steps are written in batches."""
@@ -1318,6 +1323,8 @@ async def replace_guide(
         old = row.doc if row else _EMPTY
         targets = await assemblies.version_targets(db, revision_id)
         await _check_parts(targets, old, data["parts"])
+        if specs:
+            await specs.resolve(db, data["items"])
         # The old entries too: their names may be what was read back.
         catalogue = await _catalogue(db, [*data["items"], *old["items"]], lock=True)
         components = await _components(db, revision_id)
@@ -1368,6 +1375,8 @@ async def replace_guide(
         if places or was_placed:
             await _check_place_refs(db, revision_id, None, was_placed - places.keys(), components)
         await db.commit()
+        if specs:
+            await specs.announce()
         await anyio.to_thread.run_sync(_free_step_by_step, doc, sections, rows)
         return version
 
@@ -1737,7 +1746,12 @@ class _Change:
 
 
 async def change_guide(
-    db: AsyncSession, actor: Actor, version_id: int, body: bytes | dict, expected_version: int
+    db: AsyncSession,
+    actor: Actor,
+    version_id: int,
+    body: bytes | dict,
+    expected_version: int,
+    specs: hardware.ItemSpecs | None = None,
 ) -> Saved:
     """Apply operations to the guide, all or nothing, under the rules of a save."""
     await db.commit()
@@ -1753,6 +1767,9 @@ async def change_guide(
             ]
         )
         old_refs = await _stored_refs(db, revision_id, old, incoming)
+        if specs:
+            listed = [i for op in patch.operations if op.op == "replace_items" for i in op.items]
+            await specs.resolve(db, listed)
 
         change = _Change(db, revision_id, old, row.size if row else 0)
         # Before the operations drop the uses of what they touch.

@@ -445,6 +445,8 @@ class HardwareDesign(BaseModel):
     holes: dict[str, HardwareSize] = Field(
         default_factory=dict, description="Nominal holes to model; no print allowance"
     )
+    holes_note: str | None = Field(None, description="Which holes have no sourced size")
+    seat: str | None = Field(None, description="Where z = 0 of its CAD is on the part")
 
 
 class HardwareOut(HardwareDesign):

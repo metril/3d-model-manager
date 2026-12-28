@@ -1,14 +1,12 @@
 """A bought part as a real solid, from its ``Shape`` (``services.hardware_shapes``):
 STEP for CAD programs, STL (of the same solid) for those that take meshes. mm,
-seat at 0, axis +z, no threads."""
+seat at 0, axis +z, no threads. Called in a process of its own
+(``services.hardware_build``)."""
 
 from __future__ import annotations
 
-import json
 import math
 import tempfile
-import threading
-from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -35,7 +33,6 @@ from OCP.TopoDS import TopoDS, TopoDS_Shape
 
 HEADER = "Simplified part, no threads. Units mm, seat at 0, axis +z."
 _DEFLECTION = 0.01  # mm, of the STL
-_LOCK = threading.Lock()  # the STEP writer's settings are global
 # Else OCCT prints its transfer statistics into the server's log.
 Message.DefaultMessenger_s().RemovePrinters(Message_PrinterOStream.get_type_descriptor_s())
 
@@ -98,10 +95,9 @@ def solid(shape: dict) -> TopoDS_Shape:
     return out
 
 
-@lru_cache(maxsize=256)
-def _step(shape_json: str, name: str) -> bytes:
-    body = solid(json.loads(shape_json))
-    with _LOCK, tempfile.TemporaryDirectory(prefix="tdmm-step-") as tmp:
+def step(shape: dict, name: str) -> bytes:
+    body = solid(shape)
+    with tempfile.TemporaryDirectory(prefix="tdmm-step-") as tmp:
         path = Path(tmp) / "part.step"
         writer = STEPControl_Writer()
         Interface_Static.SetCVal_s("write.step.unit", "MM")
@@ -113,9 +109,8 @@ def _step(shape_json: str, name: str) -> bytes:
     return text.replace(b"'Open CASCADE Model'", f"'{HEADER}'".encode(), 1)
 
 
-@lru_cache(maxsize=256)
-def _stl(shape_json: str) -> bytes:
-    body = solid(json.loads(shape_json))
+def stl(shape: dict) -> bytes:
+    body = solid(shape)
     BRepMesh_IncrementalMesh(body, _DEFLECTION, False, 0.2, False)
     vertices: list[tuple[float, float, float]] = []
     faces: list[tuple[int, int, int]] = []
@@ -139,13 +134,3 @@ def _stl(shape_json: str) -> bytes:
     mesh.merge_vertices(digits_vertex=5)
     mesh.update_faces(mesh.nondegenerate_faces())
     return mesh.export(file_type="stl")
-
-
-def step(shape: dict, name: str) -> bytes:
-    """Cached by shape and name."""
-    ascii_name = name.encode("ascii", "replace").decode().replace("'", " ").replace("\\", " ")
-    return _step(json.dumps(shape, sort_keys=True), ascii_name)
-
-
-def stl(shape: dict) -> bytes:
-    return _stl(json.dumps(shape, sort_keys=True))

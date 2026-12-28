@@ -6,7 +6,6 @@ from __future__ import annotations
 import io
 import json
 import math
-from urllib.parse import quote
 
 import pytest
 import trimesh
@@ -68,6 +67,53 @@ def test_tables_row_by_row():
         _check(dims.DRIVE_DEPTH[head], text)
 
 
+# ISO 2306 table 2, where bd_warehouse tap_hole_sizes ("Soft") gives the same.
+ISO_2306_FINE = """M8x1 7; M9x1 8; M10x1 9; M10x1.25 8.8; M12x1.25 10.8; M12x1.5 10.5;
+M14x1.25 12.8; M14x1.5 12.5; M15x1.5 13.5; M16x1.5 14.5; M17x1.5 15.5; M18x1.5 16.5; M18x2 16"""
+# ASME B18.2.8 close, normal, loose: bd_warehouse clearance_hole_sizes and
+# amesweb.info's chart of the standard.
+B18_2_8 = """#0 #51 #48 3/32; #1 #46 #43 #37; #2 3/32 #38 #32; #3 #36 #32 #30; #4 #31 #30 #27;
+#5 9/64 5/32 11/64; #6 #23 #18 #13; #8 #15 #9 #3; #10 #5 #2 B; 1/4 17/64 9/32 19/64;
+5/16 21/64 11/32 23/64; 3/8 25/64 13/32 27/64; 7/16 29/64 15/32 31/64; 1/2 17/32 9/16 39/64;
+5/8 21/32 11/16 47/64; 3/4 25/32 13/16 29/32; 7/8 29/32 15/16 1+1/32"""
+# 75 % thread: bd_warehouse ("Soft") and LittleMachineShop.com's chart.
+TAPS = """#0-80 3/64; #1-64 #53; #1-72 #53; #2-56 #50; #2-64 #50; #3-48 #47; #3-56 #45;
+#4-40 #43; #4-48 #42; #5-40 #38; #5-44 #37; #6-32 #36; #6-40 #33; #8-32 #29; #8-36 #29;
+#10-24 #25; #10-32 #21; #12-24 #16; #12-28 #14; #12-32 #13; 1/4-20 #7; 1/4-28 #3; 1/4-32 7/32;
+5/16-18 F; 5/16-24 I; 5/16-32 9/32; 3/8-16 5/16; 3/8-24 Q; 3/8-32 11/32; 7/16-14 U;
+7/16-20 25/64; 7/16-28 Y; 1/2-13 27/64; 1/2-20 29/64; 1/2-28 15/32; 9/16-12 31/64;
+9/16-18 33/64; 9/16-24 33/64; 5/8-11 17/32; 5/8-18 37/64; 5/8-24 37/64; 11/16-24 41/64;
+3/4-10 21/32; 3/4-16 11/16; 3/4-20 45/64; 13/16-20 49/64; 7/8-9 49/64; 7/8-14 13/16;
+7/8-20 53/64; 15/16-20 57/64"""
+# Inches, bd_warehouse drill_sizes.csv.
+DRILLS = """#53 .0595; #51 .067; #50 .07; #48 .076; #47 .0785; #46 .081; #45 .082; #43 .089;
+#42 .0935; #38 .1015; #37 .104; #36 .1065; #33 .113; #32 .116; #31 .12; #30 .1285; #29 .136;
+#27 .144; #25 .1495; #23 .154; #21 .159; #18 .1695; #16 .177; #15 .18; #14 .182; #13 .185;
+#9 .196; #7 .201; #5 .2055; #3 .213; #2 .221; B .238; F .257; I .272; Q .332; U .368; Y .404"""
+
+
+def words(text: str) -> dict[str, tuple[str, ...]]:
+    found = (entry.split() for entry in text.split(";"))
+    return {key: tuple(v.replace("+", " ") for v in values) for key, *values in found}
+
+
+def test_fine_and_inch_tables_row_by_row():
+    assert {k: float(v) for k, (v,) in words(ISO_2306_FINE).items()} == dims.TAP_DRILL_FINE
+    assert words(B18_2_8) == dims.INCH_CLEARANCE
+    assert {k: v for k, (v,) in words(TAPS).items()} == dims.INCH_TAP
+    assert {k: float(v) for k, (v,) in words(DRILLS).items()} == dims.DRILL_INCH
+    for drill in [d for row in dims.INCH_CLEARANCE.values() for d in row] + [
+        *dims.INCH_TAP.values()
+    ]:
+        assert 0.04 * 25.4 < dims.drill_mm(drill) < 1.2 * 25.4, drill
+    assert dims.drill_mm("1 1/32") == pytest.approx(26.19375)
+    quarter = dims.holes("screw", {"thread": "1/4-20", "head": "button", "length": 12})
+    assert values(quarter)["tap_drill"] == (5.105, "standard")
+    assert values(quarter)["clearance_normal"] == (7.144, "standard")
+    fine = dims.holes("screw", {"thread": "M10x1.25", "head": "hex", "length": 12})
+    assert values(fine)["tap_drill"] == (8.8, "standard")
+
+
 # bd_warehouse heatset_nut_parameters.csv, ruthex and CNC Kitchen: m, s, dc.
 MAKERS = """M2 3 3.6 - 3.2; M2 4 3.6 3.2 -; M2.5 4 4.6 - 4.0; M2.5 5.7 4.6 3.9 -;
 M3 5.7 4.6 4.0 4.0; M3 4 4.6 4.0 -; M3 3 4.6 - 4.0; M3 4 5.0 4.4 4.4; M4 8.1 6.3 5.6 5.7;
@@ -115,12 +161,18 @@ def test_what_has_no_source_is_left_out():
     inch = {"thread": "#4-40", "head": "socket", "length": 9.525}
     found = dims.dimensions("screw", inch)
     assert set(found) == {"diameter", "pitch", "length"}
-    assert found["pitch"].value == 0.635 and dims.holes("screw", inch) == {}
+    assert found["pitch"].value == 0.635
+    holes = dims.holes("screw", inch)
+    assert set(holes) == {f"clearance_{n}" for n in ("close", "normal", "loose")} | {"tap_drill"}
+    assert dims.unsourced("screw", inch, holes) == (
+        "No sourced size for: counterbore. Take it from the maker or measure."
+    )
     thumb = {"thread": "M3", "head": "thumb", "length": 8}
     assert "head_diameter" not in dims.dimensions("screw", thumb)
     assert dims.estimated("screw", thumb) == "head"
     fine = {"thread": "M3x0.35", "head": "socket", "length": 8}
-    assert "tap_drill" not in dims.holes("screw", fine)
+    holes = dims.holes("screw", fine)
+    assert "tap_drill" not in holes and "tap drill" in dims.unsourced("screw", fine, holes)
     assert "drive_size" not in dims.dimensions(
         "screw", {**thumb, "head": "socket", "drive": "torx"}
     )
@@ -239,6 +291,16 @@ def test_every_shape_makes_one_closed_solid(tmp_path):
         assert read_step(hardware_step.step(drawn, "x"), tmp_path)[0] == 1, (category, spec)
 
 
+async def test_what_a_first_look_up_tries(client, member):  # noqa: F811
+    key = await mint(member, "library")
+    r = await client.get(LIB, params={"q": "608"}, headers=key)
+    offered = r.json()["suggested"][0]
+    assert offered["spec"]["code"] == "608" and offered["holes"]["seat_diameter"]["value"] == 22
+    assert offered["seat"].startswith("z=0 is the outer face")
+    r = await client.get(LIB, params={"category": "insert", "thread": "M3"}, headers=key)
+    assert r.json()["suggested"][0]["spec"]["length"] == 5.7 and r.json()["hint"] is None
+
+
 M3 = {"category": "screw", "head": "socket", "thread": "M3", "length": 8}
 
 
@@ -263,8 +325,8 @@ async def test_one_lookup_with_a_read_only_key(client, member, tmp_path):  # noq
         assert read_step(r.content, tmp_path)[0] == 1
     r = await client.get(f"{LIB}/shape.stl", params={"spec": "m3x5.7 insert"}, headers=key)
     assert r.status_code == 200, r.text
-    r = await client.get(LIB, params={"category": "insert", "thread": "M3"}, headers=key)
-    assert "insert m3" in r.json()["hint"]
+    r = await client.get(LIB, params={"category": "screw", "thread": "M3"}, headers=key)
+    assert "m3x8 shcs" in r.json()["hint"]
     r = await client.get(f"{LIB}/shape.stl", params={"spec": "screw"}, headers=key)
     assert r.status_code == 422, r.text
     r = await client.get(f"{LIB}/shape.obj", params={"spec": "m3 nut"}, headers=key)
@@ -285,7 +347,8 @@ async def test_filters_and_mine(client, member):  # noqa: F811
     r = await client.get(LIB, params={"mine": True}, headers=both)
     assert [i["id"] for i in r.json()["items"]] == [short]
     r = await client.get(LIB, params={"mine": True}, headers=await mint(member, "library"))
-    assert r.status_code == 403 and r.json()["code"] == "missing_scope"
+    assert r.status_code == 200 and r.json()["total"] == 4, r.text
+    assert "inventory scope" in r.json()["hint"]
 
 
 async def test_get_hardware(app, client, member):  # noqa: F811
@@ -306,8 +369,7 @@ async def test_get_hardware(app, client, member):  # noqa: F811
             r = await client.get(path, headers=await mint(member, "library"))
             assert r.status_code == 200 and r.content.startswith(b"ISO-10303"), r.text
         out, error = await call(mcp, "find_hardware", q="m3 nut", mine=True)
-        assert error["code"] == "missing_scope"
-    assert quote(" ") == "%20"
+        assert error is None and "inventory scope" in out["note"] and "total" in out
 
 
 async def test_a_guide_item_may_give_a_spec(app, client, member):  # noqa: F811
@@ -323,3 +385,33 @@ async def test_a_guide_item_may_give_a_spec(app, client, member):  # noqa: F811
         assert error is None, error
         out, _ = await call(mcp, "find_hardware", q="m3x8")
         assert out["total"] == 1 and out["items"][0]["name"] == "Screw, socket head, M3 x 8"
+
+    # a write that fails adds nothing: one transaction
+    item = {"id": "n", "spec": "m4 nut", "quantity": 1}
+    bad = {"id": "o", "name": "Glue", "quantity": 1, "source_id": 9}
+    bad["hardware_id"] = 999999
+    ops = [{"op": "replace_items", "items": [item, bad]}]
+    r = await client.patch(
+        f"/api/ext/v2/library/versions/{version}/guide",
+        json={"operations": ops},
+        headers=both | {"If-Match": '"v1"'},
+    )
+    assert r.status_code >= 400, r.text
+    r = await client.get(LIB, params={"q": "m4 nut"}, headers=both)
+    assert r.json()["total"] == 0, r.text
+    r = await client.put(
+        f"/api/ext/v2/library/versions/{version}/guide",
+        json={"items": [item, bad]},
+        headers=both | {"If-Match": '"v1"'},
+    )
+    assert r.status_code >= 400, r.text
+    r = await client.get(LIB, params={"q": "m4 nut"}, headers=both)
+    assert r.json()["total"] == 0, r.text
+    r = await client.put(
+        f"/api/ext/v2/library/versions/{version}/guide",
+        json={"items": [item]},
+        headers=both | {"If-Match": '"v1"'},
+    )
+    assert r.status_code == 200, r.text
+    r = await client.get(LIB, params={"q": "m4 nut"}, headers=both)
+    assert r.json()["total"] == 1, r.text

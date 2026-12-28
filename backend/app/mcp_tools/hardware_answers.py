@@ -67,11 +67,13 @@ def _part(found: Any, asked: Any, links: Links) -> dict:
         out["note"] = note
     out["dimensions"] = _sizes(found.dimensions)
     out["holes"] = _sizes(found.holes)
+    if found.holes_note:
+        out["holes_note"] = found.holes_note
     if found.shape is not None:
         part = entry_id
         if part is None:
             part = json.dumps(spec, ensure_ascii=False, separators=(",", ":"))
-        out["seat"] = hardware_dimensions.seat(category, spec)
+        out["seat"] = found.seat
         out["cad"] = links.cad(part)
         if proportion := hardware_dimensions.estimated(category, spec):
             out["cad"]["estimated"] = f"{proportion}: drawn by proportion, not a standard"
@@ -104,7 +106,8 @@ async def _find(db: AsyncSession, asked: int | str | dict) -> list[Any] | dict:
             # A typed size the catalogue holds: exactly that entry.
             if (entry := await hardware.entry_of(db, asked)) is not None:
                 return [entry]
-            out: dict[str, Any] = {"error": "not a certain size: say all of it, as 'm3x8 shcs'"}
+            said = "say all of it, as 'm3x8 shcs', 'm3 nut', '608' or 'magnet 6x3'"
+            out: dict[str, Any] = {"error": f"not a certain size: {said}"}
             if understood:
                 out["understood"] = understood
             if page.items:
