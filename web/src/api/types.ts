@@ -1343,7 +1343,14 @@ export type AppEvent =
   | OrcaSlicerFileReturnedEvent
   | OrcaSlicerSessionStartedEvent
   | OrcaSlicerSessionUpdatedEvent
-  | OrcaSlicerPrintersChangedEvent;
+  | OrcaSlicerPrintersChangedEvent
+  | GuideProgressEvent;
+
+/** The signed-in user's own guide ticks changed (another device). */
+export interface GuideProgressEvent {
+  type: "guide.progress";
+  revision_id: number;
+}
 
 // -- imports (backend/app/schemas/imports.py, app/models/enums.py) --------
 
@@ -3481,6 +3488,10 @@ export interface GuideWarning {
   message: string;
   where: { section?: string; step?: string; action?: string; part?: string; item?: string };
 }
+export type GuideTickKind = "step" | "part" | "item" | "tool";
+/** The signed-in user's ticks, ids by kind. */
+export type GuideProgress = Record<GuideTickKind, string[]>;
+
 export interface GuideOut extends Omit<GuideIn, "parts" | "items"> {
   version: number;
   revision_id: number;

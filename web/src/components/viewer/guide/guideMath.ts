@@ -3,8 +3,8 @@
  * assembly frame (Z up). References to components or placements the assembly
  * doesn't have are ignored.
  *
- * Visibility: a placement shows from the first action that adds or moves it.
- * A component no action names is there from the start. At an action, named
+ * Visibility: a placement shows from the first action that adds or moves it; one
+ * no action names is there from the start, as "fitted". At an action, named
  * placements are "new", earlier ones "fitted", later ones "hidden".
  */
 import type { GuideAction, GuideOut, GuideSection, GuideStep, GuideVector } from "@/api/types";
@@ -56,11 +56,11 @@ export function flattenGuide(guide: Pick<GuideOut, "sections"> | null | undefine
 }
 
 export function actionFrame(components: GuideComponent[], actions: FlatAction[], index: number): ActionFrame {
-  const counts = new Map(components.map((c) => [c.id, c.placements?.length || 1]));
+  // "fitted" until some action names the placement.
   const frame: ActionFrame = new Map(
-    components.map((c) => [c.id, Array.from({ length: counts.get(c.id)! }, () => ({ phase: "hidden", path: HOME }))]),
+    components.map((c) => [c.id, Array.from({ length: c.placements?.length || 1 }, () => ({ phase: "fitted", path: HOME }))]),
   );
-  const named = new Set<string>();
+  const named = new Set<PlacementMotion>();
 
   actions.forEach(({ action }, i) => {
     // Adds first, so a move of the same placement decides its path.
@@ -71,21 +71,20 @@ export function actionFrame(components: GuideComponent[], actions: FlatAction[],
       for (const p of ref.placements ?? slots.keys()) {
         const slot = slots[p];
         if (!slot) continue;
-        named.add(ref.component);
+        const first = !named.has(slot);
+        named.add(slot);
         if (i < index) {
           slot.phase = "fitted";
           if (path?.length) slot.path = [path[path.length - 1]];
         } else if (i === index) {
           slot.phase = "new";
           if (path?.length) slot.path = path;
+        } else if (first) {
+          slot.phase = "hidden";
         }
       }
     }
   });
-
-  for (const [id, slots] of frame) {
-    if (!named.has(id)) for (const slot of slots) slot.phase = "fitted";
-  }
   return frame;
 }
 

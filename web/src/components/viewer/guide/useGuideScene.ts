@@ -1,6 +1,6 @@
 /** The assembly view state with guide playback laid over it: which copies show,
  * and what the scene needs to move and tint them. */
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 
 import type { GuideCamera } from "@/api/types";
 import type { AssemblyViewState } from "@/components/viewer/assembly/useAssemblyView";
@@ -32,6 +32,7 @@ export function useGuideScene(
   playback: GuidePlayback,
   { actionId, playing, run, selected }: PlaybackSnapshot,
 ): AssemblyViewState | null {
+  useEffect(() => playback.setActions(actions), [playback, actions]);
   const index = actions.findIndex((a) => a.action.id === actionId);
   const components = assembly?.doc.components;
   const frame = useMemo(
@@ -62,8 +63,9 @@ export function useGuideScene(
   const camera = index >= 0 ? (actions[index].action.camera ?? null) : null;
   const scene = useMemo(() => {
     if (!model) return null;
-    // The camera works with or without a guide on stage.
-    if (!frame) return { ...model, playback };
+    const marked = selected.length ? new Set([...model.selected, ...selected]) : model.selected;
+    // Camera and selection work with or without a guide on stage.
+    if (!frame) return { ...model, selected: marked, playback };
     const guide: GuideScene = {
       actions,
       playing,
@@ -73,7 +75,6 @@ export function useGuideScene(
       duration: actionDuration(frame),
       bounds: visibleBounds(model.instances, model.shift, frame),
     };
-    const marked = selected === null ? model.selected : new Set([...model.selected, selected]);
     return { ...model, selected: marked, playback, guide };
   }, [frame, model, playback, actions, playing, run, camera, motions, selected]);
 

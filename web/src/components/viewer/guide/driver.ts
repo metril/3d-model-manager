@@ -32,6 +32,8 @@ interface Flight {
 function createFlightState() {
   return {
     wanted: null as GuideCamera | null,
+    /** When the wait for the new parts to load began. */
+    waiting: null as number | null,
     flight: null as Flight | null,
     turn: new THREE.Quaternion(),
     step: new THREE.Quaternion(),
@@ -150,6 +152,18 @@ export function createGuideDriver(
       get().camera.up.set(0, 1, 0);
     }
 
+  /** A part being fitted has not loaded yet: don't play it unseen. */
+  function loading(now: number): boolean {
+    const motions = model.guide?.motions;
+    const empty = frame.current?.children.some(
+      (child) => motions?.get(Number(child.name))?.phase === "new" && child.children.length === 0,
+    );
+    if (!empty) state.waiting = null;
+    else state.waiting ??= now;
+    // A part that failed never arrives.
+    return state.waiting !== null && now - state.waiting < 5000;
+  }
+
   const camera = {
     getPose() {
       const group = frame.current;
@@ -183,12 +197,15 @@ export function createGuideDriver(
     frame() {
       const current = model.guide;
       const now = performance.now();
-      if (current) {
-        playback.tick(now, current.duration);
-        apply();
-      }
       if (state.wanted && launch(state.wanted)) state.wanted = null;
       fly(now);
+      // Until React has caught up with a new run, the scene is the old action's.
+      if (current && current.run === playback.getSnapshot().run) {
+        // The camera arrives first, then the parts move.
+        if (state.wanted || state.flight || loading(now)) playback.hold();
+        else playback.tick(now, current.duration);
+        apply();
+      }
       if ((current && playback.getSnapshot().playing) || state.flight) get().invalidate();
     },
   };

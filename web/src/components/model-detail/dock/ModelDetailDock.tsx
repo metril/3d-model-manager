@@ -100,7 +100,8 @@ export function ModelDetailDock({ onApi }: { onApi?: (api: DockviewApi | null) =
         try {
           api.fromJSON(saved.layout);
           restored = true;
-          for (const id of saved.unseen) addPanelAtDefault(api, id);
+          // A panel new to this layout joins without taking over the open tab.
+          for (const id of saved.unseen) addPanelAtDefault(api, id, { inactive: true });
         } catch {
           restored = false;
         }

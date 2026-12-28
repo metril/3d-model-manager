@@ -295,6 +295,8 @@ export interface ViewerStageProps {
   /** Set while the saved assembly is shown: it supplies the parts and hides
    * the controls that act on single files. */
   assembly?: AssemblyViewState | null;
+  /** The host places the guide's playback bar itself. */
+  externalPlayback?: boolean;
   /** Shows the "New window" / "Parts in windows" pop-out buttons (now inside
    * `ViewerMorePanel`). False in the `window` variant -- you're already in a
    * pop-out, so re-popping is noise. */
@@ -438,6 +440,7 @@ export function ViewerStage({
   plateInfo: filePlateInfo = null,
   canPrint = false,
   assembly = null,
+  externalPlayback = false,
 }: ViewerStageProps) {
   const { t } = useTranslation();
   const plateInfo = assembly ? null : filePlateInfo;
@@ -725,7 +728,7 @@ export function ViewerStage({
           <div className="pointer-events-none absolute inset-x-0 top-11 flex justify-center px-2">
             {/* The guide places the parts itself: the view controls would be dead. */}
             {assembly.scene.guide && assembly.scene.playback ? (
-              <PlaybackBar playback={assembly.scene.playback} actions={assembly.scene.guide.actions} />
+              !externalPlayback && <PlaybackBar playback={assembly.scene.playback} actions={assembly.scene.guide.actions} />
             ) : (
               <AssemblyControls state={assembly} />
             )}

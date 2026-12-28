@@ -234,7 +234,7 @@ export function GltfPart({
       ownedMaterialsOf(mesh).forEach((material) => {
         const std = material as THREE.MeshStandardMaterial;
         const source = material.userData.__source as THREE.MeshStandardMaterial | undefined;
-        applyColorOverride(std, source, fitted && !highlight ? FITTED : color);
+        applyColorOverride(std, source, highlight ? color : fitted ? FITTED : (glow ?? color));
         std.wireframe = shading === "wireframe";
         if (shading === "xray") {
           material.transparent = true;
@@ -252,7 +252,7 @@ export function GltfPart({
           const lit = highlight ? HIGHLIGHT : glow;
           if (lit) std.emissive.set(lit);
           else if (source?.emissive) std.emissive.copy(source.emissive);
-          std.emissiveIntensity = lit ? 0.6 : (source?.emissiveIntensity ?? 1);
+          std.emissiveIntensity = lit ? (highlight ? 0.6 : 0.25) : (source?.emissiveIntensity ?? 1);
         }
       });
     });

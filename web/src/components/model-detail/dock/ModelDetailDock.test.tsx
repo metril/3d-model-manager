@@ -24,6 +24,8 @@ vi.mock("@/components/model-detail/cards/RevisionsCard", () => ({ RevisionsCard:
 vi.mock("@/components/model-detail/cards/NotesCard", () => ({ NotesCard: stub("card-notes") }));
 vi.mock("@/components/model-detail/cards/PrintTipsCard", () => ({ PrintTipsCard: stub("card-tips") }));
 vi.mock("@/components/model-detail/cards/SpecsCard", () => ({ SpecsCard: stub("card-specs") }));
+vi.mock("@/components/model-detail/cards/AssemblyGuideCard", () => ({ AssemblyGuideCard: stub("card-guide") }));
+vi.mock("@/components/model-detail/cards/BillOfMaterialsCard", () => ({ BillOfMaterialsCard: stub("card-bom") }));
 
 const value = {
   model: { id: 1, slug: "m", name: "M" } as ModelDetail,
@@ -128,7 +130,7 @@ describe("StackedPanels (<900px fallback)", () => {
     const ids = Array.from(document.querySelectorAll("[data-testid^='card-']")).map((el) => el.getAttribute("data-testid"));
     expect(ids).toEqual([
       "card-studio", "card-description", "card-tags-links", "card-related",
-      "card-gcode", "card-history", "card-files", "card-revisions", "card-notes", "card-tips", "card-specs",
+      "card-gcode", "card-history", "card-files", "card-revisions", "card-notes", "card-tips", "card-specs", "card-guide", "card-bom",
     ]);
   });
 });

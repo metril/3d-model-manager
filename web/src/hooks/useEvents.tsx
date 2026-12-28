@@ -11,6 +11,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { api } from "@/api/client";
+import { progressKey } from "@/api/guides";
 import type { AppEvent } from "@/api/types";
 import i18n from "@/i18n";
 import { goToModel } from "@/components/orcaslicer/orcaslicerNav";
@@ -31,7 +32,7 @@ export const RECONNECT_MAX_MS = 30_000;
 /** Everything the stream keeps fresh; refetched after a re-open. */
 const RESYNC_KEYS = [
   "queue", "jobs", "models", "printers", "print-jobs",
-  "archives", "spools", "imports", "scan", "revisions", "slice-job", "orcaslicer",
+  "archives", "spools", "imports", "scan", "revisions", "slice-job", "orcaslicer", "guide-progress",
 ];
 
 export function EventsProvider({ children }: { children: ReactNode }) {
@@ -131,6 +132,14 @@ export function EventsProvider({ children }: { children: ReactNode }) {
           void queryClient.invalidateQueries({ queryKey: ["orcaslicer", "printers"] });
           void queryClient.invalidateQueries({ queryKey: ["orcaslicer", "connection"] });
           void queryClient.invalidateQueries({ queryKey: ["printers"] });
+          return;
+        }
+
+        // Ticks made on another device. While ours are still saving, their own
+        // settling refetches.
+        if (parsed.type === "guide.progress") {
+          const key = progressKey(parsed.revision_id);
+          if (!queryClient.isMutating({ mutationKey: key })) void queryClient.invalidateQueries({ queryKey: key });
           return;
         }
 

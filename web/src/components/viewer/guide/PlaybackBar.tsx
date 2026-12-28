@@ -5,10 +5,20 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import type { FlatAction } from "@/components/viewer/guide/guideMath";
 import type { GuidePlayback } from "@/components/viewer/guide/playback";
+import { cn } from "@/lib/utils";
 
 /** Play, step through and scrub the actions of the current step. Every piece
- * keeps its size, so no state moves anything. */
-export function PlaybackBar({ playback, actions }: { playback: GuidePlayback; actions: FlatAction[] }) {
+ * keeps its size, so no state moves anything. `large`: touch-sized, scrubber on
+ * its own row, no close button (the full page). */
+export function PlaybackBar({
+  playback,
+  actions,
+  large = false,
+}: {
+  playback: GuidePlayback;
+  actions: FlatAction[];
+  large?: boolean;
+}) {
   const { t } = useTranslation();
   const { actionId, playing } = useSyncExternalStore(playback.subscribe, playback.getSnapshot);
   const current = actions.find((a) => a.action.id === actionId);
@@ -49,7 +59,16 @@ export function PlaybackBar({ playback, actions }: { playback: GuidePlayback; ac
   }
 
   const button = (label: string, icon: React.ReactNode, onClick: () => void, disabled = false) => (
-    <Button type="button" variant="outline" size="icon-sm" aria-label={label} title={label} disabled={disabled} onClick={onClick}>
+    <Button
+      type="button"
+      variant="outline"
+      size="icon-sm"
+      className={large ? "h-11 w-full min-w-0 flex-1" : undefined}
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+    >
       {icon}
     </Button>
   );
@@ -59,10 +78,13 @@ export function PlaybackBar({ playback, actions }: { playback: GuidePlayback; ac
   return (
     <div
       data-testid="playback-bar"
-      className="pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-lg border border-border bg-card/95 px-2 py-1 text-xs shadow-sm backdrop-blur-sm"
+      className={cn(
+        "pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-lg border border-border bg-card/95 px-2 py-1 text-xs shadow-sm backdrop-blur-sm",
+        large && "w-full",
+      )}
       onKeyDown={(event) => event.stopPropagation()}
     >
-      <div className="flex items-center gap-1">
+      <div className={cn("flex items-center gap-1", large && "min-w-0 flex-1")}>
         {button(t("viewer.guide.previous"), <ChevronLeftIcon />, () => playback.show(previous.action.id), !previous)}
         {playing
           ? button(t("viewer.guide.pause"), <PauseIcon />, playback.pause)
@@ -77,7 +99,10 @@ export function PlaybackBar({ playback, actions }: { playback: GuidePlayback; ac
         aria-label={t("viewer.guide.scrub")}
         aria-valuemin={0}
         aria-valuemax={inStep.length}
-        className="flex h-7 w-40 cursor-pointer touch-none items-center gap-0.5 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50 max-sm:w-28"
+        className={cn(
+          "flex cursor-pointer touch-none items-center gap-0.5 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+          large ? "-order-1 h-9 w-full" : "h-7 w-40 max-sm:w-28",
+        )}
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture?.(event.pointerId);
           scrub(event);
@@ -93,10 +118,10 @@ export function PlaybackBar({ playback, actions }: { playback: GuidePlayback; ac
           </span>
         ))}
       </div>
-      <span className="w-24 text-center tabular-nums" aria-live="polite">
+      <span className={cn("text-center tabular-nums", large ? "w-20" : "w-24")} aria-live="polite">
         {t("viewer.guide.action", { n: at + 1, total: inStep.length })}
       </span>
-      {button(t("viewer.guide.close"), <XIcon />, playback.stop)}
+      {!large && button(t("viewer.guide.close"), <XIcon />, playback.stop)}
     </div>
   );
 }

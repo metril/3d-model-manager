@@ -141,7 +141,7 @@ function StudioWorkspace(props: React.ComponentProps<typeof Workspace>) {
   const context = { model: props.model, studio: props } as unknown as ModelDetailContextValue;
   return (
     <ModelDetailProvider value={context}>
-      <ViewerStateProvider>
+      <ViewerStateProvider model={props.model} glbable={props.glbable} onShow={props.onSelectSaved}>
         <Workspace {...props} />
       </ViewerStateProvider>
     </ModelDetailProvider>

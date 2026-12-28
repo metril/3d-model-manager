@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest";
 
+import { action, guide } from "./fixtures.test-util";
+import { flattenGuide } from "./guideMath";
 import { createGuidePlayback } from "./playback";
 
 it("plays one action and stops at its end", () => {
@@ -47,4 +49,19 @@ it("jumps to the end with reduced motion", () => {
   playback.show("a");
   expect(playback.getProgress()).toBe(1);
   expect(playback.getSnapshot().playing).toBe(false);
+});
+
+it("plays on to the end of the step, then starts the step again", () => {
+  const playback = createGuidePlayback(() => false);
+  playback.setActions(flattenGuide(guide([action("a"), action("b")], [action("c")])));
+  playback.show("a");
+  const finish = (from: number) => {
+    for (let t = from; t < from + 2000; t += 200) playback.tick(t, 1);
+  };
+  finish(0);
+  expect(playback.getSnapshot()).toMatchObject({ actionId: "b", playing: true, run: 2 });
+  finish(5000);
+  expect(playback.getSnapshot()).toMatchObject({ actionId: "b", playing: false });
+  playback.play();
+  expect(playback.getSnapshot()).toMatchObject({ actionId: "a", playing: true });
 });

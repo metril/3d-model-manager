@@ -1,6 +1,8 @@
 import type { ComponentType } from "react";
 import type { IDockviewPanelProps } from "dockview-react";
 
+import { AssemblyGuideCard } from "@/components/model-detail/cards/AssemblyGuideCard";
+import { BillOfMaterialsCard } from "@/components/model-detail/cards/BillOfMaterialsCard";
 import { RelatedModels } from "@/components/model-detail/RelatedModels";
 import { StudioWorkspace } from "@/components/model-detail/StudioWorkspace";
 import { DescriptionCard } from "@/components/model-detail/cards/DescriptionCard";
@@ -83,6 +85,13 @@ function SpecsContent() {
   return <SpecsCard model={useModelDetail().model} />;
 }
 
+function AssemblyGuideContent() {
+  return <AssemblyGuideCard model={useModelDetail().model} />;
+}
+function BillOfMaterialsContent() {
+  return <BillOfMaterialsCard model={useModelDetail().model} />;
+}
+
 const CONTENT: Record<PanelId, ComponentType<{ fill?: boolean }>> = {
   viewer: ViewerContent,
   description: DescriptionContent,
@@ -95,6 +104,8 @@ const CONTENT: Record<PanelId, ComponentType<{ fill?: boolean }>> = {
   notes: NotesContent,
   printTips: PrintTipsContent,
   specs: SpecsContent,
+  assemblyGuide: AssemblyGuideContent,
+  billOfMaterials: BillOfMaterialsContent,
 };
 
 /** Bare panel body for `id`; also used directly by the stacked (<900px) fallback. */

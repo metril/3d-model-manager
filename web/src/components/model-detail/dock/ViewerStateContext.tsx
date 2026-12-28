@@ -7,17 +7,28 @@ import { useAssembly } from "@/api/assemblies";
 import { useGuide } from "@/api/guides";
 import { useAssemblyView } from "@/components/viewer/assembly/useAssemblyView";
 import { flattenGuide } from "@/components/viewer/guide/guideMath";
+import type { FileOut, ModelDetail } from "@/api/types";
 import { createGuidePlayback } from "@/components/viewer/guide/playback";
 import { useGuideScene } from "@/components/viewer/guide/useGuideScene";
-import { useModelDetail } from "./ModelDetailContext";
 import { ViewerStateContext } from "./viewerState";
 
-export function ViewerStateProvider({ children }: { children: React.ReactNode }) {
-  const { model, studio } = useModelDetail();
+export function ViewerStateProvider({
+  model,
+  glbable,
+  onShow,
+  children,
+}: {
+  model: ModelDetail;
+  /** The files the viewer can draw. */
+  glbable: FileOut[];
+  /** Brings the saved assembly on stage. */
+  onShow?: () => void;
+  children: React.ReactNode;
+}) {
   const revisionId = model.current_revision?.id;
   const saved = useAssembly(revisionId);
   // Another model or file set starts afresh.
-  const resetKey = `${model.id}:${studio.glbable.map((file) => file.id).join(",")}`;
+  const resetKey = `${model.id}:${glbable.map((file) => file.id).join(",")}`;
   const base = useAssemblyView(saved.data, model.current_revision?.files ?? [], undefined, resetKey);
 
   const [playback] = useState(createGuidePlayback);
@@ -30,9 +41,9 @@ export function ViewerStateProvider({ children }: { children: React.ReactNode })
 
   // Playing an action brings the saved assembly on stage.
   useEffect(() => {
-    playback.setOnShow(studio.onSelectSaved);
+    playback.setOnShow(onShow ?? null);
     return () => playback.setOnShow(null);
-  }, [playback, studio.onSelectSaved]);
+  }, [playback, onShow]);
   useEffect(() => {
     return () => {
       playback.stop();

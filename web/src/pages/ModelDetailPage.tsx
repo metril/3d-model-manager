@@ -102,7 +102,7 @@ export function ModelDetailPage() {
           }
         />
         <ArchivedBanner model={model} />
-        <ViewerStateProvider>{docked ? <ModelDetailDock onApi={setDockApi} /> : <StackedPanels />}</ViewerStateProvider>
+        <ViewerStateProvider model={model} glbable={studio.glbable} onShow={studio.onSelectSaved}>{docked ? <ModelDetailDock onApi={setDockApi} /> : <StackedPanels />}</ViewerStateProvider>
       </div>
     </ModelDetailProvider>
   );

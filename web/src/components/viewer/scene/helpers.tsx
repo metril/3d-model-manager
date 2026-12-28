@@ -10,6 +10,7 @@ import { useEffect } from "react";
 import * as THREE from "three";
 import { useFrame, useThree } from "@react-three/fiber";
 import type { ViewerApi } from "@/components/viewer/tools";
+import { isShown } from "@/components/viewer/isShown";
 
 /** The minimal shape this module needs from `useThree`'s `controls` --
  * drei's `OrbitControls` (a `three-stdlib` `OrbitControls` under a
@@ -93,11 +94,6 @@ export function CaptureBridge({
   }, [apiRef, overlayRef, gl, advance, invalidate]);
 
   return null;
-}
-
-function isShown(object: THREE.Object3D | null): boolean {
-  for (let o = object; o; o = o.parent) if (!o.visible) return false;
-  return true;
 }
 
 /**

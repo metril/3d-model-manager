@@ -56,8 +56,9 @@ describe("visibility", () => {
 
   it("handles placement subsets", () => {
     expect(of(2, 0, "cover", 1).phase).toBe("new");
-    // Never named, but its component is: not there.
-    expect(of(3, 0, "cover", 0).phase).toBe("hidden");
+    // Never named, though its component is: there from the start.
+    for (let i = 0; i < actions.length; i++) expect(of(i, 0, "cover", 0).phase).toBe("fitted");
+    expect(of(0, 0, "cover", 1).phase).toBe("hidden");
     expect(of(3, 0, "cover", 1).phase).toBe("fitted");
   });
 
@@ -120,9 +121,9 @@ it("bounds what shows, over the whole motion, in assembly coordinates", () => {
   const shift: [number, number, number] = [-5, 0, 10];
   const instances = [
     { componentId: "bar", index: 0, box },
-    { componentId: "cover", index: 0, box: { min: box.min, max: [500, 500, 500] as [number, number, number] } },
+    { componentId: "cover", index: 1, box: { min: box.min, max: [500, 500, 500] as [number, number, number] } },
   ];
-  // bar moves from z+40 to x+5.5; cover's placement 0 is hidden.
+  // bar moves from z+40 to x+5.5; cover's placement 1 is hidden.
   expect(visibleBounds(instances, shift, actionFrame(components, actions, 1))).toEqual({
     min: [0, 0, 0],
     max: [15.5, 20, 70],
