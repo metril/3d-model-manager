@@ -16,7 +16,6 @@ from sqlalchemy import select
 
 from app.models import HardwareImport, HardwareStock
 from app.services.hardware_import import files as pack_files
-from app.services.hardware_import.kinds import app_kinds
 from tests.assembly_helpers import BASE
 from tests.test_mcp import app, call, connect  # noqa: F401  (fixtures)
 

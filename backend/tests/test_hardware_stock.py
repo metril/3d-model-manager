@@ -3,14 +3,19 @@
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import json
 from decimal import Decimal
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.inventory import StorageLocation
 from app.services import hardware_match as match
+from app.services import hardware_stock
+from app.services.library import OpError
 from tests.test_guides import ASSEMBLY, env, guide, rds  # noqa: F401  (fixtures)
 from tests.test_hardware import mint
 from tests.test_mcp import app, call, connect  # noqa: F401  (fixtures)
@@ -210,7 +215,12 @@ async def test_to_buy_cost_finish_and_undo(env):
     rows = list(csv.DictReader(io.StringIO(r.content.decode("utf-8-sig"))))
     assert [(x["name"], x["to buy"]) for x in rows] == [("'=Tape", "1.5")]
 
-    body = {"build": None, "copies": 1, "take": [{"stock_id": two, "quantity": 5}]}
+    body = {
+        "build": None,
+        "started_at": None,
+        "copies": 1,
+        "take": [{"stock_id": two, "quantity": 5}],
+    }
     r = await env.session.post(f"{url}/finish", json=body)
     assert (r.status_code, r.json()["code"]) == (409, "not_enough"), r.text
     assert r.json()["items"][0]["have"] == 4
@@ -314,3 +324,140 @@ async def test_a_typed_size_is_stocked(env, app):
         entry = {"text": "608 bearing", "add": 4}
         out, error = await call(client, "save_hardware_stock", stock={"entries": [entry]})
         assert error is None and out["results"][0]["total"] == 4, (out, error)
+
+
+async def test_finishing_at_the_same_moment(env):
+    """Real requests side by side, each on its own database connection."""
+    url, plain, _, ruthex = await _setup(env)
+    (saved,) = await _save(env, {"hardware_id": plain, "source_id": ruthex, "quantity": 6})
+    stock = saved["stock_id"]
+
+    async def left() -> list:
+        return [p["quantity"] for i in (await _page(env))["items"] for p in i["parts"]]
+
+    async def together(*bodies: dict) -> list:
+        sent = (env.session.post(f"{url}/finish", json=b) for b in bodies)
+        return await asyncio.gather(*sent)
+
+    def body(amount: int | None, **extra) -> dict:
+        take = [] if amount is None else [{"stock_id": stock, "quantity": amount}]
+        return {"build": None, "started_at": None, "copies": 1, "take": take} | extra
+
+    (empty,) = await together(body(None))
+    assert (empty.status_code, empty.json()["code"]) == (409, "empty_build"), empty.text
+    assert await left() == [6]
+
+    same = await together(*[body(4)] * 5)  # one finish, sent five times
+    assert [r.status_code for r in same] == [200] * 5, [r.text for r in same]
+    assert len({r.text for r in same}) == 1
+    assert await left() == [2]
+    (other,) = await together(body(1))  # the same build, asking something else
+    assert (other.status_code, other.json()["code"]) == (409, "build_changed"), other.text
+
+    # two different finishes of what is shown now, only one of which fits
+    now = (await env.session.get(url)).json()
+    seen = {"started_at": now["started_at"]}
+    two = await together(body(2, **seen), body(1, **seen))
+    assert sorted(r.status_code for r in two) == [200, 409], [r.text for r in two]
+    taken = next(r for r in two if r.status_code == 200).json()["used"][0]["quantity"]
+    assert await left() == [2 - taken]
+
+
+async def test_two_models_cannot_take_below_zero(env, db_session):
+    """One person's stock, asked for by two builds under different locks."""
+    _, plain, _, ruthex = await _setup(env)
+    (saved,) = await _save(env, {"hardware_id": plain, "source_id": ruthex, "quantity": 5})
+    owner = (await _page(env))["items"][0]["owner"]["id"]
+    engine = db_session.bind
+
+    async def one() -> str:
+        async with AsyncSession(engine) as db:
+            try:
+                await hardware_stock.take(db, owner, [(None, saved["stock_id"], Decimal(3))])
+                await asyncio.sleep(0.2)
+                await db.commit()
+                return "taken"
+            except OpError as exc:
+                return exc.code
+
+    assert sorted(await asyncio.gather(one(), one(), one())) == ["not_enough"] * 2 + ["taken"]
+    assert [p["quantity"] for i in (await _page(env))["items"] for p in i["parts"]] == [2]
+
+
+async def test_an_entry_with_a_maker_can_be_deleted(env, make_user, login_as):
+    (plain,) = await _add(env, _SCREW, brand="ruthex")
+    admin = await login_as(await make_user("admin"))
+    r = await admin.delete(f"/api/hardware/{plain}")
+    assert r.status_code == 204, r.text
+
+
+async def test_a_refused_entry_adds_nothing(env):
+    (plain,) = await _add(env, _SCREW)
+    results = await _save(
+        env,
+        {"hardware_id": plain, "brand": "ruthex", "add": -1},
+        {"spec": _BLACK, "add": -1},
+        {"spec": _SCREW, "brand": "cnc", "add": -1},
+    )
+    assert [r["error"]["code"] for r in results] == ["below_zero"] * 3, results
+    assert await _sources(env, plain) == {}
+    # nothing was added for the spec, so adding it now is new
+    r = await env.session.post("/api/hardware", json={"items": [{"spec": _BLACK}]})
+    assert r.json()["results"][0]["status"] == "added", r.text
+
+
+async def test_a_place_filter_also_holds_the_total_of_all_places(env):
+    (plain,) = await _add(env, _SCREW)
+    place = StorageLocation(name="drawer", name_key="drawer")
+    env.db.add(place)
+    await env.db.commit()
+    drawer = place.id
+    await _save(
+        env,
+        {"hardware_id": plain, "quantity": 3, "location_id": drawer},
+        {"hardware_id": plain, "brand": "ruthex", "quantity": 5},
+    )
+    (there,) = (await _page(env, location_id=drawer))["items"]
+    assert (there["total"], there["total_everywhere"]) == (3, 8)
+    (all_,) = (await _page(env))["items"]
+    assert (all_["total"], all_["total_everywhere"]) == (8, 8)
+
+
+async def test_a_fraction_is_needed_taken_and_bought_as_one_amount(env):
+    (plain,) = await _add(env, _SCREW)
+    assert (await env.put(ASSEMBLY, kind="assembly")).status_code == 200
+    doc = guide()
+    doc["items"] = [{"id": "s", "hardware_id": plain, "quantity": 0.125}]
+    r = await env.session.put(
+        f"/api/revisions/{env.vid}/guide", content=json.dumps(doc), headers={"If-None-Match": "*"}
+    )
+    assert r.status_code == 200, r.text
+    await _save(env, {"hardware_id": plain, "quantity": 1})
+    url = f"/api/revisions/{env.vid}/guide/build"
+    (line,) = (await env.session.get(url)).json()["items"]
+    assert (line["needed"], line["assigned"], line["to_buy"]) == (0.13, 0.13, 0)
+    take = [
+        {"item_id": "s", "stock_id": o["stock_id"], "quantity": o["quantity"]}
+        for o in line["assigned_stock"]
+    ]
+    body = {"build": None, "started_at": None, "copies": 1, "take": take}
+    r = await env.session.post(f"{url}/finish", json=body)
+    assert r.status_code == 200, r.text
+
+
+async def test_adding_a_guide_again_keeps_the_maker_chosen_in_the_project(env):
+    _, plain, black, ruthex = await _setup(env)
+    project = (await env.session.post("/api/projects", json={"name": "p"})).json()["id"]
+    url = f"/api/projects/{project}"
+    body = {"revision_id": env.vid, "copies": 1}
+
+    async def lines() -> list:
+        items = (await env.session.get(url)).json()["items"]
+        return [i for i in items if i["kind"] == "purchased"]
+
+    assert (await env.session.post(f"{url}/items/from-guide", json=body)).status_code == 200
+    first = (await lines())[0]
+    r = await env.session.patch(f"{url}/items/{first['id']}", json={"source_id": ruthex})
+    assert r.status_code == 200, r.text
+    assert (await env.session.post(f"{url}/items/from-guide", json=body)).status_code == 200
+    assert (await lines())[0]["source"]["id"] == ruthex

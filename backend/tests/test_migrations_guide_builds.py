@@ -35,8 +35,19 @@ async def test_up_and_down_with_rows(scratch_db) -> None:
             "insert into file_parts (file_id, name, position) values ($1, 'gear', 0)", file
         )
 
+        await conn.execute(
+            "insert into file_parts (file_id, name, position) "
+            "select $1, 'n', i from generate_series(1, 20000) i",
+            file,
+        )
+        where = "select pg_relation_filenode('files'), pg_relation_filenode('file_parts')"
+        before = await conn.fetchrow(where)
+
         await _run_alembic(sa_url, command.upgrade, _REV)
-        await conn.execute("update file_parts set plate = 2, part_key = 'k'")
+        assert await conn.fetchrow(where) == before  # neither table was rewritten
+        await conn.execute("update file_parts set plate = 2, part_key = 'k', part_print = 'p'")
+        await conn.execute("update file_parts set part_hash = $1", blob)
+        await conn.execute("update files set plate_parts_error = 'e', plate_parts_tries = 1")
         await conn.execute("update files set plate_parts_v = 1")
         add = "insert into guide_builds (model_id, revision_id, user_id) values ($1, $2, $3)"
         await conn.execute(add, model, revision, user)

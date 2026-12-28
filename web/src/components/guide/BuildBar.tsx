@@ -1,11 +1,12 @@
 /** Copies, how far the build is, and what to do with it. */
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 
 import { useAuth } from "@/api/auth";
 import { useBuildActions, useGuideBuild } from "@/api/guideBuild";
 import type { GuideOutline, ModelDetail } from "@/api/types";
-import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { FinishDialog } from "@/components/guide/FinishDialog";
 import { PrintRestDialog } from "@/components/guide/PrintRestDialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,6 +19,7 @@ export function BuildBar({ model, guide }: { model: ModelDetail; guide: GuideOut
   const { setCopies, finish, undo, finished } = useBuildActions(model.id, guide.revision_id);
   const build = query.data;
   const [printing, setPrinting] = useState(false);
+  const [finishing, setFinishing] = useState(false);
 
   const [draft, setDraft] = useState("");
   const [saved] = useChanged(build?.copies ?? null);
@@ -74,26 +76,18 @@ export function BuildBar({ model, guide }: { model: ModelDetail; guide: GuideOut
               {t("guideBuild.printRest")}
             </Button>
           )}
-          <ConfirmDialog
-            trigger={
-              <Button
-                ref={finishButton}
-                type="button"
-                variant="outline"
-                className="w-[110px] aria-disabled:opacity-50"
-                disabled={!build}
-                aria-disabled={empty || undefined}
-                title={empty ? t("guideBuild.empty") : undefined}
-                onClick={(e) => empty && e.preventDefault()}
-              >
-                {t("guideBuild.finish")}
-              </Button>
-            }
-            title={t("guideBuild.finishTitle")}
-            description={t("guideBuild.finishBody")}
-            confirmLabel={t("guideBuild.finish")}
-            onConfirm={finish.send}
-          />
+          <Button
+            ref={finishButton}
+            type="button"
+            variant="outline"
+            className="w-[110px] aria-disabled:opacity-50"
+            disabled={!build}
+            aria-disabled={empty || undefined}
+            title={empty ? t("guideBuild.empty") : undefined}
+            onClick={() => !empty && setFinishing(true)}
+          >
+            {t("guideBuild.finish")}
+          </Button>
         </div>
       </div>
       {/* Always there, so nothing below moves. */}
@@ -109,9 +103,10 @@ export function BuildBar({ model, guide }: { model: ModelDetail; guide: GuideOut
           <span className="truncate">{t("guideBuild.reading")}</span>
         ) : finished !== null && build?.id === null ? (
           <>
-            <span className="truncate">{t("guideBuild.finished")}</span>
+            <span className="truncate">{t(finished.stock ? "guideBuild.finishedStock" : "guideBuild.finished")}</span>
             <Button type="button" variant="link" size="xs" onClick={() => {
-                undo.send(finished);
+                const { stock } = finished;
+                undo.send(finished.id, () => toast.success(t(stock ? "guideBuild.stockBack" : "guideBuild.undone")));
                 // The button goes away.
                 finishButton.current?.focus();
               }}>
@@ -124,6 +119,9 @@ export function BuildBar({ model, guide }: { model: ModelDetail; guide: GuideOut
           <span className="truncate">{t("guideBuild.empty")}</span>
         ) : null}
       </p>
+      {finishing && build && (
+        <FinishDialog guide={guide} build={build} finish={finish} onClose={() => setFinishing(false)} />
+      )}
       {printing && build && (
         <PrintRestDialog model={model} guide={guide} build={build} onClose={() => setPrinting(false)} />
       )}

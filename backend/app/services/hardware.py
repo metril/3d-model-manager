@@ -11,7 +11,15 @@ from typing import Any
 import anyio
 import trimesh
 from fastapi import status
-from sqlalchemy import BigInteger, String, func, literal, select
+from sqlalchemy import (
+    BigInteger,
+    String,
+    and_,
+    func,
+    literal,
+    or_,
+    select,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -212,8 +220,9 @@ def _cad(
     if holder.cad_file_id is None:
         return None
     pose = holder.cad_pose
-    mesh_url = None
+    mesh_url = length = None
     if holder.cad_state == "ready":
+        length = hardware_cad.posed_length(pose)
         mesh_url = f"/api/hardware/{row.id}/cad/mesh?v={pose['blob'][:16]}"
         if holder is not row:
             mesh_url += f"&source_id={holder.id}"
@@ -226,6 +235,7 @@ def _cad(
         pose_sure=bool(pose and pose["sure"]),
         size_differs=bool(pose and pose["size_differs"]),
         mesh_url=mesh_url,
+        length=length,
         by=names.get(holder.cad_by_user_id),
         can_edit=viewer is not None and may_edit(holder, *viewer),
     )
@@ -397,6 +407,12 @@ async def _page(
     order = [HardwareItem.rank, HardwareItem.category, HardwareItem.sort_key, HardwareItem.id]
     if pattern := hardware_search.exact(query):
         order.insert(0, HardwareItem.search.like(pattern, escape="\\").desc())
+    # The entry that is the typed part comes first, whatever words it was said in.
+    built, understood = _suggest(q) if q else ([], {})
+    held = await _by_key(db, built[0]["key"]) if built else None
+    if held is not None and category in (None, held.category) and not kind:
+        where = [or_(and_(*where), HardwareItem.id == held.id)]
+        order.insert(0, (HardwareItem.id == held.id).desc())
     total = await db.scalar(select(func.count()).select_from(HardwareItem).where(*where))
     stmt = select(HardwareItem).where(*where).order_by(*order).offset(start).limit(page_size)
     rows = list(await db.scalars(stmt))
@@ -404,9 +420,8 @@ async def _page(
     if start + len(rows) < total:
         page.next_cursor = str(start + len(rows))
     if q and start == 0:
-        built, understood = _suggest(q)
         for one in built:
-            if await _by_key(db, one["key"]) is None:
+            if held is None:
                 shape = hardware_shapes.shape(one["category"], one["spec"])
                 page.suggested.append(
                     HardwareSuggestion(
@@ -724,36 +739,50 @@ async def update(
         setattr(row, field, value)
     for field, value in _columns(row, row.sources).items():
         setattr(row, field, value)
+    again = []  # drawn files to convert anew
     if "spec" in data:
         for holder in (row, *row.sources):
-            if holder.cad_state == "ready" and holder.cad_pose["by"] == "auto":
-                await _fit_again(db, settings, row, holder)
+            fitted = holder.cad_state == "ready" and holder.cad_pose["by"] == "auto"
+            if fitted and (file := await _fit_again(db, settings, row, holder)):
+                again.append((row.id, file.id, file.blob_hash))
     row.updated_at = func.now()
     try:
         await db.flush()
     except IntegrityError:
         raise _taken() from None
     await db.commit()
+    if again:
+        from app.services import hardware_cad as files  # imports this module
+
+        for args in again:
+            await files.queue(*args)
     await _announce(settings, [hardware_id])
     return await get(db, hardware_id, viewer)
 
 
 async def _fit_again(
     db: AsyncSession, settings: Settings, row: HardwareItem, holder: HardwareItem | HardwareSource
-) -> None:
-    """A new size may sit another way. The mesh is small."""
+) -> HardwareFile | None:
+    """A new size may sit another way. The mesh is small; one that is gone is
+    made again from its file, which is returned to be queued."""
     blob_hash, fmt = holder.cad_pose["blob"], layout.infer_blob_kind_format(holder.cad_name)[1]
     shape = shape_dict(row)
 
+    path = hardware_cad.mesh_path(settings, blob_hash)
+    if not await anyio.to_thread.run_sync(path.is_file):
+        from app.services import hardware_cad as files  # imports this module
+
+        return await files.draw_again(db, holder)
+
     def work() -> dict:
-        path = hardware_cad.mesh_path(settings, blob_hash)
         mesh = trimesh.load(path, force="mesh", process=False)
         return hardware_cad.fit(mesh, shape, fmt) | {"by": "auto", "faces": len(mesh.faces)}
 
     try:
         holder.cad_pose = {**holder.cad_pose, **await anyio.to_thread.run_sync(work)}
-    except OSError:
+    except (OSError, ValueError):  # unreadable: it sits as it did
         logger.warning("could not fit the CAD file of entry %s again", row.id, exc_info=True)
+    return None
 
 
 async def delete(

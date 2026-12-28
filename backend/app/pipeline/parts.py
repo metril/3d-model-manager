@@ -21,7 +21,7 @@ import numpy as np
 import trimesh
 
 from app.models.enums import BlobFormat
-from app.pipeline import convert, meshload, plates3mf, threemf_colour
+from app.pipeline import convert, meshload, plates3mf, sandbox, threemf_colour
 
 MAX_PARTS = 2000
 MAX_TRIANGLES = 10_000_000
@@ -512,6 +512,7 @@ def _step_roots(glb: Path) -> list[_Node]:
     return [n for i in top if (n := build(i, np.eye(4), 0))]
 
 
+@sandbox.bounded
 def extract_parts(
     src: Path, fmt: BlobFormat, work_dir: Path, *, cad_raw: Path | None = None
 ) -> PartsResult:

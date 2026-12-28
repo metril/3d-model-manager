@@ -19,7 +19,6 @@ from dataclasses import dataclass, field
 
 import anyio
 import numpy as np
-import trimesh
 from fastapi import status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -204,9 +203,7 @@ def _drawn_form(entry, holder) -> tuple[dict, int, float] | None:
         pose = holder.cad_pose
         shape = {"cad": pose["blob"], "faces": pose["faces"]}
         shape["pose"] = {k: pose[k] for k in ("unit", "rotation", "seat")}
-        corners = trimesh.bounds.corners(pose["box"])
-        length = float(np.ptp(hardware_cad.posed(corners, shape["pose"])[:, 2]))
-        return shape, pose["faces"], length
+        return shape, pose["faces"], hardware_cad.posed_length(pose)
     if (nominal := hardware.shape_of(entry)) is None:
         return None
     shape = nominal.model_dump(mode="json")

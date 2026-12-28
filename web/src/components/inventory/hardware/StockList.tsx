@@ -1,4 +1,5 @@
 /** Stock, one line per part with its total, opened to a line per maker. */
+import { ROW_LINE } from "@/components/ui/row-line";
 import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { ChevronRightIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -82,7 +83,7 @@ function Entry({ row, all, indent, onOpen }: { row: HardwareStockOut; all: boole
     row.can_edit ? <Amount part={part} name={row.hardware.name} /> : <Count value={part.quantity} />;
   return (
     <>
-      <div role="row" className={cn(columns(all), "min-h-12 py-1.5")}>
+      <div role="row" className={cn(columns(all), ROW_LINE, "min-h-12 py-1.5")}>
         <span role="cell">
           {!single && (
             <Button
@@ -118,7 +119,7 @@ function Entry({ row, all, indent, onOpen }: { row: HardwareStockOut; all: boole
       {open &&
         !single &&
         row.parts.map((part) => (
-          <div role="row" key={part.id} className={cn(columns(all), "min-h-11 py-1 bg-muted/40")}>
+          <div role="row" key={part.id} className={cn(columns(all), ROW_LINE, "min-h-11 py-1 bg-muted/40")}>
             <span role="cell" />
             <span role="cell" className={cn("min-w-0 break-words pl-4", indent && "pl-8")}>
               {makerName(t, part.source)}
@@ -228,14 +229,14 @@ export function StockList({ all }: { all: boolean }) {
             <span role="columnheader" className={WIDE}>{t("hardwarePage.field.updated")}</span>
             {all && <span role="columnheader" className={WIDE}>{t("hardwarePage.field.owner")}</span>}
           </Heading>
-          <div className="divide-y divide-border">
+          <div>
             {grouped
               ? bySize(rows).map(([key, group]) =>
                   group.length === 1 ? (
                     entry(group[0]!, false)
                   ) : (
-                    <div key={key} className="divide-y divide-border">
-                      <div role="row" className={cn(columns(all), "min-h-12 bg-muted py-1.5 font-medium")}>
+                    <div key={key} className="border-b border-border last:border-b-0">
+                      <div role="row" className={cn(columns(all), ROW_LINE, "min-h-12 bg-muted py-1.5 font-medium")}>
                         <span role="cell" />
                         <span role="cell" className="min-w-0 break-words">
                           {sizeName(group[0]!.hardware)}

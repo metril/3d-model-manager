@@ -138,6 +138,7 @@ async def test_upload_download_pose_and_sweep(env, made, rds):
     r = await env.session.get(f"/api/hardware/{hid}")
     cad_ = r.json()["cad"]
     assert cad_["state"] == "ready" and cad_["pose_sure"] and not cad_["size_differs"], cad_
+    assert cad_["length"] == pytest.approx(11, abs=0.2)  # 8 of thread, 3 of head
     mesh = await env.session.get(cad_["mesh_url"])
     assert mesh.status_code == 200 and mesh.content[:4] == b"glTF"
     again = await env.session.get(cad_["mesh_url"], headers={"if-none-match": mesh.headers["etag"]})

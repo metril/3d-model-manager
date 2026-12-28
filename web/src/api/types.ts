@@ -3728,7 +3728,9 @@ export interface HardwareStockOut {
   base_key: string;
   owner: { id: number; name: string };
   can_edit: boolean;
+  /** Of the parts listed: with a place filter, that place's. */
   total: number;
+  total_everywhere: number;
   /** Of the size, in all materials and finishes. */
   size_total: number;
   parts: HardwareStockPart[];

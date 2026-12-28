@@ -189,7 +189,21 @@ def test_other_threads_go_by_proportion():
         r, z = points(build("screw", head="socket", thread=name, length=10).solids[0])
         assert (max(r) * 2, max(z)) == pytest.approx((1.7 * d, d), abs=1e-3)
     r, _ = points(build("screw", head="countersunk", thread="M2", length=6).solids[0])
-    assert max(r) * 2 == pytest.approx(4.4)
+    assert max(r) * 2 == pytest.approx(3.8)
+
+
+# Below M3: ISO 7046-1 (fasten.it din_en_iso_7046_1).
+@pytest.mark.parametrize(
+    "thread, dk, sharp",
+    [("M1.6", 3, 3.6), ("M2", 3.8, 4.4), ("M2.5", 4.7, 5.5),
+     ("M3", 5.54, 6.72), ("M16", 29.92, 35.2), ("1/4-20", 11.875, 13.97)],
+)  # fmt: skip
+def test_a_countersunk_head_is_real_and_seats_flush(thread, dk, sharp):
+    solid = build("screw", head="countersunk", thread=thread, length=20).solids[0]
+    r, z = points(solid)
+    assert max(r) * 2 == pytest.approx(dk, abs=1e-2)
+    rim = min(z for radius, z in zip(r, z, strict=True) if radius == max(r))
+    assert (max(r) - rim) * 2 == pytest.approx(sharp, abs=1e-2)  # the cone, at the seat
 
 
 def _catalogue() -> list[tuple[str, dict]]:

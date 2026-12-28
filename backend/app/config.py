@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     # (the default) means OFF -- see `app.tasks.celery_app`'s conditional
     # `beat_schedule`. Env: `SCAN_INTERVAL` (seconds).
     scan_interval_s: int = Field(default=0, validation_alias=AliasChoices("SCAN_INTERVAL"))
+    # MB of memory one conversion of an uploaded 3D file may take, in a process
+    # of its own; 0 runs it in the worker, unwatched.
+    convert_mem_limit: int = 4096
     # Opt-in periodic sync of followed remote collections/favourites (M8 H):
     # seconds between automatic `sync_collections.sync_all` runs via Celery
     # beat. `0` (the default) means OFF -- the "Sync now" button still works.

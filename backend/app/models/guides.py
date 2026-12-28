@@ -255,6 +255,7 @@ class HardwareFile(Base):
     )
 
 
+# The database removes an entry's makers with it (ON DELETE CASCADE).
 HardwareItem.sources = relationship(
     HardwareSource, lazy="selectin", order_by=HardwareSource.id, passive_deletes="all"
 )
