@@ -16,6 +16,7 @@ from app.api.ext_library_assemblies import read_body
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.schemas.hardware_import import (
+    ExportIn,
     ImportOut,
     ImportRowPage,
     LibraryOut,
@@ -24,6 +25,7 @@ from app.schemas.hardware_import import (
 )
 from app.services import hardware_export
 from app.services import hardware_imports as imports
+from app.services.assemblies import parse_body
 from app.services.hardware_import.kinds import app_kinds
 from app.services.http_names import content_disposition_attachment
 
@@ -65,6 +67,19 @@ async def get_pack_schema(ctx: AuthContext = Depends(require_session)):
 async def get_pack_kinds(ctx: AuthContext = Depends(require_session)):
     """The app's own kinds, for choosing what a column is."""
     return [k.data for k in app_kinds().values()]
+
+
+@router.post("/hardware/export")
+async def export_ticked(
+    request: Request,
+    settings: Settings = Depends(get_settings),
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+):
+    """As GET, for more entries than a query string holds."""
+    await db.commit()
+    wanted = parse_body(ExportIn, await read_body(request))
+    return await export_response(settings, wanted.ids, wanted.files)
 
 
 @router.get("/hardware/export")

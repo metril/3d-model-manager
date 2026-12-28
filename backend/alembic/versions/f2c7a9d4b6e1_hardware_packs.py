@@ -48,6 +48,8 @@ def upgrade() -> None:
         sa.Column("pack", _JSON),
         sa.Column("notes", _JSON),
         sa.Column("columns", _JSON),
+        sa.Column("samples", _JSON),
+        sa.Column("guessed", _JSON),
         sa.Column("mapping", _JSON),
         sa.Column("options", _JSON),
         sa.Column("total", sa.Integer),
@@ -73,6 +75,9 @@ def upgrade() -> None:
         sa.Column("data", _JSON),
         _false("picked"),
         _false("applied"),
+        _false("take"),
+        _false("adds"),
+        _false("stocks"),
         sa.Column("made", _JSON),
     )
     op.create_index(

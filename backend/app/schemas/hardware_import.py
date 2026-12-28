@@ -12,7 +12,7 @@ from app.schemas.assemblies import _In, _text
 ImportState = Literal[
     "reading", "ready", "applying", "undoing", "done", "failed", "cancelled", "undone"
 ]
-RowStatus = Literal["new", "changed", "same", "refused"]
+RowStatus = Literal["new", "adds", "differs", "same", "refused"]
 Head = _text(200, 1)
 
 
@@ -26,17 +26,37 @@ class MappingIn(_In):
     set: dict[Head, _text(100)] = Field(
         default_factory=dict, description="Same in every row, such as kind or head"
     )
+    units: dict[Head, Literal["mm", "cm", "m", "in", "ft"]] = Field(
+        default_factory=dict, description="Heading: the unit of its numbers"
+    )
 
 
 class ImportSelectIn(_In):
+    """Picked: the rows the filters name and are not excluded, and those in
+    include or take."""
+
     rows: list[int] | None = Field(None, description="Only these (rows[].n); none: all")
     exclude: list[int] = Field(default_factory=list, description="But not these")
     status: list[RowStatus] | None = Field(None, description="Only rows of these statuses")
     kind: str | None = Field(None, description="Only this kind, as in rows[].kind")
     q: str | None = Field(None, description="Only rows whose name holds this")
+    include: list[int] = Field(default_factory=list, description="Also these rows")
+    take: list[int] = Field(
+        default_factory=list, description="Take the differences of these rows (also picked)"
+    )
+    take_all: bool = Field(False, description="Take the differences of every picked row")
+    confirm_guesses: bool = Field(
+        False, description="The columns guessed from their values are right"
+    )
+    dry_run: bool = Field(False, description="Only say what picked and changes would be")
     stock: bool = Field(
         False, description="Also take quantity as your stock, where you have none of the part"
     )
+
+
+class ExportIn(_In):
+    ids: list[int] | None = Field(None, description="Only these entries; null: all")
+    files: bool = Field(True, description="With their files")
 
 
 class LibraryImportIn(_In):
@@ -59,7 +79,15 @@ class ImportOut(BaseModel):
     state: ImportState
     filename: str
     pack: dict[str, Any] | None = Field(None, description="name, version, licenses, sources, ...")
-    counts: dict[str, int] = Field(description="Rows: new, changed, same, refused")
+    counts: dict[str, int] = Field(
+        description="Rows: new, adds (only adds), differs, same, refused"
+    )
+    changes: int = Field(0, description="Rows an apply would write something for")
+    stock_only: int = Field(0, description="Rows that would change nothing but your stock")
+    guessed: dict[str, str] | None = Field(
+        None, description="Heading: field, told by the values; to be confirmed"
+    )
+    samples: dict[str, list[str]] | None = Field(None, description="Heading: first values")
     picked: int = Field(0, description="Rows the last apply took")
     total: int | None = None
     done: int
@@ -89,8 +117,13 @@ class ImportRowOut(BaseModel):
     differences: dict[str, list] = Field(
         default_factory=dict, description="Kept as they are: field: [have, pack]"
     )
+    blocked: dict[str, str] = Field(
+        default_factory=dict, description="Differences that cannot be taken: why"
+    )
+    taken: list[str] = Field(default_factory=list, description="Differences taken")
     picked: bool = False
     applied: bool = False
+    stocks: bool = Field(False, description="Changes nothing but your stock")
     hardware_id: int | None = None
 
 

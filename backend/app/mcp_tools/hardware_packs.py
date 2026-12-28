@@ -29,7 +29,10 @@ def _summary(found) -> dict:
     out = found.model_dump(
         mode="json",
         exclude_none=True,
-        include={"id", "state", "counts", "picked", "done", "total", "error", "columns", "kinds"},
+        include={
+            *("id", "state", "counts", "picked", "changes", "stock_only", "done", "total"),
+            *("error", "columns", "guessed", "kinds"),
+        },
     )
     if found.pack:
         keys = ("name", "title", "version", "licenses", "homepage")
@@ -113,9 +116,10 @@ def register(tool: Callable, app: FastAPI) -> None:
         return await write(app, ctx, "get_hardware_import_upload", build, audit=False)
 
     @tool(
-        "A hardware import: state, counts (new, changed, same, refused), how columns were "
-        "read, and rows with what each adds, why it is refused, and differences that are "
-        "kept as they are. Poll while state is reading or applying. next_cursor: pass it as "
+        "A hardware import: state, counts (new, adds, differs, same, refused), how columns were "
+        "read, and rows with what each adds, why it is refused, differences (kept unless "
+        "taken) and why some cannot be taken. Poll while state is reading or applying. "
+        "next_cursor: pass it as "
         "cursor.",
         title="Get hardware import",
         read_only=True,
@@ -132,7 +136,8 @@ def register(tool: Callable, app: FastAPI) -> None:
             page = await imports.rows(
                 db, viewer, import_id, status_=status, cursor=cursor, limit=_ROWS
             )
-            keys = {"n", "status", "reason", "kind", "name", "adds", "differences", "quantity"}
+            keys = {"n", "status", "reason", "kind", "name", "adds", "differences", "blocked"}
+            keys |= {"taken", "quantity"}
             out["rows"] = [
                 {k: v for k, v in r.model_dump(include=keys).items() if v not in (None, [], {})}
                 for r in page.items
@@ -145,8 +150,10 @@ def register(tool: Callable, app: FastAPI) -> None:
 
     @tool(
         "Write a previewed import to the catalogue: all rows, or those selected. Fills empty "
-        "fields, never overwrites or removes. stock=true only if the user says these are "
-        "parts they have. mapping instead re-reads the file with your say on its columns.",
+        "fields; a difference is taken only for rows named in take, when the user asks. "
+        "stock=true only if the user says these are "
+        "parts they have. confirm_guesses only if the user agrees with guessed columns. "
+        "mapping instead re-reads the file with your say on its columns.",
         title="Apply hardware import",
         idempotent=True,
     )
@@ -163,6 +170,8 @@ def register(tool: Callable, app: FastAPI) -> None:
                 found = await imports.set_mapping(db, viewer, import_id, mapping)
             else:
                 sent = parse_body(ImportSelectIn, selection or {})
+                if sent.take_all:
+                    raise OpError(422, "invalid", "name each row in take")
                 found = await imports.apply(db, viewer, import_id, sent.model_dump())
             return answers.text(_summary(found))
 

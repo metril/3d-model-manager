@@ -93,10 +93,30 @@ def read(path: Path, filename: str) -> Package:
             raise PackError("the file is empty")
         sep = "\t" if filename.lower().endswith(".tsv") else _delimiter(first)
         header = next(csv.reader([first], delimiter=sep), [])
-        listed = not reading.is_header(header)
+        listed = not reading.is_header(header) and not _headed(path, sep, header)
         make = functools.partial(_list_rows if listed else _sheet_rows, path, sep)
     table = Table(name="list", columns=[], rows=make, guess=True)
     return Package(meta={}, tables=[table], notes=notes)
+
+
+def _headed(path: Path, sep: str, first: list[str]) -> bool:
+    """A row of headings in no words known: several cells without a digit, over a
+    column of sizes or of numbers."""
+    from app.services.hardware_import import guess
+
+    cells = [c.strip() for c in first]
+    if len(cells) < 2 or any(not c or re.search(r"\d", c) for c in cells):
+        return False
+    rows = list(itertools.islice(_sheet_rows(path, sep), 20))
+    columns: dict[str, list[str]] = {}
+    for row in rows:
+        for name, value in row.items():
+            if value.strip():
+                columns.setdefault(name, []).append(value.strip())
+    return any(
+        sum(v.isdigit() or guess.is_size(v) for v in found) >= 0.8 * len(found)
+        for found in columns.values()
+    )
 
 
 def _sheet_rows(path: Path, sep: str) -> Iterator[dict]:

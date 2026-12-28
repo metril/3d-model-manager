@@ -14,7 +14,18 @@ from urllib.parse import urljoin
 
 import anyio
 from fastapi import HTTPException, Request, status
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import (
+    ColumnElement,
+    and_,
+    delete,
+    false,
+    func,
+    or_,
+    select,
+    text,
+    true,
+    update,
+)
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -64,9 +75,24 @@ async def _own(db: AsyncSession, viewer: Viewer, import_id: int, lock: bool = Fa
     return row
 
 
-async def _out(db: AsyncSession, row: HardwareImport) -> ImportOut:
+def _changing(stock: bool, take) -> ColumnElement:
+    """Rows an apply would write something for."""
+    R = HardwareImportRow
+    more = [R.status == "new", R.adds, *([R.stocks] if stock else [])]
+    takable = text(
+        "exists (select 1 from jsonb_object_keys(hardware_import_rows.data->'plan'->'differences') "
+        "k where not coalesce(hardware_import_rows.data->'plan'->'blocked' ? k, false))"
+    )
+    return or_(and_(~R.applied, or_(*more)), and_(take, takable))
+
+
+async def _count_rows(db: AsyncSession, *where) -> int:
+    return await db.scalar(select(func.count()).select_from(HardwareImportRow).where(*where))
+
+
+async def _out(db: AsyncSession, row: HardwareImport, **said: int) -> ImportOut:
     mine = HardwareImportRow.import_id == row.id
-    counts = dict.fromkeys(("new", "changed", "same", "refused"), 0)
+    counts = dict.fromkeys(("new", "adds", "differs", "same", "refused"), 0)
     stmt = (
         select(HardwareImportRow.status, func.count())
         .where(mine)
@@ -81,11 +107,16 @@ async def _out(db: AsyncSession, row: HardwareImport) -> ImportOut:
         .limit(200)
     )
     kinds = dict((await db.execute(stmt)).tuples().all())
-    picked = await db.scalar(
-        select(func.count()).select_from(HardwareImportRow).where(mine, HardwareImportRow.picked)
-    )
+    totals = {
+        "picked": await _count_rows(db, mine, HardwareImportRow.picked),
+        "changes": await _count_rows(db, mine, _changing(False, false())),
+        "stock_only": await _count_rows(
+            db, mine, HardwareImportRow.stocks, ~HardwareImportRow.applied
+        ),
+    } | said
     pack = row.pack and {k: v for k, v in row.pack.items() if k != "$schema"}
-    fields = ("id", "state", "filename", "total", "done", "error", "columns", "mapping")
+    fields = ("id", "state", "filename", "total", "done", "error", "columns", "samples")
+    fields += ("mapping",)
     return ImportOut(
         **{f: getattr(row, f) for f in fields},
         pack=pack,
@@ -94,7 +125,8 @@ async def _out(db: AsyncSession, row: HardwareImport) -> ImportOut:
         created_at=row.created_at,
         counts=counts,
         kinds=kinds,
-        picked=picked,
+        guessed=row.guessed,
+        **totals,
     )
 
 
@@ -176,7 +208,10 @@ def _row(r: HardwareImportRow) -> ImportRowOut:
         quantity=candidate.get("quantity"),
         files=[f["name"] for f in candidate.get("files", [])],
         adds=adds if r.status != "new" else [],
+        stocks=r.stocks,
         differences=plan.get("differences", {}),
+        blocked=data.get("blocked", plan.get("blocked", {})),
+        taken=data.get("taken", []),
         picked=r.picked,
         applied=r.applied,
         hardware_id=(r.made or {}).get("hardware_id"),
@@ -326,6 +361,7 @@ async def _run(db, viewer, import_id: int) -> ImportOut:
 async def _reread(db: AsyncSession, row: HardwareImport) -> None:
     await db.execute(delete(HardwareImportRow).where(HardwareImportRow.import_id == row.id))
     row.state, row.done, row.total, row.columns = "reading", 0, None, None
+    row.samples = row.guessed = None
 
 
 async def set_mapping(
@@ -344,23 +380,46 @@ async def apply(db: AsyncSession, viewer: Viewer, import_id: int, body: bytes | 
     row = await _change(db, viewer, import_id, ("ready", "done", "cancelled", "failed"))
     if row.columns is None:
         raise OpError(status.HTTP_409_CONFLICT, "conflict", "the file was not read to its end")
-    mine = HardwareImportRow.import_id == import_id
-    where = [mine, HardwareImportRow.status != "refused"]
-    where += _filters(wanted.status, wanted.kind, wanted.q)
+    if row.guessed and not (wanted.confirm_guesses or wanted.dry_run):
+        named = ", ".join(f"{k!r} as {v}" for k, v in row.guessed.items())[:500]
+        raise OpError(
+            status.HTTP_409_CONFLICT,
+            "confirm_guesses",
+            f"columns were guessed from their values ({named}): confirm_guesses, or a mapping",
+        )
+    R = HardwareImportRow
+    mine = R.import_id == import_id
+    chosen = _filters(None, wanted.kind, wanted.q)
+    if wanted.status:
+        among = R.status.in_(wanted.status)
+        # "adds" takes what a row with differences adds, too
+        chosen.append(or_(among, R.adds) if "adds" in wanted.status else among)
     if wanted.rows is not None:
-        where.append(HardwareImportRow.n == func.any(wanted.rows))
-    if wanted.exclude:
-        where.append(HardwareImportRow.n != func.all(wanted.exclude))
-    await db.execute(update(HardwareImportRow).where(mine).values(picked=False))
-    await db.execute(update(HardwareImportRow).where(*where).values(picked=True))
-    count = (
-        select(func.count()).select_from(HardwareImportRow).where(mine, HardwareImportRow.picked)
+        chosen.append(R.n == func.any(wanted.rows))
+    kept = [R.n != func.all(wanted.exclude)] if wanted.exclude else []
+    ticked = R.n == func.any(wanted.take)
+    picked = and_(
+        R.status != "refused",
+        or_(and_(true(), *chosen, *kept), R.n == func.any(wanted.include), ticked),
     )
-    row.total = await db.scalar(count)
-    row.done = await db.scalar(count.where(HardwareImportRow.applied))
+    if wanted.stock:
+        picked = or_(picked, and_(R.stocks, *kept))
+    differs = func.coalesce(R.data[("plan", "differences")].astext != "{}", false())
+    take = and_(picked, differs, true() if wanted.take_all else ticked)
+    counted = {
+        "picked": await _count_rows(db, mine, picked),
+        "changes": await _count_rows(db, mine, picked, _changing(wanted.stock, take)),
+    }
+    if wanted.dry_run:
+        return await _out(db, row, **counted)
+    await db.execute(update(R).where(mine).values(picked=picked, take=take))
+    row.total = counted["picked"]
+    row.done = await _count_rows(db, mine, R.picked, R.applied, ~R.take)
     row.options = {"admin": viewer[1] and row.user_id == viewer[0], "stock": wanted.stock}
     row.state = "applying"
-    return await _run(db, viewer, import_id)
+    await db.commit()
+    await _queue(import_id)
+    return await _out(db, await _own(db, viewer, import_id), changes=counted["changes"])
 
 
 async def cancel(db: AsyncSession, viewer: Viewer, import_id: int) -> ImportOut:
@@ -380,7 +439,7 @@ async def resume(db: AsyncSession, viewer: Viewer, import_id: int) -> ImportOut:
             left = select(HardwareImportRow.n).where(
                 HardwareImportRow.import_id == import_id,
                 HardwareImportRow.picked,
-                ~HardwareImportRow.applied,
+                ~HardwareImportRow.applied | HardwareImportRow.take,
             )
             row.state = "applying" if await db.scalar(left.limit(1)) else "ready"
     return await _run(db, viewer, import_id)

@@ -122,12 +122,12 @@ Bought parts can point at the shared hardware catalogue (screws, nuts, washers, 
 
 ## Import and export hardware
 
-Screws, inserts and other parts can be imported into the shared catalogue from a spreadsheet, a list or a hardware pack, and exported again. For now this is done through the [API](api.md) or an [AI tool over MCP](mcp.md).
+Screws, inserts and other parts can be imported into the shared catalogue from a spreadsheet, a list or a [hardware pack](hardware-packs.md), and exported again: **Inventory > Hardware > Import** or **Export**, the [API](api.md), or an [AI tool over MCP](mcp.md).
 
 - **A list:** CSV, TSV, XLSX, JSON or one part per line, such as `M3x8 socket head, 100`. The app shows how it read each column, and you can correct and save that.
-- **A pack:** a [Data Package](https://datapackage.org) as described in [the format](superpowers/specs/hardware-pack/FORMAT.md), with [examples](superpowers/specs/hardware-pack/examples). It can bring its own kinds of part, CAD files and licence.
+- **A pack:** a [Data Package](https://datapackage.org) as described in [the format](hardware-packs.md), with [examples](../backend/tests/hardware_packs). It can bring its own kinds of part, CAD files and licence.
 - **Preview first:** every row is marked new, changed, same or refused (with the reason). Nothing is written until you apply.
-- **Nothing of yours is overwritten:** an import only adds and fills empty fields; differences are shown. Stock is only added if you ask, and only for parts you have none of. Undo removes what the import added and nothing uses.
+- **Nothing of yours is overwritten:** an import only adds and fills empty fields. A difference is taken only if you tick it, only on your own entries and never where someone else relies on the part; undo puts it back. Stock is only added if you ask, and only for parts you have none of. Undo removes what the import added and nothing uses.
 - **A library of packs:** an admin can set its `https` address in the server settings. Nothing is downloaded until someone opens it.
 
 ## Record the original design

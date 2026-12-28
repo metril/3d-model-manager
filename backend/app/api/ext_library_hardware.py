@@ -12,6 +12,7 @@ from app.api.ext_library_assemblies import read_body
 from app.api.ext_library_guides import InventoryKey, TransferInventoryKey, _inventory
 from app.api.hardware_import import export_response, schema_response
 from app.schemas.hardware_import import (
+    ExportIn,
     ImportOut,
     ImportRowPage,
     ImportSelectIn,
@@ -21,6 +22,7 @@ from app.schemas.hardware_import import (
     RowStatus,
 )
 from app.services import hardware_imports as imports
+from app.services.assemblies import parse_body
 from app.services.ext_openapi import errors
 
 router = APIRouter(prefix="/ext/v2/library", tags=["Library"], route_class=LibraryRoute)
@@ -52,6 +54,20 @@ def _body(example: dict) -> dict:
 )
 async def get_pack_schema(actor: Key):
     return schema_response()
+
+
+@router.post(
+    "/hardware/export",
+    summary="Export the hardware named",
+    description="As GET, with the ids in the body, for more than a query string holds.",
+    response_description="The pack.",
+    responses={200: {"content": {"application/zip": {}}}},
+    openapi_extra=_body({"ids": [1, 2], "files": True}),
+)
+async def export_ticked(request: Request, actor: Key, db: DB, settings: Config):
+    await db.commit()
+    wanted = parse_body(ExportIn, await read_body(request))
+    return await export_response(settings, wanted.ids, wanted.files)
 
 
 @router.get(
@@ -210,7 +226,7 @@ async def set_import_mapping(import_id: ImportId, request: Request, db: DB, key:
     "fields and never overwrites; applying twice changes nothing.",
     response_description="The import; poll it until it is done.",
     responses=_ERRORS,
-    openapi_extra=_body({"status": ["new", "changed"]}),
+    openapi_extra=_body({"status": ["new", "adds"]}),
 )
 async def apply_import(import_id: ImportId, request: Request, db: DB, key: InventoryKey):
     viewer = _inventory(*key)
@@ -245,3 +261,4 @@ async def resume_import(import_id: ImportId, db: DB, key: InventoryKey):
 set_import_mapping.body_model = MappingIn  # read by services.ext_openapi
 apply_import.body_model = ImportSelectIn
 import_from_library.body_model = LibraryImportIn
+export_ticked.body_model = ExportIn

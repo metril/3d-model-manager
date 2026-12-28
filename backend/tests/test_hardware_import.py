@@ -7,6 +7,7 @@ import io
 import json
 import stat
 import zipfile
+from functools import partial
 from pathlib import Path
 
 import anyio
@@ -21,8 +22,7 @@ from tests.test_mcp import app, call, connect  # noqa: F401  (fixtures)
 
 pytestmark = pytest.mark.usefixtures("library_root", "data_dir")
 
-SPEC = Path(__file__).resolve().parents[2] / "docs/superpowers/specs/hardware-pack"
-EXAMPLES = SPEC / "examples"
+EXAMPLES = Path(__file__).parent / "hardware_packs"
 
 
 def zipped(members: dict[str, bytes | str]) -> bytes:
@@ -75,13 +75,6 @@ def shown(items: list[dict]) -> list[tuple]:
         )
         for i in items
     )
-
-
-def test_the_app_reads_the_published_files():
-    data = Path(__file__).resolve().parents[1] / "app/data"
-    for mine, theirs in (("hardware_kinds", "kinds"), ("hardware_pack_profile", "profile")):
-        assert (data / f"{mine}.json").read_bytes() == (SPEC / f"{theirs}.json").read_bytes()
-    assert set(app_kinds()) >= {"screw", "custom"}
 
 
 async def test_the_example_pack_and_again(authenticated_client, db_session):
@@ -189,7 +182,7 @@ async def test_a_corrected_size_is_a_difference(authenticated_client):
     )
     newer = await upload(authenticated_client, pack(10, "1.1.0"), "a.json")
     [row] = await entries(authenticated_client, newer)
-    assert row["status"] == "changed" and "part" in row["differences"], row
+    assert row["status"] == "differs" and "part" in row["differences"], row
     await apply(authenticated_client, newer)
     assert [i["spec"]["length"] for i in await catalogue(authenticated_client)] == [8]
 
@@ -362,3 +355,247 @@ async def test_mcp(app, authenticated_client):  # noqa: F811
         assert not error and done["state"] == "done", (done, error)
     r = await authenticated_client.get(f"{BASE}/hardware/imports", headers=h)
     assert r.status_code == 200, r.text
+
+
+def sized(*rows: dict, version: str) -> bytes:
+    """A pack whose rows are addressed by ``id``."""
+    return json.dumps(
+        {
+            "$schema": "x/hardware-pack/1.0/profile.json",
+            "name": "sizes",
+            "version": version,
+            "resources": [
+                {
+                    "name": "t",
+                    "type": "table",
+                    "part:role": "parts",
+                    "data": [
+                        {"kind": "screw", "head": "socket", "thread": "M3", "notes": "", **r}
+                        for r in rows
+                    ],
+                    "schema": {"primaryKey": "id", "fields": []},
+                }
+            ],
+        }
+    ).encode()
+
+
+async def test_ticked_differences_are_taken_and_undone(authenticated_client):
+    first = sized({"id": 1, "length": 8, "notes": "a"}, {"id": 2, "length": 20}, version="1.0.0")
+    await apply(authenticated_client, await upload(authenticated_client, first, "a.json"))
+    before = shown(await catalogue(authenticated_client))
+    second = sized({"id": 1, "length": 10, "notes": "b"}, {"id": 2, "length": 20}, version="1.1.0")
+    found = await upload(authenticated_client, second, "a.json")
+    row, other = await entries(authenticated_client, found)
+    assert set(row["differences"]) == {"part", "notes"} and row["blocked"] == {}, row
+    assert other["status"] == "same"
+
+    # applied without a tick: nothing changes
+    await apply(authenticated_client, found)
+    assert shown(await catalogue(authenticated_client)) == before
+    done = await apply(authenticated_client, found, rows=[1], take=[1])
+    assert done["state"] == "done", done
+    row, _ = await entries(authenticated_client, found)
+    assert sorted(row["taken"]) == ["notes", "part"], row
+    after = shown(await catalogue(authenticated_client))
+    assert {a[0] for a in after} != {b[0] for b in before} and "b" in {a[1] for a in after}
+
+    r = await authenticated_client.post(f"/api/hardware/imports/{found['id']}/undo")
+    assert r.status_code == 200, r.text
+    assert shown(await catalogue(authenticated_client)) == before
+
+
+async def test_differences_that_cannot_be_taken(authenticated_client, member_client):
+    await apply(
+        authenticated_client,
+        await upload(
+            authenticated_client, sized({"id": 1, "length": 8}, version="1.0.0"), "a.json"
+        ),
+    )
+    pack = sized({"id": 1, "length": 10}, version="1.1.0")
+    theirs = await upload(member_client, pack, "a.json")
+    (row,) = await entries(member_client, theirs)
+    assert row["blocked"] == {"part": "added by someone else"}, row
+    before = shown(await catalogue(authenticated_client))
+    await apply(member_client, theirs, take_all=True)
+    assert shown(await catalogue(authenticated_client)) == before
+
+    (item,) = await catalogue(authenticated_client)
+    r = await member_client.post(
+        "/api/hardware-stock", json={"entries": [{"hardware_id": item["id"], "quantity": 2}]}
+    )
+    assert r.status_code < 300, r.text
+    found = await upload(authenticated_client, pack, "a.json")
+    (row,) = await entries(authenticated_client, found)
+    assert "stock or guide" in row["blocked"]["part"], row
+    await apply(authenticated_client, found, take_all=True)
+    assert shown(await catalogue(authenticated_client)) == before
+
+
+async def test_a_taken_file_replaces_and_undo_puts_it_back(authenticated_client):
+    def pack(stl: bytes, version: str) -> bytes:
+        rows = [{"kind": "screw", "head": "socket", "thread": "M3", "length": 8, "cad": "s.stl"}]
+        descriptor = {
+            "$schema": "x/hardware-pack/1.0/profile.json",
+            "name": "filed",
+            "version": version,
+            "resources": [
+                {"name": "t", "type": "table", "part:role": "parts", "data": rows},
+                {"name": "s", "path": "s.stl", "part:role": "file"},
+            ],
+        }
+        return zipped({"datapackage.json": json.dumps(descriptor).encode(), "s.stl": stl})
+
+    def solid(z: int) -> bytes:
+        return f"solid s\nfacet normal 0 0 1\nouter loop\nvertex 0 0 {z}\nvertex 3 0 {z}\n"\
+            f"vertex 0 3 {z}\nendloop\nendfacet\nendsolid\n".encode()  # fmt: skip
+
+    async def files_of() -> dict:
+        (item,) = await catalogue(authenticated_client)
+        return {f["name"]: f["size"] for f in item["files"]}
+
+    await apply(
+        authenticated_client, await upload(authenticated_client, pack(solid(1), "1"), "a.zip")
+    )
+    before = await files_of()
+    found = await upload(authenticated_client, pack(solid(100), "2"), "a.zip")
+    (row,) = await entries(authenticated_client, found)
+    assert row["differences"] == {"file s.stl": ["kept", "another"]}, row
+    await apply(authenticated_client, found, take=[1])
+    now = await files_of()
+    assert len(now) == 2 and now["s.stl"] != before["s.stl"], now
+    r = await authenticated_client.post(f"/api/hardware/imports/{found['id']}/undo")
+    assert r.status_code == 200, r.text
+    assert await files_of() == before
+
+
+async def test_include_samples_units_and_export_of_ticked(authenticated_client):
+    data = b"thread,length,head,kind\nM3,1,socket,screw\nM4,2,socket,screw\n"
+    r = await authenticated_client.post("/api/hardware/imports?filename=a.csv", content=data)
+    found = r.json()
+    assert found["samples"]["thread"] == ["M3", "M4"], found
+    r = await authenticated_client.put(
+        f"/api/hardware/imports/{found['id']}/mapping", json={"units": {"length": "cm"}}
+    )
+    rows = await entries(authenticated_client, found)
+    assert [r["spec"]["length"] for r in rows] == [10, 20], rows
+    done = await apply(authenticated_client, found, kind="nothing", include=[2])
+    assert done["picked"] == 1, done
+    (item,) = await catalogue(authenticated_client)
+    r = await authenticated_client.post("/api/hardware/export", json={"ids": [item["id"]]})
+    assert r.status_code == 200 and r.content[:2] == b"PK", r.text
+
+
+async def test_two_import_the_same_pack(authenticated_client, member_client):
+    data = "".join(f"M3x{n} socket head\n" for n in range(4, 304)).encode()
+    one = await upload(authenticated_client, data, "l.txt")
+    two = await upload(member_client, data, "l.txt")
+    async with anyio.create_task_group() as group:
+        group.start_soon(apply, authenticated_client, one)
+        group.start_soon(apply, member_client, two)
+    for client, found in ((authenticated_client, one), (member_client, two)):
+        assert (await entries(client, found, status="refused")) == []
+    r = await authenticated_client.get("/api/hardware?page_size=200")
+    assert r.json()["total"] == 300
+
+
+async def test_a_refused_value_names_its_column(authenticated_client):
+    data = b"kind,head,thread,length\nscrew,socket,M8,??\n"
+    (row,) = await entries(authenticated_client, await upload(authenticated_client, data, "x.csv"))
+    assert row["reason"] == "length: '??' is not a number", row
+
+
+async def test_one_person_two_overlapping_imports(authenticated_client):
+    def lines(*ns) -> bytes:
+        return "".join(f"M3x{n} socket head, 1\n" for n in ns).encode()
+
+    one = await upload(authenticated_client, lines(*range(4, 154)), "a.txt")
+    two = await upload(authenticated_client, lines(*range(253, 78, -1)), "b.txt")
+    async with anyio.create_task_group() as group:
+        group.start_soon(partial(apply, authenticated_client, one, stock=True))
+        group.start_soon(partial(apply, authenticated_client, two, stock=True))
+    for found in (one, two):
+        assert (await entries(authenticated_client, found, status="refused")) == []
+    r = await authenticated_client.get("/api/hardware?page_size=200")
+    assert r.json()["total"] == 250
+
+
+async def test_adds_differs_and_the_number_of_changes(authenticated_client):
+    first = sized({"id": 1, "length": 8, "notes": "a"}, {"id": 2, "length": 20}, version="1.0.0")
+    await apply(authenticated_client, await upload(authenticated_client, first, "a.json"))
+    second = sized(
+        {"id": 1, "length": 8, "notes": "b", "brand": "Acme"},
+        {"id": 2, "length": 20, "brand": "Acme"},
+        {"id": 3, "length": 30},
+        version="1.1.0",
+    )
+    found = await upload(authenticated_client, second, "a.json")
+    rows = await entries(authenticated_client, found)
+    assert [r["status"] for r in rows] == ["differs", "adds", "new"], rows
+    assert rows[0]["adds"] == ["maker"] and set(rows[0]["differences"]) == {"notes"}
+    assert found["counts"]["adds"] == 1 and found["counts"]["differs"] == 1
+    assert found["changes"] == 3
+    only = await entries(authenticated_client, found, status="adds")
+    assert [r["n"] for r in only] == [2]
+    body = {"status": ["new", "adds"], "dry_run": True}
+    said = await apply(authenticated_client, found, **body)
+    assert (said["state"], said["picked"], said["changes"]) == ("ready", 3, 3), said
+    done = await apply(authenticated_client, found, status=["new", "adds"])
+    assert done["changes"] == 3, done
+    again = await upload(authenticated_client, second, "a.json")
+    assert again["changes"] == 0, again
+
+
+async def test_rows_that_would_only_give_stock(authenticated_client):
+    data = b"M3x8 socket head, 5\n"
+    await apply(authenticated_client, await upload(authenticated_client, data, "l.txt"))
+    found = await upload(authenticated_client, data, "l.txt")
+    assert (found["stock_only"], found["changes"]) == (1, 0), found
+    (row,) = await entries(authenticated_client, found)
+    assert row["status"] == "same" and row["stocks"]
+    said = await apply(authenticated_client, found, status=["new"], stock=True, dry_run=True)
+    assert said["changes"] == 1, said
+    await apply(authenticated_client, found, status=["new"], stock=True)
+    assert (await upload(authenticated_client, data, "l.txt"))["stock_only"] == 0
+
+
+async def test_unknown_headings_are_guessed_from_the_values(authenticated_client):
+    data = (
+        b"Artikel;Abmessung;Kopf;Anzahl\n"
+        b"Zylinderschraube M4x12;M3;socket;100\n"
+        b"Zylinderschraube M4x16;M3;button;20\n"
+        b"Zylinderschraube M5x20;M4;socket;7\n"
+    )
+    found = await upload(authenticated_client, data, "teile.csv")
+    assert found["guessed"] == {
+        "Artikel": "text",
+        "Abmessung": "thread",
+        "Kopf": "head",
+        "Anzahl": "quantity",
+    }, found
+    r = await authenticated_client.post(f"/api/hardware/imports/{found['id']}/apply", json={})
+    assert (r.status_code, r.json()["code"]) == (409, "confirm_guesses"), r.text
+    done = await apply(authenticated_client, found, confirm_guesses=True)
+    assert done["state"] == "done", done
+    found = await upload(authenticated_client, data, "teile.csv")
+    r = await authenticated_client.put(
+        f"/api/hardware/imports/{found['id']}/mapping",
+        json={"columns": {"Artikel": "text", "Abmessung": "thread"}},
+    )
+    assert set(r.json()["guessed"]) == {"Kopf", "Anzahl"}, r.text
+
+
+async def test_a_messy_german_list(authenticated_client):
+    data = (
+        b"Artikel;Abmessung;L (in);Stk;Lieferant;Regal\n"
+        b"Socket head screws;M3;0.5;100;Amazon;A1\n"
+        b"M4x10 button head screw;;;25;;A2\n"
+        b"M5x16;;;30;;B\n"
+        b"Cable clip;;;12;;C\n"
+        b";;;;;\n"
+        b"Washers;M3;;200;;D\n"
+    )
+    found = await upload(authenticated_client, data, "messy.csv")
+    assert found["guessed"] == {"Artikel": "text", "Abmessung": "thread", "Stk": "quantity"}, found
+    rows = await entries(authenticated_client, found)
+    assert [r["status"] for r in rows][1] == "new" and found["counts"]["new"] >= 2, rows

@@ -38,6 +38,7 @@ def run_import(import_id: int) -> None:
         args = {"a": _LOCK, "b": import_id % 2**31}
         if not lock.execute(text("select pg_try_advisory_lock(:a, :b)"), args).scalar():
             return  # another worker has it
+        lock.commit()  # the lock is the session's: no transaction stays open for hours
         try:
             _run(settings, import_id)
         finally:

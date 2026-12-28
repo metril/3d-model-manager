@@ -1,0 +1,138 @@
+{
+  "$schema": "https://raw.githubusercontent.com/metril/3d-model-manager-hardware/main/profiles/hardware-pack/1.0/profile.json",
+  "name": "acme-hinges",
+  "title": "Acme hinges",
+  "version": "2.1.0",
+  "homepage": "https://acme.example/hinges",
+  "licenses": [
+    {
+      "name": "CC-BY-4.0"
+    }
+  ],
+  "contributors": [
+    {
+      "title": "Acme (made up)"
+    }
+  ],
+  "resources": [
+    {
+      "name": "hinges",
+      "path": "price list.csv",
+      "type": "table",
+      "part:role": "parts",
+      "part:set": {
+        "kind": "acme:hinge",
+        "brand": "Acme"
+      },
+      "schema": {
+        "primaryKey": [
+          "Art. No."
+        ],
+        "fields": [
+          {
+            "name": "Art. No.",
+            "type": "string",
+            "part:field": "part_number"
+          },
+          {
+            "name": "Leaf style",
+            "type": "string",
+            "part:field": "style",
+            "part:values": {
+              "BT": "butt",
+              "LO": "lift_off"
+            }
+          },
+          {
+            "name": "W",
+            "type": "number",
+            "part:field": "width",
+            "part:unit": "in"
+          },
+          {
+            "name": "H",
+            "type": "number",
+            "part:field": "height",
+            "part:unit": "in"
+          },
+          {
+            "name": "Mat.",
+            "type": "string",
+            "part:field": "material",
+            "part:values": {
+              "Zn": "steel, zinc plated",
+              "1.4301": "steel A2"
+            }
+          },
+          {
+            "name": "Hole (mm)",
+            "type": "number",
+            "part:field": "hole"
+          },
+          {
+            "name": "Model",
+            "type": "string",
+            "part:field": "cad"
+          },
+          {
+            "name": "Documents",
+            "type": "string",
+            "part:field": "files"
+          },
+          {
+            "name": "Load class",
+            "type": "string"
+          },
+          {
+            "name": "Width",
+            "type": "string",
+            "part:field": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "kinds",
+      "path": "kinds.json",
+      "part:role": "kinds"
+    },
+    {
+      "name": "ah-1510",
+      "path": "files/AH-1510.stl",
+      "part:role": "file",
+      "mediatype": "model/stl",
+      "bytes": 1884,
+      "hash": "sha256:467f053eac1efa1419bdb5cd50750e9447803e291dac2b6d32871fe0a540b7b6",
+      "licenses": [
+        {
+          "name": "CC0-1.0"
+        }
+      ],
+      "part:pose": {
+        "unit": "inch",
+        "rotation": [
+          0,
+          0,
+          0,
+          1
+        ],
+        "seat": [
+          0,
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "name": "prices-2024",
+      "description": "An extra the app does not know: kept, not read.",
+      "data": [
+        {
+          "code": "AH-1510",
+          "eur": 2.4
+        }
+      ],
+      "part:role": "acme-prices"
+    }
+  ]
+}

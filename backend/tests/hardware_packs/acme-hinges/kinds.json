@@ -1,0 +1,94 @@
+{
+  "kinds": [
+    {
+      "id": "acme:hinge",
+      "version": 1,
+      "title": "Hinge",
+      "plural": "Hinges",
+      "aliases": [
+        "butt hinge"
+      ],
+      "seat": "onto",
+      "tone": "steel",
+      "fields": [
+        {
+          "name": "style",
+          "title": "Style",
+          "type": "string",
+          "default": "butt",
+          "options": [
+            {
+              "value": "butt"
+            },
+            {
+              "value": "lift_off",
+              "label": "lift-off"
+            }
+          ]
+        },
+        {
+          "name": "width",
+          "title": "Width, open",
+          "type": "number",
+          "unit": "mm",
+          "constraints": {
+            "required": true,
+            "exclusiveMinimum": 0
+          }
+        },
+        {
+          "name": "height",
+          "title": "Height",
+          "type": "number",
+          "unit": "mm",
+          "constraints": {
+            "required": true,
+            "exclusiveMinimum": 0
+          }
+        },
+        {
+          "name": "material",
+          "title": "Material",
+          "type": "string"
+        },
+        {
+          "name": "load",
+          "title": "Load",
+          "type": "number",
+          "unit": "N",
+          "identity": false
+        }
+      ],
+      "name": "Hinge[, {style}], {width} x {height}[, {material}]",
+      "shape": [
+        {
+          "let": [
+            {
+              "t": "0.04*width"
+            }
+          ],
+          "solids": [
+            {
+              "solid": "box",
+              "size": [
+                "width",
+                "height",
+                "t"
+              ],
+              "from": 0
+            },
+            {
+              "solid": "box",
+              "size": [
+                "4*t",
+                "height",
+                "4*t"
+              ],
+              "from": 0
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

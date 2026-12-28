@@ -12,6 +12,7 @@ from app.models.library import Model, PrintBatch, Revision
 from tests.ownership import rules
 from tests.ownership.test_owned import (  # noqa: F401  (fixtures)
     _cloud,
+    _hardware,
     _pipeline,
     _snapshot,
     _unchanged,
@@ -309,6 +310,18 @@ async def _lib_import_with_mapping(w, gcode):
     url, kw = await _import_with_mapping(w, gcode)
     headers = await w.key("library", "inventory")
     return "/api/ext/v2/library/hardware/imports", {**kw, "headers": headers}
+
+
+@case("POST", "/api/hardware/export")
+async def _export_ticked(w, gcode):
+    return "/api/hardware/export", {"json": {"ids": [(await _hardware(w)).id]}}
+
+
+@case("POST", "/api/ext/v2/library/hardware/export")
+async def _lib_export_ticked(w, gcode):
+    url, kw = await _export_ticked(w, gcode)
+    headers = await w.key("library", "inventory")
+    return "/api/ext/v2/library/hardware/export", {**kw, "headers": headers}
 
 
 def test_every_foreign_route_has_a_case():

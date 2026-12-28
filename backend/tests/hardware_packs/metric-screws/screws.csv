@@ -1,0 +1,21 @@
+head,thread,length,standard
+socket,M2,4,ISO 4762
+socket,M2,6,ISO 4762
+socket,M2,8,ISO 4762
+socket,M3,6,ISO 4762
+socket,M3,8,ISO 4762
+socket,M3,10,ISO 4762
+socket,M3,12,ISO 4762
+socket,M3,16,ISO 4762
+socket,M3,20,ISO 4762
+socket,M4,8,ISO 4762
+socket,M4,12,ISO 4762
+socket,M4,20,ISO 4762
+button,M3,6,ISO 7380-1
+button,M3,8,ISO 7380-1
+button,M3,10,ISO 7380-1
+countersunk,M3,8,ISO 10642
+countersunk,M3,10,ISO 10642
+countersunk,M3,12,ISO 10642
+set,M3,4,ISO 4026
+set,M3,6,ISO 4026

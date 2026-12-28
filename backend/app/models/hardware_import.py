@@ -41,7 +41,9 @@ class HardwareImport(Base):
     pack: Mapped[dict | None] = mapped_column(JSONB)  # the descriptor without resources
     notes: Mapped[list | None] = mapped_column(JSONB)
     columns: Mapped[dict | None] = mapped_column(JSONB)  # how each was read
+    samples: Mapped[dict | None] = mapped_column(JSONB)  # of each column, as written
     mapping: Mapped[dict | None] = mapped_column(JSONB)  # the person's correction
+    guessed: Mapped[dict | None] = mapped_column(JSONB)  # columns told by their values
     options: Mapped[dict | None] = mapped_column(JSONB)  # of the apply
     total: Mapped[int | None] = mapped_column(Integer)  # of the running phase
     done: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
@@ -63,7 +65,12 @@ class HardwareImportRow(Base):
     n: Mapped[int] = mapped_column(Integer, primary_key=True)
     resource: Mapped[str] = mapped_column(Text, nullable=False)
     line: Mapped[int] = mapped_column(Integer, nullable=False)  # row of its table, from 1
-    status: Mapped[str] = mapped_column(String(8), nullable=False)  # new, changed, same, refused
+    # new, adds, differs, same, refused
+    status: Mapped[str] = mapped_column(String(8), nullable=False)
+    # to an entry that is there: a maker, empty fields or files
+    adds: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    # changes nothing but would give the importer stock
+    stocks: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
     reason: Mapped[str | None] = mapped_column(Text)
     kind: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     name: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
@@ -72,6 +79,8 @@ class HardwareImportRow(Base):
     data: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))  # candidate and plan
     picked: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
     applied: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    # its differences are ticked and not yet taken
+    take: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
     made: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))  # what applying it added
 
 

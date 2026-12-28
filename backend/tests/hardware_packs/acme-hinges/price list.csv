@@ -1,0 +1,5 @@
+Art. No.,Leaf style,W,H,Mat.,Hole (mm),Model,Documents,Load class,Width
+AH-1510,BT,1.5,1,Zn,3.2,files/AH-1510.stl,files/hinges.pdf;files/hinge.png,A,narrow
+AH-2015,BT,2,1.5,Zn,4.3,files/AH-2015.stl,files/hinges.pdf;files/hinge.png,B,wide
+AH-2015-S,BT,2,1.5,1.4301,4.3,files/AH-2015.stl,files/hinges.pdf,C,wide
+AH-3020-L,LO,3,2,Zn,4.3,,,B,wide

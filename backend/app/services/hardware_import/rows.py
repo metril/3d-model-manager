@@ -5,7 +5,7 @@ plain list is read with nothing but the kinds' own words."""
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from app.schemas.assemblies import _check_url
@@ -87,16 +87,23 @@ class Refused(Exception):
 
 
 class Reader:
-    def __init__(self, kinds: dict[str, Kind], mapping: dict | None = None, profile: bool = False):
+    def __init__(
+        self,
+        kinds: dict[str, Kind],
+        mapping: dict | None = None,
+        profile: bool = False,
+        guessed: dict[str, str] | None = None,
+    ):
         self.kinds, self.profile = kinds, profile
         mapping = mapping or {}
         self.columns: dict[str, str | None] = mapping.get("columns") or {}
         self.set: dict[str, Any] = mapping.get("set") or {}
+        self.units: dict[str, str] = mapping.get("units") or {}
         self._words: dict[str, str] = {}
         for kind in kinds.values():
             for word in (kind.id, *kind.words):
                 self._words.setdefault(squash(word.replace("_", " ")), kind.id)
-        self._guessed: dict[str, str | None] = {}
+        self._guessed: dict[str, str | None] = dict(guessed or {})
         self.read_as: dict[str, str | None] = {}  # how each column was read
 
     def _column(self, table: Table, known: dict[str, Column], name: str) -> Column:
@@ -112,6 +119,8 @@ class Reader:
             column = Column(name, self.columns[name], column.unit, column.values)
         if column.unit is None and table.guess and (found := _HEAD_UNIT.search(name)):
             column = Column(name, column.field, found[1] or found[2], column.values)
+        if unit := self.units.get(name):
+            column = replace(column, unit=unit)
         self.read_as[name] = column.field
         return column
 

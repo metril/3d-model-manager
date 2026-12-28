@@ -407,7 +407,9 @@ _EXEMPT: dict[str, str] = {
         services.hardware_imports:_reread
         services.hardware_imports:_run
         services.hardware_imports:_start
-        services.hardware_import.run:_apply_batch
+        services.hardware_import.run:_apply_rows
+        services.hardware_import.differences:_put_back
+        services.hardware_import.differences:_replace
         services.hardware_import.run:forget
         services.hardware_import.run:undo
     """,

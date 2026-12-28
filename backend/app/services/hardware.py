@@ -668,15 +668,13 @@ def _guides_with(hardware_id: int):
     )
 
 
-async def _used_by_others(db: AsyncSession, hardware_id: int, user_id: int) -> bool:
-    """Someone else has it in stock, or a guide of someone else's model or last
-    written by someone else uses it."""
+def used_by_others(hardware_id: int, user_id: int) -> tuple:
+    """Two queries, a row from either: someone else has it in stock, or a guide of
+    someone else's model or last written by someone else uses it."""
     theirs = select(HardwareStock.id).where(
         HardwareStock.hardware_id == hardware_id, HardwareStock.user_id != user_id
     )
-    if await db.scalar(theirs.limit(1)) is not None:
-        return True
-    stmt = (
+    guides = (
         _guides_with(hardware_id)
         .join(Revision, Revision.id == RevisionGuide.revision_id)
         .join(Model, Model.id == Revision.model_id)
@@ -684,9 +682,15 @@ async def _used_by_others(db: AsyncSession, hardware_id: int, user_id: int) -> b
             Model.created_by_user_id.is_distinct_from(user_id)
             | RevisionGuide.updated_by_user_id.is_distinct_from(user_id)
         )
-        .limit(1)
     )
-    return await db.scalar(stmt) is not None
+    return theirs.limit(1), guides.limit(1)
+
+
+async def _used_by_others(db: AsyncSession, hardware_id: int, user_id: int) -> bool:
+    for stmt in used_by_others(hardware_id, user_id):
+        if await db.scalar(stmt) is not None:
+            return True
+    return False
 
 
 async def update(

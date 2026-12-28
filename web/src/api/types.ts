@@ -3544,7 +3544,9 @@ export interface HardwarePackRef {
 // /api/hardware/mappings, GET /api/hardware/packs, /export?ids=&files=, /pack-schema, /pack-kinds.
 export type HardwareImportState =
   | "reading" | "ready" | "applying" | "undoing" | "done" | "failed" | "cancelled" | "undone";
-export type HardwareImportRowStatus = "new" | "changed" | "same" | "refused";
+/** adds: only adds (a maker, empty fields, files). differs: has differences; `adds` of
+ *  the row says what else it adds. */
+export type HardwareImportRowStatus = "new" | "adds" | "differs" | "same" | "refused";
 
 export interface HardwareImport {
   id: number;
@@ -3561,12 +3563,21 @@ export interface HardwareImport {
   counts: Record<HardwareImportRowStatus, number>;
   /** Rows the last apply took. */
   picked: number;
+  /** Rows an apply writes something for: of the selection in the answer of apply,
+   *  else of every row. */
+  changes: number;
+  /** Rows that would change nothing but your stock. */
+  stock_only: number;
+  /** Heading: field, told by the values. Apply needs `confirm_guesses` while set. */
+  guessed: Record<string, string> | null;
   total: number | null;
   done: number;
   error: string | null;
   notes: string[];
   /** Heading: field, common column, "text", or null (kept). */
   columns: Record<string, string | null> | null;
+  /** Heading: up to 3 of its values, as written. */
+  samples: Record<string, string[]> | null;
   mapping: HardwareMapping | null;
   /** Kind: rows. */
   kinds: Record<string, number>;
@@ -3592,12 +3603,24 @@ export interface HardwareImportRow {
   adds: string[];
   /** Kept as they are: field: [have, pack]. */
   differences: Record<string, [unknown, unknown]>;
+  /** Differences that cannot be taken: why. A row is takable if one is not here. */
+  blocked: Record<string, string>;
+  /** Changes nothing but your stock; `stock: true` picks it. */
+  stocks: boolean;
+  /** Differences taken. */
+  taken: string[];
   picked: boolean;
   applied: boolean;
   hardware_id: number | null;
 }
 
 /** `GET /api/hardware/imports/{id}/entries?status=&kind=&q=&cursor=&limit=`. */
+export interface HardwareExportIn {
+  /** `POST /api/hardware/export`: these entries; null: all. */
+  ids?: number[] | null;
+  files?: boolean;
+}
+
 export interface HardwareImportRowPage {
   items: HardwareImportRow[];
   total: number;
@@ -3611,7 +3634,18 @@ export interface HardwareImportSelect {
   status?: HardwareImportRowStatus[] | null;
   kind?: string | null;
   q?: string | null;
-  /** Take quantity as own stock where there is none yet. */
+  /** `rows[].n` picked besides what the filters and `exclude` say. */
+  include?: number[];
+  /** Rows whose differences to take (also picked). */
+  take?: number[];
+  /** Take the differences of every picked row. */
+  take_all?: boolean;
+  /** The guessed columns are right (else 409 `confirm_guesses`). */
+  confirm_guesses?: boolean;
+  /** Write nothing: the answer says `picked` and `changes`. */
+  dry_run?: boolean;
+  /** Take quantity as own stock where there is none yet; picks `stocks` rows too,
+   *  whatever `status`/`kind`/`q`/`rows` say, but not excluded ones. */
   stock?: boolean;
 }
 
@@ -3619,6 +3653,8 @@ export interface HardwareMapping {
   columns?: Record<string, string | null>;
   /** Same in every row, such as `kind` or `head`. */
   set?: Record<string, string>;
+  /** Heading: the unit of its numbers, over the one the heading says. */
+  units?: Record<string, "mm" | "cm" | "m" | "in" | "ft">;
 }
 
 export interface HardwareSavedMapping {

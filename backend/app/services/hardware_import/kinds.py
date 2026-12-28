@@ -161,9 +161,12 @@ class Kind:
         f = self.fields[name]
         kind = f.get("type", "string")
         if kind in ("number", "integer"):
-            number = float(raw)
+            try:
+                number = float(raw)
+            except (TypeError, ValueError):
+                number = math.nan
             if not math.isfinite(number):
-                raise ValueError(f"{f.get('title', name)} must be a number")
+                raise ValueError(f"{name}: {str(raw)[:80]!r} is not a number")
             return plain(number)
         if kind == "boolean":
             word = str(raw).strip().lower()
@@ -173,7 +176,10 @@ class Kind:
                 return False
             raise ValueError(f"{f.get('title', name)} must be yes or no")
         if kind in ("array", "object"):
-            found = json.loads(raw) if isinstance(raw, str) else raw
+            try:
+                found = json.loads(raw) if isinstance(raw, str) else raw
+            except ValueError:
+                raise ValueError(f"{name}: {str(raw)[:80]!r} is not JSON") from None
             return plain(found)
         value = FORMATS.get(f.get("format"), lambda t: " ".join(t.split()))(str(raw))
         for option in f.get("options", ()):  # the value, its label or an alias
