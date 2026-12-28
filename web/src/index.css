@@ -412,20 +412,45 @@ select:not([multiple]) { padding-inline-end: 1.75rem; }
 
 /* The hardware catalogue's filters. With little room (no kinds list, or a short
  * window) only the search stays in view and the rest scrolls away. Otherwise the
- * whole block does: one row of fields from 48rem, two below it. */
+ * whole block does: one row of fields from 45rem, two below it. */
 .hw-filters { display: contents; }
 .hw-search { position: sticky; top: -1.5rem; z-index: 10; background: var(--background); padding-block: 0.5rem; }
+/* The fields share even columns, so a wrap never leaves one alone. The margin takes back
+ * the list's own gap: the space under the search is that between the rows. */
+.hw-rest { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 0.5rem 0.75rem; margin-top: -0.75rem; }
+@container (min-width: 22rem) {
+  .hw-rest { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.hw-search > div { width: 100%; }
+/* The category is in the list beside from here: five fields. */
+@container (min-width: 42rem) {
+  .hw-rest { grid-template-columns: repeat(5, 110px); }
+  .hw-search > div { width: 12rem; }
+}
 @container (min-width: 48rem) {
   @media (min-height: 19rem) {
-    .hw-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 0.75rem; position: sticky; top: -1.5rem; z-index: 10; margin-inline: -0.25rem; padding: 0.5rem 0.25rem; background: var(--background); }
+    .hw-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 0.5rem 0.75rem; position: sticky; top: -1.5rem; z-index: 10; margin-inline: -0.25rem; padding: 0.5rem 0.25rem; background: var(--background); }
     .hw-search { position: static; padding: 0; }
+    .hw-search > div { width: 100%; }
     .hw-rest { display: contents; }
   }
 }
 @container (min-width: 42rem) and (max-width: 47.999rem) {
   @media (min-height: 32rem) {
-    .hw-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0.5rem 0.75rem; position: sticky; top: -1.5rem; z-index: 10; margin-inline: -0.25rem; padding: 0.5rem 0.25rem; background: var(--background); }
+    .hw-filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 0.5rem 0.75rem; position: sticky; top: -1.5rem; z-index: 10; margin-inline: -0.25rem; padding: 0.5rem 0.25rem; background: var(--background); }
     .hw-search { position: static; padding: 0; }
+    .hw-search > div { width: 100%; }
     .hw-rest { display: contents; }
+  }
+}
+/* Room for all six on one line: the search gives way first. */
+@container (min-width: 45rem) and (max-width: 47.999rem) {
+  @media (min-height: 32rem) {
+    .hw-filters { grid-template-columns: minmax(110px, 12rem) repeat(5, 110px); }
+  }
+}
+@container (min-width: 48rem) {
+  @media (min-height: 19rem) {
+    .hw-filters { grid-template-columns: minmax(110px, 12rem) repeat(5, 110px); }
   }
 }

@@ -1,31 +1,25 @@
 /** "Create API key" dialog and the show-once secret, shared by Settings and the API docs. */
-import { useEffect, useState } from "react";
-import { CheckIcon, CopyIcon, TerminalIcon } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { CheckIcon, CopyIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { ApiError } from "@/api/client";
 import { useCreateApiKey, type ApiKeyMintOut, type ApiKeyScope } from "@/api/apiKeys";
 import { usePrinters } from "@/api/printers";
-import { MCP_AREAS, type McpArea } from "@/components/settings/apiKeyAreas";
+import { MCP_AREAS, MODEL_SCOPES, PRINTER_SCOPES, type McpArea } from "@/components/settings/apiKeyAreas";
+import { PrinterPick } from "@/components/settings/PrinterPick";
+import { ScopeRow } from "@/components/settings/scopeRows";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { nativeSelectClass } from "@/components/ui/native-select";
+import { cn } from "@/lib/utils";
 
-const SCOPES: ApiKeyScope[] = ["read", "control", "queue", "upload", "library"];
+export type Minted = Pick<ApiKeyMintOut, "label" | "key">;
 
-// `library` combines only with `read` and the MCP areas, which need it (the
-// API answers 422 otherwise).
-function excluded(scope: ApiKeyScope, chosen: ApiKeyScope[]): boolean {
-  if (scope === "read") return false;
-  if (scope === "library") return chosen.some((s) => s === "control" || s === "queue" || s === "upload");
-  return chosen.includes("library");
-}
-
-export type Minted = Pick<ApiKeyMintOut, "label" | "key" | "scopes">;
+const isArea = (scope: ApiKeyScope) => MCP_AREAS.includes(scope as McpArea);
 
 const EXPIRY_OPTIONS: { value: string; labelKey: string }[] = [
   { value: "", labelKey: "apiKeys.expiry.never" },
@@ -64,14 +58,14 @@ export function CreateKeyDialog({
       dirty={dirty && !minted}
       busy={busy || minted !== null}
       showCloseButton={minted === null}
-      className="max-h-[90vh] overflow-y-auto sm:max-w-lg"
+      className={cn("max-h-[90vh] overflow-y-auto", minted ? "sm:max-w-lg" : "sm:max-w-[min(48rem,calc(100%-2rem))]")}
     >
       <DialogHeader>
         <DialogTitle>{minted ? t("apiKeys.created", { label: minted.label }) : t("apiKeys.createTitle")}</DialogTitle>
         <DialogDescription>{minted ? t("apiKeys.copyNow") : t("apiKeys.createDesc")}</DialogDescription>
       </DialogHeader>
       {minted ? (
-        <MintedKey secret={minted.key} scopes={minted.scopes} onDismiss={() => change(false)} />
+        <MintedKey secret={minted.key} onDismiss={() => change(false)} />
       ) : (
         <CreateForm
           onDirty={setDirty}
@@ -113,23 +107,27 @@ function CreateForm({
     onBusy(create.isPending);
   }, [create.isPending, onBusy]);
 
-  function toggle<T>(list: T[], value: T): T[] {
-    return list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
-  }
-
-  function toggleScope(scope: ApiKeyScope) {
+  // An area needs `library`: ticking one ticks it, unticking it clears them.
+  function setScope(scope: ApiKeyScope, on: boolean) {
+    create.reset();
     setScopes((cur) => {
-      const next = toggle(cur, scope);
-      return next.includes("library") ? next : next.filter((s) => !MCP_AREAS.includes(s as McpArea));
+      if (on) return [...new Set<ApiKeyScope>([...cur, scope, ...(isArea(scope) ? ["library" as const] : [])])];
+      return cur.filter((s) => s !== scope && !(scope === "library" && isArea(s)));
     });
   }
 
+  const has = (scope: ApiKeyScope) => scopes.includes(scope);
+  const printerScoped = has("read") || has("control") || has("queue");
+  const can = has("control") ? (has("queue") ? "both" : "control") : has("queue") ? "queue" : "none";
+
   function submit() {
+    // As the picker shows it: a printer that has gone since it was ticked is left out.
+    const limit = printerScoped ? printerIds.filter((id) => printers.data?.some((p) => p.id === id)) : [];
     create.mutate(
       {
         label: label.trim(),
         scopes,
-        printer_ids: printerIds.length ? printerIds : null,
+        printer_ids: limit.length ? limit : null,
         expires_in_days: expiry ? Number(expiry) : null,
         rate_limit_per_min: rate ? Number(rate) : null,
       },
@@ -139,71 +137,44 @@ function CreateForm({
     );
   }
 
-  return (
-    <div className="space-y-3">
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="api-key-label">{t("apiKeys.keyLabel")}</Label>
-        <Input
-          id="api-key-label"
-          placeholder={t("apiKeys.labelPlaceholder")}
-          value={label}
-          onChange={(e) => setLabel(e.target.value)}
-          disabled={create.isPending}
-        />
+  const section = (id: string, title: string, list: ApiKeyScope[], end?: ReactNode) => (
+    <div role="group" aria-labelledby={id}>
+      {/* The same height with a control at its end or without. */}
+      <div className="-mx-4 flex h-11 items-center justify-between gap-2 border-y bg-secondary px-4">
+        <h3 id={id} className="min-w-0 text-[13px] leading-[18px] font-semibold min-[360px]:text-sm sm:text-[15px]">
+          {title}
+        </h3>
+        {end}
       </div>
-      <fieldset className="space-y-2">
-        <legend className="text-sm font-medium">{t("apiKeys.scopes")}</legend>
-        {SCOPES.map((s) => (
-          <div key={s} className="flex items-start gap-2">
-            <Checkbox
-              id={`api-key-scope-${s}`}
-              checked={scopes.includes(s)}
-              disabled={excluded(s, scopes)}
-              onCheckedChange={() => toggleScope(s)}
-            />
-            <Label htmlFor={`api-key-scope-${s}`} className="flex flex-col items-start gap-0">
-              <span>{t(`apiKeys.scope.${s}.label`)}</span>
-              <span className="text-xs font-normal text-muted-foreground">{t(`apiKeys.scope.${s}.hint`)}</span>
-            </Label>
-          </div>
+      <div className="divide-y">
+        {list.map((s) => (
+          <ScopeRow key={s} id={`api-key-scope-${s}`} scope={s} checked={has(s)} onChange={(on) => setScope(s, on)} />
         ))}
-        <div className="space-y-2 pl-6">
-          {MCP_AREAS.map((a) => (
-            <div key={a} className="flex items-center gap-2">
-              <Checkbox
-                id={`api-key-scope-${a}`}
-                checked={scopes.includes(a)}
-                disabled={!scopes.includes("library")}
-                onCheckedChange={() => toggleScope(a)}
-              />
-              <Label htmlFor={`api-key-scope-${a}`}>{t(`apiKeys.area.${a}`)}</Label>
-            </div>
-          ))}
-          <p className="text-xs text-muted-foreground">{t("apiKeys.neverPrints")}</p>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-[minmax(0,1fr)_110px_110px]">
+        <div className="col-span-2 flex min-w-0 flex-col gap-1.5 sm:col-span-1">
+          <Label htmlFor="api-key-label">{t("apiKeys.keyLabel")}</Label>
+          <Input
+            id="api-key-label"
+            placeholder={t("apiKeys.labelPlaceholder")}
+            value={label}
+            onChange={(e) => {
+              create.reset();
+              setLabel(e.target.value);
+            }}
+            disabled={create.isPending}
+          />
         </div>
-      </fieldset>
-      {printers.data && printers.data.length > 0 && (
-        <fieldset className="space-y-2">
-          <legend className="text-sm font-medium">{t("apiKeys.printerAllowlist")}</legend>
-          <p className="text-xs text-muted-foreground">{t("apiKeys.allowlistHint")}</p>
-          {printers.data.map((p) => (
-            <div key={p.id} className="flex items-center gap-2">
-              <Checkbox
-                id={`api-key-printer-${p.id}`}
-                checked={printerIds.includes(p.id)}
-                onCheckedChange={() => setPrinterIds((cur) => toggle(cur, p.id))}
-              />
-              <Label htmlFor={`api-key-printer-${p.id}`}>{p.name}</Label>
-            </div>
-          ))}
-        </fieldset>
-      )}
-      <div className="grid gap-3 sm:grid-cols-2">
-        <div className="flex flex-col gap-1.5">
+        <div className="flex min-w-0 flex-col gap-1.5">
           <Label htmlFor="api-key-expiry">{t("apiKeys.expires")}</Label>
           <select
             id="api-key-expiry"
-            className={nativeSelectClass}
+            className={cn(nativeSelectClass, "w-full")}
             value={expiry}
             onChange={(e) => setExpiry(e.target.value)}
           >
@@ -214,7 +185,7 @@ function CreateForm({
             ))}
           </select>
         </div>
-        <div className="flex flex-col gap-1.5">
+        <div className="flex min-w-0 flex-col gap-1.5">
           <Label htmlFor="api-key-rate">{t("apiKeys.rateLimit")}</Label>
           <Input
             id="api-key-rate"
@@ -227,39 +198,50 @@ function CreateForm({
           />
         </div>
       </div>
-      <DialogFooter>
-        <Button type="button" disabled={create.isPending || !label.trim() || scopes.length === 0} onClick={submit}>
+      <div>
+        {section("api-key-models", t("apiKeys.modelsSection"), MODEL_SCOPES)}
+        {section(
+          "api-key-printers",
+          t("apiKeys.printersSection"),
+          PRINTER_SCOPES,
+          printers.data && printers.data.length > 0 && (
+            <PrinterPick
+              printers={printers.data}
+              value={printerIds}
+              onChange={setPrinterIds}
+              // Hidden, it keeps its space.
+              className={cn(
+                "w-[120px] pr-1.5 pl-2 text-xs min-[360px]:w-[150px] min-[360px]:pr-2 min-[360px]:pl-2.5 min-[360px]:text-[13px] sm:w-40 sm:text-sm",
+                !printerScoped && "invisible")}
+            />
+          ),
+        )}
+      </div>
+      <DialogFooter className="-mt-4 flex-col gap-2.5 sm:items-center sm:justify-between">
+        {create.isError ? (
+          <p role="alert" className="min-w-0 break-words text-destructive">
+            {create.error instanceof ApiError ? create.error.detail : t("apiKeys.createError")}
+          </p>
+        ) : (
+          <p role="status" className="min-h-10 min-w-0 text-muted-foreground min-[360px]:min-h-0">
+            {t(`apiKeys.can.${can}`)}
+          </p>
+        )}
+        <Button type="button" className="shrink-0 sm:w-[110px]" disabled={create.isPending || !label.trim() || scopes.length === 0} onClick={submit}>
           {create.isPending ? t("apiKeys.creating") : t("apiKeys.create")}
         </Button>
       </DialogFooter>
-      {create.isError && (
-        <p role="alert" className="text-sm text-destructive">
-          {create.error instanceof ApiError ? create.error.detail : t("apiKeys.createError")}
-        </p>
-      )}
     </div>
   );
 }
 
-export function MintedKey({
-  secret,
-  scopes,
-  onDismiss,
-}: {
-  secret: string;
-  scopes: ApiKeyScope[];
-  onDismiss: () => void;
-}) {
+export function MintedKey({ secret, onDismiss }: { secret: string; onDismiss: () => void }) {
   const { t } = useTranslation();
-  const [copied, setCopied] = useState<"key" | "curl" | null>(null);
-  function copy(what: "key" | "curl") {
-    // An example the key is allowed to call.
-    const path = scopes.includes("read") ? "printers" : scopes.includes("library") ? "library/models" : "ping";
-    const text =
-      what === "key" ? secret : `curl -H "X-API-Key: ${secret}" "${window.location.origin}/api/ext/v2/${path}"`;
-    void navigator.clipboard.writeText(text).then(() => {
-      setCopied(what);
-      window.setTimeout(() => setCopied(null), 1500);
+  const [copied, setCopied] = useState(false);
+  function copy() {
+    void navigator.clipboard.writeText(secret).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
     });
   }
   return (
@@ -268,27 +250,8 @@ export function MintedKey({
         <code aria-label={t("apiKeys.newKey")} className="min-w-0 flex-1 truncate rounded bg-muted px-2 py-1.5 font-mono text-xs">
           {secret}
         </code>
-        <Button type="button" size="sm" variant="outline" onClick={() => copy("key")}>
-          {copied === "key" ? (
-            <>
-              <CheckIcon /> {t("apiKeys.copied")}
-            </>
-          ) : (
-            <>
-              <CopyIcon /> {t("apiKeys.copy")}
-            </>
-          )}
-        </Button>
-        <Button type="button" size="sm" variant="outline" onClick={() => copy("curl")}>
-          {copied === "curl" ? (
-            <>
-              <CheckIcon /> {t("apiKeys.copiedCurl")}
-            </>
-          ) : (
-            <>
-              <TerminalIcon /> {t("apiKeys.copyCurl")}
-            </>
-          )}
+        <Button type="button" size="sm" variant="outline" className="w-24" onClick={copy}>
+          {copied ? <CheckIcon /> : <CopyIcon />} {t(copied ? "apiKeys.copied" : "apiKeys.copy")}
         </Button>
       </div>
       <DialogFooter>

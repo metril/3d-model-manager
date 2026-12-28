@@ -154,7 +154,7 @@ export function CatalogueList({
       <div ref={filtersRef} className="hw-filters">
         <CatalogueFilters search={search} onSearch={onSearch} threads={page?.threads ?? []} kinds={page?.kinds} />
         {/* One line of fixed height: what comes and goes moves nothing. */}
-        <div className="flex h-5 w-full items-center gap-3 text-sm whitespace-nowrap text-muted-foreground">
+        <div className="col-span-full flex h-5 w-full items-center gap-3 text-sm whitespace-nowrap text-muted-foreground">
           <p role="status" className="min-w-0 truncate">
             {total !== undefined && (
               // Where there is no room, what is ticked says more than the total.

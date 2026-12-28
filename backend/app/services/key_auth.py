@@ -45,9 +45,16 @@ class KeyAuth:
         ``library`` tools stay for reading; ``may_write`` closes its writes."""
         return scope in (self.key.scopes or []) and (scope == "library" or self.may_write(scope))
 
+    def for_mcp(self) -> KeyAuth:
+        """The same caller with only what ``library`` and the areas give. A
+        key's other scopes print, queue and control: those are for REST only."""
+        mcp = [s for s in self.key.scopes or [] if s == "library" or s in api_tokens.AREA_SCOPES]
+        perms = self.ctx.perms & api_tokens.scope_perms(mcp)
+        return replace(self, ctx=replace(self.ctx, perms=perms))
+
     def recipe_ctx(self) -> AuthContext:
         """``ctx`` for naming a printer in a recipe, which sends nothing to it:
-        with the owner's ``printers:print``, that no MCP key is given. The
+        with the owner's ``printers:print``, that nothing over MCP is given. The
         owner's and the key's printer limits stay. Use it for nothing else."""
         return replace(self.ctx, perms=self.ctx.perms | (self.owner_perms & {"printers:print"}))
 

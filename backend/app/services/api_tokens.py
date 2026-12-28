@@ -82,10 +82,8 @@ def scope_perms(scopes: list[str] | None) -> frozenset[str]:
 
 
 def scope_mix_error(scopes: list[str]) -> str | None:
-    """``library`` may only be combined with ``read`` and the MCP areas, so a
-    library key can never print, queue or control. The areas need ``library``."""
-    if "library" in scopes and set(scopes) - {"library", "read"} - AREA_SCOPES:
-        return "the 'library' scope can only be combined with 'read' and the MCP areas"
+    """Any mix, except that the areas need ``library``. What a key may do over
+    MCP is cut to ``library`` and the areas there (``KeyAuth.for_mcp``)."""
     if "library" not in scopes and set(scopes) & AREA_SCOPES:
         return "these scopes need 'library': " + ", ".join(sorted(set(scopes) & AREA_SCOPES))
     return None

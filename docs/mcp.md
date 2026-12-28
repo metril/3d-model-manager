@@ -36,7 +36,7 @@ Your browser opens the app. Sign in if asked. The page shows:
 
 - The address of the tool that is asking. The name it gives itself can be anything, so go by the address.
 - Where it sends you back to, and which account you are using.
-- A switch for each thing the tool asks to do, all on at the start. **Manage your models** is always on; the rest are [areas](#what-you-can-allow).
+- A tick box for each thing the tool asks to do, all on at the start. **Models** is always on; the rest are [areas](#what-you-can-allow).
 
 Choose **Allow** or **Deny**. If the page warns that the tool is a program on this computer, allow it only if you just started connecting it yourself.
 
@@ -65,7 +65,7 @@ A connection never gains anything on its own. To allow more, connect the tool ag
 
 Use a key for tools that cannot sign in, such as Gemini CLI, and for scripts.
 
-Open **Settings > API** and create a key. Tick the **Manage your models** scope (`library`). You can also add [areas](#what-you-can-allow) under it, and **Read status** (`read`). An existing key never gains an area: to allow more, make a new key.
+Open **Settings > API** and create a key. Tick **Models** (`library`). You can also tick [areas](#what-you-can-allow). A key may hold the printer scopes too, such as **Printer control** or **Queue**: they work on the [REST API](api.md) only. The **Printer control**, **Queue** and **Uploads** permissions never work over `/mcp`. A key made in the app without **Printer status**, **Printer control** or **Queue** has no printer limit; one set through the API still applies to slicing and recipes here. An existing key never gains an area: to allow more, make a new key.
 
 Copy the key right away. It is shown only once. Then put it in an environment variable:
 
@@ -218,11 +218,11 @@ Use a key. In `~/.gemini/settings.json`:
 
 ## What you can allow
 
-**Manage your models** lets a tool search and download every model, create models and edit your own. Each area below adds to it. You choose areas when you allow a tool, or when you make a key.
+**Models** lets a tool search and download every model, create models and edit your own. Each area below adds to it. You choose areas when you allow a tool, or when you make a key.
 
-An area is only available if your account may do the same in the app. **Slice your models** needs the right to print, although a tool never prints.
+An area is only available if your account may do the same in the app. **Slicing** needs the right to print, although a tool never prints.
 
-### Change print settings
+### Print settings
 
 Read slicer profiles and print recipes, compare them, change or copy them, and undo changes.
 
@@ -232,7 +232,7 @@ Read slicer profiles and print recipes, compare them, change or copy them, and u
 
 A recipe can name one printer: one your account may print on (an API key limited to some printers, only those). Naming it sends nothing to it.
 
-### Edit your spools and hardware
+### Spools and hardware
 
 List spools, add your own, update the ones you added, and add materials to the shared list.
 
@@ -242,16 +242,16 @@ List spools, add your own, update the ones you added, and add materials to the s
 
 A tool can't load a spool into a printer, or change the tray and slicer preset fields or nozzle temperatures. It can't change the material type of a loaded spool. If Spoolman owns a spool's used weight, change it there.
 
-### Slice your models
+### Slicing
 
 Slice a file of your own model, watch the job, see the time, filament and a picture of the plate, and compare results.
 
 - "Slice `bracket.stl` with my PETG recipe and tell me the print time."
 - "Slice it again with 40% infill and compare the two."
 
-A tool with only **Slice your models** can list your print recipes to choose one, but cannot change them.
+A tool with only **Slicing** can list your print recipes to choose one, but cannot change them.
 
-### Rename, move and copy your files
+### File changes
 
 Rename, move and copy files in your own models, pick a cover from a model's images, and add categories.
 
@@ -315,7 +315,7 @@ Uploading a file from your computer needs a tool that can read local files and s
 
 ## Tools
 
-A tool only sees the tools of what you allowed. These come with **Manage your models**.
+A tool only sees the tools of what you allowed. These come with **Models**.
 
 Read:
 
@@ -355,10 +355,10 @@ Areas add these:
 
 | Area | Tools |
 |---|---|
-| Change print settings | `find_profiles`, `get_profile`, `compare_profiles`, `save_profile`, `list_recipes`, `save_recipe`, `restore_version` |
-| Edit your spools and hardware | `list_spools`, `save_spool`, `list_materials`, `create_material`, `add_hardware` (also needs the right to change your models), `list_hardware_packs`, `preview_hardware_import`, `get_hardware_import_upload`, `get_hardware_import`, `apply_hardware_import` |
-| Slice your models | `start_slice`, `get_slice`, `cancel_slice`, `compare_slices`, `list_recipes` |
-| Rename, move and copy your files | `move_files`, `copy_file`, `set_cover`, `create_category` |
+| Print settings | `find_profiles`, `get_profile`, `compare_profiles`, `save_profile`, `list_recipes`, `save_recipe`, `restore_version` |
+| Spools and hardware | `list_spools`, `save_spool`, `list_materials`, `create_material`, `add_hardware` (also needs the right to change your models), `list_hardware_packs`, `preview_hardware_import`, `get_hardware_import_upload`, `get_hardware_import`, `apply_hardware_import` |
+| Slicing | `start_slice`, `get_slice`, `cancel_slice`, `compare_slices`, `list_recipes` |
+| File changes | `move_files`, `copy_file`, `set_cover`, `create_category` |
 
 ## Designing with standard parts
 

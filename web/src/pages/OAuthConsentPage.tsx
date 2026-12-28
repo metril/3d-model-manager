@@ -9,15 +9,16 @@ import { useTranslation } from "react-i18next";
 import { useAuth, useLogout } from "@/api/auth";
 import { ApiError } from "@/api/client";
 import { useConsentDecision, useConsentRequest, type ConsentRequest, type OAuthScope } from "@/api/oauth";
-import { areaLabelKey } from "@/components/settings/apiKeyAreas";
+import { inScopeOrder } from "@/components/settings/apiKeyAreas";
+import { ScopeRow } from "@/components/settings/scopeRows";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SwitchRow } from "@/components/ui/switch-row";
 import { useDocumentTitle } from "@/hooks/useDocumentTitle";
 import { isFramed } from "@/lib/framed";
 import { loginUrlFor } from "@/lib/redirect";
 import { cleanName } from "@/lib/untrusted";
+import { cn } from "@/lib/utils";
 
 type State = "expired" | "decided" | "unreadable" | "enroll" | "failed";
 
@@ -33,10 +34,10 @@ function stateOf(error: unknown): State {
 /** The host without a leading `www.`. Deciding more than that takes a public suffix list. */
 const site = (host: string) => host.replace(/^www\./, "");
 
-function Shell({ title, children }: { title: ReactNode; children?: ReactNode }) {
+function Shell({ title, wide, children }: { title: ReactNode; wide?: boolean; children?: ReactNode }) {
   return (
     <main className="flex min-h-svh items-center justify-center p-4">
-      <Card className="w-full max-w-md">
+      <Card className={cn("w-full", wide ? "max-w-2xl" : "max-w-md")}>
         <CardHeader>
           <p className="text-xs text-muted-foreground">3D Model Manager</p>
           <h1 className="text-xl font-semibold [overflow-wrap:anywhere]">{title}</h1>
@@ -97,7 +98,7 @@ function Consent() {
   }
   return (
     <main className="flex min-h-svh items-center justify-center p-4" aria-busy="true">
-      <Skeleton className="h-96 w-full max-w-md rounded-xl" />
+      <Skeleton className="h-96 w-full max-w-2xl rounded-xl" />
     </main>
   );
 }
@@ -147,7 +148,7 @@ function Ask({ request }: { request: ConsentRequest }) {
   }
 
   return (
-    <Shell title={t("mcpOAuth.consent.title", { host: request.client_host })}>
+    <Shell wide title={t("mcpOAuth.consent.title", { host: request.client_host })}>
       {name ? (
         <p className="text-muted-foreground [overflow-wrap:anywhere]">
           {t("mcpOAuth.consent.callsItself")} “<bdi>{name}</bdi>”
@@ -179,35 +180,34 @@ function Ask({ request }: { request: ConsentRequest }) {
           <p>{t("mcpOAuth.consent.loopback")}</p>
         </div>
       ) : null}
-      <fieldset className="space-y-3">
-        <legend className="mb-2 font-medium">{t("mcpOAuth.consent.allows")}</legend>
-        {request.areas.map((a) => (
-          <SwitchRow
-            key={a.scope}
-            // The reason a switch is fixed has to stay readable.
-            className="[&_p]:opacity-100"
-            label={t(areaLabelKey(a.scope))}
-            description={
-              !a.allowed
-                ? t("mcpOAuth.consent.notYours")
-                : a.required
-                  ? t("mcpOAuth.consent.libraryHint")
-                  : undefined
-            }
-            checked={isOn(a)}
-            disabled={a.required || !a.allowed || busy}
-            onCheckedChange={(on) =>
-              setOff((cur) => {
-                const next = new Set(cur);
-                if (on) next.delete(a.scope);
-                else next.add(a.scope);
-                return next;
-              })
-            }
-          />
-        ))}
+      <fieldset>
+        <legend className="sr-only">{t("mcpOAuth.consent.allows")}</legend>
+        <div className="divide-y border-t">
+          {inScopeOrder(request.areas.map((a) => a.scope)).map((scope) => {
+            const a = request.areas.find((x) => x.scope === scope)!;
+            return (
+              <ScopeRow
+                key={scope}
+                id={`consent-${scope}`}
+                scope={scope}
+                // The reason a box is fixed takes the place of what it covers.
+                note={!a.allowed ? t("mcpOAuth.consent.notYours") : a.required ? t("mcpOAuth.consent.alwaysOn") : undefined}
+                hint={a.allowed}
+                checked={isOn(a)}
+                disabled={a.required || !a.allowed || busy}
+                onChange={(on) =>
+                  setOff((cur) => {
+                    const next = new Set(cur);
+                    if (on) next.delete(a.scope);
+                    else next.add(a.scope);
+                    return next;
+                  })
+                }
+              />
+            );
+          })}
+        </div>
       </fieldset>
-      <p className="text-muted-foreground">{t("mcpOAuth.consent.never")}</p>
       {decide.isError ? (
         <p role="alert" className="text-destructive">
           {decide.error instanceof ApiError && decide.error.status === 403
@@ -215,13 +215,16 @@ function Ask({ request }: { request: ConsentRequest }) {
             : t("mcpOAuth.consent.sendFailed")}
         </p>
       ) : null}
-      <div className="grid grid-cols-2 gap-3">
-        <Button type="button" variant="outline" size="lg" disabled={busy} onClick={() => answer(false)}>
-          {t("mcpOAuth.consent.deny")}
-        </Button>
-        <Button type="button" size="lg" disabled={busy || blocked} onClick={() => answer(true)}>
-          {t("mcpOAuth.consent.allow")}
-        </Button>
+      <div className="-mx-4 -mb-4 flex flex-col gap-2.5 border-t bg-muted/50 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <p className="min-w-0 text-muted-foreground">{t("mcpOAuth.consent.never")}</p>
+        <div className="grid shrink-0 grid-cols-2 gap-2.5 sm:grid-cols-[110px_110px]">
+          <Button type="button" variant="outline" disabled={busy} onClick={() => answer(false)}>
+            {t("mcpOAuth.consent.deny")}
+          </Button>
+          <Button type="button" disabled={busy || blocked} onClick={() => answer(true)}>
+            {t("mcpOAuth.consent.allow")}
+          </Button>
+        </div>
       </div>
     </Shell>
   );

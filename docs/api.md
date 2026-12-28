@@ -8,27 +8,27 @@ To connect an AI tool instead, see [MCP](mcp.md). Those tools can sign in withou
 
 Open **Settings > API** and create a key. Give it a label, choose its scopes, and optionally set:
 
-- A printer allowlist. If you leave it empty, the key reaches every printer you can.
+- The printers it may use, for a key with `read`, `control` or `queue`. With all printers, it reaches every printer you can. A key made in the app without one of those three has no printer limit. A key made through the API (`printer_ids`) can still have one, and it also applies to slicing and recipes over [MCP](mcp.md).
 - An expiry: never, 30 days, 90 days or 1 year.
 - A rate limit. The default is 120 requests a minute, and the maximum is 6000.
 
 The key is shown only once. **Rotate** gives it a new secret and stops the old one at once. **Revoke** removes it. **Extend** moves the expiry to a number of days from now and keeps the same secret. You can extend any of your own keys that has an expiry date and has not expired; a key that has expired can't be brought back.
 
-A key acts as you. It never gets more rights than you have, and never gets admin rights. It can change only what you added; changing someone else's item returns `403`. One exception: an admin's key with the **Manage queue** scope can manage any queue entry. A `library` key can never change other people's models.
+A key acts as you. It never gets more rights than you have, and never gets admin rights. It can change only what you added; changing someone else's item returns `403`. One exception: an admin's key with the **Queue** scope can manage any queue entry. The library API never changes other people's models.
 
-| Scope | Label in the app | What it allows |
+| Scope | Name in the app | What it allows |
 |---|---|---|
-| `read` | **Read status** | Printers, live status, queue, job history, slice jobs, camera |
-| `control` | **Control printers** | Pause, resume, stop, temperature, fan, light, speed, home, air duct, clear errors |
-| `queue` | **Manage queue** | Add, reorder and cancel queue entries, start prints, start slice jobs |
-| `upload` | **Upload / import** | Create models and revisions, upload files, import from a URL |
-| `library` | **Manage your models** | The [library API](#library-api), and [AI tools](mcp.md) |
-| `profiles` | **Change print settings** | AI tools only: profiles and recipes |
-| `inventory` | **Edit your spools and hardware** | Spools, materials and hardware: [AI tools](mcp.md), and the library API's hardware and stock |
-| `slice` | **Slice your models** | AI tools only: slice your own models. Needs the right to print, but the key can't print |
-| `files` | **Rename, move and copy your files** | AI tools only: files in your own models |
+| `library` | **Models** | The [library API](#library-api), and [AI tools](mcp.md) |
+| `inventory` | **Spools and hardware** | [AI tools](mcp.md): spools, materials, hardware. REST: the hardware and stock routes of the [library API](#library-api) |
+| `profiles` | **Print settings** | AI tools only: profiles and recipes |
+| `slice` | **Slicing** | AI tools only: slice your own models. Needs the right to print, but never starts a print |
+| `files` | **File changes** | AI tools only: rename, move and copy files in your own models |
+| `read` | **Printer status** | Printers, live status, queue, job history, slice jobs, camera |
+| `control` | **Printer control** | Pause, resume, stop, temperature, fan, light, speed, home, air duct, clear errors |
+| `queue` | **Queue** | Start prints, add, reorder and cancel queue entries, start slice jobs |
+| `upload` | **Uploads** | Create models and revisions, upload files, import from a URL |
 
-`profiles`, `inventory`, `slice` and `files` need `library`. `inventory` also works on the [library API](#library-api)'s hardware and stock; the other three only on `/mcp`. `library` can't be combined with `control`, `queue` or `upload`. Existing keys don't gain them: make a new key. See [what you can allow](mcp.md#what-you-can-allow).
+Scopes combine in any mix, except that `inventory`, `profiles`, `slice` and `files` need `library`. Over MCP a key has only `library` and those four: `read`, `control`, `queue` and `upload` work on this REST API only, so a tool connected over MCP never prints, queues or controls a printer. Existing keys don't change: make a new key to allow more. See [what you can allow](mcp.md#what-you-can-allow).
 
 The browser extension uses a different kind of token, which does not work here.
 

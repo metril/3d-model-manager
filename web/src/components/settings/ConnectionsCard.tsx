@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { ApiError } from "@/api/client";
 import { useConnections, useRemoveConnection, type Connection } from "@/api/oauth";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { areaLabelKey } from "@/components/settings/apiKeyAreas";
+import { SCOPED_ITEM, ScopeList } from "@/components/settings/scopeRows";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -60,7 +60,7 @@ export function ConnectionsCard() {
         ) : !q.data?.length ? (
           <p className="text-sm text-muted-foreground">{t("mcpOAuth.connections.none")}</p>
         ) : (
-          <ul className="divide-y divide-border">
+          <ul className="@container divide-y divide-border">
             {q.data.map((c) => (
               <Row key={c.id} connection={c} newest={newest.has(c.id)} />
             ))}
@@ -78,7 +78,7 @@ function Row({ connection: c, newest }: { connection: Connection; newest: boolea
   const name = cleanName(c.client_name);
   const user = c.mine ? null : c.username;
   return (
-    <li className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
+    <li className={SCOPED_ITEM}>
       <div className="min-w-0 [overflow-wrap:anywhere]">
         <p className="text-sm font-medium text-foreground">
           {c.client_host}
@@ -94,7 +94,6 @@ function Row({ connection: c, newest }: { connection: Connection; newest: boolea
             {t("mcpOAuth.consent.callsItself")} “<bdi>{name}</bdi>”
           </p>
         ) : null}
-        <p className="text-xs text-muted-foreground">{c.scopes.map((s) => t(areaLabelKey(s))).join(" · ")}</p>
         <p className="text-xs text-muted-foreground">
           {t("mcpOAuth.connections.connected")} <When iso={c.created_at} /> ·{" "}
           {c.last_used_at ? (
@@ -111,11 +110,12 @@ function Row({ connection: c, newest }: { connection: Connection; newest: boolea
           </p>
         ) : null}
       </div>
+      <ScopeList scopes={c.scopes} of={c.client_host} />
       <Button
         type="button"
         size="sm"
         variant="outline"
-        className="shrink-0 self-start sm:self-center"
+        className="w-20 self-start justify-self-start"
         aria-label={t("mcpOAuth.connections.removeLabel", { host: c.client_host, date: formatDateTime(c.created_at) })}
         disabled={remove.isPending}
         onClick={() => setConfirming(true)}

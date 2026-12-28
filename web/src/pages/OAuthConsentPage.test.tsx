@@ -66,11 +66,11 @@ describe("OAuthConsentPage", () => {
     expect(screen.getByText("Good <b>Tool</b>")).toBeInTheDocument();
     expect(screen.getByText(/Any program here could ask/)).toBeInTheDocument();
     expect(screen.getByText("It can't print, queue or delete files.")).toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: "Manage your models" })).toBeDisabled();
-    expect(screen.getByRole("switch", { name: "Manage your models" })).toBeChecked();
-    expect(screen.getByRole("switch", { name: "Edit your spools and hardware" })).toBeChecked();
-    expect(screen.getByRole("switch", { name: "Slice your models" })).not.toBeChecked();
-    expect(screen.getByRole("switch", { name: "Slice your models" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Models" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Models" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Spools and hardware" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Slicing" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Slicing" })).toBeDisabled();
   });
 
   it.each([
@@ -87,7 +87,7 @@ describe("OAuthConsentPage", () => {
 
   it("sends the switched-on areas and follows the redirect", async () => {
     renderPage();
-    fireEvent.click(await screen.findByRole("switch", { name: "Edit your spools and hardware" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Spools and hardware" }));
     fireEvent.click(screen.getByRole("button", { name: "Allow" }));
     await waitFor(() => expect(assign).toHaveBeenCalledWith("http://127.0.0.1:1234/cb?code=x"));
     expect(postMock).toHaveBeenCalledWith("/oauth/requests/abc/decision", {
