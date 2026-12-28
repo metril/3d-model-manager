@@ -60,9 +60,9 @@ function Instances({
   const turn = useMemo(() => ({ value: 0 }), []);
   const material = useMemo(() => {
     const made = new THREE.MeshStandardMaterial({ metalness: 0.35, roughness: 0.5, side: THREE.DoubleSide });
-    if (spins) turning(made, turn, r * 0.14);
+    if (spins) turning(made, turn);
     return made;
-  }, [spins, turn, r]);
+  }, [spins, turn]);
   useEffect(() => () => material.dispose(), [material]);
   useLayoutEffect(() => {
     paint(material, batch.look, appearance);

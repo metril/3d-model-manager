@@ -164,20 +164,14 @@ export function moveGroup(group: THREE.Object3D, progress: number) {
   if (turn) turn.value = prefersReducedMotion() ? 0 : turnAt(path, axis, offset);
 }
 
-/** A thread turns unseen on a round head: these carry a slot-like mark. Turned
- * in the shader, about the piece's own axis: no matrix writes. */
-export function turning(material: THREE.Material, turn: { value: number }, mark: number) {
+/** Turned in the shader, about the piece's own axis: no matrix writes. */
+export function turning(material: THREE.Material, turn: { value: number }) {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.spin = turn;
-    shader.uniforms.mark = { value: mark };
     const rotate = "mat2 turned = mat2(cos(spin), sin(spin), -sin(spin), cos(spin));";
-    shader.vertexShader = `uniform float spin;\nvarying vec3 vPiece;\n${shader.vertexShader}`
+    shader.vertexShader = `uniform float spin;\n${shader.vertexShader}`
       .replace("#include <beginnormal_vertex>", `#include <beginnormal_vertex>\n${rotate}\nobjectNormal.xy = turned * objectNormal.xy;`)
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvPiece = position;\ntransformed.xy = turned * transformed.xy;");
-    shader.fragmentShader = `uniform float mark;\nvarying vec3 vPiece;\n${shader.fragmentShader}`.replace(
-      "#include <color_fragment>",
-      "#include <color_fragment>\nif (abs(vPiece.y) < mark && vPiece.x > 0.0) diffuseColor.rgb *= 0.25;",
-    );
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\ntransformed.xy = turned * transformed.xy;");
   };
   material.customProgramCacheKey = () => "hardware-turning";
 }
