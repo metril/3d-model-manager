@@ -35,6 +35,7 @@ def register(tool: Callable, app: FastAPI) -> None:
         "new path in the version ('folder/name.stl' puts it in a folder). Refused: a path any "
         "file already has in any letter case, a changed extension, files still being stored "
         "and files a queued print uses. Runs in the background: check with get_version.",
+        title="Move files",
         idempotent=False,
     )
     async def move_files(ctx: Context, moves: list[Move]) -> dict[str, Any]:
@@ -49,6 +50,7 @@ def register(tool: Callable, app: FastAPI) -> None:
         "version. The path must be free in any letter case and keep the extension. Sliced "
         "files and G-code are not copied. At most 50 an hour. "
         "Runs in the background: check with get_version.",
+        title="Copy a file",
         idempotent=False,
     )
     async def copy_file(ctx: Context, file_id: int, path: str) -> dict[str, Any]:
@@ -61,6 +63,7 @@ def register(tool: Callable, app: FastAPI) -> None:
     @tool(
         "Use an image that your model already holds (file_id from get_version) as its "
         "cover. No file is changed.",
+        title="Set a cover picture",
         idempotent=True,
     )
     async def set_cover(ctx: Context, model_id: int, file_id: int) -> dict[str, Any]:
@@ -73,6 +76,7 @@ def register(tool: Callable, app: FastAPI) -> None:
     @tool(
         "Add a category to the shared list; assign it with update_model. Check "
         "list_categories first: an existing name is refused. At most 30 an hour.",
+        title="Create a category",
         idempotent=False,
     )
     async def create_category(ctx: Context, category: body_param(CategoryCreate)) -> NamedOut:

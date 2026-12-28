@@ -92,6 +92,7 @@ def register(tool: Callable, app: FastAPI) -> None:
         "others' models, a part that does not fit the printer, over 2 running or 20 slices "
         "an hour. Nothing is queued or printed, and the result is "
         "only printed when a person picks that file.",
+        title="Start slicing",
         idempotent=False,
     )
     async def start_slice(
@@ -138,6 +139,7 @@ def register(tool: Callable, app: FastAPI) -> None:
         "One of your slice jobs: state, print time (seconds), filament grams, warnings and, "
         "when done, a picture of the sliced plate. While state is queued or running, call "
         "again after a few seconds.",
+        title="Get a slice",
         read_only=True,
         structured=False,
     )
@@ -167,6 +169,7 @@ def register(tool: Callable, app: FastAPI) -> None:
         "Stop a queued or running slice that you started over MCP. A finished job is returned "
         "unchanged, and its file is kept. Slices started in the app are refused: cancel those "
         "there.",
+        title="Cancel a slice",
         idempotent=True,
     )
     async def cancel_slice(ctx: Context, job_id: str) -> dict[str, Any]:
@@ -185,6 +188,7 @@ def register(tool: Callable, app: FastAPI) -> None:
     @tool(
         f"Compare 2 to {_MAX_COMPARE} of your finished slices: time, filament, and each "
         "setting that differs between the results (values in the order of job_ids).",
+        title="Compare slices",
         read_only=True,
     )
     async def compare_slices(ctx: Context, job_ids: list[str]) -> dict[str, Any]:

@@ -3,6 +3,7 @@ and nothing that feeds a printer's tray data."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -16,7 +17,7 @@ from app.config import Settings
 from app.mcp_tools.common import body_param, read, write
 from app.models.inventory import Spool, SpoolSlot
 from app.models.library import Material
-from app.schemas.hardware import HardwareAddIn, HardwareAddOut
+from app.schemas.hardware import HardwareAddIn
 from app.schemas.inventory import MAX_GRAMS, SpoolCreate
 from app.schemas.materials import MaterialCreate, MaterialOut
 from app.services import (
@@ -144,6 +145,7 @@ def register(tool: Callable, app: FastAPI) -> None:
     @tool(
         f"Filament spools with remaining grams, {_PAGE} per page. editable marks your own; "
         "q matches brand, colour or material.",
+        title="List filament spools",
         read_only=True,
     )
     async def list_spools(
@@ -191,6 +193,7 @@ def register(tool: Callable, app: FastAPI) -> None:
         "weight_used_g to the new total. Refused: others' spools, tray and slicer preset "
         "fields, nozzle temperatures, loading into a printer and changing a loaded spool's "
         "material_type.",
+        title="Add or change a filament spool",
         idempotent=False,
     )
     async def save_spool(
@@ -203,7 +206,7 @@ def register(tool: Callable, app: FastAPI) -> None:
 
         return await write(app, ctx, "save_spool", op)
 
-    @tool(f"The shared material list, {_PAGE} per page.", read_only=True)
+    @tool(f"The shared material list, {_PAGE} per page.", title="List materials", read_only=True)
     async def list_materials(ctx: Context, page: int = 1) -> dict[str, Any]:
         async def op(db: AsyncSession, settings: Settings, actor: Actor) -> dict[str, Any]:
             if not 1 <= page <= 1_000_000:
@@ -217,6 +220,7 @@ def register(tool: Callable, app: FastAPI) -> None:
     @tool(
         "Add a material to the shared list. Check list_materials first: an existing name is "
         "refused, and entries are never changed here. At most 30 an hour.",
+        title="Create a material",
         idempotent=False,
     )
     async def create_material(ctx: Context, material: body_param(MaterialCreate)) -> MaterialOut:
@@ -239,17 +243,28 @@ def register(tool: Callable, app: FastAPI) -> None:
         return await write(app, ctx, "create_material", op)
 
     @tool(
-        "Add common parts to the shared hardware catalogue, up to 100 at once. Check "
-        "find_hardware first. Each entry answers added, exists, invalid or limited (the hourly "
-        "limit: retry later); key and name are built from the spec. Entries are never changed "
-        "here. Lengths are millimetres.",
+        "Add common parts to the shared hardware catalogue, up to 100 in one call; existing "
+        "entries are never changed. Each answers added, exists, invalid (say what to fix) or "
+        "limited (hourly limit: retry later), with the id to use in a guide. Names are built "
+        "from the spec. Lengths in mm.",
+        title="Add hardware",
         idempotent=True,
+        structured=False,
     )
     async def add_hardware(
-        ctx: Context, hardware_list: body_param(HardwareAddIn)
-    ) -> HardwareAddOut:
-        async def op(db: AsyncSession, settings: Settings, actor: Actor) -> HardwareAddOut:
+        ctx: Context, hardware_list: body_param(HardwareAddIn, "The parts to add")
+    ) -> str:
+        async def op(db: AsyncSession, settings: Settings, actor: Actor) -> str:
             require_write(actor)  # the REST route asks for library:write too
-            return await hardware.add(db, settings, actor.user_id, hardware_list, added_by_ai=True)
+            done = await hardware.add(db, settings, actor.user_id, hardware_list, added_by_ai=True)
+            results = []
+            for r in done.results:
+                entry = {"index": r.index, "status": r.status}
+                if r.item:
+                    entry |= {"id": r.item.id, "name": r.item.name}
+                if r.error:
+                    entry["error"] = r.error[:200]
+                results.append(entry)
+            return json.dumps({"results": results}, ensure_ascii=False, separators=(",", ":"))
 
         return await write(app, ctx, "add_hardware", op)

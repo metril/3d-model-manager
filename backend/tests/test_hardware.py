@@ -179,7 +179,9 @@ async def test_mcp(app, member):  # noqa: F811
         tool = {t.name: t for t in (await client.list_tools()).tools}["add_hardware"]
         assert "$" not in json.dumps(tool.input_schema["properties"])
         out, error = await call(client, "add_hardware", hardware_list={"items": [screw()]})
-        assert error is None and out["results"][0]["item"]["added_by_ai"] is True, error
+        assert error is None and out["results"][0]["status"] == "added", error
+        listed = (await member.get("/api/hardware", params={"q": "m3 8"})).json()
+        assert listed["items"][0]["added_by_ai"] is True
         found, _ = await call(client, "find_hardware", q="m3 8", category="screw")
         assert found["total"] == 1
 

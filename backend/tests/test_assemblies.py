@@ -9,12 +9,21 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 import redis as redis_lib
+import trimesh
 from sqlalchemy import func, select
 
 from alembic import command
 from app.config import get_settings
-from app.models import Blob, File, Model, RevisionAssembly
-from app.services import blob_sweep
+from app.models import (
+    Blob,
+    Derivative,
+    File,
+    Model,
+    RevisionAssembly,
+)
+from app.models.enums import DerivativeKind, DerivativeStatus
+from app.pipeline import convert
+from app.services import blob_sweep, derivatives
 from app.tasks import base as tasks_base
 from app.tasks.importing import _store_redownload_as_new_revision
 from tests.assembly_helpers import (
@@ -127,7 +136,7 @@ async def test_round_trip(env):
     assert frame["status"] == "ok" and frame["node"] == "p0000"
     assert frame["bbox"] == [[0, 0, 0], [1, 2, 3]] and frame["format"] == "3mf"
     assert frame["blob_hash"] == env.blob and frame["file_id"]
-    assert knob["status"] == "ok" and knob["node"] is None and knob["bbox"] is None
+    assert knob["status"] == "ok" and knob["node"] is None and knob["bbox"] is None  # no GLB
     assert frame["placements"] == [{"position": [0, 0, 0], "rotation": [0, 0, 0, 1]}]
     assert knob["placements"][1]["rotation"] == [0, 0, 0, 1]
     assert out["groups"] == [{"id": "body", "name": "Body", "parent": None}]
@@ -507,3 +516,24 @@ async def test_upgrade_and_downgrade(scratch_db):
     await _run_alembic(sa_url, command.upgrade, "e5a7b9d1f3c5")
     await _run_alembic(sa_url, command.downgrade, "d4f6a8c0e2b4")
     await _run_alembic(sa_url, command.upgrade, "head")
+
+
+async def test_a_converted_whole_file_has_a_size(env):
+    mesh = convert.to_y_up(trimesh.creation.box(extents=(10, 20, 30)))
+    blob = await env.db.scalar(select(File.blob_hash).where(File.rel_path == "knob.stl"))
+    path = derivatives.derivative_path(get_settings(), blob, DerivativeKind.GLB)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    trimesh.Scene(mesh).export(path, file_type="glb")
+    row = await env.db.scalar(
+        select(Derivative).where(
+            Derivative.blob_hash == blob, Derivative.kind == DerivativeKind.GLB
+        )
+    )
+    if row is None:
+        row = Derivative(blob_hash=blob, kind=DerivativeKind.GLB)
+        env.db.add(row)
+    row.status = DerivativeStatus.OK
+    await env.db.commit()
+    r = await env.put(doc(component("knob", "knob.stl")))
+    assert r.status_code == 200, r.text
+    assert r.json()["components"][0]["bbox"] == [[-5, -10, -15], [5, 10, 15]]

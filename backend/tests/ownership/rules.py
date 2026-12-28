@@ -21,6 +21,7 @@ POST /api/trash/purge
 POST /api/models/{model_id}/revisions
 PUT /api/files/{file_id}/design-source
 PUT /api/revisions/{revision_id}/guide
+PATCH /api/revisions/{revision_id}/guide
 DELETE /api/files/{file_id}
 PATCH /api/files/{file_id}
 POST /api/files/{file_id}/slice
@@ -114,10 +115,11 @@ PUT /api/ext/v2/library/versions/{version_id}/files
 PUT /api/ext/v2/library/files/{file_id}/design-source
 PUT /api/ext/v2/library/versions/{version_id}/assembly
 PUT /api/ext/v2/library/versions/{version_id}/guide
+PATCH /api/ext/v2/library/versions/{version_id}/guide
 MCP update_model
 MCP create_version
 MCP set_assembly
-MCP set_assembly_guide
+MCP update_assembly_guide
 MCP set_design_source
 MCP save_spool
 MCP move_files
@@ -209,7 +211,10 @@ MCP list_tags
 MCP get_parts
 MCP get_assembly
 MCP get_assembly_image
+MCP get_guide_step_image
 MCP get_assembly_guide
+PUT /api/revisions/{revision_id}/guide/progress
+DELETE /api/revisions/{revision_id}/guide/progress
 MCP find_hardware
 MCP get_design_source
 MCP get_upload_instructions
@@ -483,6 +488,8 @@ _READS = "reads the items to print them out"
 _COPY = "makes the caller's own copy"
 _REFERS = "the new item only refers to it"
 FOREIGN = {
+    ("PUT", "/api/revisions/{revision_id}/guide/progress"): "the caller's own tick",
+    ("DELETE", "/api/revisions/{revision_id}/guide/progress"): "clears the caller's own ticks",
     ("POST", "/api/files/{file_id}/slicer-link"): "a link that opens the file",
     ("POST", "/api/slicer-pipelines/{pipeline_id}/run"): "slicing into a model is owner-checked",
     ("POST", "/api/print/plan"): "works out a print, saves nothing",
