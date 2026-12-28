@@ -6433,9 +6433,9 @@
     "done": "Done",
     "state": "State",
     "states": {
-      "missing": "Missing {{n}}",
-      "printing": "Printing",
-      "queued": "Queued",
+      "printing": "{{n}} printing",
+      "queued": "{{n}} queued",
+      "missing": "{{n}} missing",
       "done": "Done"
     },
     "plates": "Plates to print",
@@ -6464,6 +6464,7 @@
         "no_cost": "No cost data",
         "no_price": "No price"
       }
-    }
+    },
+    "perCopy": "{{n}} per copy"
   }
 }
