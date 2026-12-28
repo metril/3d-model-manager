@@ -470,3 +470,20 @@ def test_a_stated_standard_wins_over_the_guess():
     # the same head by another name
     button = dims.dimensions("screw", cs("button"), "ISO 7380")["head_diameter"]
     assert button.origin == "standard"
+
+
+@pytest.mark.parametrize(
+    "head, drive, stated, diameter",
+    [
+        ("countersunk", "torx", "ISO 10642", 8.4),
+        ("countersunk", "phillips", "ISO 14581", 8.4),
+        ("countersunk", "hex", "ISO 7046-1", 7.53),
+        ("pan", "torx", "DIN 7985", 8),
+    ],
+)
+def test_a_stated_standard_against_the_drive_is_not_used(head, drive, stated, diameter):
+    found = dims.dimensions("screw", cs(head, drive), stated)["head_diameter"]
+    assert (found.value, found.origin) == (diameter, "estimate") and stated in found.note
+    if head == "countersunk":
+        sink = dims.holes("screw", cs(head, drive), standard=stated)["countersink_diameter"]
+        assert (sink.value, sink.origin) == (8.96 if drive == "hex" else 9.4, "estimate")

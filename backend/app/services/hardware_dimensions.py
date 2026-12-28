@@ -175,7 +175,8 @@ class _Head:
 
 def _head_row(spec: dict, stated: str | None) -> _Head | None:
     """The head's sizes, where a table applies. ``stated``: the entry's own
-    standard, which wins; one without a table makes the usual sizes an estimate."""
+    standard, which wins; one without a table, or one the drive contradicts, makes
+    the sizes of the drive an estimate."""
     d = _metric(spec["thread"])
     if d is None or spec.get("self_tapping"):
         return None
@@ -183,7 +184,15 @@ def _head_row(spec: dict, stated: str | None) -> _Head | None:
     said = " ".join((stated or "").upper().split())
     said = SAME_HEAD.get(said, said)
     usual = shapes.head_standard(head, spec.get("drive"))
-    standard = said if shapes.HEAD_TABLES.get(said, ("",))[0] == head else usual
+    drive = spec.get("drive")
+    against = (
+        head in ("countersunk", "pan")
+        and drive is not None
+        and said != usual
+        and not (said == "DIN 7985" and drive in ("phillips", "pozidriv"))
+    )
+    known = shapes.HEAD_TABLES.get(said, ("",))[0] == head
+    standard = said if known and not against else usual
     if standard is None or not (row := shapes.HEAD_TABLES[standard][1].get(d)):
         return None
     if stated and standard != said:
