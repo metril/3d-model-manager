@@ -1274,7 +1274,7 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "Search the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, magnets, bearings), several searches in one call. An entry's id is the hardware_id of a guide item. Adding one (add_hardware) needs a key with the inventory scope.",
+  "description": "Search the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, magnets, bearings), several searches in one call. An entry's id is the hardware_id of a guide item. Adding one (add_hardware) needs a key with the inventory scope. With more to come, an answer has next_cursor: pass it back as cursor, with that one q.",
   "inputSchema": {
    "properties": {
     "category": {
@@ -1298,10 +1298,17 @@
      "default": null,
      "description": "Only this kind"
     },
-    "page": {
-     "default": 1,
-     "description": "From 1",
-     "type": "integer"
+    "cursor": {
+     "anyOf": [
+      {
+       "type": "string"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "description": "next_cursor of an earlier answer"
     },
     "page_size": {
      "default": 20,

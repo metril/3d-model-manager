@@ -151,6 +151,29 @@ def _too_large() -> ValidationOpError:
 # -- the head -------------------------------------------------------------
 
 
+@contextlib.asynccontextmanager
+async def snapshot(db: AsyncSession) -> AsyncIterator[None]:
+    """Reads in here see the database as it was at the first of them, so a
+    head and its steps are of one version. Enter a ``large`` slot first."""
+    await db.commit()
+    await db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+    try:
+        yield
+    finally:
+        await db.commit()
+
+
+def _consistent(read):
+    """A read whose answer is all of one version of the guide."""
+
+    @functools.wraps(read)
+    async def wrapped(db: AsyncSession, *args):
+        async with snapshot(db):
+            return await read(db, *args)
+
+    return wrapped
+
+
 async def head_row(db: AsyncSession, revision_id: int, *, lock: bool = False):
     """The guide without its steps. ``lock`` holds saves of it apart."""
     stmt = select(
@@ -580,10 +603,11 @@ async def full_guide(db: AsyncSession, actor: Actor, version_id: int) -> Body:
     model, revision_id, row = await open_guide(db, actor, version_id)
     await db.commit()  # never wait for a slot holding a connection
     async with large(row.size):
-        ctx = await _context(db, actor, model, revision_id, row.version, row.doc)
-        warnings = await capped_warnings(db, ctx)
-        steps = await _by_section(db, revision_id, "s.content::text")
-        await db.commit()
+        async with snapshot(db):  # read again: it may have been saved since
+            _, _, row = await open_guide(db, actor, version_id)
+            ctx = await _context(db, actor, model, revision_id, row.version, row.doc)
+            warnings = await capped_warnings(db, ctx)
+            steps = await _by_section(db, revision_id, "s.content::text")
 
         def build() -> bytes:
             start = _head_json(ctx, warnings=[w.model_dump(mode="json") for w in warnings])
@@ -698,6 +722,7 @@ async def stored_count(db: AsyncSession, settings: Settings, ctx: Context, row) 
     return None
 
 
+@_consistent
 async def read_outline(
     db: AsyncSession, settings: Settings, actor: Actor, version_id: int, if_none_match: str | None
 ) -> tuple[str, bytes | None]:
@@ -727,6 +752,7 @@ def _page_json(version: int, revision_id: int, name: str, items: str, next_: str
     ).encode()
 
 
+@_consistent
 async def read_steps(
     db: AsyncSession,
     actor: Actor,
@@ -747,6 +773,7 @@ async def read_steps(
     return tag, _page_json(row.version, revision_id, "steps", items, next_)
 
 
+@_consistent
 async def read_motion(
     db: AsyncSession,
     actor: Actor,
@@ -765,6 +792,7 @@ async def read_motion(
     return tag, _page_json(row.version, revision_id, "actions", items, next_)
 
 
+@_consistent
 async def read_warnings(
     db: AsyncSession,
     actor: Actor,

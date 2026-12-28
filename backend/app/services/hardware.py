@@ -180,6 +180,7 @@ async def search_many(
     category: str | None = None,
     page: int = 1,
     page_size: int = 100,
+    start: int | None = None,
 ) -> list[HardwarePage]:
     """One page per query, from one reading of the catalogue."""
     if not (1 <= page <= 1_000_000 and 1 <= page_size <= 200):
@@ -194,7 +195,7 @@ async def search_many(
     # A home catalogue is small: matched and sorted here.
     found = list(await db.scalars(stmt))
     found.sort(key=lambda r: (r.category, _natural(r.name), r.id))
-    start = (page - 1) * page_size
+    start = (page - 1) * page_size if start is None else start
     out_pages = []
     for q in queries:
         query = _words(q or "")

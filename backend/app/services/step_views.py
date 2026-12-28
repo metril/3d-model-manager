@@ -211,10 +211,12 @@ async def _index(db: AsyncSession, revision_id: int, head, assembly: RevisionAss
     try:
         components = assembly.doc["components"]
         async with guides.large(head.size):
-            rows = await _motion(db, revision_id)
-            await db.commit()
+            async with guides.snapshot(db):  # the version the actions are of
+                head = await guides.head_row(db, revision_id) or head
+                rows = await _motion(db, revision_id)
+            built = (revision_id, head.version, head.updated_at, *key[3:])
             found = await anyio.to_thread.run_sync(lambda: build_index(_decode(rows), components))
-        _indexes[key] = found
+        _indexes[built] = found
         while len(_indexes) > _CACHED:
             _indexes.popitem(last=False)
         future.set_result(found)

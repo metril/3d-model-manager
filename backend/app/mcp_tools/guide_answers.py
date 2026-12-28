@@ -202,24 +202,26 @@ async def get(
     warnings: bool,
 ) -> str:
     model, revision_id, row = await guides.open_guide(db, actor, version_id)
-    ctx = await guides._context(db, actor, model, revision_id, row.version, row.doc)
     # A cursor says by its start which list it is of, whatever else is asked.
     kind, _, rest = (cursor or "").partition(".")
-    if kind == "w" or warnings:
-        return await _warnings(db, ctx, rest if kind == "w" else cursor, limit)
-    if kind == "o":
-        outline, cursor = True, rest
-    if not outline and (step_ids is not None or cursor is not None or limit is not None):
-        return await _steps(db, ctx, step_ids, cursor, limit)
-    note = None
-    if not outline:
-        await db.commit()  # never wait for a slot holding a connection
-        async with guides.large(row.size):
+    wants_whole = not (outline or warnings or step_ids or cursor or limit is not None)
+    await db.commit()  # never wait for a slot holding a connection
+    async with guides.large(row.size if wants_whole else 0), guides.snapshot(db):
+        _, _, row = await guides.open_guide(db, actor, version_id)
+        ctx = await guides._context(db, actor, model, revision_id, row.version, row.doc)
+        if kind == "w" or warnings:
+            return await _warnings(db, ctx, rest if kind == "w" else cursor, limit)
+        if kind == "o":
+            outline, cursor = True, rest
+        if not outline and (step_ids is not None or cursor is not None or limit is not None):
+            return await _steps(db, ctx, step_ids, cursor, limit)
+        note = None
+        if not outline:
             if whole := await _full(db, ctx, row.size):
                 return whole
-        note = "Too long to send whole: this is the outline. Read steps with step_ids or limit."
-    count = await guides.stored_count(db, settings, ctx, row)
-    return await _outline(db, ctx, count, cursor, note)
+            note = "Too long to send whole: this is the outline. Read steps with step_ids or limit."
+        count = await guides.stored_count(db, settings, ctx, row)
+        return await _outline(db, ctx, count, cursor, note)
 
 
 def saved(result: guides.Saved) -> str:

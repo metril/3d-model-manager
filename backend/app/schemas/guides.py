@@ -446,16 +446,6 @@ class PutStep(_In):
     step: GuideStep = Field(description="The whole step: fields left out are cleared")
     position: Position | None = None
 
-    @model_validator(mode="before")
-    @classmethod
-    def _same_section(cls, data):
-        step = data.get("step") if isinstance(data, dict) else None
-        if isinstance(step, dict) and step.get("section", data.get("section")) != data.get(
-            "section"
-        ):
-            raise ValueError("the step says another section: use move_step")
-        return data
-
 
 class MoveStep(_In):
     op: Literal["move_step"]

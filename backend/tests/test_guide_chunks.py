@@ -718,3 +718,90 @@ async def test_no_full_collection_while_a_large_guide_is_held(env, monkeypatch):
             assert gc.get_threshold()[2] == 1 << 30
         assert gc.get_threshold()[2] == 1 << 30
     assert gc.get_threshold() == before
+
+
+@pytest.mark.parametrize("kind", ["", "/outline", "/steps", "/motion", "mcp"])
+async def test_a_save_during_a_read_does_not_mix_versions(app, env, monkeypatch, kind):
+    from app.services import guide_store
+
+    def doc(version: int) -> dict:
+        actions = [{"id": "g", "text": "t"}]
+        for a in actions:
+            a["id"] = f"g{version}"
+        return {"sections": [{"id": "a", "title": "t", "steps": [plain(version, actions=actions)]}]}
+
+    await env.put(doc(1))
+    real, saved = guide_store.ordered, []
+
+    async def save_first(*args, **kwargs):
+        if not saved:
+            saved.append(True)
+            assert (await env.put(doc(2), match(1))).status_code == 200
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(guide_store, "ordered", save_first)
+    if kind == "mcp":
+        async with connect(app, env.h) as client:
+            out, _ = await call(client, "get_assembly_guide", version_id=env.vid)
+    else:
+        r = await env.session.get(f"/api/revisions/{env.vid}/guide{kind}")
+        assert r.status_code == 200, r.text
+        assert r.headers["ETag"].startswith('"v1')
+        out = r.json()
+    found = json.dumps(out)
+    assert saved and "g1" in found and "g2" not in found, found
+
+
+async def test_a_save_while_waiting_for_a_slot_gives_the_new_version(env, monkeypatch):
+    from app.services import guides
+
+    await env.put(long_guide(1))
+    real, saved = guides.large, []
+
+    @contextlib.asynccontextmanager
+    async def save_while_waiting(size):
+        if not saved:
+            saved.append(True)
+            assert (await env.put(long_guide(2), match(1))).status_code == 200
+        async with real(size):
+            yield
+
+    monkeypatch.setattr(guides, "large", save_while_waiting)
+    r = await env.session.get(f"/api/revisions/{env.vid}/guide")
+    assert r.headers["ETag"] == '"v2"' and len(r.json()["sections"][0]["steps"]) == 2
+
+
+async def test_a_moved_step_is_put_back_as_it_was_read(env):
+    await env.put(long_guide(2))
+    step = (await part(env, "steps", ids="s0")).json()["steps"][0]
+    changes = [
+        {"op": "put_section", "section": {"id": "b", "title": "B"}},
+        {"op": "move_step", "step": "s0", "section": "b"},
+        {"op": "put_step", "section": "b", "step": step},
+    ]
+    r = await patch(env, changes, match(1))
+    assert r.status_code == 200, r.text
+    assert order((await env.get()).json()) == [("a", ["s1"]), ("b", ["s0"])]
+
+
+async def test_a_cut_hardware_answer_neither_repeats_nor_skips(app, env):
+    items = [
+        {
+            "spec": {"category": "screw", "head": "socket", "thread": "M3", "length": n},
+            "notes": "n" * 300,
+        }
+        for n in range(1, 201)
+    ]
+    for half in (items[:100], items[100:]):
+        r = await env.session.post("/api/hardware", json={"items": half})
+        assert r.status_code == 200, r.text
+    async with connect(app, env.h) as client:
+        ids, args = [], {"q": "m3", "page_size": 200}
+        while True:
+            out, error = await call(client, "find_hardware", **args)
+            assert error is None, error
+            ids += [i["id"] for i in out["items"]]
+            if "next_cursor" not in out:
+                break
+            args["cursor"] = out["next_cursor"]
+    assert len(ids) == len(set(ids)) == out["total"] == 200 and "cursor" in args  # it was cut

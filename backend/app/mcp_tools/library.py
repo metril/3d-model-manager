@@ -58,6 +58,7 @@ from app.services import (
     transfer_tickets,
 )
 from app.services.key_auth import KeyAuth
+from app.services.library import OpError
 from app.services.library_ops import Actor
 from app.services.transfer_tickets import download_target, upload_target
 
@@ -276,7 +277,8 @@ def register(tool: Callable, app: FastAPI) -> None:
     @tool(
         "Search the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, "
         "magnets, bearings), several searches in one call. An entry's id is the hardware_id of "
-        "a guide item. Adding one (add_hardware) needs a key with the inventory scope.",
+        "a guide item. Adding one (add_hardware) needs a key with the inventory scope. With more "
+        "to come, an answer has next_cursor: pass it back as cursor, with that one q.",
         title="Search hardware",
         read_only=True,
         structured=False,
@@ -288,25 +290,32 @@ def register(tool: Callable, app: FastAPI) -> None:
             Field(description="Such as 'm3 8' or '608'; a list searches each, up to 20"),
         ] = None,
         category: Annotated[Category | None, Field(description="Only this kind")] = None,
-        page: Annotated[int, Field(description="From 1")] = 1,
+        cursor: Annotated[str | None, Field(description="next_cursor of an earlier answer")] = None,
         page_size: Annotated[int, Field(description="Per search, up to 200")] = 20,
     ) -> str:
         async def op(db: AsyncSession, settings: Settings, actor: Actor) -> str:
             queries = q if isinstance(q, list) else [q]
+            start = 0
+            if cursor is not None:
+                if len(queries) != 1 or not (cursor.isdecimal() and len(cursor) <= 9):
+                    raise OpError(422, "invalid", "cursor: a next_cursor, with its one q")
+                start = int(cursor)
+            found = await hardware.search_many(
+                db, queries, category=category, start=start, page_size=page_size
+            )
             size = page_size
             while True:
-                found = await hardware.search_many(
-                    db, queries, category=category, page=page, page_size=size
-                )
-                out = [
-                    {"total": p.total, "items": [hardware.short(i) for i in p.items]} for p in found
-                ]
+                out = []
+                for p in found:
+                    items = [hardware.short(i) for i in p.items[:size]]
+                    entry: dict = {"total": p.total, "items": items}
+                    if start + len(items) < p.total:
+                        entry["next_cursor"] = str(start + len(items))
+                    out.append(entry)
                 if isinstance(q, list):
                     answer = {"results": [{"q": t} | r for t, r in zip(q, out, strict=True)]}
                 else:
                     answer = out[0]
-                if size != page_size:
-                    answer["page_size"] = size  # cut to fit
                 text = guide_answers.dumps(answer)
                 if len(text) <= guide_answers.BUDGET or size == 1:
                     return text

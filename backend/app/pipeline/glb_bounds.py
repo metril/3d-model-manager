@@ -13,7 +13,8 @@ from app.pipeline import convert
 
 
 def print_space_bbox(path: Path) -> list[list[float]] | None:
-    """``[min, max]`` in mm, Z up, of a whole-file GLB; ``None`` if unreadable."""
+    """``[min, max]`` in mm, Z up, of a whole-file GLB; ``None`` if unreadable
+    or not a sound one. The file came from an upload: never raises."""
     try:
         with path.open("rb") as f:
             magic, _, _, length, kind = struct.unpack("<4sIII4s", f.read(20))
@@ -23,8 +24,12 @@ def print_space_bbox(path: Path) -> list[list[float]] | None:
         points: list[np.ndarray] = []
         nodes = gltf["nodes"]
         stack = [(i, np.eye(4)) for i in gltf["scenes"][gltf.get("scene", 0)]["nodes"]]
+        seen: set[int] = set()
         while stack:
             index, parent = stack.pop()
+            if index in seen:  # nodes form trees: this is a loop
+                return None
+            seen.add(index)
             node = nodes[index]
             matrix = parent @ _matrix(node)
             stack += [(child, matrix) for child in node.get("children", ())]
@@ -41,8 +46,10 @@ def print_space_bbox(path: Path) -> list[list[float]] | None:
         if not points:
             return None
         every = np.concatenate(points)
+        if not np.isfinite(every).all():
+            return None
         return [[round(float(v), 4) + 0.0 for v in e] for e in (every.min(0), every.max(0))]
-    except (OSError, ValueError, KeyError, IndexError, TypeError, struct.error):
+    except Exception:  # deep nesting, huge numbers and whatever else a file holds
         return None
 
 
