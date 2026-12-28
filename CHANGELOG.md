@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.49.0](https://github.com/metril/3d-model-manager/compare/v0.48.0...v0.49.0) (2026-12-28)
+
+
+### Features
+
+* 3D screws and own CAD files in assembly guides, and an open hardware catalogue ([#507](https://github.com/metril/3d-model-manager/issues/507)) ([ad0bb94](https://github.com/metril/3d-model-manager/commit/ad0bb948865b39c3e6e3c601bebef5a5dad1d266))
+* assembly guides, parts lists and a hardware catalogue over the API and MCP ([#499](https://github.com/metril/3d-model-manager/issues/499)) ([10f5813](https://github.com/metril/3d-model-manager/commit/10f58136f315a1b80abc07a1ed48e6be14867d06))
+* clearer and smaller tools for AI assistants ([#503](https://github.com/metril/3d-model-manager/issues/503)) ([7410f5d](https://github.com/metril/3d-model-manager/commit/7410f5d81d58eb6ae22749765bfdaf51e5f987a0))
+* edit, comment on and print assembly guides ([#504](https://github.com/metril/3d-model-manager/issues/504)) ([ff2280e](https://github.com/metril/3d-model-manager/commit/ff2280e59648f8ed4b03d663971554697a8705f1))
+* find standard parts, their hole sizes and CAD over the API and MCP ([#508](https://github.com/metril/3d-model-manager/issues/508)) ([370bd79](https://github.com/metril/3d-model-manager/commit/370bd7970ad2655a278fdf957ca0dba759ad9782))
+* hardware stock by maker, and what a build still needs ([#506](https://github.com/metril/3d-model-manager/issues/506)) ([d5f97e8](https://github.com/metril/3d-model-manager/commit/d5f97e8118ad95f17d862e5138df96c68d300e0b))
+* import and export hardware, from lists, spreadsheets and packs ([#509](https://github.com/metril/3d-model-manager/issues/509)) ([32a9c03](https://github.com/metril/3d-model-manager/commit/32a9c039b4d11515cc5b6846cb864b59b04b4be0))
+* interactive assembly guides and parts list ([#500](https://github.com/metril/3d-model-manager/issues/500)) ([a28502a](https://github.com/metril/3d-model-manager/commit/a28502ad383c9c75288dfda66ef01da8cbffc3d6))
+* print progress and total cost for assembly guides ([#505](https://github.com/metril/3d-model-manager/issues/505)) ([8e3a83d](https://github.com/metril/3d-model-manager/commit/8e3a83d23baa2085a5c1a283ca201f872932ad99))
+* step pictures, saved progress and chunked assembly guides ([#502](https://github.com/metril/3d-model-manager/issues/502)) ([6a012f4](https://github.com/metril/3d-model-manager/commit/6a012f474a6b88c83cdfa51e69a351fbbda57ef7))
+
+
+### Bug Fixes
+
+* AI tools with an API key can fetch files, and last guide details ([#510](https://github.com/metril/3d-model-manager/issues/510)) ([1d8454e](https://github.com/metril/3d-model-manager/commit/1d8454e1876d24f91d7dcde501b040e7fa5832be))
+
 ## [0.48.0](https://github.com/metril/3d-model-manager/compare/v0.47.0...v0.48.0) (2026-12-27)
 
 
