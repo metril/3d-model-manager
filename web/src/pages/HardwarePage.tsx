@@ -19,7 +19,8 @@ export function HardwarePage() {
   const { t } = useTranslation();
   const { can } = useAuth();
   const navigate = useNavigate();
-  const tab = TABS.find((x) => x === routeApi.useSearch().tab) ?? "mine";
+  const search = routeApi.useSearch();
+  const tab = TABS.find((x) => x === search.tab) ?? "mine";
   const [adding, setAdding] = useState<HardwareOut | null>(null);
 
   return (

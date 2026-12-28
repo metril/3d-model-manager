@@ -21,19 +21,26 @@ const part = (id: number, brand: string | null, quantity: number) => ({
   notes: null,
   updated_at: "2026-12-28T00:00:00Z",
 });
-const row = (canEdit: boolean) => ({
+const row = (canEdit: boolean, owner = canEdit ? 1 : 2, everywhere = 140) => ({
   hardware: { id: 5, name: "Nut, hex, M3", spec: {}, sources: [] },
   base_key: "nut",
-  owner: { id: canEdit ? 1 : 2, name: canEdit ? "me" : "Robin" },
+  owner: { id: owner, name: owner === 1 ? "me" : "Robin" },
   can_edit: canEdit,
   total: 140,
+  total_everywhere: everywhere,
   size_total: 140,
   parts: [part(1, "ruthex", 100), part(2, null, 40)],
 });
 
-function show(canEdit: boolean) {
+function show(canEdit: boolean, owner?: number, everywhere?: number) {
   getMock.mockImplementation((path: string) =>
-    Promise.resolve(path.startsWith("/hardware-stock") ? { items: [row(canEdit)], next_cursor: null, total: 1 } : []),
+    Promise.resolve(
+      path.startsWith("/hardware-stock")
+        ? { items: [row(canEdit, owner, everywhere)], next_cursor: null, total: 1 }
+        : path.startsWith("/locations")
+          ? [{ id: 3, name: "Drawer" }]
+          : [],
+    ),
   );
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -64,5 +71,18 @@ describe("StockList", () => {
     show(false);
     fireEvent.click(await screen.findByRole("button", { name: "Makers of Nut, hex, M3" }));
     expect(screen.queryByRole("textbox", { name: /Amount of/ })).not.toBeInTheDocument();
+  });
+
+  it("names whose stock an admin removes from", async () => {
+    show(true, 2);
+    fireEvent.click(await screen.findByRole("button", { name: /^Nut, hex, M3/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove ruthex" }));
+    expect(await screen.findByText("100 leave Robin's stock.")).toBeInTheDocument();
+  });
+
+  it("says what is here and what there is in all places", async () => {
+    show(true, 1, 185);
+    fireEvent.click(await screen.findByRole("button", { name: /^Nut, hex, M3/ }));
+    expect(screen.getByRole("dialog").textContent).toContain("140 here · 185 in total");
   });
 });

@@ -7,7 +7,10 @@ import type { GuideBuild, GuideOutline, ModelDetail } from "@/api/types";
 import { BuildBar } from "@/components/guide/BuildBar";
 import "@/i18n";
 
-const { calls, server } = vi.hoisted(() => ({ calls: [] as [string, unknown][], server: { short: false } }));
+const { calls, server } = vi.hoisted(() => ({
+  calls: [] as [string, unknown][],
+  server: { short: false, refuse: "", started: "2026-01-02T03:04:05Z", id: 3 as number | null, first: 6 },
+}));
 
 const screwSpec = { category: "screw", head: "socket", thread: "M3", length: 8, material: null, finish: null };
 const maker = (id: number, brand: string) => ({ id, brand, part_number: null });
@@ -15,9 +18,9 @@ const part = (id: number, brand: string, quantity: number) => ({ id, source: mak
 
 const build = (): GuideBuild =>
   ({
-    id: 3,
+    id: server.id,
     copies: 2,
-    started_at: "2026-01-02T03:04:05Z",
+    started_at: server.started,
     reading: false,
     parts: [{ id: "a", needed: 2, done: 2, printing: 0, queued: 0, missing: 0, ticked: false, print: null }],
     items: [
@@ -28,7 +31,7 @@ const build = (): GuideBuild =>
         hardware_id: 7,
         source: null,
         assigned_stock: [
-          { stock_id: 11, source: maker(11, "Acme"), material: null, quantity: 6 },
+          { stock_id: 11, source: maker(11, "Acme"), material: null, quantity: server.first },
           { stock_id: 12, source: maker(12, "Bolt"), material: null, quantity: 2 },
         ],
       },
@@ -53,6 +56,7 @@ vi.mock("@/api/client", async (importOriginal) => ({
         : build(),
     post: async (url: string, body: unknown) => {
       calls.push([url, body]);
+      if (url.endsWith("/finish") && server.refuse) throw new ApiError(409, "refused", server.refuse);
       if (url.endsWith("/finish") && server.short) throw new ApiError(409, "not enough", "not_enough");
       return url.endsWith("/undo") ? build() : { id: 5, finished_at: "", used: [{}] };
     },
@@ -74,9 +78,11 @@ const guide = {
   items: [{ id: "n", name: "Screw", quantity: 5, hardware: { name: "Screw", spec: screwSpec } }],
 } as unknown as GuideOutline;
 
+let client: QueryClient;
 async function open() {
+  client = new QueryClient();
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={client}>
       <BuildBar model={{ id: 1 } as ModelDetail} guide={guide} />
     </QueryClientProvider>,
   );
@@ -95,7 +101,7 @@ const amount = (dialog: ReturnType<typeof within>, name: string) =>
 describe("FinishDialog", () => {
   beforeEach(() => {
     calls.length = 0;
-    server.short = false;
+    Object.assign(server, { short: false, refuse: "", started: "2026-01-02T03:04:05Z", id: 3, first: 6 });
   });
 
   it("sends the suggestion as changed, says it is short, and undo says it is put back", async () => {
@@ -138,5 +144,38 @@ describe("FinishDialog", () => {
     submit(dialog);
     await waitFor(() => expect(dialog.getByText("Only 1 there")).toBeTruthy());
     expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  it("suggests a part amount rounded up, as the server counts it", async () => {
+    server.first = 0.125;
+    const dialog = await open();
+    expect(amount(dialog, "Acme").value).toBe("0.13");
+    expect((dialog.getByRole("button", { name: "Finish build" }) as HTMLButtonElement).disabled).toBe(false);
+    submit(dialog);
+    await waitFor(() => expect(sent()).toMatchObject({ take: [{ quantity: 0.13 }, { quantity: 2 }] }));
+  });
+
+  const onlyClose = (dialog: ReturnType<typeof within>) => {
+    expect(dialog.queryByRole("button", { name: "Finish build" })).toBeNull();
+    expect(dialog.queryByRole("textbox")).toBeNull();
+    expect(dialog.getAllByRole("button", { name: "Close" })).not.toHaveLength(0);
+  };
+
+  it("offers only Close once the build it was opened for is finished elsewhere", async () => {
+    const dialog = await open();
+    Object.assign(server, { id: null, started: "2026-01-03T00:00:00Z" });
+    await client.invalidateQueries({ queryKey: ["guide-build"] });
+    expect(await dialog.findByRole("alert")).toHaveTextContent("This build was finished elsewhere.");
+    onlyClose(dialog);
+    expect(sent()).toBeUndefined();
+  });
+
+  it("shows the server's refusal the same way, having sent the build it was opened for", async () => {
+    const dialog = await open();
+    server.refuse = "build_changed";
+    submit(dialog);
+    expect(await dialog.findByRole("alert")).toHaveTextContent("This build changed elsewhere.");
+    onlyClose(dialog);
+    expect(sent()).toMatchObject({ build: 3, started_at: "2026-01-02T03:04:05Z" });
   });
 });

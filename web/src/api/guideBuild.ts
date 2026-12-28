@@ -7,6 +7,8 @@ import { NO_PROGRESS, progressKey } from "@/api/guides";
 import type { GuideBuild, GuideBuildFinishIn, GuideBuildFinishOut } from "@/api/types";
 
 export const buildKey = (modelId: number, revisionId: number) => ["guide-build", modelId, revisionId] as const;
+/** Which build a question was about. It has no id until something is saved. */
+export type BuildPin = Pick<GuideBuild, "id" | "started_at">;
 /** The build finished last in this session, for Undo. */
 export interface Finished {
   id: number;
@@ -46,10 +48,11 @@ export function useBuildActions(modelId: number, revisionId: number) {
   const finish = useMutation({
     mutationKey: key,
     scope: scope(revisionId),
-    mutationFn: (take: (build: GuideBuild) => GuideBuildFinishIn["take"]) => {
+    mutationFn: ({ pin, take }: { pin: BuildPin; take: (build: GuideBuild) => GuideBuildFinishIn["take"] }) => {
       // Read when sent: a change of copies saved just before counts.
       const build = queryClient.getQueryData<GuideBuild>(key)!;
-      const body: GuideBuildFinishIn = { build: build.id, started_at: build.started_at, copies: build.copies, take: take(build) };
+      // The server refuses another build than the one the caller was shown.
+      const body: GuideBuildFinishIn = { build: pin.id ?? build.id, started_at: pin.started_at, copies: build.copies, take: take(build) };
       return api.post<GuideBuildFinishOut>(`${url(revisionId)}/finish`, body);
     },
     onSuccess: async (out) => {
@@ -89,11 +92,12 @@ export function useBuildActions(modelId: number, revisionId: number) {
     finish: {
       isPending: finish.isPending,
       send: (
+        pin: BuildPin,
         take: (build: GuideBuild) => GuideBuildFinishIn["take"],
         then: { onSuccess: () => void; onError: (error: unknown) => void },
       ) =>
         once((done) =>
-          finish.mutate(take, {
+          finish.mutate({ pin, take }, {
             onSuccess: then.onSuccess,
             onError: then.onError,
             onSettled: done,

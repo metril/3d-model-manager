@@ -31,9 +31,11 @@ interface Choice {
 }
 
 const round = (n: number) => Number(n.toFixed(2));
+/** Up to two places, as the server counts a need; float noise aside. */
+const roundUp = (n: number) => Math.ceil(Math.round(n * 1e6) / 1e4) / 100;
 const number = (text: string) => Number(text.trim().replace(",", ".") || 0);
 const suggested = (item: GuideBuildItem): Line[] =>
-  item.assigned_stock.map((s) => ({ stock_id: s.stock_id, amount: String(s.quantity) }));
+  item.assigned_stock.map((s) => ({ stock_id: s.stock_id, amount: String(roundUp(s.quantity)) }));
 
 const EXTRAS = ["material", "finish"];
 const plain = (value: unknown) => String(value).trim().toLowerCase();
@@ -73,6 +75,11 @@ export function FinishDialog({
   const [take, setTake] = useState(true);
   // Only the lines changed here; the others follow the build as it is read again.
   const [edited, setEdited] = useState<Record<string, Line[]>>({});
+  const [pin] = useState(() => ({ id: build.id, started_at: build.started_at }));
+  const [refusal, setRefusal] = useState<string | null>(null);
+  // Finished (or undone) elsewhere: what is shown now is another build.
+  const gone = !finish.isPending && (build.started_at !== pin.started_at || (pin.id !== null && build.id !== pin.id));
+  const over = gone ? t("guideBuild.finishedElsewhere") : refusal;
 
   const rows = build.items.flatMap((item) => {
     const entry = guide.items.find((i) => i.id === item.id);
@@ -125,6 +132,7 @@ export function FinishDialog({
 
   function send() {
     finish.send(
+      pin,
       (now) =>
         !take
           ? []
@@ -135,9 +143,26 @@ export function FinishDialog({
             ),
       {
         onSuccess: onClose,
-        // Short since it was read: stays open, with what is there now marked.
-        onError: (error) => !(error instanceof ApiError && error.code === "not_enough") && onClose(),
+        onError: (error) => {
+          const code = error instanceof ApiError ? error.code : undefined;
+          if (code === "build_changed") setRefusal(t("guideBuild.changedElsewhere"));
+          else if (code === "empty_build") setRefusal(t("guideBuild.finishedElsewhere"));
+          // Short since it was read: stays open, with what is there now marked.
+          else if (code !== "not_enough") onClose();
+        },
       },
+    );
+  }
+
+  if (over) {
+    return (
+      <FormDialog open onOpenChange={(open) => !open && onClose()} dirty={false} className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t("guideBuild.finishTitle")}</DialogTitle>
+          <DialogDescription role="alert">{over}</DialogDescription>
+        </DialogHeader>
+        <DialogFooter showCloseButton />
+      </FormDialog>
     );
   }
 
