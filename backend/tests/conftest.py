@@ -188,6 +188,15 @@ def _celery_eager_mode() -> None:
 
 
 @pytest.fixture(autouse=True)
+def _results_can_be_read() -> None:
+    """Eager tasks in two threads can leave this process-wide flag set, and then
+    every later ``.get()`` on the worker fails."""
+    from celery.result import _set_task_join_will_block
+
+    _set_task_join_will_block(False)
+
+
+@pytest.fixture(autouse=True)
 def _one_rate_limit_window(monkeypatch: pytest.MonkeyPatch) -> None:
     """The key rate limit counts per clock minute, so a test that runs across a
     minute boundary would never hit it. Each test stays in one window."""
