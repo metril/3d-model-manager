@@ -5487,7 +5487,7 @@
     "qrLabel": "QR code to this guide"
   },
   "guidePage": {
-    "csv": "CSV",
+    "csv": "Parts CSV",
     "loading": "Loading",
     "loadMore": "Load more",
     "open": "Open guide",
@@ -6502,7 +6502,7 @@
     "nInStock": "{{n}} in stock",
     "toBuyOnly": "To buy only",
     "unknownMakerStock": "{{n}} of an unknown maker",
-    "buyCsv": "CSV",
+    "buyCsv": "Shopping list",
     "notKnown": "Not known"
   },
   "hardwarePage": {

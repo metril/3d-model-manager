@@ -32,6 +32,8 @@ interface Row {
   quantity?: string;
   /** A bought line's part of the build. */
   bought?: GuideBuildItem;
+  /** Its unit, with the space before it. */
+  unit?: string;
 }
 
 /** Printed parts, bought items and tools, ticked as gathered. A printed part
@@ -96,19 +98,29 @@ export function PartsList({
       <InStock
         have={item.have}
         note={item.unknown_maker > 0 ? t("guideBuild.unknownMakerStock", { n: item.unknown_maker }) : undefined}
-        className="text-left"
       >
         {text}
       </InStock>
     );
-  const toBuy = (item: GuideBuildItem) =>
-    item.to_buy > 0 ? t("guideBuild.buy", { n: amount(item.to_buy, 0) }) : t("guideBuild.noBuy");
+  const nothing = <span className="sr-only">{t("guideBuild.noBuy")}</span>;
+  /** The column's number; a dash, read out in words, where none. */
+  const toBuy = (item: GuideBuildItem, unit: string) =>
+    item.to_buy > 0 ? (
+      `${amount(item.to_buy, 0)}${unit}`
+    ) : (
+      <>
+        <span aria-hidden>–</span>
+        {nothing}
+      </>
+    );
 
   function table(kind: GuideTickKind, title: string, heading: string, rows: Row[], actions?: ReactNode, total = rows.length) {
     if (total === 0) return null;
     // The third column of the narrowest panels: a part's count, else the quantity.
     const quantityAt = kind === "part" ? "hidden text-right @2xs:block" : "text-right";
-    const doneAt = kind === "part" ? "text-right" : "hidden @2xs:block";
+    const doneAt = kind === "part" ? "text-right" : "hidden text-right @2xs:block";
+    // In the state's column, as narrow as the numbers before it and beside them.
+    const buyAt = kind === "item" && "w-[4.5rem] text-right tabular-nums";
     return (
       <section className="min-w-0">
         <div className="mb-1 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
@@ -121,7 +133,7 @@ export function PartsList({
             <span role="columnheader">{heading}</span>
             <span role="columnheader" className={quantityAt}>{kind === "tool" ? "" : t("guidePage.qty")}</span>
             <span role="columnheader" className={doneAt}>{kind === "part" ? t("guideBuild.done") : kind === "item" ? t("guideBuild.inStock") : ""}</span>
-            <span role="columnheader" className="hidden @2xl:block">{kind === "part" ? t("guideBuild.state") : kind === "item" ? t("guideBuild.toBuy") : ""}</span>
+            <span role="columnheader" className={cn("hidden @2xl:block", buyAt)}>{kind === "part" ? t("guideBuild.state") : kind === "item" ? t("guideBuild.toBuy") : ""}</span>
           </div>
           {rows.length === 0 && <p className="px-1 py-2 text-muted-foreground">{t("guideBuild.noBuy")}</p>}
           {rows.map((row) => {
@@ -175,9 +187,9 @@ export function PartsList({
                       {made && `${made.done}/${made.needed}`}
                       {row.bought && stock(row.bought, amount(row.bought.have_total ?? 0, 0))}
                     </span>
-                    <span role="cell" className="hidden truncate @2xl:block">
+                    <span role="cell" className={cn("hidden truncate @2xl:block", buyAt)}>
                       {kind === "part" && state}
-                      {row.bought && toBuy(row.bought)}
+                      {row.bought && toBuy(row.bought, row.unit ?? "")}
                     </span>
                     {kind === "item" && (
                       // Kept while the build is read, so that nothing moves.
@@ -187,7 +199,9 @@ export function PartsList({
                             <span className="@2xs:hidden">
                               {stock(row.bought, t("guideBuild.nInStock", { n: amount(row.bought.have_total ?? 0, 0) }))}
                             </span>
-                            {toBuy(row.bought)}
+                            {row.bought.to_buy > 0
+                              ? t("guideBuild.buy", { n: `${amount(row.bought.to_buy, 0)}${row.unit ?? ""}` })
+                              : nothing}
                           </>
                         )}
                       </span>
@@ -252,6 +266,7 @@ export function PartsList({
             id: i.id,
             name: withMaker(i.name ?? i.id, i.source),
             bought: bought(i.id),
+            unit,
             detail: (one || i.details || i.notes || i.url) && (
               <>
                 {[one, i.details, i.notes].filter(Boolean).join(" · ")}

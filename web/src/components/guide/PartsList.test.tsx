@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { GuideOutline, ModelDetail } from "@/api/types";
+import { PartsCsvButton } from "@/components/guide/PartsCsvButton";
 import { PartsList } from "@/components/guide/PartsList";
 import "@/i18n";
 
@@ -63,10 +64,33 @@ describe("PartsList with a build", () => {
     // In its column and, for narrow panels, under the row; CSS shows one.
     expect(screen.getByRole("button", { name: "40" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "40 in stock" })).toBeTruthy();
-    expect(screen.getAllByText("Buy 20")).toHaveLength(2);
-    expect(screen.getByRole("link", { name: "CSV" }).getAttribute("href")).toBe("/api/revisions/1/guide/build/to-buy.csv");
+    expect(screen.getByText("Buy 20 pcs")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Shopping list" }).getAttribute("href")).toBe("/api/revisions/1/guide/build/to-buy.csv");
     fireEvent.click(screen.getByRole("switch", { name: "To buy only" }));
     expect(screen.queryByText("Washer")).toBeNull();
     expect(screen.getByText("Screw")).toBeTruthy();
+  });
+
+  it("right-aligns the number columns, headers too", () => {
+    show();
+    for (const name of ["In stock", "Done", "To buy"]) {
+      expect(screen.getByRole("columnheader", { name }).className).toContain("text-right");
+    }
+    expect(screen.getByRole("button", { name: "40" }).closest("[role=cell]")!.className).toContain("text-right");
+  });
+
+  it("shows what to buy as a number, and none as a dash that reads as words", () => {
+    show();
+    expect(screen.getByRole("cell", { name: "20 pcs" })).toBeTruthy();
+    expect(screen.getByRole("cell", { name: "Nothing to buy" }).querySelector("[aria-hidden]")!.textContent).toBe("–");
+    expect(screen.queryByText("Buy 0")).toBeNull();
+  });
+
+  it("names both files by what they hold, at one width", () => {
+    render(<PartsCsvButton revisionId={1} />);
+    show();
+    for (const name of ["Parts CSV", "Shopping list"]) {
+      expect(screen.getByRole("link", { name }).className).toContain("w-[110px]");
+    }
   });
 });
