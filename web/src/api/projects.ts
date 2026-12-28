@@ -3,7 +3,7 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/r
 
 import { api } from "@/api/client";
 import { appendTagParams, type TagMode } from "@/api/tags";
-import type { TagRef } from "@/api/types";
+import type { GuideProjectCounts, TagRef } from "@/api/types";
 
 export type ProjectStatus = "planning" | "active" | "on_hold" | "completed" | "archived";
 export const PROJECT_STATUSES: ProjectStatus[] = ["planning", "active", "on_hold", "completed", "archived"];
@@ -301,3 +301,11 @@ export const attachmentUrl = (id: number, attId: number) =>
   `/api/projects/${id}/attachments/${attId}`;
 
 export const statusLabel = (s: string) => s.replace("_", " ");
+
+/** A guide's printed parts and bought items, `copies` times; the same guide
+ * again updates them. */
+export function useAddFromGuide() {
+  return useProjectMutation(({ projectId, ...body }: { projectId: number; revision_id: number; copies: number }) =>
+    api.post<GuideProjectCounts>(`/projects/${projectId}/items/from-guide`, body),
+  );
+}

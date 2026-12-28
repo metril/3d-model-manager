@@ -1,0 +1,34 @@
+/* The printed guide: light on screen and paper, whatever the theme. */
+.guide-print {
+  --background: #fff;
+  --foreground: #111;
+  --card: #fff;
+  --card-foreground: #111;
+  --muted: #f2f2f2;
+  --muted-foreground: #505050;
+  --border: #c8c8c8;
+  --input: #c8c8c8;
+  --primary: #0b6663;
+  --primary-foreground: #fff;
+  --destructive: #a3161a;
+  --ring: #0b6663;
+  color-scheme: light;
+  background: var(--background);
+  color: var(--foreground);
+}
+html:has(.guide-print),
+html:has(.guide-print) body {
+  background: #fff;
+  color-scheme: light;
+}
+/* No paper size: the print dialog's A4 or Letter is used as it is. */
+@page {
+  margin: 12mm;
+}
+@media screen {
+  /* Thousands of steps: only those in view are laid out on screen. */
+  .guide-print-step {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 20rem;
+  }
+}

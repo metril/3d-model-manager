@@ -1097,6 +1097,36 @@ async def _guide_patch(w):
     return "PATCH", url, {"json": _OPS, "headers": {"If-None-Match": "*"}}
 
 
+async def _guided(w) -> int:
+    """The owner's model with a guide; returns the version id."""
+    m = await w.model()
+    url = f"/api/revisions/{m['rid']}/guide"
+    doc = {"tools": [{"id": "hex", "name": "Hex key"}]}
+    await w.ok(await w.api.put(url, json=doc, headers={"If-None-Match": "*"}))
+    return m["rid"]
+
+
+async def _comment(w) -> str:
+    url = f"/api/revisions/{await _guided(w)}/guide/comments"
+    return f"/api/guide-comments/{(await w.post(url, json={'body': 'x'}))['id']}"
+
+
+@case("PATCH /api/guide-comments/{comment_id}")
+async def _comment_patch(w):
+    return "PATCH", await _comment(w), {"json": {"resolved": True}}
+
+
+@case("DELETE /api/guide-comments/{comment_id}")
+async def _comment_delete(w):
+    return "DELETE", await _comment(w), {}
+
+
+@case("POST /api/projects/{project_id}/items/from-guide")
+async def _from_guide(w):
+    body = {"revision_id": await _guided(w)}
+    return "POST", f"/api/projects/{(await w.project()).id}/items/from-guide", {"json": body}
+
+
 @case("PATCH /api/ext/v2/library/versions/{version_id}/guide", **_STRICT)
 async def _lib_guide_patch(w):
     m = await w.model()

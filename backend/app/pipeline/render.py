@@ -170,6 +170,7 @@ def render_glb_png(
     size: int = 1024,
     camera: tuple[float, float, float] | None = None,
     pose: Pose | None = None,
+    transparent: bool = False,
 ) -> None:
     """Render ``glb`` (a raw, uncompressed ``glb`` derivative or a merged
     assembly GLB) to a ``size`` x ``size`` PNG at ``out_png``, reusing the
@@ -185,7 +186,8 @@ def render_glb_png(
 
     ``camera`` is the direction from the model (Y-up) towards the viewer, with
     everything fitted in the frame; ``pose`` places the camera exactly instead.
-    With neither, f3d's own camera is left alone.
+    With neither, f3d's own camera is left alone. ``transparent`` leaves out the
+    background (RGBA).
     """
     engine = _engine()
     # The camera outlives the scene: put it back for the next caller.
@@ -205,7 +207,7 @@ def render_glb_png(
             view.view_up = pose.view_up
             view.view_angle = pose.view_angle
             engine.options["render.light.intensity"] = LIGHT_INTENSITY
-        engine.window.render_to_image(False).save(str(out_png))
+        engine.window.render_to_image(transparent).save(str(out_png))
     finally:
         engine.scene.clear()
         if pose:  # the engine is shared

@@ -6,6 +6,7 @@ states, cleanup and the MCP tool. The renderer and the queue are stubbed."""
 from __future__ import annotations
 
 import base64
+import io
 import json
 
 import numpy as np
@@ -34,9 +35,9 @@ pytestmark = pytest.mark.usefixtures("library_root", "data_dir")
 def drawn(monkeypatch) -> list[dict]:
     calls: list[dict] = []
 
-    def draw(_glb, out, size=1024, camera=None, pose=None):
+    def draw(_glb, out, size=1024, camera=None, pose=None, transparent=False):
         calls.append({"camera": camera, "pose": pose})
-        Image.new("RGB", (64, 64)).save(out)
+        Image.new("RGBA" if transparent else "RGB", (64, 64)).save(out)
 
     monkeypatch.setattr(task, "render_glb_png", draw)
     return calls
@@ -114,8 +115,8 @@ def test_arrows_are_drawn(tmp_path):
     Image.new("RGB", (256, 256)).save(png)
     pose = step_picture.fit([[-50, -50, 0], [50, 50, 0]], (0, 0, 1))
     step_picture.draw_arrows(png, pose, [np.array([[-40.0, 0, 0], [40, 0, 0], [40, 0, 0]])])
-    assert Image.open(png).getpixel((128, 128)) != (0, 0, 0)
-    assert Image.open(png).getpixel((128, 40)) == (0, 0, 0)
+    assert Image.open(png).getpixel((128, 128))[:3] != (0, 0, 0)
+    assert Image.open(png).getpixel((128, 40))[:3] == (0, 0, 0)
 
 
 def test_assembly_keys_do_not_change():
@@ -282,7 +283,9 @@ async def test_mcp_tool(app, env, queued, drawn):
     async with connect(app, env.h) as client:
         result = await client.call_tool("get_guide_step_image", args)
         picture, note = result.content
-        assert base64.b64decode(picture.data) == (await _image(env)).content
+        with Image.open(io.BytesIO(base64.b64decode(picture.data))) as shown:
+            # transparent for the app, on a light background for the assistant
+            assert shown.mode == "RGB" and shown.getpixel((0, 0)) == (244, 245, 247)
         assert note.text == "Action drop, at the start."
         bad = await client.call_tool("get_guide_step_image", {**args, "action_id": "x"})
         assert bad.is_error and "no_action" in bad.content[0].text

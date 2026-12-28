@@ -197,6 +197,13 @@ _EXEMPT: dict[str, str] = {
         services.guide_progress:reset
         services.guide_progress:tick
     """,
+    "a comment on a guide; session only": """
+        api.guides:delete_comment
+        services.guide_comments:remove
+    """,
+    "a project's bill of materials, filled from a guide; session only": """
+        services.projects:add_from_guide
+    """,
     "queues a key expiry notification; touches no print or queue entry": """
         services.key_expiry:_run
         services.key_expiry:_send

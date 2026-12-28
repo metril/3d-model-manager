@@ -1,5 +1,5 @@
 /** Which 3D components a guide part is, and which steps use it. */
-import type { GuideOutline, GuidePart, GuideStepSummary } from "@/api/types";
+import type { GuideOutline, GuidePart, GuideStep, GuideStepSummary } from "@/api/types";
 
 interface Component {
   id: string;
@@ -18,6 +18,27 @@ export function stepsUsing(guide: Pick<GuideOutline, "sections">, part: GuidePar
   return guide.sections
     .flatMap((s) => s.steps)
     .filter((step) => step.parts.some((p) => p.part === part.id) || ids.some((id) => Object.hasOwn(step.components, id)));
+}
+
+/** What a step's "For this step" table lists. */
+export function stepNeeds(guide: Pick<GuideOutline, "parts" | "items">, step: Pick<GuideStep, "parts" | "hardware">) {
+  return [
+    ...step.parts.map((p) => ({
+      key: `p:${p.part}`,
+      name: guide.parts.find((x) => x.id === p.part)?.name ?? p.part,
+      quantity: String(p.quantity),
+      where: null as string | null | undefined,
+    })),
+    ...step.hardware.map((h) => {
+      const item = guide.items.find((x) => x.id === h.item);
+      return {
+        key: `h:${h.item}:${h.where ?? ""}`,
+        name: item?.name ?? h.item,
+        quantity: `${h.quantity}${item?.unit ? ` ${item.unit}` : ""}`,
+        where: h.where,
+      };
+    }),
+  ];
 }
 
 /** Scrolls a row into its own panel. The page (`main`, or the document) is

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +15,10 @@ from app.config import Settings, get_settings
 from app.db import get_db
 from app.schemas.guides import (
     GUIDE_MAX_BODY,
+    CommentIn,
+    CommentOut,
+    CommentPage,
+    CommentPatch,
     GuideMotionOut,
     GuideOut,
     GuideOutlineOut,
@@ -22,7 +28,8 @@ from app.schemas.guides import (
     GuideTickIn,
     GuideWarningsOut,
 )
-from app.services import guide_progress, guides, step_views
+from app.schemas.projects import FromGuideIn, FromGuideOut
+from app.services import guide_comments, guide_progress, guides, projects, step_views
 from app.services.library_ops import session_actor
 
 # Errors carry their ``code``, extras and headers, as the library API's do.
@@ -41,7 +48,7 @@ async def get_guide(
     _, _, row = await guides.open_guide(db, actor, revision_id)
     if guides.is_blank(row.doc):
         raise guides.no_guide(revision_id, {"ETag": f'"v{row.version}"'})
-    return await whole_guide(request, db, actor, revision_id)
+    return await whole_guide(request, db, actor, revision_id, comments=True)
 
 
 @router.get("/revisions/{revision_id}/guide/outline", response_model=GuideOutlineOut)
@@ -54,7 +61,8 @@ async def get_outline(
 ):
     since = request.headers.get("if-none-match")
     actor = session_actor(ctx)
-    return await ready(request, *await guides.read_outline(db, settings, actor, revision_id, since))
+    answer = await guides.read_outline(db, settings, actor, revision_id, since, comments=True)
+    return await ready(request, *answer)
 
 
 @router.get("/revisions/{revision_id}/guide/steps", response_model=GuideStepsOut)
@@ -119,7 +127,7 @@ async def put_guide(
     await db.commit()
     body = await read_body(request, GUIDE_MAX_BODY)
     await guides.replace_guide(db, actor, revision_id, body, version)
-    return await whole_guide(request, db, actor, revision_id)
+    return await whole_guide(request, db, actor, revision_id, comments=True)
 
 
 @router.patch(
@@ -197,3 +205,73 @@ async def reset_progress(
     ctx: AuthContext = Depends(require_session),
 ):
     await guide_progress.reset(db, settings, session_actor(ctx), revision_id)
+
+
+# Comments: anyone who may write and can read the model.
+
+_WRITE = [Depends(require_perm("library:write"))]
+
+
+@router.get("/revisions/{revision_id}/guide/comments", response_model=CommentPage)
+async def list_comments(
+    revision_id: int,
+    state: Literal["open", "resolved", "all"] = "open",
+    step_id: str | None = None,
+    cursor: str | None = None,
+    limit: int | None = None,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+):
+    actor = session_actor(ctx)
+    return await guide_comments.page(db, actor, revision_id, state, step_id, cursor, limit)
+
+
+@router.post(
+    "/revisions/{revision_id}/guide/comments",
+    response_model=CommentOut,
+    status_code=201,
+    dependencies=_WRITE,
+)
+async def add_comment(
+    revision_id: int,
+    body: CommentIn,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    return await guide_comments.add(db, settings, session_actor(ctx), revision_id, body)
+
+
+@router.patch("/guide-comments/{comment_id}", response_model=CommentOut, dependencies=_WRITE)
+async def change_comment(
+    comment_id: int,
+    body: CommentPatch,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    return await guide_comments.change(db, settings, session_actor(ctx), comment_id, body)
+
+
+@router.delete("/guide-comments/{comment_id}", status_code=204, dependencies=_WRITE)
+async def delete_comment(
+    comment_id: int,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    await guide_comments.remove(db, settings, session_actor(ctx), comment_id)
+
+
+@router.post(
+    "/projects/{project_id}/items/from-guide",
+    response_model=FromGuideOut,
+    dependencies=_WRITE,
+)
+async def add_items_from_guide(
+    project_id: int,
+    body: FromGuideIn,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+):
+    return await projects.add_from_guide(db, ctx, session_actor(ctx), project_id, body)

@@ -4,11 +4,14 @@ import { useTranslation } from "react-i18next";
 
 import { useGuideProgress, useGuideTick } from "@/api/guides";
 import type { FileOut, GuideOutline, GuideStepSummary, ModelDetail } from "@/api/types";
+import { CommentsButton } from "@/components/guide/comments/CommentsButton";
+import { EditGuideButton } from "@/components/guide/EditGuideButton";
 import { GuideCard } from "@/components/guide/GuideCard";
 import { GuideNotes } from "@/components/guide/GuideNotes";
 import { GuideWarnings } from "@/components/guide/GuideWarnings";
 import { LazyContent } from "@/components/guide/LazyContent";
 import { StepBody } from "@/components/guide/StepBody";
+import { PrintGuideLink } from "@/components/guide/PrintGuideLink";
 import { StepTick } from "@/components/guide/StepTick";
 import { useGuideState } from "@/components/model-detail/dock/viewerState";
 import { Button } from "@/components/ui/button";
@@ -21,13 +24,18 @@ export function AssemblyGuideCard({ model }: { model: ModelDetail }) {
     <GuideCard
       model={model}
       title={t("mdPanels.assemblyGuide")}
-      action={
-        <Button asChild variant="outline" size="sm">
-          <Link to="/models/$slug/guide" params={{ slug: model.slug }}>
-            {t("guidePage.open")}
-          </Link>
-        </Button>
-      }
+      action={() => (
+        <div className="flex flex-wrap justify-end gap-2">
+          <EditGuideButton model={model} />
+          <PrintGuideLink slug={model.slug} />
+          <Button asChild variant="outline" size="sm">
+            <Link to="/models/$slug/guide" params={{ slug: model.slug }}>
+              {t("guidePage.open")}
+            </Link>
+          </Button>
+        </div>
+      )}
+      empty={<EditGuideButton model={model} create />}
     >
       {(guide) => <Steps guide={guide} files={model.current_revision?.files ?? NO_FILES} />}
     </GuideCard>
@@ -49,6 +57,10 @@ function Steps({ guide, files }: { guide: GuideOutline; files: FileOut[] }) {
 
   return (
     <>
+      {/* Not in the header: a narrow panel would break its title. */}
+      <div className="flex justify-end">
+        <CommentsButton revisionId={guide.revision_id} count={guide.open_comments} />
+      </div>
       <GuideWarnings guide={guide} />
       {guide.sections.map((section) => (
         <section key={section.id} className="min-w-0 space-y-3">
@@ -98,7 +110,8 @@ const StepRow = memo(function StepRow({
         <span className="flex h-5 items-center">
           <StepTick title={step.title} checked={done} disabled={disabled} onChange={(next) => onTick(step.id, next)} />
         </span>
-        <h4 className="min-w-0 text-sm font-medium break-words">{step.title}</h4>
+        <h4 className="min-w-0 flex-1 text-sm font-medium break-words">{step.title}</h4>
+        <CommentsButton revisionId={guide.revision_id} stepId={step.id} count={step.open_comments} />
       </div>
       <LazyContent>
         <StepBody

@@ -23,6 +23,7 @@ async def test_features_disabled_by_default(authenticated_client):
     assert r.status_code == 200 and r.json() == {
         "printer_enabled": False,
         "currency": "",
+        "public_url": None,
         "watch_dir": None,
         "watch_enabled": False,
         "virtual_printer_enabled": True,
@@ -36,6 +37,7 @@ async def test_features_enabled(authenticated_client, printer_enabled):
     assert r.json() == {
         "printer_enabled": True,
         "currency": "",
+        "public_url": None,
         "watch_dir": None,
         "watch_enabled": False,
         "virtual_printer_enabled": True,

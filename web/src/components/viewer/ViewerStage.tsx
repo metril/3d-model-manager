@@ -155,7 +155,7 @@ class ViewerErrorBoundary extends Component<ViewerErrorBoundaryProps, ViewerErro
  * error boundary's `resetKey` is the checked ids only -- switching the
  * selection clears a stuck crash without remounting the boundary (see its
  * comment above). */
-function MeshCanvas({
+export function MeshCanvas({
   parts,
   background,
   lighting,

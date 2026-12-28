@@ -1,31 +1,26 @@
-import { fireEvent, render, screen } from "@testing-library/react";
-import { expect, it, vi } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
 
-import { useGuideOutline } from "@/api/guides";
 import type { ModelDetail } from "@/api/types";
 import { GuideCard } from "./GuideCard";
 
-vi.mock("@/api/guides", () => ({ useGuideOutline: vi.fn() }));
+afterEach(() => vi.unstubAllGlobals());
 
-const model = { current_revision: { id: 1 } } as ModelDetail;
-function show(query: object) {
-  vi.mocked(useGuideOutline).mockReturnValue(query as ReturnType<typeof useGuideOutline>);
-  return render(
-    <GuideCard model={model} title="Guide">
-      {() => <p>steps</p>}
-    </GuideCard>,
+const model = { current_revision: { id: 3 } } as ModelDetail;
+
+// No guide, and one that was emptied: its 404 carries a version.
+it.each([{}, { ETag: '"v4"' }] as Record<string, string>[])("offers to create a guide (%o)", async (headers) => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(new Response(JSON.stringify({ code: "no_guide", detail: "none" }), { status: 404, headers })),
   );
-}
-
-it("keeps an open guide when a later read fails", () => {
-  show({ data: {}, isError: true, isLoading: false });
-  expect(screen.getByText("steps")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
-});
-
-it("offers to retry when nothing could be read", () => {
-  const refetch = vi.fn();
-  show({ data: undefined, isError: true, isLoading: false, refetch });
-  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-  expect(refetch).toHaveBeenCalled();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <GuideCard model={model} title="Guide" empty={<button>create</button>}>
+        {() => null}
+      </GuideCard>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("button", { name: "create" })).toBeTruthy();
 });

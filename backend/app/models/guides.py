@@ -149,3 +149,36 @@ class GuideProgress(Base):
     done_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class GuideComment(Base):
+    """A person's remark on a version's guide, or on one of its steps."""
+
+    __tablename__ = "guide_comments"
+
+    id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    revision_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("revisions.id", ondelete="CASCADE"), nullable=False
+    )
+    step_id: Mapped[str | None] = mapped_column(Text)  # may name a step that is gone
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    created_by_user_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolved_by_user_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL")
+    )
+
+    __table_args__ = (
+        Index("ix_guide_comments_revision", "revision_id", "id"),
+        Index(
+            "ix_guide_comments_open",
+            "revision_id",
+            "step_id",
+            postgresql_where=text("resolved_at IS NULL"),
+        ),
+    )

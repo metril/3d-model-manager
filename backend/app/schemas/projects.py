@@ -72,6 +72,17 @@ class AddModelsIn(BaseModel):
     quantity: int = Field(default=1, ge=1, le=10000)
 
 
+class FromGuideIn(BaseModel):
+    revision_id: int
+    copies: int = Field(default=1, ge=1, le=999)
+
+
+class FromGuideOut(BaseModel):
+    added: int
+    updated: int
+    unchanged: int
+
+
 class ArchiveIdsIn(BaseModel):
     archive_ids: list[int] = Field(min_length=1, max_length=500)
 

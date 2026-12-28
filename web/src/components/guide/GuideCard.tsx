@@ -14,11 +14,14 @@ export function GuideCard({
   model,
   title,
   action,
+  empty,
   children,
 }: {
   model: ModelDetail;
   title: string;
-  action?: ReactNode;
+  action?: (guide: GuideOutline) => ReactNode;
+  /** Under "no guide yet". */
+  empty?: ReactNode;
   children: (guide: GuideOutline) => ReactNode;
 }) {
   const { t } = useTranslation();
@@ -28,7 +31,7 @@ export function GuideCard({
     <Card>
       <CardHeader>
         <CardTitle>{title}</CardTitle>
-        {guide && action && <CardAction>{action}</CardAction>}
+        {guide && action && <CardAction>{action(guide)}</CardAction>}
       </CardHeader>
       <CardContent className="min-w-0 space-y-4">
         {guide ? (
@@ -43,7 +46,7 @@ export function GuideCard({
             </Button>
           </div>
         ) : (
-          <EmptyState icon={BookOpenIcon} title={t("guidePage.none")} className="py-4" />
+          <EmptyState icon={BookOpenIcon} title={t("guidePage.none")} action={empty} className="py-4" />
         )}
       </CardContent>
     </Card>

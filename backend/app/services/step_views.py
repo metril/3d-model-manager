@@ -29,7 +29,7 @@ from app.services import guide_store as store
 from app.services.library import OpError
 from app.services.library_ops import Actor, readable_version
 
-STEP_VERSION = 2  # of the colours, arrows, camera and key
+STEP_VERSION = 3  # of the colours, arrows, camera, background and key
 _HOME = (0.0, 0.0, 0.0)
 _CACHED = 8  # indexes per process
 

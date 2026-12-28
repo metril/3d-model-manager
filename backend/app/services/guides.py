@@ -57,13 +57,14 @@ from app.schemas.guides import (
     GuidePatchIn,
     GuideWarning,
 )
-from app.services import assemblies, hardware, library, spool_csv
+from app.services import assemblies, hardware, library
 from app.services import guide_store as store
 from app.services.assemblies import ValidationOpError, parse_body
 from app.services.guide_store import BATCH, dumps
 from app.services.library import OpError
 from app.services.library_ops import Actor, readable_version, writable_version
 from app.services.redis_pool import get_async_redis
+from app.text import csv_safe
 
 logger = logging.getLogger(__name__)
 
@@ -167,9 +168,9 @@ def _consistent(read):
     """A read whose answer is all of one version of the guide."""
 
     @functools.wraps(read)
-    async def wrapped(db: AsyncSession, *args):
+    async def wrapped(db: AsyncSession, *args, **kwargs):
         async with snapshot(db):
-            return await read(db, *args)
+            return await read(db, *args, **kwargs)
 
     return wrapped
 
@@ -569,6 +570,7 @@ def _head_json(ctx: Context, **more) -> str:
         can_edit=ctx.can_edit,
     )
     out = head.model_dump(mode="json", exclude={"sections", "warnings"}, warnings=False)
+    del out["open_comments"]  # only ever in ``more``, from the web app's reads
     return dumps(out | more)[:-1]
 
 
@@ -598,7 +600,15 @@ class Body:
     data: bytes
 
 
-async def full_guide(db: AsyncSession, actor: Actor, version_id: int) -> Body:
+async def _open_comments(db: AsyncSession, revision_id: int) -> dict[str | None, int]:
+    from app.services.guide_comments import open_counts  # imports this module
+
+    return await open_counts(db, revision_id)
+
+
+async def full_guide(
+    db: AsyncSession, actor: Actor, version_id: int, *, comments: bool = False
+) -> Body:
     """The whole guide, shaped as ``GuideOut``. An emptied one is returned, so
     that its version can be updated (see ``has_guide``)."""
     model, revision_id, row = await open_guide(db, actor, version_id)
@@ -609,9 +619,13 @@ async def full_guide(db: AsyncSession, actor: Actor, version_id: int) -> Body:
             ctx = await _context(db, actor, model, revision_id, row.version, row.doc)
             warnings = await capped_warnings(db, ctx)
             steps = await _by_section(db, revision_id, "s.content::text")
+            more: dict = {}
+            if comments:
+                more["open_comments"] = sum((await _open_comments(db, revision_id)).values())
 
         def build() -> bytes:
-            start = _head_json(ctx, warnings=[w.model_dump(mode="json") for w in warnings])
+            listed = [w.model_dump(mode="json") for w in warnings]
+            start = _head_json(ctx, warnings=listed, **more)
             return f'{start},"sections":{_sections_json(ctx.head, steps)}}}'.encode()
 
         return Body(row.version, await anyio.to_thread.run_sync(build))
@@ -725,19 +739,35 @@ async def stored_count(db: AsyncSession, settings: Settings, ctx: Context, row) 
 
 @_consistent
 async def read_outline(
-    db: AsyncSession, settings: Settings, actor: Actor, version_id: int, if_none_match: str | None
+    db: AsyncSession,
+    settings: Settings,
+    actor: Actor,
+    version_id: int,
+    if_none_match: str | None,
+    comments: bool = False,
 ) -> tuple[str, bytes | None]:
+    """``comments``: with the counts of open ones (the web app only)."""
     model, revision_id, row = await _open_written(db, actor, version_id)
     # Everything the answer is built from but the steps, which the version covers.
     ctx = await _context(db, actor, model, revision_id, row.version, row.doc)
     count = await stored_count(db, settings, ctx, row)
-    start = _head_json(ctx, warning_count=count)
-    tag = _tag(row.version, start)
+    more: dict = {"warning_count": count}
+    counted = ""
+    column = "s.summary || jsonb_build_object('version', s.version)"
+    if comments:
+        found = await _open_comments(db, revision_id)
+        more["open_comments"] = sum(found.values())
+        counted = repr(sorted((k or "", n) for k, n in found.items()))
+        column += (
+            " || jsonb_build_object('open_comments', (select count(*) from guide_comments c "
+            "where c.revision_id = s.revision_id and c.step_id = s.step_id "
+            "and c.resolved_at is null))"
+        )
+    start = _head_json(ctx, **more)
+    tag = _tag(row.version, start, counted)
     if fresh(if_none_match, tag):
         return tag, None
-    steps = await _by_section(
-        db, revision_id, "(s.summary || jsonb_build_object('version', s.version))::text"
-    )
+    steps = await _by_section(db, revision_id, f"({column})::text")
     await db.commit()
 
     def build() -> bytes:
@@ -1539,5 +1569,5 @@ async def parts_csv(
     w = csv.writer(buf)
     w.writerow(_CSV)
     for r in rows:
-        w.writerow([spool_csv._sanitize(v) if isinstance(v := r.get(c), str) else v for c in _CSV])
+        w.writerow([csv_safe(v) if isinstance(v := r.get(c), str) else v for c in _CSV])
     return f"{model.name}-parts.csv", ("\ufeff" + buf.getvalue()).encode("utf-8", "replace")

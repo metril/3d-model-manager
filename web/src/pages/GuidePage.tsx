@@ -9,8 +9,13 @@ import { useGuideOutline, useGuideProgress, useGuideTick, useResetGuideProgress 
 import { useModel } from "@/api/library";
 import type { GuideOutline, ModelDetail } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { AddToProjectButton } from "@/components/guide/AddToProjectButton";
+import { CommentsButton } from "@/components/guide/comments/CommentsButton";
+import { EditGuideButton } from "@/components/guide/EditGuideButton";
 import { GuideNotes } from "@/components/guide/GuideNotes";
 import { GuideWarnings } from "@/components/guide/GuideWarnings";
+import { PartsCsvButton } from "@/components/guide/PartsCsvButton";
+import { PrintGuideLink } from "@/components/guide/PrintGuideLink";
 import { PartsList } from "@/components/guide/PartsList";
 import { StepBody } from "@/components/guide/StepBody";
 import { ViewerStateProvider } from "@/components/model-detail/dock/ViewerStateContext";
@@ -45,6 +50,7 @@ export function GuidePage() {
         <p className="text-muted-foreground">
           {modelQuery.isError || guideQuery.isError ? t("guidePage.loadError") : t("guidePage.none")}
         </p>
+        {model && guide === null && <EditGuideButton model={model} create />}
         <BackLink slug={slug} />
       </div>
     );
@@ -159,9 +165,15 @@ function Reader({ model, guide }: { model: ModelDetail; guide: GuideOutline }) {
     <div className="flex min-w-0 flex-col gap-3">
       <header className="flex flex-wrap items-center gap-2">
         <BackLink slug={model.slug} />
-        <h1 className="min-w-0 flex-1 truncate max-sm:order-last max-sm:basis-full text-lg font-semibold" title={model.name}>
-          {model.name}
-        </h1>
+        {/* A row of its own on a phone, where the buttons fill the first. */}
+        <div className="flex min-w-0 flex-1 items-center gap-2 max-sm:order-last max-sm:basis-full">
+          <h1 className="min-w-0 flex-1 truncate text-lg font-semibold" title={model.name}>
+            {model.name}
+          </h1>
+          <CommentsButton revisionId={guide.revision_id} count={guide.open_comments} onStep={go} large />
+        </div>
+        <EditGuideButton model={model} large />
+        <PrintGuideLink slug={model.slug} large />
         <ConfirmDialog
           trigger={
             <Button type="button" variant="outline" className="h-10 max-sm:ml-auto">
@@ -205,7 +217,16 @@ function Reader({ model, guide }: { model: ModelDetail; guide: GuideOutline }) {
                   <p className="text-xs break-words text-muted-foreground">
                     {t("guidePage.stepOf", { n: at + 1, total: steps.length })} · {current.section.title}
                   </p>
-                  <h2 className="text-base font-semibold break-words">{current.step.title}</h2>
+                  <div className="flex items-start gap-2">
+                    <h2 className="min-w-0 flex-1 text-base font-semibold break-words">{current.step.title}</h2>
+                    <CommentsButton
+                      key={current.step.id}
+                      revisionId={guide.revision_id}
+                      stepId={current.step.id}
+                      count={current.step.open_comments}
+                      large
+                    />
+                  </div>
                 </div>
                 <StepBody
                   large
@@ -222,6 +243,10 @@ function Reader({ model, guide }: { model: ModelDetail; guide: GuideOutline }) {
             )}
           </TabsContent>
           <TabsContent value="parts" className="min-w-0 space-y-4">
+            <div className="flex justify-end gap-2">
+              <AddToProjectButton guide={guide} />
+              <PartsCsvButton revisionId={guide.revision_id} />
+            </div>
             <GuideWarnings guide={guide} />
             <PartsList guide={guide} onStep={go} />
           </TabsContent>

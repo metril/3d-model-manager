@@ -40,6 +40,8 @@ async def get_features(
     return {
         "printer_enabled": config.printer_enabled,
         "currency": config.currency,
+        # Where the app is reached from outside, for links and QR codes.
+        "public_url": (server.public_url or "").rstrip("/") or None,
         "watch_dir": str(settings.watch_dir) if settings.watch_dir else None,
         "watch_enabled": settings.watch_dir is not None and config.watch_interval_s > 0,
         "virtual_printer_enabled": True,  # always on (compat constant)

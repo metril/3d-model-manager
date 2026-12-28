@@ -3,7 +3,7 @@
  * straight off the store (scene, scrubber); everything else is a snapshot for
  * `useSyncExternalStore`. Nothing here is saved.
  */
-import type { GuideCamera, GuideOut, GuideVector } from "@/api/types";
+import type { GuideCamera, GuideVector } from "@/api/types";
 import type { FlatAction } from "@/components/viewer/guide/guideMath";
 
 export interface FullCameraPose {
@@ -21,6 +21,15 @@ export interface CameraApi {
   flyTo: (pose: GuideCamera) => void;
 }
 
+/** Editor only: a drag of a highlighted part, moving where it starts. */
+export interface GuideDrag {
+  /** Unit, assembly frame: the way a drag goes without Shift. */
+  axis: GuideVector;
+  /** The way since the press, assembly mm. */
+  to: (delta: GuideVector) => void;
+  end: () => void;
+}
+
 export interface PlaybackSnapshot {
   /** `null`: no guide playback, the assembly shows as usual. */
   actionId: string | null;
@@ -31,7 +40,7 @@ export interface PlaybackSnapshot {
   /** Bumped each time an action is (re)started: the camera goes to its pose. */
   run: number;
   /** Shown instead of the saved guide (editor preview). */
-  draft: GuideOut | null;
+  draft: FlatAction[] | null;
   /** The movements of the guide failed to load. */
   loadFailed: boolean;
 }
@@ -101,6 +110,11 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
   const playback = {
     /** The scene's camera, `null` while it isn't on stage. */
     camera: null as CameraApi | null,
+    /** `null` outside the editor, or for a part it won't move. */
+    dragger: null as ((componentId: string) => GuideDrag | null) | null,
+    setDragger(dragger: ((componentId: string) => GuideDrag | null) | null) {
+      playback.dragger = dragger;
+    },
     /** An action's camera owns the view: automatic refits stay out. */
     cameraOwned: false,
     setCameraOwned(owned: boolean) {
@@ -185,7 +199,7 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
       if (selected.length) onShow?.();
       update({ selected });
     },
-    setDraft: (draft: GuideOut | null) => update({ draft }),
+    setDraft: (draft: FlatAction[] | null) => update({ draft }),
     /** Leaves guide playback. */
     stop() {
       move(0);
