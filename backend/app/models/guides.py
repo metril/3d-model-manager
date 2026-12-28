@@ -69,3 +69,21 @@ class HardwareItem(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+
+
+class GuideProgress(Base):
+    """One person's tick on a step, printed part, bought item or tool."""
+
+    __tablename__ = "guide_progress"
+
+    revision_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("revisions.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    kind: Mapped[str] = mapped_column(String(8), primary_key=True)
+    item_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    done_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )

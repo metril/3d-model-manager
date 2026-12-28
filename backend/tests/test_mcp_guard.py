@@ -185,6 +185,10 @@ CONDITIONAL = set(
 )
 
 _EXEMPT: dict[str, str] = {
+    "the caller's own progress ticks on a guide; session only": """
+        services.guide_progress:reset
+        services.guide_progress:tick
+    """,
     "queues a key expiry notification; touches no print or queue entry": """
         services.key_expiry:_run
         services.key_expiry:_send

@@ -56,6 +56,7 @@ READ_TOOLS = {
     "get_assembly",
     "get_design_source",
     "get_assembly_image",
+    "get_guide_step_image",
     "get_assembly_guide",
     "find_hardware",
     "get_upload_instructions",

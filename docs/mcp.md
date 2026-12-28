@@ -330,6 +330,7 @@ Read:
 | `get_assembly_image` | A picture of the assembly, whole or exploded |
 | `get_design_source` | The CAD details recorded for a file |
 | `get_assembly_guide` | A version's assembly guide, parts list and warnings |
+| `get_guide_step_image` | A picture of one action of a guide: what it adds or moves, with arrows |
 | `find_hardware` | Search the shared hardware catalogue |
 | `get_download_url` | How to download a file |
 

@@ -1154,6 +1154,35 @@
   "name": "get_assembly_image"
  },
  {
+  "annotations": {
+   "destructiveHint": false,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": true
+  },
+  "description": "The picture of one action of an assembly guide (an action id from get_assembly_guide): what it adds or moves is highlighted where it starts, with arrows to where it goes; with end, the state after it. Use it to check a guide. Components it had to leave out are named. If it is still being drawn, call again after the time given.",
+  "inputSchema": {
+   "properties": {
+    "action_id": {
+     "type": "string"
+    },
+    "end": {
+     "default": false,
+     "type": "boolean"
+    },
+    "version_id": {
+     "type": "integer"
+    }
+   },
+   "required": [
+    "version_id",
+    "action_id"
+   ],
+   "type": "object"
+  },
+  "name": "get_guide_step_image"
+ },
+ {
   "name": "get_assembly_guide",
   "description": "A version's assembly guide: notes, printed and bought parts, tools, steps, warnings, and its version number for set_assembly_guide. Error code no_guide means there is none yet.",
   "inputSchema": {

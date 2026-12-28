@@ -1,5 +1,6 @@
 """Preview images of a version's assembly: assembled, or one view fully
-exploded.
+exploded. The cache, the queue and the resolving of parts are shared with
+``services.step_views`` (guide step pictures).
 
 The API process only decides *what* to draw (a list of instances) and where it
 is cached; ``tasks.assembly_views`` draws it. Positions follow the web viewer:
@@ -12,10 +13,11 @@ import hashlib
 import json
 import logging
 import shutil
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+import anyio
 import numpy as np
 import trimesh
 from fastapi import status
@@ -34,6 +36,7 @@ from app.services.redis_pool import get_async_redis
 logger = logging.getLogger(__name__)
 
 RENDER_VERSION = 2
+STEP_PREFIX = "step-"  # keys of guide step pictures
 MAX_TRIANGLES = 5_000_000
 QUEUED_TTL_S = 15 * 60
 FAILED_TTL_S = 15 * 60
@@ -58,6 +61,8 @@ class _Drawn:
     node: str | None  # node of the parts GLB; None for the whole file
     placement: np.ndarray
     version: int  # of the GLB the picture is made from
+    index: int  # of the placement within its component
+    triangles: int
 
 
 def image_dir(settings: Settings, revision_id: int) -> Path:
@@ -89,8 +94,8 @@ def _error(code: str, detail: str, headers: dict | None = None) -> OpError:
 
 async def _resolve_drawn(
     db: AsyncSession, revision_id: int, components: list[dict]
-) -> tuple[list[_Drawn], list[str], int]:
-    """``(instances in place, missing component ids, triangles)``."""
+) -> tuple[list[_Drawn], list[str], set[str]]:
+    """``(instances in place, missing component ids, pending component ids)``."""
     targets = await assemblies.version_targets(db, revision_id)
     resolved = [
         (c, await assemblies._resolve(targets, c["ref"], c.get("seen"))) for c in components
@@ -115,21 +120,20 @@ async def _resolve_drawn(
     )
     drawn: list[_Drawn] = []
     missing: list[str] = []
-    pending = False
-    triangles = 0
+    pending: set[str] = set()
     for component, state in resolved:
         ref = component["ref"]
         if state["status"] == "missing":
             missing.append(component["id"])
             continue
         if state["status"] == "pending":
-            pending = True
+            pending.add(component["id"])
             continue
         blob_hash = state["blob_hash"]
         if ref["part"] is None:
             glb = glbs.get(blob_hash)
             if glb is None or glb.status == DerivativeStatus.PENDING:
-                pending = True
+                pending.add(component["id"])
                 continue
             if glb.status != DerivativeStatus.OK:
                 missing.append(component["id"])
@@ -139,12 +143,34 @@ async def _resolve_drawn(
             _, parts = await targets.parts(blob_hash)
             node, version = state["node"], blob_parts.PARTS_VERSION
             count = parts[ref["part"]].triangles
-        for placement in component["placements"]:
-            drawn.append(_Drawn(component["id"], blob_hash, node, _matrix(placement), version))
-            triangles += count
-    if pending:
-        raise _error("parts_pending", "parts are not ready; retry later", {"Retry-After": "10"})
-    return drawn, missing, triangles
+        for index, placement in enumerate(component["placements"]):
+            matrix = _matrix(placement)
+            drawn.append(_Drawn(component["id"], blob_hash, node, matrix, version, index, count))
+    return drawn, missing, pending
+
+
+def _pending() -> OpError:
+    return _error("parts_pending", "parts are not ready; retry later", {"Retry-After": "10"})
+
+
+def _check_drawable(drawn: list[_Drawn]) -> None:
+    if not drawn:
+        raise _error("nothing_to_render", "no part of the assembly is available")
+    if sum(item.triangles for item in drawn) > MAX_TRIANGLES:
+        raise _error("too_large", f"more than {MAX_TRIANGLES} triangles")
+
+
+def _instance(item: _Drawn, offset) -> dict:
+    """One placement as the task draws it, moved by ``offset`` (mm)."""
+    matrix = item.placement.copy()
+    matrix[:3, 3] += offset
+    return {
+        "blob_hash": item.blob_hash,
+        "node": item.node,
+        "version": item.version,
+        # + 0.0 turns -0.0 into 0.0, so that equal pictures get equal keys
+        "matrix": [round(float(v), 6) + 0.0 for v in matrix.reshape(-1)],
+    }
 
 
 def _instances(drawn: list[_Drawn], view: dict | None) -> list[dict]:
@@ -152,20 +178,7 @@ def _instances(drawn: list[_Drawn], view: dict | None) -> list[dict]:
         m["component"]: np.asarray(m["direction"]) * m["distance"]
         for m in (view["moves"] if view else [])
     }
-    out = []
-    for item in drawn:
-        matrix = item.placement.copy()
-        matrix[:3, 3] += offsets.get(item.component, 0.0)
-        out.append(
-            {
-                "blob_hash": item.blob_hash,
-                "node": item.node,
-                "version": item.version,
-                # + 0.0 turns -0.0 into 0.0, so that equal pictures get equal keys
-                "matrix": [round(float(v), 6) + 0.0 for v in matrix.reshape(-1)],
-            }
-        )
-    return out
+    return [_instance(item, offsets.get(item.component, 0.0)) for item in drawn]
 
 
 def _key(instances: list[dict]) -> str:
@@ -177,7 +190,12 @@ def _key(instances: list[dict]) -> str:
 
 
 async def _enqueue(
-    settings: Settings, revision_id: int, key: str, instances: list[dict], keep: list[str]
+    settings: Settings,
+    revision_id: int,
+    key: str,
+    instances: list[dict],
+    keep: Callable[[], list[str]],
+    camera: dict | None,
 ) -> None:
     """Once per key, however many requests ask; 409 while a failure is
     remembered."""
@@ -193,7 +211,8 @@ async def _enqueue(
         if not await client.set(lock, "1", nx=True, ex=QUEUED_TTL_S):
             return
         try:
-            render.apply_async(args=[revision_id, key, instances, keep])
+            args = [revision_id, key, instances, await anyio.to_thread.run_sync(keep)]
+            render.apply_async(args=args if camera is None else [*args, camera])
         except Exception:
             logger.warning("could not enqueue an assembly image", exc_info=True)
             await client.delete(lock)
@@ -220,18 +239,33 @@ async def lookup(
     views = {v["id"]: v for v in row.doc["views"]}
     if view is not None and view not in views:
         raise OpError(status.HTTP_404_NOT_FOUND, "not_found", "no such view")
-    drawn, missing, triangles = await _resolve_drawn(db, revision.id, row.doc["components"])
-    if not drawn:
-        raise _error("nothing_to_render", "no part of the assembly is available")
-    if triangles > MAX_TRIANGLES:
-        raise _error("too_large", f"more than {MAX_TRIANGLES} triangles")
+    drawn, missing, pending = await _resolve_drawn(db, revision.id, row.doc["components"])
+    if pending:
+        raise _pending()
+    _check_drawable(drawn)
     instances = _instances(drawn, views.get(view))
-    key = _key(instances)
-    path = image_dir(settings, revision.id) / f"{key}.png"
+
+    def keep() -> list[str]:
+        return sorted({_key(_instances(drawn, v)) for v in (None, *views.values())})
+
+    return await _cached(settings, revision.id, _key(instances), missing, instances, keep)
+
+
+async def _cached(
+    settings: Settings,
+    revision_id: int,
+    key: str,
+    missing: list[str],
+    instances: list[dict],
+    keep: Callable[[], list[str]],
+    camera: dict | None = None,
+) -> Image:
+    """The stored picture, else the job that draws it. ``keep`` lists the keys of
+    this kind that are still wanted; ``camera`` is set for step pictures."""
+    path = image_dir(settings, revision_id) / f"{key}.png"
     if path.is_file():
         return Image(path, key, missing)
-    keep = sorted({_key(_instances(drawn, v)) for v in (None, *views.values())})
-    await _enqueue(settings, revision.id, key, instances, keep)
+    await _enqueue(settings, revision_id, key, instances, keep, camera)
     return Image(Pending(), key, missing)
 
 

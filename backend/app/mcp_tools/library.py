@@ -51,6 +51,7 @@ from app.services import (
     guides,
     hardware,
     library_ops,
+    step_views,
     transfer_tickets,
 )
 from app.services.key_auth import KeyAuth
@@ -58,7 +59,7 @@ from app.services.library_ops import Actor
 from app.services.transfer_tickets import download_target, upload_target
 
 SCOPE = "library"
-# How long get_assembly_image waits for a picture that is being drawn.
+# How long a picture tool waits for a picture that is being drawn.
 _IMAGE_WAIT_S = 20.0
 # A larger PNG is scaled down, so that base64 keeps the answer under MAX_BODY.
 _MAX_IMAGE = 1_400_000
@@ -81,6 +82,26 @@ def _authorization(auth: KeyAuth, settings: Settings, target: list) -> str:
     if auth.kind == "key":
         return _KEY_PLACEHOLDER
     return f"Bearer {transfer_tickets.mint(settings, auth.key.id, target)}"
+
+
+async def _picture(app: FastAPI, ctx: Context, lookup: Callable, caption: str) -> list:
+    deadline = time.monotonic() + _IMAGE_WAIT_S
+    while True:
+        # A session per look: none is held while waiting.
+        image = await read(app, ctx, lookup)
+        left_out = ""
+        if image.missing:
+            left_out = f" Left out (missing): {', '.join(image.missing)}."
+        retry = assembly_views.Pending.retry_after
+        if not isinstance(image.result, assembly_views.Pending):
+            # Pruned just now? Then look again, which redraws it.
+            with contextlib.suppress(FileNotFoundError):
+                data = await anyio.Path(image.result).read_bytes()
+                data = await anyio.to_thread.run_sync(_fit, data)
+                return [Image(data=data, format="png"), f"{caption}{left_out}"]
+        if time.monotonic() + retry > deadline:
+            return [f"The picture is being drawn: ask again in {retry} s.{left_out}"]
+        await anyio.sleep(retry)
 
 
 def register(tool: Callable, app: FastAPI) -> None:
@@ -162,28 +183,31 @@ def register(tool: Callable, app: FastAPI) -> None:
         structured=False,
     )
     async def get_assembly_image(ctx: Context, version_id: int, view: str | None = None) -> list:
-        deadline = time.monotonic() + _IMAGE_WAIT_S
-        while True:
-            # A session per look: none is held while waiting.
-            image = await read(
-                app,
-                ctx,
-                lambda db, s, a: assembly_views.lookup(db, s, a, version_id, view),
-            )
-            left_out = ""
-            if image.missing:
-                left_out = f" Left out (missing): {', '.join(image.missing)}."
-            retry = assembly_views.Pending.retry_after
-            if not isinstance(image.result, assembly_views.Pending):
-                # Pruned just now? Then look again, which redraws it.
-                with contextlib.suppress(FileNotFoundError):
-                    data = await anyio.Path(image.result).read_bytes()
-                    data = await anyio.to_thread.run_sync(_fit, data)
-                    state = f"view {view}, exploded" if view else "assembled"
-                    return [Image(data=data, format="png"), f"Assembly {state}.{left_out}"]
-            if time.monotonic() + retry > deadline:
-                return [f"The picture is being drawn: ask again in {retry} s.{left_out}"]
-            await anyio.sleep(retry)
+        state = f"view {view}, exploded" if view else "assembled"
+        return await _picture(
+            app,
+            ctx,
+            lambda db, s, a: assembly_views.lookup(db, s, a, version_id, view),
+            f"Assembly {state}.",
+        )
+
+    @tool(
+        "The picture of one action of an assembly guide (an action id from get_assembly_guide): "
+        "what it adds or moves is highlighted where it starts, with arrows to where it goes; "
+        "with end, the state after it. Use it to check a guide. Components it had to leave "
+        "out are named. If it is still being drawn, call again after the time given.",
+        read_only=True,
+        structured=False,
+    )
+    async def get_guide_step_image(
+        ctx: Context, version_id: int, action_id: str, end: bool = False
+    ) -> list:
+        return await _picture(
+            app,
+            ctx,
+            lambda db, s, a: step_views.lookup(db, s, a, version_id, action_id, end),
+            f"Action {action_id}, {'after' if end else 'at the start'}.",
+        )
 
     @tool(
         "A version's assembly guide: notes, printed and bought parts, tools, steps, warnings, "

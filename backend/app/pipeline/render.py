@@ -46,6 +46,8 @@ from pathlib import Path
 
 import f3d
 
+from app.pipeline.step_picture import LIGHT_INTENSITY, Pose
+
 # `app.pipeline`'s other modules are pure file-in/file-out and deliberately
 # leave logging to `app.tasks.pipeline`, which owns the job/derivative
 # bookkeeping around them. Engine creation is the exception: it's a
@@ -167,6 +169,7 @@ def render_glb_png(
     out_png: Path,
     size: int = 1024,
     camera: tuple[float, float, float] | None = None,
+    pose: Pose | None = None,
 ) -> None:
     """Render ``glb`` (a raw, uncompressed ``glb`` derivative or a merged
     assembly GLB) to a ``size`` x ``size`` PNG at ``out_png``, reusing the
@@ -181,11 +184,12 @@ def render_glb_png(
     starts from an empty scene rather than accumulating geometry.
 
     ``camera`` is the direction from the model (Y-up) towards the viewer, with
-    everything fitted in the frame; ``None`` leaves f3d's own camera alone.
+    everything fitted in the frame; ``pose`` places the camera exactly instead.
+    With neither, f3d's own camera is left alone.
     """
     engine = _engine()
     # The camera outlives the scene: put it back for the next caller.
-    saved = engine.window.camera.state if camera else None
+    saved = engine.window.camera.state if camera or pose else None
     engine.scene.add(str(glb))
     try:
         engine.window.size = size, size
@@ -194,8 +198,17 @@ def render_glb_png(
             view.position = tuple(f + c for f, c in zip(view.focal_point, camera, strict=True))
             view.view_up = (0.0, 1.0, 0.0)
             view.reset_to_bounds()  # keeps the direction, fits the scene
+        if pose:
+            view = engine.window.camera
+            view.focal_point = pose.focal_point
+            view.position = pose.position
+            view.view_up = pose.view_up
+            view.view_angle = pose.view_angle
+            engine.options["render.light.intensity"] = LIGHT_INTENSITY
         engine.window.render_to_image(False).save(str(out_png))
     finally:
         engine.scene.clear()
+        if pose:  # the engine is shared
+            engine.options["render.light.intensity"] = 1.0
         if saved is not None:
             engine.window.camera.state = saved

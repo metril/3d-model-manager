@@ -5,13 +5,21 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, Depends, Path, Query, Request, Response
 
 from app.api.ext_library import DB, Config, Key, LibraryRoute, VersionId
-from app.api.ext_library_assemblies import _put, _put_errors, etag, expected, read_body
+from app.api.ext_library_assemblies import (
+    IMAGE_RESPONSES,
+    _put,
+    _put_errors,
+    etag,
+    expected,
+    picture_response,
+    read_body,
+)
 from app.schemas.guides import GuideIn, GuideOut
 from app.schemas.hardware import Category, HardwareAddIn, HardwareAddOut, HardwarePage
-from app.services import guides, hardware
+from app.services import guides, hardware, step_views
 from app.services.ext_openapi import errors
 from app.services.http_names import content_disposition_attachment
 from app.services.key_auth import KeyAuth, require_key
@@ -102,6 +110,30 @@ async def put_guide(
 )
 async def get_parts_csv(version_id: VersionId, db: DB, settings: Config, actor: Key):
     return csv_response(await guides.parts_csv(db, settings, actor, version_id))
+
+
+@router.get(
+    "/versions/{version_id}/guide/actions/{action_id}/image",
+    response_class=Response,
+    summary="Get a step picture",
+    description="A 1024 px PNG of one action of the guide: what it adds or moves highlighted "
+    "at the start of its path, with arrows to where it goes. Answers 202 while it is being drawn.",
+    responses={
+        **IMAGE_RESPONSES,
+        **errors({404: "No such version or action, or it has no guide or no assembly."}),
+    },
+)
+async def get_step_image(
+    version_id: VersionId,
+    action_id: Annotated[str, Path(description="Id of an action of the guide.")],
+    request: Request,
+    db: DB,
+    settings: Config,
+    actor: Key,
+    end: Annotated[bool, Query(description="Draw the state after the action.")] = False,
+):
+    image = await step_views.lookup(db, settings, actor, version_id, action_id, end)
+    return await picture_response(request, image)
 
 
 @router.get(

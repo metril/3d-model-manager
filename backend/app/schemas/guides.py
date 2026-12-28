@@ -202,3 +202,21 @@ class GuideOut(BaseModel):
     sections: list[GuideSection]
     warnings: list[GuideWarning]
     can_edit: bool
+
+
+TickKind = Literal["step", "part", "item", "tool"]
+
+
+class GuideTickIn(_In):
+    kind: TickKind
+    id: ItemId
+    done: bool
+
+
+class GuideProgressOut(BaseModel):
+    """The ids the caller has ticked off."""
+
+    step: list[str] = Field(default_factory=list)
+    part: list[str] = Field(default_factory=list)
+    item: list[str] = Field(default_factory=list)
+    tool: list[str] = Field(default_factory=list)
