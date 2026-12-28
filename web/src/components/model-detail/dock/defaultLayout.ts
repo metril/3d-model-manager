@@ -12,7 +12,7 @@ const RIGHT_TOP_HEIGHT = 0.5;
 type Direction = "above" | "below" | "left" | "right";
 type Position = { referencePanel: IDockviewPanel; direction: Direction | "within" };
 
-function addPanel(api: DockviewApi, id: PanelId, position?: Position) {
+function addPanel(api: DockviewApi, id: PanelId, position?: Position, inactive?: boolean) {
   return api.addPanel({
     id,
     component: id,
@@ -21,6 +21,7 @@ function addPanel(api: DockviewApi, id: PanelId, position?: Position) {
     // hidden or the group is re-parented.
     renderer: ALWAYS_RENDERED_PANELS.includes(id) ? "always" : undefined,
     position,
+    inactive,
   });
 }
 
@@ -56,7 +57,7 @@ export function buildDefaultLayout(api: DockviewApi, opts: { hasSliced?: boolean
 }
 
 /** Re-adds one closed panel near where it lives in the default layout. */
-export function addPanelAtDefault(api: DockviewApi, id: PanelId): void {
+export function addPanelAtDefault(api: DockviewApi, id: PanelId, { inactive }: { inactive?: boolean } = {}): void {
   const has = (other: PanelId) => other !== id && api.getPanel(other) !== undefined;
   const ref = (other: PanelId) => api.getPanel(other)!;
   const groupOf = (Object.keys(DEFAULT_GROUPS) as DefaultGroup[]).find((g) =>
@@ -64,7 +65,7 @@ export function addPanelAtDefault(api: DockviewApi, id: PanelId): void {
   )!;
 
   const sibling = (DEFAULT_GROUPS[groupOf] as readonly PanelId[]).find(has);
-  if (sibling) return void addPanel(api, id, { referencePanel: ref(sibling), direction: "within" });
+  if (sibling) return void addPanel(api, id, { referencePanel: ref(sibling), direction: "within" }, inactive);
 
   const anyOf = (group: DefaultGroup) => (DEFAULT_GROUPS[group] as readonly PanelId[]).find(has);
   const placements: Record<DefaultGroup, Array<[DefaultGroup, Direction]>> = {

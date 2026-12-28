@@ -2891,6 +2891,16 @@
       "layerOf": "Layer {{layer}} / {{total}}",
       "start": "Start"
     },
+    "guide": {
+      "play": "Play",
+      "pause": "Pause",
+      "replay": "Replay",
+      "previous": "Previous action",
+      "next": "Next action",
+      "scrub": "Position in this step",
+      "action": "Action {{n}} of {{total}}",
+      "close": "Leave the guide"
+    },
     "assembly": {
       "tab": "Assembly",
       "parts": "Parts",
@@ -5456,7 +5466,45 @@
     "revisions": "Revisions",
     "notes": "Notes",
     "printTips": "Print tips",
-    "specs": "Specs"
+    "specs": "Specs",
+    "assemblyGuide": "Assembly guide",
+    "billOfMaterials": "Bill of materials"
+  },
+  "guidePage": {
+    "loading": "Loading",
+    "loadMore": "Load more",
+    "open": "Open guide",
+    "back": "Model",
+    "none": "No assembly guide yet.",
+    "loadError": "Couldn't load the guide.",
+    "views": "Guide view",
+    "steps": "Steps",
+    "parts": "Parts",
+    "notes": "Notes",
+    "previous": "Previous",
+    "next": "Next",
+    "done": "Done",
+    "stepDone": "Step done: {{name}}",
+    "stepOf": "Step {{n}} of {{total}}",
+    "noSteps": "This guide has no steps.",
+    "startOver": "Start over",
+    "startOverTitle": "Start over?",
+    "startOverBody": "All your ticks on this guide are cleared.",
+    "minutes": "{{n}} min",
+    "difficulty": { "easy": "Easy", "medium": "Medium", "hard": "Hard" },
+    "forStep": "For this step",
+    "part": "Part",
+    "qty": "Qty",
+    "printed": "Printed parts",
+    "bought": "Bought items",
+    "tools": "Tools",
+    "tool": "Tool",
+    "item": "Item",
+    "gathered": "Gathered: {{name}}",
+    "usedIn": "Used in",
+    "noParts": "No parts listed.",
+    "warnings": "To check",
+    "photo": "Photo"
   },
   "mdHash": {
     "copy": "Copy hash {{hash}}"

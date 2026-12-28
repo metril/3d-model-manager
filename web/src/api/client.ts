@@ -21,6 +21,8 @@ export class ApiError extends Error {
   readonly code?: string;
   /** Offending files of a `does_not_fit` refusal (batch dispatch). */
   readonly files?: { id: number; name: string }[];
+  /** The response's `ETag`, where an error carries one (an emptied guide). */
+  etag?: string;
 
   constructor(status: number, detail: string, code?: string, files?: { id: number; name: string }[]) {
     super(detail);
@@ -113,7 +115,9 @@ async function handleResponse<T>(response: Response, parse: "json" | "blob" = "j
     if (response.status === 403 && code === "2fa_enrollment_required") {
       window.dispatchEvent(new Event(ENROLL_2FA_EVENT));
     }
-    throw new ApiError(response.status, detail, code, files);
+    const error = new ApiError(response.status, detail, code, files);
+    error.etag = response.headers.get("ETag") ?? undefined;
+    throw error;
   }
 
   if (parse === "blob") return (await response.blob()) as T;
@@ -171,7 +175,7 @@ export const api = {
   get: <T>(path: string, opts?: RequestOptions) => request<T>(path, { method: "GET", signal: opts?.signal }),
   post: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>(path, { method: "POST", body, signal: opts?.signal }),
   put: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>(path, { method: "PUT", body, signal: opts?.signal, headers: opts?.headers }),
-  patch: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>(path, { method: "PATCH", body, signal: opts?.signal }),
+  patch: <T>(path: string, body?: unknown, opts?: RequestOptions) => request<T>(path, { method: "PATCH", body, signal: opts?.signal, headers: opts?.headers }),
   delete: <T>(path: string, opts?: RequestOptions) => request<T>(path, { method: "DELETE", signal: opts?.signal }),
   /** Fetch a binary body (CSV, PNG, PDF...) through the shared 401/error handling. */
   getBlob: (path: string, init: { method?: string; body?: unknown; signal?: AbortSignal } = {}) =>

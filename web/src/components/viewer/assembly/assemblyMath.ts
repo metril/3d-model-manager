@@ -21,6 +21,8 @@ export interface Instance {
   /** Negative, so it never meets a file view's part id. */
   id: number;
   componentId: string;
+  /** Which of the component's placements. */
+  index: number;
   url: string;
   node: string | null;
   placement: Placement;
@@ -94,10 +96,11 @@ export function buildInstances(
     if (!isDrawable(c)) continue;
     const url = c.ref.part === null ? wholeFileUrl(c) : `/api/blobs/${c.blob_hash}/parts.glb?v=${PARTS_VERSION}`;
     const bbox = c.bbox ?? measured?.get(url);
-    for (const placement of c.placements?.length ? c.placements : [IDENTITY]) {
+    for (const [index, placement] of (c.placements?.length ? c.placements : [IDENTITY]).entries()) {
       instances.push({
         id: --id,
         componentId: c.id,
+        index,
         url,
         node: c.ref.part === null ? null : c.node,
         placement,

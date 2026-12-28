@@ -4,6 +4,8 @@ import { useCallback, useMemo, useState } from "react";
 
 import type { Assembly, AssemblyComponent } from "@/api/assemblies";
 import type { FileOut } from "@/api/types";
+import type { GuidePlayback } from "@/components/viewer/guide/playback";
+import type { GuideScene } from "@/components/viewer/guide/useGuideScene";
 import {
   buildInstances,
   componentPose,
@@ -39,6 +41,10 @@ export interface AssemblySceneModel {
   onFail: (url: string) => void;
   /** A whole file's box, read off its loaded GLB. */
   onMeasured: (url: string, box: FileBox) => void;
+  /** The model page's: drives the camera and guide playback. */
+  playback?: GuidePlayback;
+  /** Set during guide playback: it places the copies instead of `offsets`. */
+  guide?: GuideScene;
 }
 
 export type ComponentBadge = "missing" | "changed" | "pending" | "failed";
@@ -47,7 +53,13 @@ const NONE: ReadonlySet<string> = new Set();
 const NO_DOC: Assembly = { version: 0, revision_id: 0, groups: [], components: [], views: [] };
 
 /** `null` while the version has no assembly. */
-export function useAssemblyView(saved: Assembly | null | undefined, files: FileOut[], initial?: AssemblyInitial) {
+export function useAssemblyView(
+  saved: Assembly | null | undefined,
+  files: FileOut[],
+  initial?: AssemblyInitial,
+  /** A change forgets all view state. */
+  resetKey = "",
+) {
   const doc = saved ?? NO_DOC;
   const [viewId, setViewId] = useState(initial?.viewId);
   const [explode, setExplode] = useState(initial?.explode ?? 0);
@@ -58,6 +70,19 @@ export function useAssemblyView(saved: Assembly | null | undefined, files: FileO
   const [failedUrls, setFailedUrls] = useState<ReadonlySet<string>>(NONE);
 
   const [measured, setMeasured] = useState<ReadonlyMap<string, FileBox>>(new Map());
+
+  const [shownKey, setShownKey] = useState(resetKey);
+  if (shownKey !== resetKey) {
+    setShownKey(resetKey);
+    setViewId(initial?.viewId);
+    setExplode(initial?.explode ?? 0);
+    setStepState(initial?.step ?? null);
+    setHidden(NONE);
+    setIsolated(null);
+    setSelected(null);
+    setFailedUrls(NONE);
+    setMeasured(new Map());
+  }
 
   const view = findView(doc, viewId);
   const steps = useMemo(() => viewSteps(view), [view]);
@@ -110,6 +135,9 @@ export function useAssemblyView(saved: Assembly | null | undefined, files: FileO
   const onFail = useCallback((url: string) => {
     setFailedUrls((prev) => (prev.has(url) ? prev : new Set(prev).add(url)));
   }, []);
+
+  /** The stage is leaving: a failed load is retried next time. */
+  const clearFailed = useCallback(() => setFailedUrls(NONE), []);
 
   // One url is one blob, so its box never changes.
   const onMeasured = useCallback((url: string, box: FileBox) => {
@@ -176,6 +204,7 @@ export function useAssemblyView(saved: Assembly | null | undefined, files: FileO
       setSelected((prev) => (prev?.id === ref.id && prev.kind === ref.kind ? null : ref));
     },
     badges,
+    clearFailed,
     parts,
     scene: sceneModel,
     /** The URL state of the pop-out window. */

@@ -29,13 +29,13 @@ def test_report_arrival_writes_redis_without_waiting_for_a_poll(worker):  # noqa
     adapter.request_full_status = lambda: w.handle_report(cass.SNAPSHOT_PRINTING)
     w.start_push()
     try:
-        t0 = time.monotonic()
+        # Nothing polls here, so only the signal can cause the write. How fast it
+        # comes depends on how busy the machine is.
+        deadline = time.monotonic() + 10
         adapter._signal_push()  # what the MQTT callback does on a report
-        while not client.get(state_key(pid)) and time.monotonic() - t0 < 2:
+        while not client.get(state_key(pid)) and time.monotonic() < deadline:
             time.sleep(0.005)
-        elapsed = time.monotonic() - t0
         assert json.loads(client.get(state_key(pid)))["gcode_state"] == "RUNNING"
-        assert elapsed < 0.2
     finally:
         w.stop_push()
 

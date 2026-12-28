@@ -11,6 +11,7 @@ import { AppShell } from "@/components/AppShell";
 import { isFramed } from "@/lib/framed";
 import { safeRedirect } from "@/lib/redirect";
 import { parseCollectionsSearch } from "@/pages/collectionsSearch";
+import { parseGuideSearch } from "@/pages/guideSearch";
 import { parseLibrarySearch, type LibrarySearch } from "@/pages/librarySearch";
 import { parsePrintHistorySearch } from "@/pages/printHistorySearch";
 import { parseQueueSearch } from "@/pages/queueSearch";
@@ -222,6 +223,14 @@ const modelDetailRoute = createRoute({
   getParentRoute: () => authenticatedRoute,
   path: "/models/$slug",
   component: lazyRouteComponent(() => import("@/pages/ModelDetailPage"), "ModelDetailPage"),
+});
+
+// The assembly guide on its own page, for building along.
+const guideRoute = createRoute({
+  getParentRoute: () => authenticatedRoute,
+  path: "/models/$slug/guide",
+  validateSearch: parseGuideSearch,
+  component: lazyRouteComponent(() => import("@/pages/GuidePage"), "GuidePage"),
 });
 
 const addRoute = createRoute({
@@ -474,6 +483,7 @@ export const routeTree = rootRoute.addChildren([
     indexRoute,
     libraryRoute,
     modelDetailRoute,
+    guideRoute,
     addRoute,
     uploadRedirectRoute,
     importRedirectRoute,

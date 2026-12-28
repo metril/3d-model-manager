@@ -48,11 +48,12 @@ async def update_hardware(
     hardware_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_session),
 ):
     admin = ctx.is_admin
     await db.commit()
-    return await hardware.update(db, admin, hardware_id, await read_body(request))
+    return await hardware.update(db, settings, admin, hardware_id, await read_body(request))
 
 
 @router.delete(
@@ -61,8 +62,9 @@ async def update_hardware(
 async def delete_hardware(
     hardware_id: int,
     db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_session),
 ):
     deny_over_mcp()
-    await hardware.delete(db, ctx.is_admin, hardware_id)
+    await hardware.delete(db, settings, ctx.is_admin, hardware_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

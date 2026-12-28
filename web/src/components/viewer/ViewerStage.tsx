@@ -36,6 +36,7 @@ import { openPrint } from "@/components/print/printDialogStore";
 import { PlateSelector } from "@/components/viewer/PlateSelector";
 import { AssemblyControls } from "@/components/viewer/assembly/AssemblyControls";
 import { AssemblyPartsTree } from "@/components/viewer/assembly/AssemblyPartsTree";
+import { PlaybackBar } from "@/components/viewer/guide/PlaybackBar";
 import type { AssemblySceneModel, AssemblyViewState } from "@/components/viewer/assembly/useAssemblyView";
 import type { FileOut, PlateOut } from "@/api/types";
 import { handlePlateKey, type PlateLayout, type ViewerPlateFile } from "@/components/viewer/plates";
@@ -170,7 +171,9 @@ function MeshCanvas({
   hasCoverThumbnail,
   onError,
   assembly,
+  viewCube,
 }: {
+  viewCube: boolean;
   parts: ViewerPart[];
   background: string;
   lighting: LightingRig;
@@ -243,6 +246,7 @@ function MeshCanvas({
             onPartLoaded={onPartLoaded}
             onExplodeModeChange={onExplodeModeChange}
             onCameraPresetClear={onCameraPresetClear}
+            viewCube={viewCube}
           />
         </Suspense>
       </ViewerErrorBoundary>
@@ -294,6 +298,10 @@ export interface ViewerStageProps {
   /** Set while the saved assembly is shown: it supplies the parts and hides
    * the controls that act on single files. */
   assembly?: AssemblyViewState | null;
+  /** The host places the guide's playback bar itself. */
+  externalPlayback?: boolean;
+  /** Small screens at the bench: no view cube, the toolbar is its More button. */
+  compact?: boolean;
   /** Shows the "New window" / "Parts in windows" pop-out buttons (now inside
    * `ViewerMorePanel`). False in the `window` variant -- you're already in a
    * pop-out, so re-popping is noise. */
@@ -437,6 +445,8 @@ export function ViewerStage({
   plateInfo: filePlateInfo = null,
   canPrint = false,
   assembly = null,
+  externalPlayback = false,
+  compact = false,
 }: ViewerStageProps) {
   const { t } = useTranslation();
   const plateInfo = assembly ? null : filePlateInfo;
@@ -660,6 +670,7 @@ export function ViewerStage({
           onCameraPresetClear={() => onToolsChange({ cameraPreset: null })}
           hasCoverThumbnail={Boolean(coverUrl) && stageParts.length > 0}
           onError={handleLoadError}
+          viewCube={!compact}
         />
         {assemblyFailed && (
           <div role="alert" className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/50 text-sm text-muted-foreground">
@@ -722,7 +733,12 @@ export function ViewerStage({
         />
         {assembly && (
           <div className="pointer-events-none absolute inset-x-0 top-11 flex justify-center px-2">
-            <AssemblyControls state={assembly} />
+            {/* The guide places the parts itself: the view controls would be dead. */}
+            {assembly.scene.guide && assembly.scene.playback ? (
+              !externalPlayback && <PlaybackBar playback={assembly.scene.playback} actions={assembly.scene.guide.actions} />
+            ) : (
+              <AssemblyControls state={assembly} />
+            )}
           </div>
         )}
         {plateInfo ? (
@@ -740,8 +756,9 @@ export function ViewerStage({
             />
           </div>
         ) : null}
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center px-2">
+        <div className={cn("pointer-events-none absolute inset-x-0 bottom-3 flex px-2", compact ? "justify-end" : "justify-center")}>
           <ViewerDock
+            compact={compact}
             tools={tools}
             onToolsChange={onToolsChange}
             checkedList={checkedList}

@@ -1,6 +1,8 @@
 import type { ComponentType } from "react";
 import type { IDockviewPanelProps } from "dockview-react";
 
+import { AssemblyGuideCard } from "@/components/model-detail/cards/AssemblyGuideCard";
+import { BillOfMaterialsCard } from "@/components/model-detail/cards/BillOfMaterialsCard";
 import { RelatedModels } from "@/components/model-detail/RelatedModels";
 import { StudioWorkspace } from "@/components/model-detail/StudioWorkspace";
 import { DescriptionCard } from "@/components/model-detail/cards/DescriptionCard";
@@ -14,6 +16,7 @@ import { RevisionsCard } from "@/components/model-detail/cards/RevisionsCard";
 import { SpecsCard } from "@/components/model-detail/cards/SpecsCard";
 import { TagsLinksCard } from "@/components/model-detail/cards/TagsLinksCard";
 import { PortalContainerContext } from "@/lib/portalContainer";
+import { useKeptScroll } from "@/lib/useKeptScroll";
 import { usePanelPortalContainer } from "@/lib/usePanelPortalContainer";
 import { useModelDetail } from "./ModelDetailContext";
 import type { PanelId } from "./panelMeta";
@@ -83,6 +86,13 @@ function SpecsContent() {
   return <SpecsCard model={useModelDetail().model} />;
 }
 
+function AssemblyGuideContent() {
+  return <AssemblyGuideCard model={useModelDetail().model} />;
+}
+function BillOfMaterialsContent() {
+  return <BillOfMaterialsCard model={useModelDetail().model} />;
+}
+
 const CONTENT: Record<PanelId, ComponentType<{ fill?: boolean }>> = {
   viewer: ViewerContent,
   description: DescriptionContent,
@@ -95,6 +105,8 @@ const CONTENT: Record<PanelId, ComponentType<{ fill?: boolean }>> = {
   notes: NotesContent,
   printTips: PrintTipsContent,
   specs: SpecsContent,
+  assemblyGuide: AssemblyGuideContent,
+  billOfMaterials: BillOfMaterialsContent,
 };
 
 /** Bare panel body for `id`; also used directly by the stacked (<900px) fallback. */
@@ -108,10 +120,11 @@ export function PanelContent({ id, fill }: { id: PanelId; fill?: boolean }) {
  * the panel render in the same window (a pop-out), not behind it. */
 function PanelFrame({ api, fill, children }: { api: IDockviewPanelProps["api"]; fill?: boolean; children: React.ReactNode }) {
   const container = usePanelPortalContainer(api);
+  const scroll = useKeptScroll(api);
 
   return (
     <PortalContainerContext.Provider value={container}>
-      <div className={fill ? "h-full overflow-hidden p-2" : "h-full overflow-auto p-2"}>
+      <div {...scroll} className={fill ? "h-full overflow-hidden p-2" : "h-full overflow-auto p-2"}>
         {children}
       </div>
     </PortalContainerContext.Provider>
