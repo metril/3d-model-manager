@@ -415,8 +415,9 @@ select:not([multiple]) { padding-inline-end: 1.75rem; }
  * whole block does: one row of fields from 45rem, two below it. */
 .hw-filters { display: contents; }
 .hw-search { position: sticky; top: -1.5rem; z-index: 10; background: var(--background); padding-block: 0.5rem; }
-/* The fields share even columns, so a wrap never leaves one alone. */
-.hw-rest { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 0.5rem 0.75rem; }
+/* The fields share even columns, so a wrap never leaves one alone. The margin takes back
+ * the list's own gap: the space under the search is that between the rows. */
+.hw-rest { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 0.5rem 0.75rem; margin-top: -0.75rem; }
 @container (min-width: 22rem) {
   .hw-rest { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

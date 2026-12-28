@@ -88,7 +88,7 @@ export function CatalogueFilters({
         <div className="flex flex-col gap-1.5 @2xl:hidden">
           <Label htmlFor="hardware-category">{t("guideEditor.spec.category")}</Label>
           <KindSelect id="hardware-category" counted={kinds} value={kind} onChange={(v) => onSearch({ kind: v && kindKey(v), head: undefined })} />
-      </div>
+        </div>
         {select("hardware-thread", t("guideEditor.spec.thread"), search.thread, offered(threads, search.thread), String, (thread) => onSearch({ thread }))}
         {select("hardware-head", t("hardwarePage.headStyle"), search.head, offered(variants, search.head), (o) => t(`guideEditor.option.${o}`, o), (head) => onSearch({ head }))}
         {length("hardware-from", t("hardwarePage.lengthFrom"), from, setFrom)}
