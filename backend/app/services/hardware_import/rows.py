@@ -9,10 +9,10 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from app.schemas.assemblies import _check_url
-from app.schemas.hardware import HardwareEntryIn
+from app.schemas.hardware import HardwareEntryIn, thread_form
 from app.services import hardware, hardware_search, hardware_typed
 from app.services.assemblies import parse_body
-from app.services.hardware_import.kinds import UNITS, Kind, app_kinds, calc
+from app.services.hardware_import.kinds import UNITS, Kind, app_kinds
 from app.services.hardware_import.package import Column, Table
 from app.services.library import OpError
 
@@ -34,12 +34,33 @@ _THREAD = re.compile(
     r"|\bst\d+(?:\.\d+)?|#?\d+(?:/\d+)?-\d+\b(?![a-z])",
     re.I,
 )
-_NUMBER = re.compile(
-    r"(?<![a-wyz\d.])(\d+/\d+|\d*\.?\d+)\s*(mm|cm|inch|in|\")?(?=\s|x|×|,|$)", re.I
-)
-_MEASURE = re.compile(r"(-?\d+/\d+|-?\d*\.?\d+(?:e-?\d+)?)\s*(mm|cm|inch|in|ft|m|\")?", re.I)
 _CODE = re.compile(r"\b(?:mr\s?)?\d{3,4}(?:[\s-]?(?:2rs|zz|2z|rs))?\b", re.I)
-_HEAD_UNIT = re.compile(r"(?:[(\[]\s*(mm|cm|in|inch|m|ft)\s*[)\]]|_(mm|in))\s*$", re.I)
+_UNIT_WORDS = {
+    **dict.fromkeys(("mm", "millimeter", "millimeters", "millimetre", "millimetres"), "mm"),
+    **dict.fromkeys(("cm", "centimeter", "centimeters", "centimetre", "centimetres"), "cm"),
+    **dict.fromkeys(("m", "meter", "meters", "metre", "metres"), "m"),
+    **dict.fromkeys(("in", "inch", "inches", "zoll", '"', "″", "”", "''"), "in"),
+    **dict.fromkeys(("ft", "foot", "feet"), "ft"),
+}
+_BRACKET = re.compile(r"[(\[]([^()\[\]]{0,40})[)\]]\s{0,9}$")
+# "Length in", "Length, in", "Length/in", "length_mm"
+_TAIL = re.compile(
+    r"(?:[,/_]\s?|\s)(mm|cm|in|inch|inches|zoll|millimet(?:er|re)s?)\.?\s{0,9}$", re.I
+)
+
+
+def _head_unit(name: str) -> tuple[str, str | None]:
+    """``(the heading without its unit, the unit)``; "?word" for a bracket that
+    may be a unit nobody here knows."""
+    name = name[:200].rstrip()
+    if found := _BRACKET.search(name):
+        word = found[1].strip().lower()
+        word = word.removeprefix("in ") if word != "in" else word
+        unit = _UNIT_WORDS.get(word) or _UNIT_WORDS.get(word.rstrip("."))
+        return name[: found.start()], unit or (f"?{word}" if word else None)
+    if found := _TAIL.search(name):
+        return name[: found.start()], _UNIT_WORDS[found[1].lower()]
+    return name, None
 
 
 def squash(text: str) -> str:
@@ -53,7 +74,11 @@ def _say(word: str) -> re.Pattern:
 
 def heading(name: str, kinds: dict[str, Kind]) -> str | None:
     """What a heading of a plain list means."""
-    s = squash(_HEAD_UNIT.sub("", re.sub(r"[(\[].*", "", name)))
+    whole = re.sub(r"[(\[].*", "", name[:200])
+    return _meant(squash(whole), kinds) or _meant(squash(_head_unit(name)[0]), kinds)
+
+
+def _meant(s: str, kinds: dict[str, Kind]) -> str | None:
     if s in TEXT:
         return "text"
     for common, aliases in COMMON.items():
@@ -93,8 +118,11 @@ class Reader:
         mapping: dict | None = None,
         profile: bool = False,
         guessed: dict[str, str] | None = None,
+        own: set[str] | None = None,
     ):
-        self.kinds, self.profile = kinds, profile
+        """``own``: the pack kinds whose words count in free text here."""
+        self.kinds, self.profile, self.own = kinds, profile, own or set()
+        self._inexact = False  # a plain list: a size without a unit is read
         mapping = mapping or {}
         self.columns: dict[str, str | None] = mapping.get("columns") or {}
         self.set: dict[str, Any] = mapping.get("set") or {}
@@ -117,8 +145,8 @@ class Reader:
                 column = Column(name, name)
         if name in self.columns:
             column = Column(name, self.columns[name], column.unit, column.values)
-        if column.unit is None and table.guess and (found := _HEAD_UNIT.search(name)):
-            column = Column(name, column.field, found[1] or found[2], column.values)
+        if column.unit is None and table.guess and (unit := _head_unit(name)[1]):
+            column = Column(name, column.field, unit, column.values)
         if unit := self.units.get(name):
             column = replace(column, unit=unit)
         self.read_as[name] = column.field
@@ -142,14 +170,16 @@ class Reader:
         files: list[tuple[str, str, str]] = []  # path, "cad"|"files", "entry"|"maker"
         extra: dict[str, Any] = {}
         maker_notes = None
+        self._inexact = table.guess
         for name, value in raw.items():
             if isinstance(value, str):
                 value = value.replace("\x00", "").strip()
-                if self.profile and value[:1] == "'" and value[1:2] in ("=", "+", "-", "@"):
-                    value = value[1:]  # the mark of a CSV export
+                value = self._unmarked(value)
             if value is None or value == "" or (isinstance(value, str) and value in table.missing):
                 continue
             column = self._column(table, known, str(name))
+            name = self._unmarked(str(name))
+            column = replace(column, name=self._unmarked(column.name))
             self._check(column, value)
             if column.values and str(value) in column.values:
                 value = column.values[str(value)]
@@ -171,13 +201,16 @@ class Reader:
                 given[target] = (value, Column(target, target))
         text = " ".join(texts)
         out.label = " ".join(t for t in (text, str(given.get("part_number", ("",))[0])) if t)[:200]
-        kind, word, values = self._kind(given, text)
+        said = hardware_typed.decimal_commas(text)
+        kind, word, values = self._kind(given, said)
         out.kind = kind.id if kind.id != "custom" else word
+        thread = str(given.get("thread", ("",))[0]) or (_THREAD.search(said[:500]) or [""])[0]
+        thread = thread_form(thread[:60]) if thread else None
         common: dict[str, tuple[Any, Column]] = {}
         fields: dict[str, Any] = {}
         for target, (value, column) in given.items():
             if target in kind.fields and target != "kind":  # the kind's own comes first
-                self._put(fields, extra, kind, target, value, column)
+                self._put(fields, extra, kind, target, value, column, thread)
             elif target in COMMON:
                 common[target] = (value, column)
             elif kind.id == "custom" and column.field is not None:
@@ -187,12 +220,17 @@ class Reader:
         for name, value in values.items():
             fields.setdefault(name, value)
         if text:
-            self._sizes(kind, text, fields)
+            self._sizes(kind, said[:500], fields)
         self._build(kind, word, fields, common, extra, maker_notes, out)
         out.candidate["files"] = [
             {"path": p, "role": role, "of": of} for p, role, of in dict.fromkeys(files)
         ]
         out.label = out.candidate["name"]
+
+    def _unmarked(self, text: str) -> str:
+        """Without the mark a CSV export puts before what a spreadsheet would run."""
+        marked = self.profile and text[:1] == "'" and text.lstrip("'")[:1] in ("=", "+", "-", "@")
+        return text[1:] if marked else text
 
     @staticmethod
     def _check(column: Column, value: Any) -> None:
@@ -267,37 +305,40 @@ class Reader:
 
     def _by_words(self, text: str) -> tuple[Kind, dict] | None:
         best = None
-        for kind in self.kinds.values():
-            if kind.id == "custom" or not text:
-                continue
-            hit, own, values = self._options(kind, text)
-            if hit and (best is None or (hit, own) > best[0]):
-                best = (hit, own), kind, values
+        # the app's kinds always win; a pack's words count only where it is read
+        for packs in (False, True):
+            for kind in self.kinds.values():
+                if kind.id == "custom" or not text or (":" in kind.id) is not packs:
+                    continue
+                if packs and kind.id not in self.own:
+                    continue
+                hit, own, values = self._options(kind, text)
+                if hit and (best is None or (hit, own) > best[0]):
+                    best = (hit, own), kind, values
+            if best:
+                break
         return best and (best[1], best[2])
 
-    @staticmethod
-    def _put(fields, extra, kind: Kind, target: str, value: Any, column: Column) -> None:
+    def _put(
+        self, fields, extra, kind: Kind, target: str, value: Any, column: Column, thread
+    ) -> None:
         f = kind.fields[target]
         unit = f.get("unit")
         if f.get("type") in ("number", "integer") and unit in (None, "mm"):
-            if isinstance(value, str) and (found := _MEASURE.fullmatch(value.strip())):
-                said = (found[2] or column.unit or "mm").lower()
-                number = _number(found[1])
-                value = number * UNITS.get(said, 1) if unit == "mm" else number
-                if unit == "mm" and said not in UNITS:
-                    extra[column.name] = value
+            if unit == "mm":
+                value = self._mm(value, column, thread)
+                if value is None:
+                    extra[column.name] = column.unit
                     return
-            elif column.unit and unit == "mm" and isinstance(value, int | float):
-                if column.unit.lower() not in UNITS:
-                    extra[column.name] = value
-                    return
-                value *= UNITS[column.unit.lower()]
+            elif isinstance(value, str) and (found := hardware_typed.measure(value)):
+                value = found[0]
         elif unit and column.unit and column.unit != unit:
             extra[column.name] = value
             return
         if kind.id == "custom" and target == "size" and isinstance(value, str):
             parts = [p for p in re.split(r"\s*[x×]\s*|\s+", value) if p]
             scale = UNITS.get((column.unit or "mm").lower(), 1)
+            parts = [hardware_typed.decimal_commas(p) for p in parts]
             try:
                 value = [float(p) * scale for p in parts]
             except ValueError:
@@ -306,6 +347,29 @@ class Reader:
                 extra[column.name] = " ".join(parts)
                 return
         fields[target] = value
+
+    def _mm(self, value: Any, column: Column, thread: str | None) -> Any:
+        """A cell of a length, in mm; what is no number is returned as it is."""
+        said, fraction = (column.unit or "").lower(), False
+        if said.startswith("?"):
+            raise Refused(
+                f"{column.name}: what unit is {said[1:]!r}? Say it in the mapping (units)"
+            )
+        if isinstance(value, str):
+            if not (found := hardware_typed.measure(value)):
+                return value
+            number, own, fraction = found
+            said = own or said
+        elif isinstance(value, int | float) and not isinstance(value, bool):
+            number = value
+        else:
+            return value
+        if not said:
+            said = "mm" if not (fraction or self._inexact) else None
+            said = said or hardware_typed.is_certain(number, fraction, thread)
+            if said is None:
+                raise Refused(f"{column.name}: is {str(value)[:40]} mm or inches? Say the unit")
+        return number * UNITS[said] if said in UNITS else value
 
     def _sizes(self, kind: Kind, text: str, fields: dict) -> None:
         """The thread, the bearing number and the sizes said without a name, in
@@ -318,15 +382,32 @@ class Reader:
                 rest = rest.replace(m[0], " ", 1)
         if kind.id == "custom":
             return
-        numbers = [
-            _number(a) * UNITS[(u or "mm").lower()] for a, u in _NUMBER.findall(rest.lower())
-        ]
+        understood = hardware_typed.read(text[:200])[1]
+        typed = {
+            n: understood[n]
+            for n, f in kind.fields.items()
+            if f.get("type") == "number" and n in understood
+        }
+        if understood.get("category") == kind.id and typed:
+            names = kind.names(fields)
+            for n, v in typed.items():
+                if n not in fields and kind.holds(kind.fields[n].get("when"), names):
+                    fields[n] = v
+            return
+        thread = next(
+            (thread_form(str(fields[n])) for n, f in kind.fields.items()
+             if f.get("format") == "thread" and n in fields),
+            None,
+        )  # fmt: skip
+        numbers = hardware_typed.numbers(rest, thread)
         names = kind.names(fields)
         for n, f in kind.fields.items():
             sized = numbers and f.get("type") == "number" and n not in fields
             required = f.get("constraints", {}).get("required")
             if sized and required and kind.holds(f.get("when"), names):
-                fields[n] = numbers.pop(0)
+                if (found := numbers.pop(0)) is None:
+                    break  # which unit cannot be told: nothing after it either
+                fields[n] = found[0] * UNITS[found[1]]
 
     def _build(self, kind, word, fields, common, extra, maker_notes, out: Read) -> None:
         def take(name: str) -> str | None:
@@ -337,12 +418,11 @@ class Reader:
         hole = None
         if "hole" in common:
             value, column = common["hole"]
-            found = _MEASURE.fullmatch(str(value).strip())
-            unit = found and (found[2] or column.unit or "mm").lower()
-            if not found or unit not in UNITS:
-                extra[column.name] = value
+            found = self._mm(value, column, None)
+            if isinstance(found, int | float) and not isinstance(found, bool):
+                hole = round(found, 4)
             else:
-                hole = round(_number(found[1]) * UNITS[unit], 4)
+                extra[column.name] = value
         url = take("url")
         if url is not None:
             try:
@@ -429,12 +509,6 @@ class Reader:
             if name in values:
                 spec[name] = str(values[name])[:40]
         return spec, {"id": kind.id, "values": values, "shape": kind.shape(values)}
-
-
-def _number(text: str) -> float:
-    if "/" in text:
-        return calc(text.lstrip("-"), {}) * (-1 if text.startswith("-") else 1)
-    return float(text)
 
 
 def _distinct(fields: dict) -> dict:

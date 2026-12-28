@@ -34,6 +34,7 @@ GUARDED = set(
     [
         "services.hardware_imports:delete_mapping",
         "services.hardware_imports:remove",
+        "services.hardware_imports:remove_kind",
         "services.hardware_imports:undo",
         "api.admin:put_printer_access",
         "api.admin_ops:run_backup",
@@ -371,6 +372,7 @@ _EXEMPT: dict[str, str] = {
         api.trash:restore
         api.hardware_import:delete_import
         api.hardware_import:delete_mapping
+        api.hardware_import:delete_pack_kind
     """,
     "helper of a guarded or allowed service, never a way in": """
         services.archive_blobs:unlink_all
@@ -413,7 +415,11 @@ _EXEMPT: dict[str, str] = {
         services.hardware_imports:_reread
         services.hardware_imports:_run
         services.hardware_imports:_start
-        services.hardware_import.run:_apply_rows
+        services.hardware_import.run:_reindex
+        services.hardware_import.run:_run_of
+        services.hardware_import.run:_take_back_stock
+        services.hardware_import.run:_undo_batch
+        tasks.assembly_views:queue_import_cad
         services.hardware_import.differences:_put_back
         services.hardware_import.differences:_replace
         services.hardware_import.run:forget

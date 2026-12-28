@@ -23,6 +23,18 @@ from app.services.library_ops import Actor, require_write
 
 SCOPE = "inventory"
 _ROWS = 40
+_COLUMNS = 60
+
+
+def _short(value: object, most: int = 80) -> object:
+    """A long text is cut: an answer holds many rows."""
+    if isinstance(value, str):
+        return value if len(value) <= most else f"{value[:most]}..."
+    if isinstance(value, list):
+        return [_short(v, most) for v in value[:20]]
+    if isinstance(value, dict):
+        return {_short(k, 40): _short(v, most) for k, v in list(value.items())[:20]}
+    return value
 
 
 def _summary(found) -> dict:
@@ -31,12 +43,17 @@ def _summary(found) -> dict:
         exclude_none=True,
         include={
             *("id", "state", "counts", "picked", "changes", "stock_only", "done", "total"),
-            *("error", "columns", "guessed", "kinds"),
+            *("error", "columns", "guessed", "kinds", "phase"),
         },
     )
+    for name in ("columns", "guessed", "kinds"):
+        if said := out.get(name):
+            out[name] = {_short(k, 40): v for k, v in list(said.items())[:_COLUMNS]}
+            if len(said) > _COLUMNS:
+                out[f"{name}_not_shown"] = len(said) - _COLUMNS
     if found.pack:
         keys = ("name", "title", "version", "licenses", "homepage")
-        out["pack"] = {k: found.pack[k] for k in keys if k in found.pack}
+        out["pack"] = _short({k: found.pack[k] for k in keys if k in found.pack}, 200)
     if found.notes:
         out["notes"] = [n[:200] for n in found.notes[:20]]
     return out
@@ -139,7 +156,11 @@ def register(tool: Callable, app: FastAPI) -> None:
             keys = {"n", "status", "reason", "kind", "name", "adds", "differences", "blocked"}
             keys |= {"taken", "quantity"}
             out["rows"] = [
-                {k: v for k, v in r.model_dump(include=keys).items() if v not in (None, [], {})}
+                {
+                    k: _short(v, 200 if k in ("name", "reason") else 80)
+                    for k, v in r.model_dump(include=keys).items()
+                    if v not in (None, [], {})
+                }
                 for r in page.items
             ]
             if page.next_cursor:

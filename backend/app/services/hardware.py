@@ -106,7 +106,8 @@ def _plain(value: Any) -> Any:
 
 
 def _name(s: dict[str, Any]) -> str:
-    size = lambda *keys: " x ".join(hardware_search.num(s[k]) for k in keys)  # noqa: E731
+    inch = hardware_search.is_inch(s.get("thread"))
+    size = lambda *keys: " x ".join(hardware_search.length(s[k], inch) for k in keys)  # noqa: E731
     match s["category"]:
         case "screw":
             name = f"{s['thread']} x {size('length')}"
@@ -152,6 +153,9 @@ def _name(s: dict[str, Any]) -> str:
             name = ", ".join(x for x in (s["kind"], s.get("label"), sizes) if x)
         case "bearing":
             name = f"Bearing {s['code']}"
+            sizes = ("bore", "outside_diameter", "width")
+            if all(s.get(k) for k in sizes):  # one number is made in several widths
+                name = f"{name}, {size(*sizes)}"
     extras = [
         "self-tapping" if s.get("self_tapping") else None,
         s.get("drive"),

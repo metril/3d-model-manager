@@ -10,6 +10,8 @@ import { ImportDialog } from "./ImportDialog";
 const server = vi.hoisted(() => ({
   row: null as Record<string, unknown> | null,
   sent: [] as [string, unknown][],
+  down: false,
+  asked: 0,
   uploads: [] as string[],
   refuse: "",
 }));
@@ -21,6 +23,9 @@ const base = {
   counts: { new: 50000, adds: 1, differs: 1, same: 1, refused: 0 },
   stock_only: 1,
   guessed: null,
+  applied: 0,
+  phase: null,
+  undo: null,
   picked: 0,
   total: null,
   done: 0,
@@ -71,8 +76,14 @@ vi.mock("@/api/client", async (importOriginal) => {
     ...(await importOriginal<typeof import("@/api/client")>()),
     api: {
       get: async (url: string) => {
-        if (url === "/hardware/packs") return { enabled: false, packs: [] };
+        if (url === "/hardware/packs") {
+          server.asked++;
+          if (server.down) throw new (await importOriginal<typeof import("@/api/client")>()).ApiError(503, "could not be read (ConnectError)");
+          return { enabled: false, packs: [] };
+        }
         if (url === "/hardware/imports") return server.row ? [server.row] : [];
+        if (url.includes("kept=true"))
+          return { items: [entry(1, "new", { kept: [{ what: "entry", why: "has a maker that stays", hardware_id: 9, name: "M3 nut" }, { what: "maker", why: "used in a guide", hardware_id: 9, name: "M3 nut" }] })], total: 1, next_cursor: null };
         if (url.includes("/entries")) return { items: rows, total: rows.length, next_cursor: null };
         if (url === "/hardware/pack-kinds") return [{ id: "screw", title: "Screw", fields: [{ name: "length", title: "Length" }] }];
         if (url === "/hardware/mappings") return [];
@@ -90,14 +101,15 @@ vi.mock("@/api/client", async (importOriginal) => {
         }
         server.sent.push([url, body]);
         const action = url.split("/").at(-1);
-        if (action === "apply") return set({ state: "applying", picked: 4, total: 4, done: 0 });
+        if (action === "apply") return set({ state: "applying", phase: "applying", picked: 4, total: 4, done: 0 });
         if (action === "cancel") return set({ state: "cancelled" });
-        if (action === "resume") return set({ state: "applying" });
-        return set({ state: "undoing" });
+        if (action === "resume") return set({ state: server.row!.phase as string });
+        return set({ state: "undoing", phase: "undoing" });
       },
     },
   };
 });
+vi.mock("@tanstack/react-router", () => ({ Link: ({ children }: { children: React.ReactNode }) => <a href="/settings">{children}</a> }));
 vi.mock("@/api/auth", () => ({ useAuth: () => ({ can: () => true, data: { id: 1, username: "sam" } }) }));
 
 class Events {
@@ -170,7 +182,7 @@ describe("import dialog", () => {
       Object.defineProperty(HTMLElement.prototype, name, { configurable: true, value: 600 });
   });
   beforeEach(() => {
-    Object.assign(server, { row: null, sent: [], uploads: [], refuse: "" });
+    Object.assign(server, { row: null, sent: [], uploads: [], refuse: "", down: false, asked: 0 });
     vi.stubGlobal("EventSource", Events);
     vi.stubGlobal("XMLHttpRequest", Upload);
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -213,7 +225,10 @@ describe("import dialog", () => {
       ]),
     );
     expect(await dialog.findByText("Adding what you ticked.")).toBeTruthy();
-    moved({ done: 2 });
+    // The button that was pressed is gone: Tab goes on from the step's head.
+    await waitFor(() => expect(document.activeElement?.textContent).toContain("list.csv"));
+    expect(document.activeElement?.getAttribute("role")).not.toBe("dialog");
+    moved({ done: 2, applied: 2 });
     expect(await dialog.findByText("2 of 4 rows")).toBeTruthy();
 
     await press("Stop");
@@ -221,7 +236,7 @@ describe("import dialog", () => {
     expect(dialog.getByText("What was added stays.")).toBeTruthy();
     await press("Go on");
     expect(await dialog.findByText("Importing", { selector: "p" })).toBeTruthy();
-    moved({ state: "done", done: 4 });
+    moved({ state: "done", phase: null, done: 4, applied: 4 });
     expect(await dialog.findByText("Added to the catalogue.")).toBeTruthy();
 
     await press("Undo");
@@ -246,6 +261,45 @@ describe("import dialog", () => {
         { status: ["new", "adds"], exclude: [], confirm_guesses: true },
       ]),
     );
+  });
+
+  it("asks a library that cannot be read once, and leaves the file usable", async () => {
+    server.down = true;
+    const dialog = open();
+    expect((await dialog.findByRole("alert")).textContent).toBe("Can't reach the library. You can still import a file.");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(server.asked).toBe(1);
+    fireEvent.mouseDown(dialog.getByRole("tab", { name: "File" }), { button: 0 });
+    expect(dialog.getByText("or drop it here")).toBeTruthy();
+  });
+
+  it("goes on only with a stopped undo, then says what stayed and why", async () => {
+    server.row = { ...base, state: "cancelled", phase: "undoing", picked: 4, applied: 4, total: 4, done: 1 };
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <EventsProvider>
+          <ImportDialog open start={7} onClose={() => {}} />
+        </EventsProvider>
+      </QueryClientProvider>,
+    );
+    const dialog = within(screen.getByRole("dialog"));
+    expect(await dialog.findByText("The undo isn't finished.")).toBeTruthy();
+    expect(dialog.getByText("1 of 4 rows")).toBeTruthy();
+    for (const name of ["Undo", "Show the list", /^Import \d/]) expect(dialog.queryByRole("button", { name })).toBeNull();
+    await press("Go on undoing");
+    expect(await dialog.findByText("Removing what was added.")).toBeTruthy();
+    moved({
+      state: "undone",
+      phase: null,
+      applied: 0,
+      undo: { removed: { entries: 3, makers: 0, stock: 2 }, kept: { entries: 1, makers: 0, stock: 1 } },
+    });
+    expect(await dialog.findByText("Some of what was added stays.")).toBeTruthy();
+    expect(dialog.getByText("Removed: 3 parts, 2 stock amounts.")).toBeTruthy();
+    expect(dialog.getByText("Stayed: 1 part, 1 stock amount.")).toBeTruthy();
+    expect(await dialog.findByRole("link", { name: "M3 nut" })).toBeTruthy();
+    expect(dialog.getByText("Part and maker: used in a guide")).toBeTruthy();
+    expect(dialog.getAllByRole("link", { name: "M3 nut" })).toHaveLength(1);
   });
 
   it("says why a file was refused, and why one could not be read", async () => {

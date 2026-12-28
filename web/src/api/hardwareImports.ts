@@ -35,6 +35,8 @@ export interface RowFilter {
   status?: HardwareImportRowStatus;
   kind?: string;
   q?: string;
+  /** Only rows an undo left something of. */
+  kept?: boolean;
 }
 
 export function rowsPage(id: number, filter: RowFilter, cursor: number, limit: number, signal?: AbortSignal) {
@@ -44,13 +46,14 @@ export function rowsPage(id: number, filter: RowFilter, cursor: number, limit: n
     ...(filter.status && { status: filter.status }),
     ...(filter.kind && { kind: filter.kind }),
     ...(filter.q && { q: filter.q }),
+    ...(filter.kept && { kept: "true" }),
   });
   return api.get<HardwareImportRowPage>(`/hardware/imports/${id}/entries?${params}`, { signal });
 }
 
 export const useImportRows = (id: number, filter: RowFilter) =>
   useInfiniteQuery({
-    queryKey: [...rowsKey(id), filter.status ?? null, filter.kind ?? null, filter.q ?? null],
+    queryKey: [...rowsKey(id), filter.status ?? null, filter.kind ?? null, filter.q ?? null, filter.kept ?? false],
     queryFn: ({ pageParam, signal }) => rowsPage(id, filter, pageParam, 200, signal),
     initialPageParam: 0,
     getNextPageParam: (last) => last.next_cursor ?? undefined,

@@ -26,12 +26,20 @@ from sqlalchemy import (
     true,
     update,
 )
+from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.importers import download
-from app.models import HardwareImport, HardwareImportRow, HardwareMapping, HardwarePack
+from app.models import (
+    HardwareImport,
+    HardwareImportRow,
+    HardwareItem,
+    HardwareKindDef,
+    HardwareMapping,
+    HardwarePack,
+)
 from app.schemas.hardware_import import (
     ImportOut,
     ImportRowOut,
@@ -44,7 +52,7 @@ from app.schemas.hardware_import import (
     MappingOut,
     MappingSaveIn,
 )
-from app.services import spool
+from app.services import events, spool
 from app.services.assemblies import parse_body
 from app.services.hardware_import import run, safety
 from app.services.library import OpError
@@ -115,6 +123,7 @@ async def _out(db: AsyncSession, row: HardwareImport, **said: int) -> ImportOut:
         ),
     } | said
     pack = row.pack and {k: v for k, v in row.pack.items() if k != "$schema"}
+    undone = (row.options or {}).get("undo")
     fields = ("id", "state", "filename", "total", "done", "error", "columns", "samples")
     fields += ("mapping",)
     return ImportOut(
@@ -126,6 +135,9 @@ async def _out(db: AsyncSession, row: HardwareImport, **said: int) -> ImportOut:
         counts=counts,
         kinds=kinds,
         guessed=row.guessed,
+        phase=_phase(row),
+        applied=await _count_rows(db, mine, HardwareImportRow.applied),
+        undo=undone,
         **totals,
     )
 
@@ -152,6 +164,7 @@ async def rows(
     status_: str | None = None,
     kind: str | None = None,
     q: str | None = None,
+    kept: bool = False,
     cursor: int = 0,
     limit: int = 100,
 ) -> ImportRowPage:
@@ -162,6 +175,8 @@ async def rows(
         HardwareImportRow.import_id == import_id,
         *_filters([status_] if status_ else None, kind, q),
     ]
+    if kept:  # written only for what an undo left, never empty
+        where.append(HardwareImportRow.data.has_key("kept"))
     total = await db.scalar(select(func.count()).select_from(HardwareImportRow).where(*where))
     stmt = (
         select(HardwareImportRow)
@@ -172,8 +187,13 @@ async def rows(
     found = list(await db.scalars(stmt))
     more = len(found) > limit
     found = found[:limit]
+    ids = {k["hardware_id"] for r in found for k in (r.data or {}).get("kept", ())}
+    named = select(HardwareItem.id, HardwareItem.name).where(HardwareItem.id.in_(ids))
+    names = dict((await db.execute(named)).tuples().all()) if ids else {}
     return ImportRowPage(
-        items=[_row(r) for r in found], total=total, next_cursor=found[-1].n if more else None
+        items=[_row(r, names) for r in found],
+        total=total,
+        next_cursor=found[-1].n if more else None,
     )
 
 
@@ -190,7 +210,7 @@ def _filters(statuses: list[str] | None, kind: str | None, q: str | None) -> lis
     return out
 
 
-def _row(r: HardwareImportRow) -> ImportRowOut:
+def _row(r: HardwareImportRow, names: dict[int, str]) -> ImportRowOut:
     data = r.data or {}
     candidate, plan = data.get("candidate") or {}, data.get("plan") or {}
     adds = ["maker"] * bool(plan.get("source")) + plan.get("fill", []) + plan.get("files", [])
@@ -215,6 +235,7 @@ def _row(r: HardwareImportRow) -> ImportRowOut:
         picked=r.picked,
         applied=r.applied,
         hardware_id=(r.made or {}).get("hardware_id"),
+        kept=[{**k, "name": names.get(k["hardware_id"], "")} for k in data.get("kept", ())],
     )
 
 
@@ -344,6 +365,21 @@ async def create_from_text(
     return await get(db, viewer, import_id)
 
 
+def _phase(row: HardwareImport) -> str | None:
+    """What runs, or what was stopped and "resume" goes on with."""
+    if row.state in run.STATES:
+        return row.state
+    if row.state in ("cancelled", "failed"):
+        return (row.options or {}).get("phase") or ("reading" if row.columns is None else None)
+    return None
+
+
+async def _announce(row: HardwareImport, state: str | None = None) -> None:
+    payload = {"type": "hardware_import.updated", "id": row.id, "user_id": row.user_id}
+    payload |= {"state": state or row.state, "done": row.done, "total": row.total}
+    await events.publish_event(get_settings().redis_url, payload)
+
+
 async def _change(db, viewer, import_id: int, allowed: tuple[str, ...]) -> HardwareImport:
     row = await _own(db, viewer, import_id, lock=True)
     if row.state not in allowed:
@@ -352,8 +388,10 @@ async def _change(db, viewer, import_id: int, allowed: tuple[str, ...]) -> Hardw
     return row
 
 
-async def _run(db, viewer, import_id: int) -> ImportOut:
+async def _run(db, viewer, row: HardwareImport) -> ImportOut:
+    import_id = row.id
     await db.commit()
+    await _announce(row)
     await _queue(import_id)
     return await get(db, viewer, import_id)
 
@@ -369,15 +407,28 @@ async def set_mapping(
 ) -> ImportOut:
     """Reads the file again with the person's say on its columns."""
     mapping = parse_body(MappingIn, body).model_dump()
-    row = await _change(db, viewer, import_id, ("ready", "failed"))
+    row = await _change(db, viewer, import_id, ("ready", "failed", "cancelled"))
+    applied = select(HardwareImportRow.n).where(
+        HardwareImportRow.import_id == import_id, HardwareImportRow.applied
+    )
+    if await db.scalar(applied.limit(1)) is not None:
+        raise OpError(
+            status.HTTP_409_CONFLICT,
+            "applied",
+            "rows of this import are applied: reading it again would lose its undo",
+        )
     row.mapping = mapping
     await _reread(db, row)
-    return await _run(db, viewer, import_id)
+    return await _run(db, viewer, row)
 
 
 async def apply(db: AsyncSession, viewer: Viewer, import_id: int, body: bytes | dict) -> ImportOut:
     wanted = parse_body(ImportSelectIn, body or {})
     row = await _change(db, viewer, import_id, ("ready", "done", "cancelled", "failed"))
+    if _phase(row) == "undoing":
+        raise OpError(
+            status.HTTP_409_CONFLICT, "undoing", "its undo was stopped: resume that first"
+        )
     if row.columns is None:
         raise OpError(status.HTTP_409_CONFLICT, "conflict", "the file was not read to its end")
     if row.guessed and not (wanted.confirm_guesses or wanted.dry_run):
@@ -415,9 +466,12 @@ async def apply(db: AsyncSession, viewer: Viewer, import_id: int, body: bytes | 
     await db.execute(update(R).where(mine).values(picked=picked, take=take))
     row.total = counted["picked"]
     row.done = await _count_rows(db, mine, R.picked, R.applied, ~R.take)
-    row.options = {"admin": viewer[1] and row.user_id == viewer[0], "stock": wanted.stock}
+    admin = viewer[1] and row.user_id == viewer[0]
+    number = (row.options or {}).get("run", 0) + 1  # a worker at it starts over
+    row.options = {"admin": admin, "stock": wanted.stock, "run": number}
     row.state = "applying"
     await db.commit()
+    await _announce(row)
     await _queue(import_id)
     return await _out(db, await _own(db, viewer, import_id), changes=counted["changes"])
 
@@ -425,15 +479,19 @@ async def apply(db: AsyncSession, viewer: Viewer, import_id: int, body: bytes | 
 async def cancel(db: AsyncSession, viewer: Viewer, import_id: int) -> ImportOut:
     """Stops after the batch at hand; what was added stays."""
     row = await _change(db, viewer, import_id, run.STATES)
+    row.options = {**(row.options or {}), "phase": row.state}
     row.state = "cancelled"
     await db.commit()
+    await _announce(row)
     return await get(db, viewer, import_id)
 
 
 async def resume(db: AsyncSession, viewer: Viewer, import_id: int) -> ImportOut:
     row = await _change(db, viewer, import_id, ("cancelled", "failed", *run.STATES))
     if row.state not in run.STATES:
-        if row.columns is None:
+        if _phase(row) == "undoing":
+            row.state = "undoing"
+        elif row.columns is None:
             row.state = "reading"
         else:
             left = select(HardwareImportRow.n).where(
@@ -442,24 +500,23 @@ async def resume(db: AsyncSession, viewer: Viewer, import_id: int) -> ImportOut:
                 ~HardwareImportRow.applied | HardwareImportRow.take,
             )
             row.state = "applying" if await db.scalar(left.limit(1)) else "ready"
-    return await _run(db, viewer, import_id)
+    return await _run(db, viewer, row)
 
 
 async def undo(db: AsyncSession, viewer: Viewer, import_id: int) -> ImportOut:
     deny_over_mcp()
     row = await _change(db, viewer, import_id, ("done", "cancelled", "failed"))
+    options = row.options or {}
+    if _phase(row) != "undoing":
+        options = {k: v for k, v in options.items() if k != "undo"}
+    row.options = {**options, "phase": "undoing"}
     row.state, row.done = "undoing", 0
-    added = (
-        select(func.count())
-        .select_from(HardwareImportRow)
-        .where(
-            HardwareImportRow.import_id == import_id,
-            HardwareImportRow.applied,
-            HardwareImportRow.made.is_not(None),
-        )
-    )
-    row.total = await db.scalar(added)
-    return await _run(db, viewer, import_id)
+    R = HardwareImportRow
+    mine = (R.import_id == import_id, R.applied, R.made.is_not(None))
+    makers = R.made.has_any(array(["source", "taken"]))
+    # makers are gone through first, then every row for its entry
+    row.total = await _count_rows(db, *mine) + await _count_rows(db, *mine, makers)
+    return await _run(db, viewer, row)
 
 
 async def remove(db: AsyncSession, settings: Settings, viewer: Viewer, import_id: int) -> None:
@@ -470,7 +527,21 @@ async def remove(db: AsyncSession, settings: Settings, viewer: Viewer, import_id
         raise OpError(status.HTTP_409_CONFLICT, "conflict", "cancel it first")
     await db.delete(row)
     await db.commit()
+    await _announce(row, "deleted")
     run.upload_path(settings, import_id).unlink(missing_ok=True)
+
+
+async def remove_kind(db: AsyncSession, kind_id: str) -> None:
+    """Takes a pack's kind away, when no entry is of it."""
+    deny_over_mcp()
+    kind = await db.get(HardwareKindDef, kind_id, with_for_update=True)
+    if kind is None:
+        raise OpError(status.HTTP_404_NOT_FOUND, "not_found", "no pack brought that kind")
+    of_it = select(HardwareItem.id).where(HardwareItem.pack_kind["id"].astext == kind_id)
+    if await db.scalar(of_it.limit(1)) is not None:
+        raise OpError(status.HTTP_409_CONFLICT, "in_use", "entries are of this kind")
+    await db.delete(kind)
+    await db.commit()
 
 
 # -- saved mappings -------------------------------------------------------

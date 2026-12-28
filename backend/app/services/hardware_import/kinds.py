@@ -10,6 +10,8 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+import jsonschema
+
 from app.schemas.hardware import _bearing_code, thread_form
 from app.services import hardware_search
 
@@ -181,6 +183,8 @@ class Kind:
             except ValueError:
                 raise ValueError(f"{name}: {str(raw)[:80]!r} is not JSON") from None
             return plain(found)
+        if f.get("format") and len(str(raw)) > 200:
+            raise ValueError(f"{name}: {str(raw)[:80]!r} is too long")
         value = FORMATS.get(f.get("format"), lambda t: " ".join(t.split()))(str(raw))
         for option in f.get("options", ()):  # the value, its label or an alias
             words = (str(option["value"]), option.get("label", ""), *option.get("aliases", ()))
@@ -221,9 +225,7 @@ class Kind:
             if self.fields[n].get("identity") is False:
                 continue
             v = values[n]
-            if isinstance(v, bool):
-                v = "true" if v else "false"
-            elif isinstance(v, dict | list):
+            if isinstance(v, dict | list):
                 v = json.dumps(plain(v), sort_keys=True).lower()
             elif isinstance(v, str):
                 v = " ".join(v.lower().split())
@@ -246,11 +248,21 @@ class Kind:
     def name(self, values: dict) -> str:
         case = self.case(self.data.get("name"), self.names(values))
         text = case["text"] if case else self.title
+        inch = any(
+            f.get("format") == "thread" and hardware_search.is_inch(values.get(n))
+            for n, f in self.fields.items()
+        )
+
+        def said(n: str) -> str:
+            v = values[n]
+            if inch and self.fields.get(n, {}).get("unit") == "mm" and isinstance(v, int | float):
+                return hardware_search.length(v, True)
+            return self.show(n, v)
 
         def fill(part: str) -> str:
             return re.sub(
                 r"\{(\w+)\}",
-                lambda m: self.show(m[1], values[m[1]]) if m[1] in values else "?",
+                lambda m: said(m[1]) if m[1] in values else "?",
                 part,
             )
 
@@ -340,30 +352,32 @@ class Kind:
         }
 
 
-def definition_problem(data: Any) -> str | None:
-    """Why a pack's definition is not taken."""
+@lru_cache(maxsize=1)
+def _validators() -> tuple:
+    path = Path(__file__).resolve().parents[2] / "data" / "hardware_pack_profile.json"
+    definitions = json.loads(path.read_text(encoding="utf-8"))["definitions"]
+    return tuple(
+        jsonschema.Draft7Validator({"$ref": f"#/definitions/{n}", "definitions": definitions})
+        for n in ("kind", "sizeTable")
+    )
+
+
+def definition_problem(data: Any, tables: dict | None = None) -> str | None:
+    """Why a pack's definition is not taken: by the format's own schema, so
+    that no part of the app meets one it cannot read."""
     if not isinstance(data, dict):
         return "is not an object"
     kid = data.get("id")
     if not isinstance(kid, str) or not _ID.fullmatch(kid):
         return "needs an id like namespace:word; ids without a namespace are the app's"
-    if not isinstance(data.get("title"), str) or not 0 < len(data["title"]) <= 40:
+    kind, table = _validators()
+    checks = [(kind, data), *((table, t) for t in (tables or {}).values())]
+    for validator, value in checks:
+        if error := jsonschema.exceptions.best_match(validator.iter_errors(value)):
+            where = ".".join(str(p) for p in error.absolute_path) or "it"
+            return f"is not as the format says at {where[:80]}: {error.message[:120]}"
+    if len(data["title"]) > 40:
         return "needs a title of at most 40 characters"
-    if not isinstance(data.get("version", 1), int):
-        return "version must be a whole number"
-    fields = data.get("fields")
-    if not isinstance(fields, list) or not all(
-        isinstance(f, dict) and isinstance(f.get("name"), str) and f["name"] for f in fields
-    ):
-        return "needs fields, each with a name"
-    if not all(isinstance(a, str) for a in data.get("aliases", [])):
-        return "aliases must be words"
-    for f in fields:
-        options = f.get("options", [])
-        if not isinstance(options, list) or not all(
-            isinstance(o, dict) and "value" in o for o in options
-        ):
-            return f"field {f['name']}: each option needs a value"
     return None
 
 

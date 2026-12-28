@@ -450,6 +450,7 @@ POST /api/admin/oidc-providers
 PATCH /api/admin/oidc-providers/{provider_id}
 DELETE /api/admin/oidc-providers/{provider_id}
 POST /api/admin/blobs/leftovers/cleanup
+DELETE /api/hardware/pack-kinds/{kind_id}
 POST /api/admin/backups/run
 POST /api/admin/backups/{run_id}/restore-settings
 POST /api/admin/updates/check

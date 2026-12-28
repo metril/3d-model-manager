@@ -5,6 +5,7 @@ import { toast } from "sonner";
 
 import { useAuth } from "@/api/auth";
 import { RUNNING, useApplyImport, useImport, useImportAction, useImportChanges } from "@/api/hardwareImports";
+import { ApiError } from "@/api/client";
 import type { HardwareImport } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -17,6 +18,8 @@ import { PackHead } from "./PackHead";
 import type { Review } from "./review";
 import { ReviewList } from "./ReviewList";
 import { applyBody } from "./selection";
+import { useStepFocus } from "./stepFocus";
+import { UndoReport } from "./UndoReport";
 
 interface Props {
   id: number;
@@ -29,12 +32,14 @@ interface Props {
 export function ImportView({ id, review, onReview, onBack, onClose }: Props) {
   const { t } = useTranslation();
   const query = useImport(id);
-  const row = query.data;
+  // Forgotten in another window: what was read of it is gone too.
+  const gone = query.error instanceof ApiError && query.error.status === 404;
+  const row = gone ? undefined : query.data;
   if (!row)
     return (
       <>
         <p role={query.isError ? "alert" : undefined} className="flex-1 text-muted-foreground">
-          {query.isError ? failure(query.error, t("hardwareImport.loadFailed")) : t("hardwareImport.loading")}
+          {gone ? t("hardwareImport.forgotten") : query.isError ? failure(query.error, t("hardwareImport.loadFailed")) : t("hardwareImport.loading")}
         </p>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={onBack}>{t("hardwareImport.back")}</Button>
@@ -53,7 +58,9 @@ function Loaded({ row, review, onReview, onBack, onClose }: Omit<Props, "id"> & 
   const [confirmed, setConfirmed] = useState(false);
   const fail = (error: unknown) => toast.error(failure(error, t("hardwarePage.saveFailed")));
   const running = RUNNING.has(row.state);
-  const listing = row.columns !== null && (row.state === "ready" || (review.open && !running));
+  // Where an undo is stopped there is nothing to tick: it goes on first.
+  const unfinishedUndo = row.phase === "undoing" && !running;
+  const listing = row.columns !== null && !unfinishedUndo && (row.state === "ready" || (review.open && !running));
   const unknown = Object.entries(row.columns ?? {}).filter(([, v]) => !v).map(([k]) => k);
   const stockOnly = row.stock_only ?? 0;
   const body = applyBody(review.selection);
@@ -61,14 +68,17 @@ function Loaded({ row, review, onReview, onBack, onClose }: Omit<Props, "id"> & 
   const guesses = Object.keys(row.guessed ?? {});
   const unconfirmed = guesses.length > 0 && !confirmed;
   const hasStock = Object.values(row.columns ?? {}).includes("quantity");
-  const canMap = row.state === "ready" || row.state === "failed";
+  // A row already added keeps the reading it was added with.
+  const canMap = (row.state === "ready" || row.state === "failed") && !row.applied;
   const mapping = listing && tab === "columns" && canMap;
   const resumable = row.state === "cancelled" || row.state === "failed";
-  const undoable = (row.state === "done" || resumable) && row.picked > 0 && row.done > 0;
+  const undoable = (row.state === "done" || resumable) && !unfinishedUndo && row.applied > 0;
+
+  const head = useStepFocus<HTMLDivElement>(listing ? (mapping ? "columns" : "list") : row.state);
 
   return (
     <>
-      <PackHead row={row} />
+      <PackHead ref={head} row={row} />
       {row.notes.length > 0 && (
         <ul className="max-h-16 shrink-0 overflow-y-auto text-xs text-muted-foreground">
           {row.notes.map((note, i) => (
@@ -89,7 +99,8 @@ function Loaded({ row, review, onReview, onBack, onClose }: Omit<Props, "id"> & 
           {mapping ? (
             <Columns key={JSON.stringify(row.columns)} row={row} onBack={onBack} />
           ) : (
-            <>
+            // On a low screen this part scrolls, so that the list keeps its height.
+            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
               {unknown.length > 0 && (
                 <p className="text-sm break-words">
                   {t("hardwareImport.unknownColumns", { count: unknown.length, names: unknown.join(", ") })}{" "}
@@ -118,7 +129,7 @@ function Loaded({ row, review, onReview, onBack, onClose }: Omit<Props, "id"> & 
                 status={review.status}
                 onStatus={(status) => onReview((r) => ({ ...r, status }))}
               />
-            </>
+            </div>
           )}
         </>
       ) : (
@@ -135,10 +146,14 @@ function Loaded({ row, review, onReview, onBack, onClose }: Omit<Props, "id"> & 
           ) : (
             <>
               {row.error && <p role="alert" className="break-words text-destructive">{row.error}</p>}
-              {row.state !== "undone" && row.picked > 0 && (
-                <p>{t("hardwareImport.progress", { done: row.done, count: row.picked })}</p>
+              {unfinishedUndo ? (
+                <p>{t("hardwareImport.progress", { done: row.done, count: row.total ?? 0 })}</p>
+              ) : (
+                row.state !== "undone" &&
+                row.picked > 0 && <p>{t("hardwareImport.progress", { done: row.done, count: row.picked })}</p>
               )}
-              {row.counts.refused > 0 && row.columns !== null && (
+              {row.undo && <UndoReport id={row.id} undo={row.undo} />}
+              {row.counts.refused > 0 && row.columns !== null && !unfinishedUndo && (
                 <p>
                   {t("hardwareImport.refusedRows", { count: row.counts.refused })}{" "}
                   <button
@@ -172,7 +187,7 @@ function Loaded({ row, review, onReview, onBack, onClose }: Omit<Props, "id"> & 
               {t("hardwareImport.stop")}
             </Button>
           )}
-          {!listing && !running && row.columns !== null && (
+          {!listing && !running && !unfinishedUndo && row.columns !== null && (
             <Button type="button" variant="outline" onClick={() => onReview((r) => ({ ...r, open: true, status: undefined }))}>
               {t("hardwareImport.showList")}
             </Button>
@@ -184,7 +199,7 @@ function Loaded({ row, review, onReview, onBack, onClose }: Omit<Props, "id"> & 
           )}
           {!listing && resumable && (
             <Button type="button" disabled={act.isPending} onClick={() => act.mutate("resume", { onError: fail })}>
-              {t(row.state === "failed" ? "hardwareImport.retry" : "hardwareImport.goOn")}
+              {t(row.state === "failed" ? "hardwareImport.retry" : unfinishedUndo ? "hardwareImport.goOnUndo" : "hardwareImport.goOn")}
             </Button>
           )}
           {!listing && row.state === "done" && (

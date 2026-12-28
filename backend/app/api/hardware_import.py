@@ -5,8 +5,9 @@ from __future__ import annotations
 from typing import Annotated
 
 import anyio
-from fastapi import APIRouter, Depends, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Path, Query, Request, Response, status
 from fastapi.responses import FileResponse
+from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
@@ -32,6 +33,9 @@ from app.services.http_names import content_disposition_attachment
 router = APIRouter(tags=["hardware"], route_class=LibraryRoute)
 
 _WRITE = [Depends(require_perm("inventory:write"))]
+_ADMIN = [Depends(require_perm("admin"))]
+# ids are bigint: beyond it is a 422, not a database error
+ImportId = Annotated[int, Path(ge=1, lt=2**63)]
 
 
 def _viewer(ctx: AuthContext) -> tuple[int, bool]:
@@ -69,6 +73,15 @@ async def get_pack_kinds(ctx: AuthContext = Depends(require_session)):
     return [k.data for k in app_kinds().values()]
 
 
+@router.delete("/hardware/pack-kinds/{kind_id}", status_code=204, dependencies=_ADMIN)
+async def delete_pack_kind(
+    kind_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """A kind a pack brought that no entry is of."""
+    await imports.remove_kind(db, kind_id)
+
+
 @router.post("/hardware/export")
 async def export_ticked(
     request: Request,
@@ -84,7 +97,7 @@ async def export_ticked(
 
 @router.get("/hardware/export")
 async def export_hardware(
-    ids: Annotated[list[int] | None, Query()] = None,
+    ids: Annotated[list[Annotated[int, Field(ge=1, lt=2**63)]] | None, Query()] = None,
     files: bool = True,
     settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_session),
@@ -118,7 +131,7 @@ async def list_imports(
 async def create_import(
     request: Request,
     filename: str = "pack",
-    mapping_id: int | None = None,
+    mapping_id: ImportId | None = None,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_session),
@@ -148,7 +161,7 @@ async def import_from_library(
 
 @router.get("/hardware/imports/{import_id}", response_model=ImportOut)
 async def get_import(
-    import_id: int,
+    import_id: ImportId,
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ):
@@ -157,23 +170,23 @@ async def get_import(
 
 @router.get("/hardware/imports/{import_id}/entries", response_model=ImportRowPage)
 async def list_import_rows(
-    import_id: int,
+    import_id: ImportId,
     status: RowStatus | None = None,
     kind: str | None = None,
     q: str | None = None,
+    kept: bool = False,
     cursor: int = 0,
     limit: int = 100,
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ):
-    return await imports.rows(
-        db, _viewer(ctx), import_id, status_=status, kind=kind, q=q, cursor=cursor, limit=limit
-    )
+    wanted = {"status_": status, "kind": kind, "q": q, "kept": kept}
+    return await imports.rows(db, _viewer(ctx), import_id, **wanted, cursor=cursor, limit=limit)
 
 
 @router.put("/hardware/imports/{import_id}/mapping", response_model=ImportOut, dependencies=_WRITE)
 async def set_import_mapping(
-    import_id: int,
+    import_id: ImportId,
     request: Request,
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
@@ -185,7 +198,7 @@ async def set_import_mapping(
 
 @router.post("/hardware/imports/{import_id}/apply", response_model=ImportOut, dependencies=_WRITE)
 async def apply_import(
-    import_id: int,
+    import_id: ImportId,
     request: Request,
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
@@ -198,7 +211,7 @@ async def apply_import(
 
 @router.post("/hardware/imports/{import_id}/cancel", response_model=ImportOut, dependencies=_WRITE)
 async def cancel_import(
-    import_id: int,
+    import_id: ImportId,
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ):
@@ -207,7 +220,7 @@ async def cancel_import(
 
 @router.post("/hardware/imports/{import_id}/resume", response_model=ImportOut, dependencies=_WRITE)
 async def resume_import(
-    import_id: int,
+    import_id: ImportId,
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ):
@@ -216,7 +229,7 @@ async def resume_import(
 
 @router.post("/hardware/imports/{import_id}/undo", response_model=ImportOut, dependencies=_WRITE)
 async def undo_import(
-    import_id: int,
+    import_id: ImportId,
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ):
@@ -225,7 +238,7 @@ async def undo_import(
 
 @router.delete("/hardware/imports/{import_id}", status_code=204, dependencies=_WRITE)
 async def delete_import(
-    import_id: int,
+    import_id: ImportId,
     db: AsyncSession = Depends(get_db),
     settings: Settings = Depends(get_settings),
     ctx: AuthContext = Depends(require_session),
@@ -254,7 +267,7 @@ async def save_mapping(
 
 @router.delete("/hardware/mappings/{mapping_id}", status_code=204, dependencies=_WRITE)
 async def delete_mapping(
-    mapping_id: int,
+    mapping_id: ImportId,
     db: AsyncSession = Depends(get_db),
     ctx: AuthContext = Depends(require_session),
 ):

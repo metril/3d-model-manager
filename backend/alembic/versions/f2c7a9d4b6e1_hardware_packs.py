@@ -38,6 +38,12 @@ def _false(name: str) -> sa.Column:
 
 def upgrade() -> None:
     op.add_column("hardware_items", sa.Column("pack_kind", _JSON))
+    for table in ("hardware_items", "hardware_sources"):
+        op.add_column(table, sa.Column("import_id", sa.BigInteger))
+        op.add_column(table, _false("changed"))
+    op.add_column("hardware_stock", sa.Column("import_id", sa.BigInteger))
+    op.add_column("hardware_stock", sa.Column("import_quantity", sa.Numeric(12, 2)))
+    op.create_index("ix_hardware_stock_import_id", "hardware_stock", ["import_id"])
     op.create_table(
         "hardware_imports",
         _id(),
@@ -123,6 +129,7 @@ def upgrade() -> None:
         sa.Column("pack", sa.Text, nullable=False),
         sa.Column("licenses", _JSON),
         sa.Column("pose", _JSON),
+        sa.Column("import_id", sa.BigInteger),
     )
     op.create_table(
         "hardware_kinds",
@@ -140,6 +147,43 @@ def upgrade() -> None:
         sa.Column("mapping", _JSON, nullable=False),
         sa.UniqueConstraint("user_id", "name", name="uq_hardware_mappings_name"),
     )
+    _rename()
+
+
+def _rename() -> None:
+    """Names say a bearing's size, and the unit beside an inch thread, now."""
+    from app.services import hardware, hardware_search
+
+    bind = op.get_bind()
+    items = sa.table(
+        "hardware_items",
+        *(sa.column(n) for n in ("id", "category", "name", "standard", "search", "sort_key")),
+        sa.column("spec", _JSON),
+        sa.column("rank", sa.SmallInteger),
+    )
+    makers = sa.text(
+        "select hardware_id, brand, part_number from hardware_sources "
+        "where hardware_id = any(:ids) order by id"
+    )
+    changed = sa.or_(
+        items.c.category == "bearing", items.c.spec["thread"].astext.regexp_match("^(#|[0-9])")
+    )
+    last = 0
+    while True:
+        stmt = sa.select(items).where(changed, items.c.id > last).order_by(items.c.id)
+        rows = bind.execute(stmt.limit(500)).mappings().all()
+        if not rows:
+            return
+        last = rows[-1]["id"]
+        said: dict[int, list] = {}
+        for s in bind.execute(makers, {"ids": [r["id"] for r in rows]}):
+            said.setdefault(s.hardware_id, []).extend((s.brand, s.part_number))
+        for r in rows:
+            name = hardware._name(r["spec"])
+            columns = hardware_search.columns(
+                r["category"], r["spec"], name, r["standard"], said.get(r["id"], [])
+            )
+            bind.execute(items.update().where(items.c.id == r["id"]).values(name=name, **columns))
 
 
 def downgrade() -> None:
@@ -154,3 +198,9 @@ def downgrade() -> None:
     ):
         op.drop_table(table)
     op.drop_column("hardware_items", "pack_kind")
+    for table in ("hardware_items", "hardware_sources"):
+        op.drop_column(table, "import_id")
+        op.drop_column(table, "changed")
+    op.drop_index("ix_hardware_stock_import_id", "hardware_stock")
+    op.drop_column("hardware_stock", "import_id")
+    op.drop_column("hardware_stock", "import_quantity")

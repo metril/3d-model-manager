@@ -432,8 +432,10 @@ const inventoryMaterialsRoute = createRoute({
 const inventoryHardwareRoute = createRoute({
   getParentRoute: () => authenticatedRoute,
   path: "/inventory/hardware",
-  validateSearch: (search: Record<string, unknown>): { tab?: string } => ({
+  validateSearch: (search: Record<string, unknown>): { tab?: string; part?: number } => ({
     tab: typeof search.tab === "string" ? search.tab : undefined,
+    // A catalogue entry to show on arrival.
+    part: typeof search.part === "number" ? search.part : undefined,
   }),
   component: lazyRouteComponent(() => import("@/pages/HardwarePage"), "HardwarePage"),
 });

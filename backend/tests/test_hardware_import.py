@@ -326,7 +326,14 @@ async def test_xlsx(authenticated_client):
     assert row["name"] == "Screw, socket head, M3 x 8" and row["quantity"] == 4, row
 
 
-async def test_library(authenticated_client):
+async def test_library(authenticated_client, monkeypatch):
+    from app.services import hardware_imports, server_config
+
+    default = server_config.ServerConfig().hardware_library_url
+    assert default.endswith("/3d-model-manager-hardware/releases/latest/download/datapackage.json")
+    monkeypatch.setattr(hardware_imports, "_fetch", lambda *a: pytest.fail("no fetch expected"))
+    r = await authenticated_client.put("/api/settings/server", json={"hardware_library_url": ""})
+    assert r.status_code == 200, r.text
     assert (await authenticated_client.get("/api/hardware/packs")).json() == {
         "enabled": False,
         "packs": [],

@@ -15,3 +15,6 @@ export const packTitle = (row: HardwareImport) => {
   const name = row.pack?.title || row.pack?.name;
   return !name || name.startsWith("file:") ? row.filename : name;
 };
+
+export const keptSome = (undo: HardwareImport["undo"] | undefined) =>
+  Boolean(undo && undo.kept.entries + undo.kept.makers + undo.kept.stock);

@@ -151,7 +151,10 @@ class ServerConfig(BaseModel):
     sse_heartbeat_s: int = Field(default=15, ge=5, le=120)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     # Index of hardware packs to import from (https); empty: off.
-    hardware_library_url: str = ""
+    hardware_library_url: str = (
+        "https://github.com/metril/3d-model-manager-hardware/releases/latest/download/"
+        "datapackage.json"
+    )
     slicer_enabled: bool = True
     slicer_url: str = "http://slicer:3001"
     slice_timeout_s: int = Field(default=600, ge=30, le=SLICE_TIMEOUT_MAX_S)

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -31,17 +31,21 @@ class MappingIn(_In):
     )
 
 
+_N = Annotated[int, Field(ge=1, lt=2**31)]  # a row's n
+_Id = Annotated[int, Field(ge=1, lt=2**63)]
+
+
 class ImportSelectIn(_In):
     """Picked: the rows the filters name and are not excluded, and those in
     include or take."""
 
-    rows: list[int] | None = Field(None, description="Only these (rows[].n); none: all")
-    exclude: list[int] = Field(default_factory=list, description="But not these")
+    rows: list[_N] | None = Field(None, description="Only these (rows[].n); none: all")
+    exclude: list[_N] = Field(default_factory=list, description="But not these")
     status: list[RowStatus] | None = Field(None, description="Only rows of these statuses")
     kind: str | None = Field(None, description="Only this kind, as in rows[].kind")
     q: str | None = Field(None, description="Only rows whose name holds this")
-    include: list[int] = Field(default_factory=list, description="Also these rows")
-    take: list[int] = Field(
+    include: list[_N] = Field(default_factory=list, description="Also these rows")
+    take: list[_N] = Field(
         default_factory=list, description="Take the differences of these rows (also picked)"
     )
     take_all: bool = Field(False, description="Take the differences of every picked row")
@@ -55,7 +59,7 @@ class ImportSelectIn(_In):
 
 
 class ExportIn(_In):
-    ids: list[int] | None = Field(None, description="Only these entries; null: all")
+    ids: list[_Id] | None = Field(None, description="Only these entries; null: all")
     files: bool = Field(True, description="With their files")
 
 
@@ -72,6 +76,24 @@ class MappingOut(BaseModel):
     id: int
     name: str
     mapping: dict[str, Any]
+
+
+class UndoCounts(BaseModel):
+    entries: int = 0
+    makers: int = 0
+    stock: int = 0
+
+
+class UndoOut(BaseModel):
+    removed: UndoCounts
+    kept: UndoCounts
+
+
+class KeptOut(BaseModel):
+    what: Literal["entry", "maker"]
+    why: str
+    hardware_id: int
+    name: str
 
 
 class ImportOut(BaseModel):
@@ -98,6 +120,11 @@ class ImportOut(BaseModel):
     kinds: dict[str, int] = {}
     by_ai: bool = False
     created_at: datetime
+    phase: Literal["reading", "applying", "undoing"] | None = Field(
+        None, description="What runs, or was stopped and resume goes on with"
+    )
+    applied: int = Field(0, description="Rows that have been applied")
+    undo: UndoOut | None = Field(None, description="What an undo removed and kept")
 
 
 class ImportRowOut(BaseModel):
@@ -125,6 +152,7 @@ class ImportRowOut(BaseModel):
     applied: bool = False
     stocks: bool = Field(False, description="Changes nothing but your stock")
     hardware_id: int | None = None
+    kept: list[KeptOut] = Field(default_factory=list, description="Left by an undo")
 
 
 class ImportRowPage(BaseModel):

@@ -135,6 +135,7 @@ class HardwarePackFile(Base):
     pack: Mapped[str] = mapped_column(Text, nullable=False)
     licenses: Mapped[list | None] = mapped_column(JSONB)
     pose: Mapped[dict | None] = mapped_column(JSONB)  # unit, rotation, seat
+    import_id: Mapped[int | None] = mapped_column(BigInteger)  # that added the file
 
 
 class HardwareKindDef(Base):

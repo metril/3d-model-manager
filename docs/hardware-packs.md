@@ -51,7 +51,7 @@ On a table: `part:set` gives values that are the same in every row (`{"kind": "s
 - A field has Table Schema's `name, title, type, constraints`, and `unit, aliases, options` (known values with label and aliases), `default` (= same as empty), `identity`,
   `when` (applies only then), `format`. Units and types never change. **FIXED**
 - `when`: `{field: value or [values]}`, all must hold. Cases are tried in order, the first that holds is used. The only condition there is. **FIXED**
-- `name`, `standard`: a template or cases of templates. `{field}` is the value (its label, if it has one); `[, {field}]` is left out when empty. Names are not identity and may improve.
+- `name`, `standard`: a template or cases of templates. `{field}` is the value (its label, if it has one); `[, {field}]` is left out when empty. Names are not identity and may improve. Beside an inch thread a length is written `3/16"` when a whole number of 1/64 in, else `20 mm`.
 - `seat`: `into` (body below 0) or `onto` (above 0). **FIXED**: guides store positions by it.
 - `format: "thread"` writes a thread one way (`M3x0.5` = `M3`) and gives `thread.system`, `.size` and `.d` (mm). `format: "bearing_code"` likewise for bearing numbers.
 

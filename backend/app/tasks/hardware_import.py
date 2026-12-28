@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import shutil
 from datetime import UTC, datetime, timedelta
 
 from celery.exceptions import SoftTimeLimitExceeded
@@ -23,6 +24,8 @@ logger = logging.getLogger(__name__)
 _LOCK = 0x48574900  # first half of the advisory lock of an import
 _STALE = timedelta(minutes=3)
 _KEEP = timedelta(days=7)
+# past the task's time limit: nothing can still be working in such a folder
+_KILLED = timedelta(seconds=LONG_TIME_LIMIT_S + 60)
 _ATTEMPTS = 5  # without progress
 _PHASES = {"reading": run.read, "applying": run.apply, "undoing": run.undo}
 
@@ -48,6 +51,7 @@ def run_import(import_id: int) -> None:
 
 def _run(settings, import_id: int) -> None:
     with base.sync_session() as session:
+        session.info["hardware_import"] = import_id  # its changes are its own
         row = session.get(HardwareImport, import_id)
         if row is None or row.state not in _PHASES:
             return
@@ -61,6 +65,11 @@ def _run(settings, import_id: int) -> None:
         client.expire(attempts, 86400)
         error = None
         try:
+            run.check_allowed(session, row.user_id)
+            # reading writes nothing that could be half done: a file that takes
+            # the worker down is not tried over and over
+            if phase == "reading" and runs > 2:
+                raise PackError("it stopped the worker: too little memory or time for this file")
             if runs > _ATTEMPTS:
                 raise PackError("it stopped the worker too often: too little memory or time")
             _PHASES[phase](session, settings, row, who)
@@ -75,9 +84,18 @@ def _run(settings, import_id: int) -> None:
         if error:
             session.rollback()
             row = session.get(HardwareImport, import_id, populate_existing=True)
+            row.options = {**(row.options or {}), "phase": phase}
             row.state, row.error, row.updated_at = "failed", error, func.now()
             session.commit()
             run.announce(settings, row)
+
+
+def _sweep_temp(settings, now: datetime) -> None:
+    """The folders a killed worker unpacked into."""
+    old = (now - _KILLED).timestamp()
+    for path in run.folder(settings).glob("tmp*"):
+        if path.is_dir() and path.stat().st_mtime < old:
+            shutil.rmtree(path, ignore_errors=True)
 
 
 def queue(import_id: int) -> None:
@@ -92,6 +110,7 @@ def sweep() -> None:
     """Resumes imports whose worker was killed; forgets those a week old."""
     settings = get_settings()
     now = datetime.now(UTC)
+    _sweep_temp(settings, now)
     with base.sync_session() as session:
         stale = select(HardwareImport.id).where(
             HardwareImport.state.in_(run.STATES), HardwareImport.updated_at < now - _STALE

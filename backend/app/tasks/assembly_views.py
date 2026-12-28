@@ -554,6 +554,44 @@ def convert_hardware_cad(hardware_id: int, file_id: int, blob_hash: str) -> None
     events.publish_event_sync(settings.redis_url, payload)
 
 
+def _turn(import_id: int) -> str:
+    return f"hardware_import:cad:{import_id}"
+
+
+def queue_import_cad(import_id: int) -> None:
+    """One conversion of an import is in the queue at a time, whatever it brought."""
+    client = get_sync_redis(get_settings().redis_url)
+    if not client.set(_turn(import_id), "1", nx=True, ex=hardware_files.QUEUED_TTL_S):
+        return
+    try:
+        convert_import_cad.apply_async(args=[import_id])
+    except Exception:  # the requeue picks it up
+        client.delete(_turn(import_id))
+        logger.warning("could not queue the CAD files of import %s", import_id, exc_info=True)
+
+
+@celery_app.task(name="app.tasks.assembly_views.convert_import_cad", **_CAD_LIMITS)
+def convert_import_cad(import_id: int) -> None:
+    """Converts an import's next file, then goes to the end of the queue again, so
+    that other people's files are converted in between."""
+    client = get_sync_redis(get_settings().redis_url)
+    stmt = (
+        select(HardwareFile.hardware_id, HardwareFile.id, HardwareFile.blob_hash)
+        .join(HardwarePackFile, HardwarePackFile.file_id == HardwareFile.id)
+        .where(HardwarePackFile.import_id == import_id, HardwareFile.cad_state == "pending")
+        .order_by(HardwareFile.id)
+        .limit(1)
+    )
+    with base.sync_session() as session:
+        job = session.execute(stmt).first()
+    if job is None:
+        client.delete(_turn(import_id))
+        return
+    convert_hardware_cad(*job)
+    client.set(_turn(import_id), "1", ex=hardware_files.QUEUED_TTL_S)
+    convert_import_cad.apply_async(args=[import_id])
+
+
 REQUEUE_INTERVAL_S = 60
 
 
@@ -562,11 +600,21 @@ def requeue_hardware_cad() -> None:
     """Conversions that wait with nothing queued: the broker was away, or the
     task was lost."""
     client = get_sync_redis(get_settings().redis_url)
-    stmt = select(HardwareFile.hardware_id, HardwareFile.id, HardwareFile.blob_hash).where(
-        HardwareFile.cad_state == "pending"
+    stmt = (
+        select(
+            HardwareFile.hardware_id,
+            HardwareFile.id,
+            HardwareFile.blob_hash,
+            HardwarePackFile.import_id,
+        )
+        .outerjoin(HardwarePackFile, HardwarePackFile.file_id == HardwareFile.id)
+        .where(HardwareFile.cad_state == "pending")
     )
     with base.sync_session() as session:
         waiting = session.execute(stmt).all()
+    for import_id in {w.import_id for w in waiting} - {None}:
+        queue_import_cad(import_id)
+    waiting = [w[:3] for w in waiting if w.import_id is None]
     for hardware_id, file_id, blob_hash in waiting:
         queued, _ = hardware_files.redis_keys(file_id, blob_hash)
         if not client.set(queued, "1", nx=True, ex=hardware_files.QUEUED_TTL_S):

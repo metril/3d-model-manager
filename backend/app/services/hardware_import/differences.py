@@ -129,6 +129,7 @@ def _replace(session, settings, who, pack, item, source, name, candidate, spoole
         credit = HardwarePackFile(file_id=old.id)
         session.add(credit)
     credit.pack, credit.licenses, credit.pose = pack, f["licenses"], f["pose"]
+    credit.import_id = session.info.get("hardware_import")
     if f["draw"] and holder.cad_file_id == old.id:
         old.cad_state = "pending"  # the old mesh is drawn meanwhile
         if holder.cad_state != "ready":

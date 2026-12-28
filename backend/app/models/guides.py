@@ -23,12 +23,20 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
     false,
     func,
+    inspect,
     text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.orm import Mapped, declared_attr, mapped_column, relationship
+from sqlalchemy.orm import (
+    Mapped,
+    declared_attr,
+    mapped_column,
+    object_session,
+    relationship,
+)
 
 from app.models.base import Base
 
@@ -177,6 +185,10 @@ class HardwareItem(Drawn, Base):
         BigInteger, ForeignKey("users.id", ondelete="SET NULL")
     )
     added_by_ai: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
+    # the hardware import that made it; None: by hand
+    import_id: Mapped[int | None] = mapped_column(BigInteger)
+    # a person or someone else's import has changed it since: an undo leaves it
+    changed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
     # written with the entry from the rest of it (``services.hardware_search``)
     search: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
     rank: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="1")
@@ -208,6 +220,10 @@ class HardwareSource(Drawn, Base):
     hole_mm: Mapped[float | None] = mapped_column(Float)
     url: Mapped[str | None] = mapped_column(Text)
     notes: Mapped[str | None] = mapped_column(Text)
+    # the hardware import that made it; None: by hand
+    import_id: Mapped[int | None] = mapped_column(BigInteger)
+    # a person or someone else's import has changed it since: an undo leaves it
+    changed: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
     created_by_user_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL")
     )
@@ -297,6 +313,34 @@ class HardwareStock(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
+    # made by a hardware import, with this amount: its undo takes it back while so
+    import_id: Mapped[int | None] = mapped_column(BigInteger, index=True)
+    import_quantity: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+
+
+# what a person sets; what the app works out (search words, a fitted pose) is not
+_SET_BY_PERSON = ("notes", "cad_file_id", "cad_name")
+_WATCHED = {
+    HardwareItem: ("spec", "name", "standard", "key", *_SET_BY_PERSON),
+    HardwareSource: ("brand", "part_number", "url", "hole_mm", *_SET_BY_PERSON),
+}
+
+
+def _mark_changed(mapper, connection, row) -> None:
+    """A change to what an import made, by anyone but that import: its undo then
+    leaves the part (``session.info`` names the import that is at work)."""
+    session = object_session(row)
+    if row.import_id is None or session.info.get("hardware_import") == row.import_id:
+        return
+    attrs = inspect(row).attrs
+    changed = any(attrs[name].history.has_changes() for name in _WATCHED[type(row)])
+    placed = attrs["cad_pose"].history.has_changes() and (row.cad_pose or {}).get("by") == "person"
+    if changed or placed:
+        row.changed = True
+
+
+for _model in _WATCHED:
+    event.listen(_model, "before_update", _mark_changed)
 
 
 class GuideProgress(Base):

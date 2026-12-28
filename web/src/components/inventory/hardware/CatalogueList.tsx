@@ -28,13 +28,13 @@ const COLUMNS =
   "grid grid-cols-[1rem_minmax(0,1fr)_5rem] items-center gap-x-2 px-3 @3xl:grid-cols-[1rem_minmax(0,1fr)_8rem_12rem_5rem_5rem]";
 const WIDE = "hidden min-w-0 truncate text-muted-foreground @3xl:block";
 
-export function CatalogueList() {
+export function CatalogueList({ part }: { part?: number }) {
   const { t } = useTranslation();
   const { can } = useAuth();
   const canWrite = can("inventory:write");
   const [text, setText] = useState("");
   const [filter, setFilter] = useState<KindFilterValue>();
-  const [openId, setOpenId] = useState<number | null>(null);
+  const [openId, setOpenId] = useState<number | null>(part ?? null);
   const [adding, setAdding] = useState<HardwareOut | null>(null);
   const [creating, setCreating] = useState<{ start: object | null } | null>(null);
   const [importing, setImporting] = useState<{ open: boolean; id: number | null }>();

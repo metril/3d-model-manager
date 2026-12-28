@@ -254,7 +254,8 @@ class _Export:
             columns = sorted(group.columns, key=_order)
             with table.open("w", encoding="utf-8", newline="") as fh, group.path.open() as rows:
                 writer = csv.DictWriter(fh, columns, restval="")
-                writer.writeheader()
+                # a heading is a cell too: a spreadsheet would run it
+                writer.writerow({c: _cell(c) for c in columns})
                 for line in rows:
                     writer.writerow(json.loads(line))
             self.zf.write(table, table.name)
@@ -305,12 +306,23 @@ class _Export:
         """Resources the app does not read, written out again."""
         names = {r["name"] for r in [*resources, *self.files]}
         out = []
-        for descriptor in self._descriptors():
+        packs = self._descriptors()
+        taken = set(self.zf.namelist()) | {"datapackage.json"}
+        for descriptor in packs:
+            # two packs may both have a README.md: a folder for each
+            of = re.sub(r"[^\w.-]+", "-", str(descriptor.get("name"))).strip(".-")[:100] or "pack"
             for resource in descriptor.get("resources", []):
                 resource = dict(resource)
                 data = resource.pop("part:kept", None)
                 if data is not None:
-                    self.zf.writestr(resource["path"], base64.b64decode(data))
+                    path = resource["path"]
+                    if len(packs) > 1 and not path.startswith("packs/"):
+                        path = f"packs/{of}/{path}"
+                    while path in taken:
+                        path = f"packs/{of}/{path}"
+                    taken.add(path)
+                    resource["path"] = path
+                    self.zf.writestr(path, base64.b64decode(data))
                 name = str(resource.get("name"))
                 while name in names:
                     name += "-2"

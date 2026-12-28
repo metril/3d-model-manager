@@ -1,10 +1,11 @@
 /** Where the parts come from: the library of packs or a file; and earlier imports. */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { useAuth } from "@/api/auth";
+import { ApiError } from "@/api/client";
 import { useDeleteImport, useFromLibrary, useImports, usePacks, useUpload, RUNNING } from "@/api/hardwareImports";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -14,6 +15,7 @@ import { failure } from "@/lib/hardware";
 import { cn } from "@/lib/utils";
 import { FileDrop } from "../FileDrop";
 import { packTitle } from "./review";
+import { useStepFocus } from "./stepFocus";
 
 /** A small list of the kinds of line the app can read. */
 const EXAMPLE = `Item,Size,Length,Qty,Shop,Notes
@@ -41,6 +43,7 @@ function Library({ onOpen, onClose }: { onOpen: (id: number) => void; onClose: (
   const { query, again } = usePacks();
   const add = useFromLibrary();
   const data = query.data;
+  if (query.isLoading) return <p className="text-muted-foreground">{t("hardwareImport.loading")}</p>;
   if (data && !data.enabled)
     return (
       <div className="flex flex-col items-start gap-1">
@@ -62,7 +65,11 @@ function Library({ onOpen, onClose }: { onOpen: (id: number) => void; onClose: (
           {t("hardwareImport.checkAgain")}
         </Button>
       </div>
-      {error && <p role="alert" className="text-destructive">{failure(error, t("hardwareImport.loadFailed"))}</p>}
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error instanceof ApiError && error.status === 503 ? t("hardwareImport.unreachable") : failure(error, t("hardwareImport.loadFailed"))}
+        </p>
+      )}
       {data && !data.packs.length && <p className="text-muted-foreground">{t("hardwareImport.noPacks")}</p>}
       {data?.packs.length ? (
         <ul className="rounded-lg border border-border bg-card">
@@ -186,12 +193,17 @@ export function SourceStep({ onOpen, onClose }: { onOpen: (id: number) => void; 
   const { query } = usePacks();
   // Without a library the file is what works; the library tab still says why.
   const tab = picked ?? (query.data && !query.data.enabled ? "file" : "library");
-  // Else the focus goes to a tab that is not the one shown a moment later.
-  if (query.isLoading) return <p className="flex-1 text-muted-foreground">{t("hardwareImport.loading")}</p>;
+  // The dialog put the focus on the tab first shown: it goes along when that changes.
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const at = list.current?.ownerDocument.activeElement;
+    if (at && list.current?.contains(at)) list.current.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+  }, [tab]);
+  const step = useStepFocus<HTMLDivElement>("source", '[role="tab"][aria-selected="true"]');
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+    <div ref={step} className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
       <Tabs value={tab} onValueChange={setPicked}>
-        <TabsList aria-label={t("hardwareImport.from")}>
+        <TabsList ref={list} aria-label={t("hardwareImport.from")}>
           <TabsTrigger value="library">{t("hardwareImport.library")}</TabsTrigger>
           <TabsTrigger value="file">{t("hardwareImport.file")}</TabsTrigger>
         </TabsList>

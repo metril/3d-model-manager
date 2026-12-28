@@ -158,7 +158,7 @@ def _package(data: dict, members: dict, zf, notes: list[str]) -> Package:
             package.files[str(paths[0])] = resource
         else:
             if role not in (None, *_ROLES):
-                notes.append(f"resource {name[:100]!r} is kept but not read")
+                notes.append(f"Not used: {name[:100]}")
             package.other.append(resource)
     if not package.tables:
         raise PackError("the pack has no table of parts")

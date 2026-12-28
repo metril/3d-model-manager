@@ -21,6 +21,8 @@ const UNITS = ["mm", "cm", "m", "in", "ft"] as const;
 type Unit = (typeof UNITS)[number];
 const GRID =
   "grid grid-cols-1 gap-x-3 gap-y-1 px-3 py-2 @lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_12rem_110px] @lg:items-center";
+const LINE = "flex w-full items-center gap-2 @lg:w-auto";
+const NARROW = "min-w-0 flex-1 @lg:w-48 @lg:flex-none";
 
 export function Columns({ row, onBack }: { row: HardwareImport; onBack: () => void }) {
   const { t } = useTranslation();
@@ -131,9 +133,9 @@ export function Columns({ row, onBack }: { row: HardwareImport; onBack: () => vo
       <div className="flex flex-col gap-2">
         <p className="text-sm font-medium">{t("hardwareImport.everyRow")}</p>
         <div className="flex flex-wrap gap-x-4 gap-y-2">
-          <div className="flex items-center gap-2">
+          <div className={LINE}>
             <Label htmlFor="set-kind">{t("hardwareImport.kind")}</Label>
-            <select id="set-kind" className={cn(nativeSelectClass, "w-48")} value={set.kind ?? ""} onChange={(e) => pickSet("kind", e.target.value)}>
+            <select id="set-kind" className={cn(nativeSelectClass, NARROW)} value={set.kind ?? ""} onChange={(e) => pickSet("kind", e.target.value)}>
               <option value="">{t("hardwareImport.fromRows")}</option>
               {kinds.map((k) => (
                 <option key={k.id} value={k.id}>{k.title}</option>
@@ -143,9 +145,9 @@ export function Columns({ row, onBack }: { row: HardwareImport; onBack: () => vo
           {kind?.fields
             .filter((f) => f.options?.length)
             .map((f) => (
-              <div key={f.name} className="flex items-center gap-2">
+              <div key={f.name} className={LINE}>
                 <Label htmlFor={`set-${f.name}`}>{f.title ?? f.name}</Label>
-                <select id={`set-${f.name}`} className={cn(nativeSelectClass, "w-48")} value={set[f.name] ?? ""} onChange={(e) => pickSet(f.name, e.target.value)}>
+                <select id={`set-${f.name}`} className={cn(nativeSelectClass, NARROW)} value={set[f.name] ?? ""} onChange={(e) => pickSet(f.name, e.target.value)}>
                   <option value="">{t("hardwareImport.fromRows")}</option>
                   {f.options!.map((o) => {
                     const v = typeof o === "string" ? o : o.value;
@@ -157,11 +159,11 @@ export function Columns({ row, onBack }: { row: HardwareImport; onBack: () => vo
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="flex items-center gap-2">
+        <div className={LINE}>
           <Label htmlFor="mapping-saved">{t("hardwareImport.saved")}</Label>
           <select
             id="mapping-saved"
-            className={cn(nativeSelectClass, "w-48")}
+            className={cn(nativeSelectClass, NARROW)}
             value={chosen}
             disabled={!saved.data?.length}
             title={saved.data?.length ? undefined : t("hardwareImport.noneSaved")}
@@ -184,7 +186,7 @@ export function Columns({ row, onBack }: { row: HardwareImport; onBack: () => vo
           </Button>
         </div>
         <form
-          className="flex items-center gap-2"
+          className={LINE}
           onSubmit={(e) => {
             e.preventDefault();
             if (name.trim())
@@ -192,7 +194,7 @@ export function Columns({ row, onBack }: { row: HardwareImport; onBack: () => vo
           }}
         >
           <Label htmlFor="mapping-name">{t("hardwareImport.saveAs")}</Label>
-          <Input id="mapping-name" className="w-48" maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
+          <Input id="mapping-name" className={NARROW} maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
           <Button type="submit" variant="outline" className={COMPACT} disabled={!name.trim()} title={name.trim() ? undefined : t("hardwareImport.nameFirst")}>
             {t("common.save")}
           </Button>

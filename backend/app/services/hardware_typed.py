@@ -121,9 +121,74 @@ class _Num:
     label: str | None = None
 
 
+def decimal_commas(text: str) -> str:
+    """ "2,5" as "2.5"; a comma that could as well part a list or three zeros
+    stays, and the text is then not certain."""
+
+    def point(m: re.Match) -> str:
+        whole, part = m.groups()
+        sure = len(part) == 1 or len(part) == 2 and (whole == "0" or part in ("25", "75"))
+        return f"{whole}.{part}" if sure else m[0]
+
+    return re.sub(r"(?<![\d.,])(\d+),(\d+)(?![\d.,])", point, text)
+
+
+_MEASURE = re.compile(
+    r"(-)?(?:(\d{1,9})[+ -])?(\d{1,9}/[1-9]\d{0,8}|\d{1,30}(?:\.\d{1,30})?(?:e-?\d{1,3})?"
+    r"|\.\d{1,30})\s*(mm|cm|inches|inch|in|ft|m|\")?"
+)
+
+
+def measure(text: str) -> tuple[float, str | None, bool] | None:
+    """``(number, unit or None, written as a fraction)`` of one size:
+    "1 1/2", '1-1/2"', "3/4", "2,5", "10 mm"."""
+    if len(text) > 60:
+        return None
+    text = decimal_commas(text.strip().lower().replace("″", '"'))
+    if not (found := _MEASURE.fullmatch(text)):
+        return None
+    minus, whole, number, unit = found.groups()
+    top, _, bottom = number.partition("/")
+    value = float(top) / float(bottom) if bottom else float(top)
+    value += int(whole or 0)
+    return -value if minus else value, unit, bool(bottom)
+
+
+def is_certain(value: float, fraction: bool, thread: str | None) -> str | None:
+    """The unit of a size said without one; ``None`` when it could be either."""
+    metric = bool(thread) and thread.startswith(("M", "ST"))
+    if thread and not metric:
+        return "in" if fraction or value <= _MOST_INCHES else None
+    if fraction:
+        return None if metric else "in"
+    return "mm"
+
+
+_LOOSE = re.compile(
+    r"(?<![a-wyz\d./])(?:(\d{1,9})[ +-])?(\d{1,9}/\d{1,9}|\d{0,30}\.?\d{1,30})"
+    r"\s*(mm|cm|inch|in|\")?(?=\s|x|×|,|$)",
+    re.I,
+)
+
+
+def numbers(text: str, thread: str | None) -> list[tuple[float, str] | None]:
+    """The sizes in a text of words not all known, as ``(number, unit)``;
+    ``None`` for one whose unit cannot be told."""
+    out: list[tuple[float, str] | None] = []
+    for whole, number, unit in _LOOSE.findall(decimal_commas(text.lower())):
+        top, _, bottom = number.partition("/")
+        if bottom and not float(bottom):
+            continue
+        value = (float(top) / float(bottom) if bottom else float(top)) + int(whole or 0)
+        unit = unit or is_certain(value, bool(bottom), thread)
+        out.append(None if unit is None else (value, unit))
+    return out
+
+
 def _split(text: str) -> tuple[str, str | None]:
     """The text ready to be cut into words, and its thread."""
     left = " ".join(text.lower().replace("×", "x").replace("″", '"').split())
+    left = decimal_commas(left)
     left = re.sub(r",(?!\d)|(?<!\d),", " ", left)
     left = re.sub(r"\b(din|iso)[ -]?(?=\d)", r"\1", left)
     thread = None
@@ -305,6 +370,8 @@ def _sizes(found: dict, keys: tuple, numbers: list[_Num]) -> bool:
             sure = sure and not (inches and n.value > _MOST_INCHES)
             sure = sure and not (threaded and n.value in _STRENGTH)
             unit = "in" if inches else "mm"
+        if n.unit is None and (metric and n.fraction or inches and n.value > _MOST_INCHES):
+            continue  # not even a guess to fill a form with
         found[key] = round(n.value * 25.4, 4) if unit == "in" else n.value
     return sure
 

@@ -69,7 +69,9 @@ const preview = () => wrap(<ModelPreviewPane model={summary} onClose={() => {}} 
 const header = (files: FileOut[] = [STEP]) =>
   wrap(<ModelHeader model={detail(files)} editMode={false} onToggleEditMode={() => {}} onOpenRelocate={() => {}} />);
 const menu = (name: string) => fireEvent.pointerDown(screen.getByRole("button", { name }), { button: 0 });
-const builtin = () => screen.findByRole("button", { name: /^Open .+ in OrcaSlicer$/ });
+// The first render of a file, on a busy machine, takes longer than the usual
+// one second: wait nearly as long as the test itself may take.
+const builtin = () => screen.findByRole("button", { name: /^Open .+ in OrcaSlicer$/ }, { timeout: 4500 });
 
 beforeEach(() => {
   for (const m of [getMock, postMock, assignMock, openMock]) m.mockReset();

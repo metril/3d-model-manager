@@ -14,7 +14,7 @@ from app.services.hardware_import import safety
 from app.services.hardware_import.package import Package, Table, text_lines
 from app.services.hardware_import.safety import PackError
 
-_TRAILING = re.compile(r"^(.*?)\s*[,;\t]\s*(\d+)\s*(?:x|pcs?)?\s*$", re.I)
+_COLUMNS = 16_384  # as many as a sheet has
 
 
 def detect(head: bytes, path: Path, filename: str) -> int:
@@ -65,12 +65,20 @@ def csv_records(lines: Iterator[str], delimiter: str | None, header: list[str] |
     return header
 
 
+def _check_width(header: list[str]) -> None:
+    if len(header) > _COLUMNS:
+        raise PackError(f"the headings name more than {_COLUMNS:,} columns")
+
+
 def _unique(header: list[str]) -> list[str]:
+    _check_width(header)
     out: list[str] = []
+    seen: set[str] = set()
     for i, name in enumerate(header):
         name = name or f"column {i + 1}"
-        while name in out:
+        while name in seen:  # a set: a line can hold very many headings
             name += " (2)"
+        seen.add(name)
         out.append(name)
     return out
 
@@ -92,7 +100,11 @@ def read(path: Path, filename: str) -> Package:
         if not first:
             raise PackError("the file is empty")
         sep = "\t" if filename.lower().endswith(".tsv") else _delimiter(first)
-        header = next(csv.reader([first], delimiter=sep), [])
+        try:
+            header = next(csv.reader([first], delimiter=sep), [])
+        except csv.Error as exc:
+            raise PackError(f"the list cannot be read: {exc}") from None
+        _check_width(header)  # before each is looked up
         listed = not reading.is_header(header) and not _headed(path, sep, header)
         make = functools.partial(_list_rows if listed else _sheet_rows, path, sep)
     table = Table(name="list", columns=[], rows=make, guess=True)
@@ -127,13 +139,36 @@ def _sheet_rows(path: Path, sep: str) -> Iterator[dict]:
             raise PackError(f"the list cannot be read: {exc}") from None
 
 
+def _quantity(line: str) -> tuple[str, str] | None:
+    """``(part, how many)`` of "M3x8 socket head, 100". By hand: a pattern for it
+    takes minutes over a long run of spaces."""
+    rest = line.rstrip()
+    low = rest.lower()
+    unit = next((u for u in ("pcs", "pc", "x") if low.endswith(u)), "")
+    rest = rest[: len(rest) - len(unit)].rstrip()
+    head = rest.rstrip("0123456789")
+    number, body = rest[len(head) :], head.rstrip()
+    gap = head[len(body) :]
+    if not number or not body:
+        return None
+    if "\t" in gap:
+        return body, number
+    if body[-1] not in ",;":
+        return None
+    # "10x2,5" is a decimal comma, not 5 pieces
+    tight = body[-1] == "," and not gap and not unit and body[-2:-1].isdigit()
+    if tight and len(number) <= 2:
+        return None
+    return body[:-1].rstrip(), number
+
+
 def _list_rows(path: Path, sep: str) -> Iterator[dict]:
     """One part per line, "M3x8 socket head, 100"."""
     with path.open("rb") as fh:
         for line in text_lines(fh, safety.MAX_LINE):
             if not (line := line.strip()):
                 continue
-            if found := _TRAILING.match(line):
-                yield {"item": found[1], "quantity": found[2]}
+            if found := _quantity(line):
+                yield {"item": found[0], "quantity": found[1]}
             else:
                 yield {"item": line}

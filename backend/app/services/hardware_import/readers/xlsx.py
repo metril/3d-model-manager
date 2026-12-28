@@ -16,6 +16,7 @@ from app.services.hardware_import.safety import PackError
 
 _NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _SHEET = re.compile(r"xl/worksheets/sheet(\d+)\.xml")
+_CELLS = 16_384  # the columns a sheet can have
 
 
 def detect(head: bytes, path: Path, filename: str) -> int:
@@ -48,15 +49,28 @@ def _column(ref: str) -> int:
 
 
 def _elements(stream: IO[bytes], tag: str) -> Iterator[ElementTree.Element]:
-    """Each ``tag`` as it ends, dropped from the tree afterwards."""
-    root = None
+    """Each ``tag`` as it ends, then dropped from the tree. What is held for one
+    is bounded: a small file can ask for gigabytes."""
+    open_: list[ElementTree.Element] = []
+    held = cells = 0
     for event, element in ElementTree.iterparse(stream, events=("start", "end")):
-        root = element if root is None else root
-        if event == "end" and element.tag == tag:
+        if event == "start":
+            open_.append(element)
+            held += 1
+            cells += element.tag == f"{_NS}c"
+            if len(open_) > safety.MAX_DEPTH:
+                raise PackError(f"the workbook nests deeper than {safety.MAX_DEPTH} levels")
+            if cells > _CELLS:
+                raise PackError(f"a row of the workbook has more than {_CELLS:,} cells")
+            if held > 8 * _CELLS:
+                raise PackError("a row of the workbook holds more than a sheet's row can")
+            continue
+        open_.pop()
+        if element.tag == tag:
             yield element
-            element.clear()
-            if len(root) > 1000:
-                del root[:-1]
+            held = cells = 0
+            if open_:
+                open_[-1].remove(element)
 
 
 def records(stream: IO[bytes]) -> Iterator[dict]:
@@ -71,10 +85,14 @@ def records(stream: IO[bytes]) -> Iterator[dict]:
             if not sheets:
                 raise PackError("the workbook has no sheet")
             shared: list[str] = []
+            said = 0
             if "xl/sharedStrings.xml" in names:
                 with zf.open("xl/sharedStrings.xml") as fh:
                     for item in _elements(fh, f"{_NS}si"):
                         shared.append("".join(t.text or "" for t in item.iter(f"{_NS}t")))
+                        said += len(shared[-1]) + 64  # and what a text takes by itself
+                        if said > safety.FLOOR:
+                            raise PackError("the workbook's texts are too large to be read")
             header: dict[int, str] | None = None
             with zf.open(sheets[0][1]) as fh:
                 for row in _elements(fh, f"{_NS}row"):

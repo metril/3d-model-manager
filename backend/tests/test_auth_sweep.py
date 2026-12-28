@@ -58,6 +58,7 @@ PUBLIC_ROUTES = {
 # themselves don't matter -- these requests are never expected to reach a
 # handler, only to prove the router-level auth dependency fires first.
 _PATH_PARAM_VALUES = {
+    "kind_id": "acme:thing",
     "slug": "placeholder-slug",
     "model_id": "1",
     "user_id": "1",

@@ -6714,8 +6714,26 @@
       "cancelled": "What was added stays.",
       "failed": "What was added stays.",
       "undone": "What was added is removed.",
-      "nothing": "Nothing was added."
+      "nothing": "Nothing was added.",
+      "undoStopped": "The undo isn't finished.",
+      "undoneKept": "Some of what was added stays."
     },
+    "kept": "What stayed",
+    "keptWhat": {
+      "entry": "Part",
+      "maker": "Maker"
+    },
+    "removed": "Removed: {{what}}.",
+    "stayed": "Stayed: {{what}}.",
+    "stockStays": "Stock changed since the import stays.",
+    "makersN_one": "{{count, number}} maker",
+    "makersN_other": "{{count, number}} makers",
+    "stockN_one": "{{count, number}} stock amount",
+    "stockN_other": "{{count, number}} stock amounts",
+    "goOnUndo": "Go on undoing",
+    "unreachable": "Can't reach the library. You can still import a file.",
+    "partAndMaker": "Part and maker",
+    "forgotten": "This import was forgotten.",
     "from": "Import from",
     "library": "Library",
     "file": "File",

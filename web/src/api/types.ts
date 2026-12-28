@@ -1428,7 +1428,7 @@ export interface HardwareImportUpdatedEvent {
   type: "hardware_import.updated";
   id: number;
   user_id: number;
-  state: HardwareImportState;
+  state: HardwareImportState | "deleted";
   done: number;
   total: number | null;
 }
@@ -3599,6 +3599,18 @@ export interface HardwareImport {
   kinds: Record<string, number>;
   by_ai: boolean;
   created_at: string;
+  /** What runs, or was stopped (cancelled, failed) and resume goes on with. */
+  phase: "reading" | "applying" | "undoing" | null;
+  /** Rows that have been applied: then the mapping cannot change. */
+  applied: number;
+  /** What an undo removed and kept; `kept.entries`/`makers` are listed per row. */
+  undo: { removed: HardwareUndoCounts; kept: HardwareUndoCounts } | null;
+}
+
+export interface HardwareUndoCounts {
+  entries: number;
+  makers: number;
+  stock: number;
 }
 
 export interface HardwareImportRow {
@@ -3628,6 +3640,8 @@ export interface HardwareImportRow {
   picked: boolean;
   applied: boolean;
   hardware_id: number | null;
+  /** Left by an undo; `hardware_id` and `name` are of the entry, for a link. */
+  kept: { what: "entry" | "maker"; why: string; hardware_id: number; name: string }[];
 }
 
 /** `GET /api/hardware/imports/{id}/entries?status=&kind=&q=&cursor=&limit=`. */

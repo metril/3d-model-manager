@@ -563,7 +563,7 @@
       "aliases": ["ball bearing"],
       "seat": "into",
       "tone": "steel",
-      "name": "Bearing {code}[, {material}][, {finish}]",
+      "name": "Bearing {code}[, {bore} x {outside_diameter} x {width}][, {material}][, {finish}]",
       "fields": [
         {"name": "code", "title": "Code", "type": "string", "format": "bearing_code", "example": "608-2RS", "constraints": {"required": true}},
         {

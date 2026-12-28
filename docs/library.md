@@ -127,8 +127,9 @@ Screws, inserts and other parts can be imported into the shared catalogue from a
 - **A list:** CSV, TSV, XLSX, JSON or one part per line, such as `M3x8 socket head, 100`. The app shows how it read each column, and you can correct and save that.
 - **A pack:** a [Data Package](https://datapackage.org) as described in [the format](hardware-packs.md), with [examples](../backend/tests/hardware_packs). It can bring its own kinds of part, CAD files and licence.
 - **Preview first:** every row is marked new, changed, same or refused (with the reason). Nothing is written until you apply.
-- **Nothing of yours is overwritten:** an import only adds and fills empty fields. A difference is taken only if you tick it, only on your own entries and never where someone else relies on the part; undo puts it back. Stock is only added if you ask, and only for parts you have none of. Undo removes what the import added and nothing uses.
-- **A library of packs:** an admin can set its `https` address in the server settings. Nothing is downloaded until someone opens it.
+- **Nothing of yours is overwritten:** an import only adds and fills empty fields. A difference is taken only if you tick it, only on your own entries and never where someone else relies on the part; undo puts it back. Stock is only added if you ask, and only for parts you have none of. Undo takes back the stock the import added (while the amount is unchanged), then removes the parts and makers it added. It keeps those that were changed or added to since, or that stock, a project or a guide uses, and says why.
+- **A library of packs:** the standard packs come from [3d-model-manager-hardware](https://github.com/metril/3d-model-manager-hardware). An admin can set another `https` address in the server settings, or empty it to turn the library off. Nothing is downloaded until someone opens the Library tab.
+- **Inch parts** show lengths as fractions, such as `#4-40 x 3/16"`; search finds them by the fraction or the millimetres.
 
 ## Record the original design
 

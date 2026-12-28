@@ -8,13 +8,15 @@ import type { HardwareImport } from "@/api/types";
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ImportView } from "./ImportView";
-import { newReview, type Review } from "./review";
+import { keptSome, newReview, type Review } from "./review";
 import { SourceStep } from "./SourceStep";
 
 /** What has happened to the catalogue so far. */
 function promise(row: HardwareImport | undefined) {
   if (!row || row.state === "ready" || row.state === "reading") return "hardwareImport.desc";
-  if ((row.state === "cancelled" || row.state === "failed") && !row.done) return "hardwareImport.about.nothing";
+  if (row.phase === "undoing" && row.state !== "undoing") return "hardwareImport.about.undoStopped";
+  if (row.state === "undone" && keptSome(row.undo)) return "hardwareImport.about.undoneKept";
+  if ((row.state === "cancelled" || row.state === "failed") && !row.applied) return "hardwareImport.about.nothing";
   return `hardwareImport.about.${row.state}`;
 }
 
@@ -63,7 +65,11 @@ export function ImportDialog({
             id={id}
             review={reviews[id] ?? newReview()}
             onReview={(update) => setReviews((all) => ({ ...all, [id]: update(all[id] ?? newReview()) }))}
-            onBack={() => setId(null)}
+            // The list was a look: opened again, it says where it stands.
+            onBack={() => {
+              setReviews((all) => (all[id] ? { ...all, [id]: { ...all[id], open: false } } : all));
+              setId(null);
+            }}
             onClose={onClose}
           />
         )}
