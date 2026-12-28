@@ -6,14 +6,16 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import Callable
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import anyio
 from fastapi import FastAPI
 from mcp.server.mcpserver import Context, Image
+from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
+from app.mcp_tools import answers
 from app.mcp_tools.common import body_param, read, request_state, write
 from app.mcp_tools.library import _fit
 from app.models import File, PrintRecipe, SliceJob
@@ -84,25 +86,44 @@ async def _summary(db: AsyncSession, job: SliceJob) -> tuple[dict, File | None]:
     return data, sliced
 
 
+JobId = Annotated[str, Field(description="Slice job id, from start_slice")]
+
+
 def register(tool: Callable, app: FastAPI) -> None:
     @tool(
-        "Start slicing a file of one of your own models. base 'recipe' (default) needs "
-        "recipe_id; base 'file' keeps the 3MF's own settings. overrides changes single "
-        "settings for this slice only. Returns the job id at once: poll get_slice. Refused: "
-        "others' models, a part that does not fit the printer, over 2 running or 20 slices "
-        "an hour. Nothing is queued or printed, and the result is "
-        "only printed when a person picks that file.",
+        "Slice a file of one of your own models, to learn print time and filament or to make a "
+        "printable file for the person. base 'recipe' (default) needs recipe_id; base 'file' "
+        "keeps the 3MF's own settings (3MF with project settings only). Returns the job id at "
+        "once: poll get_slice. Refused: others' models, a part that does not fit the "
+        "recipe's printer, more than 2 running or 20 slices an hour. Nothing is queued or "
+        "printed: the result is only printed when a person picks that file.",
         title="Start slicing",
         idempotent=False,
     )
     async def start_slice(
         ctx: Context,
-        file_id: int,
-        recipe_id: int | None = None,
-        base: Literal["recipe", "file"] = "recipe",
-        plate: int | None = None,
-        overrides: body_param(SliceOverrides) | None = None,
-        printer_id: int | None = None,
+        file_id: Annotated[int, Field(description="Model file to slice, from get_version")],
+        recipe_id: Annotated[
+            int | None, Field(description="From list_recipes; needed with base 'recipe'")
+        ] = None,
+        base: Annotated[
+            Literal["recipe", "file"],
+            Field(description="Where the settings come from"),
+        ] = "recipe",
+        plate: Annotated[
+            int | None, Field(description="One plate of a 3MF, from 1; leave out for all")
+        ] = None,
+        overrides: Annotated[
+            body_param(SliceOverrides) | None,
+            Field(description="Settings changed for this slice only; saved profiles stay"),
+        ] = None,
+        printer_id: Annotated[
+            int | None,
+            Field(
+                description="Printer the slice is for: an id from the printers of "
+                "list_recipes, with can_print. Usually left out"
+            ),
+        ] = None,
     ) -> dict[str, Any]:
         auth = request_state(ctx)["mcp_auth"]
 
@@ -136,14 +157,14 @@ def register(tool: Callable, app: FastAPI) -> None:
         return await write(app, ctx, "start_slice", op)
 
     @tool(
-        "One of your slice jobs: state, print time (seconds), filament grams, warnings and, "
-        "when done, a picture of the sliced plate. While state is queued or running, call "
-        "again after a few seconds.",
+        "One of your slice jobs: state (queued, running, done, failed, cancelled), error, "
+        "print_time_s, filament_g, filament_m, per-plate figures, warnings (requested "
+        "settings the result does not carry), sliced_file_id and, when done, a picture of "
+        "the sliced plate. While queued or running, call again after a few seconds.",
         title="Get a slice",
         read_only=True,
-        structured=False,
     )
-    async def get_slice(ctx: Context, job_id: str) -> list:
+    async def get_slice(ctx: Context, job_id: JobId) -> list:
         async def op(db: AsyncSession, settings: Settings, actor: Actor):
             job = await _own_job(db, actor, job_id)
             data, sliced = await _summary(db, job)
@@ -155,7 +176,7 @@ def register(tool: Callable, app: FastAPI) -> None:
             return data, picture
 
         data, picture = await read(app, ctx, op)
-        out: list = [json.dumps(data)]
+        out: list = [answers.text(answers.shape(data, ("warnings",)))]
         if picture is not None:
             try:
                 png = await anyio.Path(picture).read_bytes()
@@ -166,13 +187,15 @@ def register(tool: Callable, app: FastAPI) -> None:
         return out
 
     @tool(
-        "Stop a queued or running slice that you started over MCP. A finished job is returned "
+        "Stop a queued or running slice that you started over MCP; the work done so far is lost "
+        "and it cannot be resumed (no undo: start_slice again). A finished job is returned "
         "unchanged, and its file is kept. Slices started in the app are refused: cancel those "
-        "there.",
+        "there. Returns id and state.",
         title="Cancel a slice",
+        destructive=True,
         idempotent=True,
     )
-    async def cancel_slice(ctx: Context, job_id: str) -> dict[str, Any]:
+    async def cancel_slice(ctx: Context, job_id: JobId) -> dict[str, Any]:
         async def op(db: AsyncSession, settings: Settings, actor: Actor) -> dict[str, Any]:
             job = await _own_job(db, actor, job_id)
             if job.via == "app":
@@ -186,12 +209,17 @@ def register(tool: Callable, app: FastAPI) -> None:
         return await write(app, ctx, "cancel_slice", op)
 
     @tool(
-        f"Compare 2 to {_MAX_COMPARE} of your finished slices: time, filament, and each "
-        "setting that differs between the results (values in the order of job_ids).",
+        f"Compare 2 to {_MAX_COMPARE} of your finished slices: returns each job as get_slice "
+        "does (without pictures) in slices, and setting_differences: each setting that "
+        "differs between the sliced results, its values in the order of job_ids. To compare "
+        "profiles instead, use compare_profiles.",
         title="Compare slices",
         read_only=True,
     )
-    async def compare_slices(ctx: Context, job_ids: list[str]) -> dict[str, Any]:
+    async def compare_slices(
+        ctx: Context,
+        job_ids: Annotated[list[str], Field(description="2 to 6 ids of finished slice jobs")],
+    ) -> dict[str, Any]:
         async def op(db: AsyncSession, settings: Settings, actor: Actor) -> dict[str, Any]:
             if not 2 <= len(job_ids) <= _MAX_COMPARE:
                 raise OpError(422, "invalid", f"give 2 to {_MAX_COMPARE} job ids")
@@ -203,7 +231,7 @@ def register(tool: Callable, app: FastAPI) -> None:
                         409, "not_done", f"slice {job_id} is {job.state}: compare finished ones"
                     )
                 data, sliced = await _summary(db, job)
-                slices.append(data)
+                slices.append(answers.compact(data))
                 effective.append(((sliced.source_meta or {}) if sliced else {}).get("effective"))
             keys = sorted({k for e in effective if e for k in e})
             differences = {}

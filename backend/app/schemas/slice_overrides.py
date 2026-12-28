@@ -45,17 +45,27 @@ OVERRIDES_KEY = "overrides"
 class SliceOverrides(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    layer_height: float | None = Field(None, ge=0.04, le=0.6)
-    sparse_infill_density: str | None = Field(None, pattern=r"^\d{1,3}%$")
-    sparse_infill_pattern: InfillPattern | None = None
-    wall_loops: int | None = Field(None, ge=0, le=20)
-    top_shell_layers: int | None = Field(None, ge=0, le=50)
-    bottom_shell_layers: int | None = Field(None, ge=0, le=50)
-    enable_support: bool | None = None
-    support_type: SupportType | None = None
-    brim_type: BrimType | None = None
+    layer_height: float | None = Field(
+        None, ge=0.04, le=0.6, description="mm, at most 0.75 of the nozzle"
+    )
+    sparse_infill_density: str | None = Field(
+        None, pattern=r"^\d{1,3}%$", description="Such as 15%, 0% to 100%"
+    )
+    sparse_infill_pattern: InfillPattern | None = Field(None, description="Infill pattern")
+    wall_loops: int | None = Field(None, ge=0, le=20, description="Number of walls")
+    top_shell_layers: int | None = Field(None, ge=0, le=50, description="Solid layers on top")
+    bottom_shell_layers: int | None = Field(
+        None, ge=0, le=50, description="Solid layers at the bottom"
+    )
+    enable_support: bool | None = Field(None, description="Print supports")
+    support_type: SupportType | None = Field(
+        None, description="Kind of support; auto places it, manual uses painted areas"
+    )
+    brim_type: BrimType | None = Field(None, description="Brim around the part")
     # file filament slot (0-based) -> slicer filament profile id
-    filament_profile_ids: dict[int, int] | None = None
+    filament_profile_ids: dict[int, int] | None = Field(
+        None, description="The file's filament slot (from 0) to a filament profile id"
+    )
 
     @field_validator("sparse_infill_density")
     @classmethod

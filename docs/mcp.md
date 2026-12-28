@@ -230,6 +230,8 @@ Read slicer profiles and print recipes, compare them, change or copy them, and u
 - "Make a copy of my 0.2 mm process profile with 4 walls."
 - "Lower the nozzle temperature of my PLA profile by 5 degrees."
 
+A recipe can name one printer: one your account may print on (an API key limited to some printers, only those). Naming it sends nothing to it.
+
 ### Edit your spools
 
 List spools, add your own, update the ones you added, and add materials to the shared list.
@@ -369,6 +371,14 @@ Whatever you allow, a tool can't:
 It can rename models, change their details, replace a model's tags, and replace an assembly or design source record, and change or delete parts of an assembly guide. Ask it to show you the change first if that matters to you. If you lose the right to do something in the app, your tools lose it too.
 
 Writes are recorded in the audit log. You can revoke a key or remove a connected tool under **Settings > API** at any time, and it stops working at once. Changing your password removes all your keys and connections.
+
+## Answers
+
+Every tool answers once, as compact JSON text. Empty fields are left out of models, versions, assemblies, design sources, spools, materials and slices.
+
+A long answer stays under 50,000 characters and ends with `next_cursor`. The AI calls the same tool again with it as `cursor`. A long list of files, versions, spools, materials, categories or tags then comes in id order, and changes in between neither repeat nor skip an entry. A model search, the parts of a file, an assembly and a design source have to start over if they changed in between. A tool that writes never pages: when its answer is cut, it names the tool that reads it all.
+
+The AI gets the ids it needs from the answers: your recipe list also names the printers you can see (name and model, and whether you may print on them) and the recent changes of your own recipes, and your spool list also names the storage places.
 
 ## How uploads and downloads work
 

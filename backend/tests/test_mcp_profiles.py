@@ -801,3 +801,25 @@ async def test_history_names_nobody_across_removed_versions(app, world):  # noqa
     assert oldest["version"] == 1 and oldest["gap"] is True
     assert oldest["by_ai"] is False and oldest["by"] is None
     assert not any(e["gap"] for e in listed[:-1])
+
+
+async def test_recipe_fields_are_reset_and_ids_listed(app, world):  # noqa: F811
+    recipe = await world.recipe(filament=(await world.mine()).id)
+    async with connect(app, world.h) as client:
+        await _ok(client, "save_recipe", source_id=recipe.id, options={"timelapse": True})
+        out = await _ok(
+            client, "save_recipe", source_id=recipe.id, reset=["options", "filament_profile_ids"]
+        )
+        assert out["changed"] == ["filament_profile_ids", "options"]
+        listed = await _ok(client, "list_recipes")
+        assert listed["printers"] == []
+        item = listed["items"][0]
+        assert item["options"] == {} and item["filament_profile_ids"] == []
+        newest = item["history"][0]
+        assert newest["changed"] == ["filament_profile_ids", "options"]
+        await _ok(client, "restore_version", kind="recipe", id=recipe.id, version=newest["version"])
+        assert (await _ok(client, "list_recipes"))["items"][0]["options"] == {"timelapse": True}
+        assert "not both" in await _refused(
+            client, "save_recipe", source_id=recipe.id, options={}, reset=["options"]
+        )
+        assert "source_id" in await _refused(client, "save_recipe", name="n", reset=["bed_type"])

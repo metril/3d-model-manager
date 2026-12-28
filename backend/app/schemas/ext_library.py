@@ -56,9 +56,9 @@ class LibraryModelCreate(_ModelFields):
     field_docs: ClassVar[dict[str, str]] = {
         "name": "Model name.",
         "description": "Model description.",
-        "category_id": "A category id.",
-        "metadata": "Your own key and value pairs.",
-        "tags": "Tag names.",
+        "category_id": "A category id, from the category list.",
+        "metadata": "Your own key and value pairs, at most 50.",
+        "tags": "Tag names; new ones are created.",
     }
     name: Name
     tags: list[TagName] | None = Field(default=None, max_length=100)
@@ -70,9 +70,9 @@ class LibraryModelPatch(_ModelFields):
     field_docs: ClassVar[dict[str, str]] = {
         "name": "New name.",
         "description": "Model description.",
-        "category_id": "A category id.",
-        "metadata": "Your own key and value pairs.",
-        "tags": "Replaces the model's tags.",
+        "category_id": "A category id, from the category list.",
+        "metadata": "Your own key and value pairs, at most 50. Replaces all of them.",
+        "tags": "Tag names; replaces the model's tags.",
     }
     name: Name | None = None
     tags: list[TagName] | None = Field(default=None, max_length=100)
@@ -114,8 +114,8 @@ class VersionCreate(BaseModel):
     field_docs: ClassVar[dict[str, str]] = {
         "name": "Version name.",
         "note": "What changed.",
-        "base_version_id": "The model's current version.",
-        "replace_paths": "Files left out, to upload to the new version.",
+        "base_version_id": "The model's current version id (current_version_id).",
+        "replace_paths": "Paths of current files to leave out, to change or drop them.",
     }
     name: Annotated[Text, Field(max_length=100)] | None = None
     note: Annotated[Text, Field(max_length=2000)] | None = None
