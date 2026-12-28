@@ -10,6 +10,7 @@ import json
 
 import pytest
 
+from app.api.events import _forward
 from app.models import Model
 from tests.assembly_helpers import match
 from tests.test_guides import ASSEMBLY, env, guide, rds, step  # noqa: F401  (fixtures)
@@ -52,9 +53,10 @@ async def test_rules_counts_etag_and_event(env, make_user, login_as, rds):
     mine = r.json()
     assert mine["body"] == "=Screw is too short" and mine["step_id"] == step_id
     assert (mine["can_edit"], mine["can_resolve"], mine["can_delete"]) == (True, False, True)
+    said = {"type": "guide.comments_changed", "revision_id": env.vid}
     event = json.loads(listen.get_message(timeout=2)["data"])
-    assert event == {"type": "guide.comments_changed", "revision_id": env.vid}
-    listen.close()
+    assert event == said | {"open_comments": 1, "step_id": step_id, "step_open_comments": 1}
+    assert not _forward(json.dumps(event), set(), True, True)  # API keys
     assert (await _say(env, "x", "nope", other)).json()["code"] == "unknown_step"
     assert (await _say(env, "   ", who=other)).status_code == 422
     one = f"/api/guide-comments/{mine['id']}"
@@ -62,6 +64,10 @@ async def test_rules_counts_etag_and_event(env, make_user, login_as, rds):
     r = await other.patch(one, json={"body": "Longer screw"})
     assert r.json()["body"] == "Longer screw"
     second = (await _say(env, "Whole guide", who=other)).json()
+    listen.get_message(timeout=2)  # the changed text
+    # On the guide itself: no step to count.
+    event = json.loads(listen.get_message(timeout=2)["data"])
+    assert event == said | {"open_comments": 2, "step_id": None, "step_open_comments": None}
 
     r = await owner.get(f"{_url(env)}/outline", headers={"If-None-Match": tag})
     assert r.status_code == 200 and r.json()["version"] == version
@@ -78,6 +84,9 @@ async def test_rules_counts_etag_and_event(env, make_user, login_as, rds):
     assert (await owner.patch(one, json={"body": "mine now"})).status_code == 403
     r = await owner.patch(one, json={"resolved": True})
     assert r.json()["resolved_by"] and r.json()["resolved_at"]
+    event = json.loads(listen.get_message(timeout=2)["data"])
+    assert event == said | {"open_comments": 1, "step_id": step_id, "step_open_comments": 0}
+    listen.close()
     r = await owner.get(f"{_url(env)}/comments", params={"state": "resolved"})
     assert [c["id"] for c in r.json()["items"]] == [mine["id"]]
 

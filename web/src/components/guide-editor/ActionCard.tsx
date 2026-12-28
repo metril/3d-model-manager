@@ -242,6 +242,8 @@ function Body({ step, action }: { step: GuideStep; action: GuideAction }) {
           <NumberInput
             aria-label={t("guideEditor.distance")}
             unit="mm"
+            // A distance of 0 has no direction: the "0" of "0.5" must not pass.
+            min={0.001}
             max={100000}
             disabled={!targets.length || simple.some((s) => !s)}
             placeholder={targets.length && distance === undefined ? "…" : undefined}

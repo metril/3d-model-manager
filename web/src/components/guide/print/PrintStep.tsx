@@ -80,8 +80,8 @@ export const PrintStep = memo(function PrintStep({
         ))}
         {needs.length > 0 && (
           <ul aria-label={t("guidePage.forStep")} className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-            {needs.map((need) => (
-              <li key={need.key}>
+            {needs.map((need, i) => (
+              <li key={`${need.key}:${i}`}>
                 <span className="font-semibold tabular-nums">{need.quantity} ×</span> {need.name}
                 {need.where && <span className="text-muted-foreground"> ({need.where})</span>}
               </li>
@@ -94,10 +94,11 @@ export const PrintStep = memo(function PrintStep({
       {rest.map(actionRow)}
       {rows(photos).map((row, i) => (
         <div key={i} className={cn(ROW, "items-start")}>
-          {row.map((photo) => (
+          {row.map((photo, k) => (
             <PrintPhoto
-              key={photo.path}
-              id={`${step.id}:${step.version}:${photo.path}`}
+              // One picture may be listed twice.
+              key={`${k}:${photo.path}`}
+              id={`${step.id}:${step.version}:${i}.${k}:${photo.path}`}
               file={photo.file}
               caption={photo.caption}
             />

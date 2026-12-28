@@ -22,7 +22,7 @@ const COLUMNS = "grid grid-cols-[minmax(0,1fr)_110px_1.75rem] items-center gap-2
 
 export function StepExtras({ step }: { step: GuideStep }) {
   const { t } = useTranslation();
-  const { draft, edit } = useEditor();
+  const { draft, edit, editStep } = useEditor();
   const set = (change: (s: GuideStep) => Partial<GuideStep>, merge?: string) =>
     edit((d) => updateStep(d, step, (s) => ({ ...s, ...change(s) })), merge && `${merge}:${step.id}`);
   const [custom, setCustom] = useState(false);
@@ -58,11 +58,11 @@ export function StepExtras({ step }: { step: GuideStep }) {
           <HardwarePicker
             extra={own}
             onPick={(hw) =>
-              edit((d) => {
+              // Also after a new catalogue entry was made, which takes a while.
+              void editStep(step.id, (d, now) => {
                 const item = itemFor(d, hw);
-                const uses = (d.steps[step.id] ?? step).hardware;
-                return uses.some((u) => u.item === item.id) ? d : itemIntoStep(d, step, item);
-              })
+                return now.hardware.some((u) => u.item === item.id) ? d : itemIntoStep(d, now, item);
+              }).catch((error: Error) => toast.error(error.message))
             }
             onCustom={() => setCustom(true)}
           />
@@ -94,7 +94,7 @@ export function StepExtras({ step }: { step: GuideStep }) {
           {step.parts.map((use, i) => {
             const name = draft.parts.find((x) => x.id === use.part)?.name ?? use.part;
             return (
-              <li key={use.part} className={cn(COLUMNS, "py-2")}>
+              <li key={`${use.part}:${i}`} className={cn(COLUMNS, "py-2")}>
                 <span className="min-w-0 break-words">
                   {name}
                   <span className="block text-xs text-muted-foreground">{t("guideEditor.printed")}</span>
@@ -191,7 +191,7 @@ function Where({ value, name, onChange }: { value?: string | null; name: string;
 
 function Photos({ step }: { step: GuideStep }) {
   const { t } = useTranslation();
-  const { model, revisionId, files, edit } = useEditor();
+  const { model, files, edit, editStep, revisionId } = useEditor();
   const queryClient = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
@@ -200,8 +200,8 @@ function Photos({ step }: { step: GuideStep }) {
   const src = (id: number) => `/api/files/${id}/download?inline=1`;
 
   const attach = (path: string) =>
-    edit((d) =>
-      updateStep(d, step, (s) =>
+    editStep(step.id, (d, now) =>
+      updateStep(d, now, (s) =>
         s.photos.length >= 20 || s.photos.some((p) => p.path === path) ? s : { ...s, photos: [...s.photos, { path }] },
       ),
     );
@@ -217,7 +217,8 @@ function Photos({ step }: { step: GuideStep }) {
         let path = `guide/${file.name}`;
         for (let n = 2; taken.has(path); n++) path = `guide/${n}-${file.name}`;
         taken.add(path);
-        const params = { modelId: model.id, revisionId, relPath: path, file };
+        // Into the newest version: the only one the guide can still be saved to.
+        const params = { modelId: model.id, revisionId: model.current_revision?.id ?? revisionId, relPath: path, file };
         try {
           await uploadFile(params);
         } catch (error) {
@@ -226,7 +227,7 @@ function Photos({ step }: { step: GuideStep }) {
           await uploadFile({ ...params, allowDuplicate: true });
         }
         await queryClient.invalidateQueries({ queryKey: ["models"] });
-        attach(path);
+        await attach(path);
       }
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("guideEditor.saveFailed"));
@@ -263,7 +264,7 @@ function Photos({ step }: { step: GuideStep }) {
                   aria-label={f.rel_path}
                   disabled={step.photos.some((p) => p.path === f.rel_path)}
                   onClick={() => {
-                    attach(f.rel_path);
+                    void attach(f.rel_path);
                     setOpen(false);
                   }}
                   className="rounded-md border border-border outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
@@ -298,7 +299,7 @@ function Photos({ step }: { step: GuideStep }) {
           {step.photos.map((photo, i) => {
             const file = files.find((f) => f.rel_path === photo.path);
             return (
-              <li key={photo.path} className="grid grid-cols-[3rem_minmax(0,1fr)_1.75rem] items-center gap-2">
+              <li key={`${i}:${photo.path}`} className="grid grid-cols-[3rem_minmax(0,1fr)_1.75rem] items-center gap-2">
                 {file ? (
                   <img src={src(file.id)} alt="" className="size-12 rounded-md border border-border object-cover" />
                 ) : (

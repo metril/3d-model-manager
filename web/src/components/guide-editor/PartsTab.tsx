@@ -309,6 +309,15 @@ function Line({ focused, children }: { focused: boolean; children: ReactNode }) 
   );
 }
 
+/** `next`, but for the fields left alone in the form, which stay as they are
+ * now: they may have changed since it opened. */
+function keep<T extends object>(now: T | undefined, next: T, touched: ReadonlySet<string>): T {
+  if (!now) return next;
+  const out = { ...next } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(now)) if (key !== "id" && !touched.has(key)) out[key] = value;
+  return out as T;
+}
+
 /** Add or edit what the row itself has no field for. */
 function EntryDialog({ kind, id, files, onClose }: Dialog & { files: string[]; onClose: () => void }) {
   const { t } = useTranslation();
@@ -332,10 +341,10 @@ function EntryDialog({ kind, id, files, onClose }: Dialog & { files: string[]; o
         onClose={onClose}
         fields={[text("name", 200, { required: true }), text("used_for", 500)]}
         initial={{ name: old?.name ?? "", used_for: old?.used_for ?? "" }}
-        onSubmit={(v) => {
+        onSubmit={(v, touched) => {
           if (!v.name.trim()) return t("guideEditor.nameNeeded");
           const tool: GuideTool = { id: old?.id ?? newId(draft, "tool"), name: v.name.trim(), used_for: orNull(v.used_for) };
-          edit((d) => upsert(d, "tools", tool));
+          edit((d) => upsert(d, "tools", keep(old, tool, touched)));
         }}
       />
     );
@@ -365,20 +374,24 @@ function EntryDialog({ kind, id, files, onClose }: Dialog & { files: string[]; o
           url: old?.url ?? "",
           notes: old?.notes ?? "",
         }}
-        onSubmit={(v) => {
+        onSubmit={(v, touched) => {
           if (named && !v.name.trim()) return t("guideEditor.nameNeeded");
           const cost = v.unit_cost.trim() === "" ? null : Number(v.unit_cost);
           if (cost !== null && !(cost >= 0 && cost <= 1e6)) return t("guideEditor.badCost");
+          const typed = {
+            name: orNull(v.name),
+            details: orNull(v.details),
+            unit: orNull(v.unit),
+            unit_cost: cost,
+            url: orNull(v.url),
+            notes: orNull(v.notes),
+          };
           edit((d) =>
-            upsert(d, "items", {
-              ...(old ?? { id: newId(d, "item"), quantity: 1 }),
-              name: orNull(v.name),
-              details: orNull(v.details),
-              unit: orNull(v.unit),
-              unit_cost: cost,
-              url: orNull(v.url),
-              notes: orNull(v.notes),
-            }),
+            upsert(
+              d,
+              "items",
+              old ? keep(old, { ...old, ...typed }, touched) : { id: newId(d, "item"), quantity: 1, ...typed },
+            ),
           );
         }}
       />
@@ -412,19 +425,23 @@ function EntryDialog({ kind, id, files, onClose }: Dialog & { files: string[]; o
         color: old?.color ?? "",
         print_notes: old?.print_notes ?? "",
       }}
-      onSubmit={(v) => {
+      onSubmit={(v, touched) => {
         const picked = refs.get(v.ref);
         if (!picked) return t("guideEditor.noFiles");
         const fallback = picked.ref.part ?? picked.ref.path.split("/").pop()!.replace(/\.[^.]+$/, "");
+        const typed = {
+          ref: picked.ref,
+          name: v.name.trim() || fallback,
+          material: orNull(v.material),
+          color: orNull(v.color),
+          print_notes: orNull(v.print_notes),
+        };
         edit((d) =>
-          upsert(d, "parts", {
-            ...(old ?? { id: newId(d, "part"), quantity: 1 }),
-            ref: picked.ref,
-            name: v.name.trim() || fallback,
-            material: orNull(v.material),
-            color: orNull(v.color),
-            print_notes: orNull(v.print_notes),
-          }),
+          upsert(
+            d,
+            "parts",
+            old ? keep(old, { ...old, ...typed }, touched) : { id: newId(d, "part"), quantity: 1, ...typed },
+          ),
         );
       }}
     />

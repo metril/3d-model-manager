@@ -1355,6 +1355,11 @@ export type AppEvent =
 export interface GuideCommentsEvent {
   type: "guide.comments_changed";
   revision_id: number;
+  /** Open comments on the whole version's guide, its steps' included. */
+  open_comments: number;
+  /** The comment's step; null for one on the guide itself. */
+  step_id: string | null;
+  step_open_comments: number | null;
 }
 
 /** Catalogue entries were added, changed or deleted. */
