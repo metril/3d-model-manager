@@ -3466,6 +3466,14 @@ export interface HardwareSourceIn {
   notes?: string | null;
 }
 
+/** Part of what a person has that fits a need: one maker and material. */
+export interface HardwareHave {
+  /** `null`: maker not known. */
+  source: HardwareSource | null;
+  material: string | null;
+  quantity: number;
+}
+
 /** One maker's share of a person's stock of an entry. */
 export interface HardwareStockPart {
   id: number;
@@ -3815,11 +3823,15 @@ export interface GuideBuildItem {
   source: HardwareSource | null;
   /** Named maker only: stock of an unknown maker, which does not count. */
   unknown_maker: number;
-  /** Own matching stock kept for this line; `null`: a custom item. */
-  have: number | null;
+  /** All own stock that fits, by maker and material, whatever other lines take. */
+  have: HardwareHave[];
+  /** Sum of `have`; `null`: a custom item. */
+  have_total: number | null;
+  /** This line's share of it, so no part counts twice; `null`: a custom item. */
+  assigned: number | null;
   to_buy: number;
-  /** What Finish would take, per stock row. */
-  stock: {
+  /** The stock rows assigned: what Finish would take. */
+  assigned_stock: {
     stock_id: number;
     name: string;
     source: HardwareSource | null;

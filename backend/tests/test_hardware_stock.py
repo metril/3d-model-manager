@@ -22,8 +22,7 @@ STOCK = "/api/hardware-stock"
 
 
 def _owned(stock_id: int, amount: int, exact: bool = False) -> match.Owned:
-    none = (None,) * 5
-    return match.Owned(stock_id, 1, "s", *none, Decimal(amount), None, exact)
+    return match.Owned(stock_id, 1, "s", None, None, None, Decimal(amount), None, exact)
 
 
 def _shares(*lines: tuple[int, tuple, list]) -> list[dict[int, int]]:
@@ -193,10 +192,17 @@ async def test_to_buy_cost_finish_and_undo(env):
     one, two, three = (r["stock_id"] for r in saved)
     out = (await env.session.get(url)).json()
     lines = {i["id"]: i for i in out["items"]}
-    assert [(lines[i]["have"], lines[i]["to_buy"]) for i in "stn"] == [(4, 0), (4, 0), (None, 1.5)]
+    assert [(lines[i]["assigned"], lines[i]["to_buy"]) for i in "stn"] == [
+        (4, 0),
+        (4, 0),
+        (None, 1.5),
+    ]
+    # the whole of what fits, though a line takes only its share
+    assert [lines[i]["have_total"] for i in "stn"] == [16, 5, None]
+    assert [(h["source"]["brand"], h["quantity"]) for h in lines["t"]["have"]] == [("ruthex", 5)]
     assert lines["t"]["unknown_maker"] == 7
-    assert [(s["stock_id"], s["quantity"]) for s in lines["t"]["stock"]] == [(one, 4)]
-    assert [s["stock_id"] for s in lines["s"]["stock"]] == [three]
+    assert [(s["stock_id"], s["quantity"]) for s in lines["t"]["assigned_stock"]] == [(one, 4)]
+    assert [s["stock_id"] for s in lines["s"]["assigned_stock"]] == [three]
     assert out["cost"]["bought"] == 4.0  # 4 x 0.25 and 4 x 0.5, their own prices
 
     r = await env.session.get(f"{url}/to-buy.csv")
@@ -244,15 +250,39 @@ async def test_project_lines(env):
     assert r.status_code == 200, r.text
     out = (await env.session.get(f"/api/projects/{project}")).json()
     bought = [i for i in out["items"] if i["kind"] == "purchased"]
-    assert [(i["hardware_id"], i["in_stock"], i["to_buy"]) for i in bought] == [
-        (plain, 1, 3),
-        (plain, 4, 0),  # the named line is served first
-        (None, None, 2),
+    keys = ("hardware_id", "have_total", "assigned", "to_buy")
+    assert [tuple(i[k] for k in keys) for i in bought] == [
+        (plain, 5, 1, 3),
+        (plain, 5, 4, 0),  # the named line is served first
+        (None, None, None, 2),
     ]
     r = await env.session.patch(
         f"/api/projects/{project}/items/{bought[1]['id']}", json={"hardware_id": black}
     )
     assert (r.status_code, r.json()["source"]) == (200, None), r.text
+
+
+async def test_lines_sharing_stock_show_all_and_buy_right(env):
+    (plain,) = await _add(env, _SCREW)
+    await _save(
+        env,
+        {"hardware_id": plain, "brand": "ruthex", "quantity": 100},
+        {"hardware_id": plain, "quantity": 43},
+    )
+    project = (await env.session.post("/api/projects", json={"name": "p"})).json()["id"]
+    url = f"/api/projects/{project}"
+    for quantity in (60, 100):
+        item = {"kind": "purchased", "name": "screw", "quantity": quantity, "hardware_id": plain}
+        r = await env.session.post(f"{url}/items", json=item)
+        assert r.status_code < 300, r.text
+    items = (await env.session.get(url)).json()["items"]
+    keys = ("have_total", "assigned", "to_buy")
+    assert [tuple(i[k] for k in keys) for i in items] == [(143, 60, 0), (143, 83, 17)]
+    assert [h["quantity"] for h in items[0]["have"]] == [100, 43]
+    r = await env.session.get(f"{url}/export", params={"format": "csv"})
+    row = next(csv.DictReader(io.StringIO(r.text.lstrip("\ufeff"))))
+    assert (row["have_in_total"], row["assigned_here"]) == ("143.0", "60.0")
+    assert row["have_made_of"] == "100 ruthex; 43 maker not known"
 
 
 async def test_over_mcp(env, app):

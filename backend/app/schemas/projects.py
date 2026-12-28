@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.schemas.hardware import HardwareSourceOut
+from app.schemas.hardware import HardwareHave, HardwareSourceOut
 from app.schemas.library import TagRef
 
 ProjectStatus = Literal["planning", "active", "on_hold", "completed", "archived"]
@@ -129,8 +129,11 @@ class ItemOut(BaseModel):
     line_cost: float | None = None
     hardware_id: int | None = None
     source: HardwareSourceOut | None = None  # the maker the line names
-    # With ``hardware_id``: the project owner's matching stock kept for the line.
-    in_stock: float | None = None
+    # With ``hardware_id``, from the project owner's stock: all that fits, by
+    # maker and material, and its sum; ``assigned`` is this line's share of it.
+    have: list[HardwareHave] = Field(default_factory=list)
+    have_total: float | None = None
+    assigned: float | None = None
     # Purchased only.
     to_buy: float | None = None
     url: str | None = None

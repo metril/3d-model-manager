@@ -42,7 +42,6 @@ from app.schemas.builds import (
     FinishedBuild,
     FinishedBuilds,
 )
-from app.schemas.hardware import HardwareSourceOut
 from app.services import (
     events,
     guides,
@@ -334,18 +333,6 @@ def _run_price(plate: _Plate, history: dict, rates: CostRates) -> Decimal | None
     return None if found is None else Decimal(str(found))
 
 
-def _maker_of(o: hardware_match.Owned, sources: dict) -> HardwareSourceOut:
-    """The source of a stock row; one of another entry carries less."""
-    return sources.get(o.source_id) or HardwareSourceOut(
-        id=o.source_id,
-        brand=o.brand or "",
-        part_number=o.part_number,
-        hole_mm=None,
-        url=o.url,
-        notes=None,
-    )
-
-
 def _money(value: Decimal) -> float:
     return float(value.quantize(Decimal("0.01")))
 
@@ -501,8 +488,9 @@ async def _build(
     for i, item in enumerate(ctx.items):
         need, rows, kept = needs[i], found[i].rows, shares[i]
         ticked = ("item", item.id) in ticks
-        have = None if item.hardware_id is None else sum((n for _, n in kept), Decimal(0))
-        to_buy = Decimal(0) if ticked else max(Decimal(0), need - (have or 0))
+        stocked = item.hardware_id is not None
+        assigned = sum((n for _, n in kept), Decimal(0))
+        to_buy = Decimal(0) if ticked else max(Decimal(0), need - assigned)
         price = None
         if item.unit_cost is not None:
             price = guides._exact(item.unit_cost)
@@ -514,7 +502,6 @@ async def _build(
         else:
             cost = price * need
             bought += cost
-        sources = {s.id: s for s in item.hardware.sources} if item.hardware else {}
         line = BuildItem(
             id=item.id,
             needed=float(need),
@@ -523,13 +510,15 @@ async def _build(
             hardware_id=item.hardware_id,
             source=item.source,
             unknown_maker=float(found[i].unknown),
-            have=None if have is None else float(have),
+            have=found[i].made_of(),
+            have_total=float(found[i].total()) if stocked else None,
+            assigned=float(assigned) if stocked else None,
             to_buy=float(to_buy),
-            stock=[
+            assigned_stock=[
                 BuildStock(
                     stock_id=o.stock_id,
                     name=o.name,
-                    source=None if o.source_id is None else _maker_of(o, sources),
+                    source=o.source,
                     material=o.material,
                     quantity=float(n),
                 )
@@ -619,7 +608,8 @@ async def to_buy_csv(
         await _build(db, settings, actor, model, revision_id, row, shopping)
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(("name", "standard", "maker", "part_number", "to buy", "unit", "price", "link"))
+    head = ("name", "standard", "maker", "part_number", "have in total", "assigned here")
+    w.writerow((*head, "to buy", "unit", "price", "link"))
     for item, line, price in shopping:
         if line.to_buy <= 0:
             continue
@@ -628,6 +618,8 @@ async def to_buy_csv(
             item.hardware.standard if item.hardware else None,
             line.source.brand if line.source else None,
             line.source.part_number if line.source else None,
+            None if line.have_total is None else guides._plain(guides._exact(line.have_total)),
+            None if line.assigned is None else guides._plain(guides._exact(line.assigned)),
             guides._plain(guides._exact(line.to_buy)),
             item.unit,
             None if price is None else guides._plain(price),

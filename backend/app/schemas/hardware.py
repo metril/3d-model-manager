@@ -199,6 +199,14 @@ class HardwareSourceOut(BaseModel):
     created_by_user_id: int | None = None
 
 
+class HardwareHave(BaseModel):
+    """Part of what a person has that fits a need: one maker and material."""
+
+    source: HardwareSourceOut | None = Field(description="None: maker not known")
+    material: str | None
+    quantity: float
+
+
 class HardwareOut(BaseModel):
     id: int
     category: Category

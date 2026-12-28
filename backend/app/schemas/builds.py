@@ -8,7 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.schemas.hardware import HardwareSourceOut
+from app.schemas.hardware import HardwareHave, HardwareSourceOut
 
 
 class BuildPrint(BaseModel):
@@ -51,9 +51,17 @@ class BuildItem(BaseModel):
     unknown_maker: float = Field(
         0, description="Named maker only: stock of an unknown maker, which does not count"
     )
-    have: float | None = Field(None, description="Own matching stock; None: a custom item")
-    to_buy: float
-    stock: list[BuildStock] = Field(default_factory=list)
+    have: list[HardwareHave] = Field(
+        default_factory=list, description="All own stock that fits, by maker and material"
+    )
+    have_total: float | None = Field(None, description="Sum of have; None: a custom item")
+    assigned: float | None = Field(
+        None, description="This line's share of it: lines do not count the same part twice"
+    )
+    to_buy: float = Field(description="needed less assigned; 0 when ticked")
+    assigned_stock: list[BuildStock] = Field(
+        default_factory=list, description="The stock rows assigned: what Finish would take"
+    )
 
 
 class BuildUnpriced(BaseModel):

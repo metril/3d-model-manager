@@ -92,7 +92,8 @@ class _Rollup:
     done: dict[int, int] = field(default_factory=dict)
     queued: dict[int, int] = field(default_factory=dict)
     arcs: dict[int, list[tuple[print_match.Run, int]]] = field(default_factory=dict)  # by item id
-    in_stock: dict[int, Decimal] = field(default_factory=dict)  # by item id, purchased
+    # by item id, purchased: what fits, and this line's share of it
+    stock: dict[int, tuple[hardware_match.Found, Decimal]] = field(default_factory=dict)
     sources: dict[int, HardwareSourceOut] = field(default_factory=dict)  # by id
 
 
@@ -324,20 +325,18 @@ async def _stock(db: AsyncSession, project: Project, r: _Rollup) -> None:
         return
     wanted = [(i.hardware_id, i.source_id) for i in lines]
     found = {} if owner is None else await hardware_match.matching_ids(db, owner, wanted)
-    shares = hardware_match.allocate(
-        [
-            (Decimal(max(0, i.quantity - i.acquired)), found.get(w) or hardware_match.Found())
-            for i, w in zip(lines, wanted, strict=True)
-        ]
-    )
-    for i, kept in zip(lines, shares, strict=True):
-        r.in_stock[i.id] = sum((n for _, n in kept), Decimal(0))
+    fits = [found.get(w) or hardware_match.Found() for w in wanted]
+    needs = [Decimal(max(0, i.quantity - i.acquired)) for i in lines]
+    shares = hardware_match.allocate(list(zip(needs, fits, strict=True)))
+    for i, fit, kept in zip(lines, fits, shares, strict=True):
+        r.stock[i.id] = fit, sum((n for _, n in kept), Decimal(0))
 
 
 def _to_buy(i: ProjectItem, r: _Rollup) -> float | None:
     if i.kind != "purchased":
         return None
-    return float(max(0, i.quantity - i.acquired - r.in_stock.get(i.id, 0)))
+    assigned = r.stock[i.id][1] if i.id in r.stock else 0
+    return float(max(0, i.quantity - i.acquired - assigned))
 
 
 def _item_out(i: ProjectItem, r: _Rollup) -> s.ItemOut:
@@ -345,6 +344,7 @@ def _item_out(i: ProjectItem, r: _Rollup) -> s.ItemOut:
     f = r.files.get(i.file_id) if i.file_id else None
     done = r.done.get(i.id, 0)
     queued = r.queued.get(i.id, 0)
+    fit, assigned = r.stock.get(i.id, (None, None))
     unit = float(i.unit_cost) if i.unit_cost is not None else None
     return s.ItemOut(
         id=i.id,
@@ -368,7 +368,9 @@ def _item_out(i: ProjectItem, r: _Rollup) -> s.ItemOut:
         notes=i.notes,
         hardware_id=i.hardware_id,
         source=r.sources.get(i.source_id),
-        in_stock=float(r.in_stock[i.id]) if i.id in r.in_stock else None,
+        have=fit.made_of() if fit else [],
+        have_total=float(fit.total()) if fit else None,
+        assigned=None if assigned is None else float(assigned),
         to_buy=_to_buy(i, r),
     )
 
@@ -1289,6 +1291,16 @@ async def queue_remaining(
 # ---------------------------------------------------------------- export
 
 
+def _made_of(item: s.ItemOut) -> str:
+    """``100 ruthex; 40 maker not known, brass``."""
+    parts = []
+    for h in item.have:
+        maker = hardware.maker(h.source) or "maker not known"
+        material = f", {h.material}" if h.material else ""
+        parts.append(f"{h.quantity:.10g} {maker}{material}")
+    return "; ".join(parts)
+
+
 def bom_csv(out: s.ProjectOut) -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
@@ -1306,7 +1318,9 @@ def bom_csv(out: s.ProjectOut) -> str:
             "line_cost",
             "url",
             "notes",
-            "in_stock",
+            "have_in_total",
+            "have_made_of",
+            "assigned_here",
             "to_buy",
             "maker",
         ]
@@ -1325,7 +1339,9 @@ def bom_csv(out: s.ProjectOut) -> str:
             "" if i.line_cost is None else i.line_cost,
             i.url or "",
             i.notes or "",
-            "" if i.in_stock is None else i.in_stock,
+            "" if i.have_total is None else i.have_total,
+            csv_safe(_made_of(i)),
+            "" if i.assigned is None else i.assigned,
             "" if i.to_buy is None else i.to_buy,
             hardware.maker(i.source),
         ]

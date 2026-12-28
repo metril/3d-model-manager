@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.models import HardwareItem, HardwareSource, HardwareStock
+from app.schemas.hardware import HardwareHave, HardwareSourceOut
 
 _MADE_OF = ("material=", "finish=")
 
@@ -33,9 +34,7 @@ class Owned:
     hardware_id: int
     name: str
     source_id: int | None  # None: maker not known
-    brand: str | None
-    part_number: str | None
-    url: str | None
+    source: HardwareSourceOut | None
     material: str | None
     quantity: Decimal
     unit_cost: Decimal | None
@@ -51,6 +50,22 @@ class Found:
     unknown: Decimal = Decimal(0)
     rank: tuple = (False, 0)  # the more specific is served first
 
+    def total(self) -> Decimal:
+        """All that fits, whatever other needs take of it."""
+        return sum((o.quantity for o in self.rows), Decimal(0))
+
+    def made_of(self) -> list[HardwareHave]:
+        """``total`` by maker and material."""
+        sums: dict[tuple, tuple[Owned, Decimal]] = {}
+        for o in self.rows:
+            key = (o.source_id, o.material)
+            sums[key] = o, sums.get(key, (o, Decimal(0)))[1] + o.quantity
+        return [
+            HardwareHave(source=o.source, material=o.material, quantity=float(n))
+            for o, n in sums.values()
+            if n > 0
+        ]
+
 
 _COLUMNS = (
     HardwareStock.id.label("stock_id"),
@@ -64,8 +79,25 @@ _COLUMNS = (
     HardwareItem.spec,
     HardwareSource.brand,
     HardwareSource.part_number,
+    HardwareSource.hole_mm,
     HardwareSource.url,
+    HardwareSource.notes,
+    HardwareSource.created_by_user_id,
 )
+
+
+def _source(row) -> HardwareSourceOut | None:
+    if row.source_id is None:
+        return None
+    return HardwareSourceOut(
+        id=row.source_id,
+        brand=row.brand,
+        part_number=row.part_number,
+        hole_mm=row.hole_mm,
+        url=row.url,
+        notes=row.notes,
+        created_by_user_id=row.created_by_user_id,
+    )
 
 
 def _fits(need: str, source_id: int | None, rows: list) -> Found:
@@ -87,9 +119,7 @@ def _fits(need: str, source_id: int | None, rows: list) -> Found:
                 r.hardware_id,
                 r.name,
                 r.source_id,
-                r.brand,
-                r.part_number,
-                r.url,
+                _source(r),
                 material,
                 r.quantity,
                 r.unit_cost,
