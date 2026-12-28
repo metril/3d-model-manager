@@ -13,6 +13,7 @@ import {
   type WorldPose,
 } from "@/components/viewer/guide/cameraPose";
 import { easeInOut, samplePath } from "@/components/viewer/guide/guideMath";
+import { HARDWARE, moveHardware } from "@/components/viewer/guide/hardwareGeometry";
 import { prefersReducedMotion, type GuidePlayback } from "@/components/viewer/guide/playback";
 import type { GuideCamera, GuideVector } from "@/api/types";
 
@@ -83,6 +84,8 @@ export function createGuideDriver(
         const [x, y, z] = samplePath(motion.path, progress, state.offset);
         child.position.set(x, y, z);
       }
+      const layer = group.children.find((child) => child.name === HARDWARE);
+      if (layer) moveHardware(layer, progress);
     }
 
     function currentPose(): WorldPose {

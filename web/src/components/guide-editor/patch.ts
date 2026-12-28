@@ -71,7 +71,9 @@ export function stepsToRewrite(base: Draft, draft: Draft, known: GuideOutline | 
       (s) =>
         kept.has(s.id) &&
         !draft.steps[s.id] &&
-        (s.parts.some((u) => parts.has(u.part)) || s.hardware.some((u) => items.has(u.item))),
+        (s.parts.some((u) => parts.has(u.part)) ||
+          s.hardware.some((u) => items.has(u.item)) ||
+          !!s.placed?.some((u) => items.has(u.item))),
     )
     .map((s) => s.id);
 }

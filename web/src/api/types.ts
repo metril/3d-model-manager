@@ -3643,6 +3643,9 @@ export interface HardwareFile {
   size: number;
   /** Of one maker only; null: of every maker. */
   source_id: number | null;
+  /** Chosen to be drawn and not converted: the one drawn before stays. */
+  cad_state: "pending" | "failed" | null;
+  cad_error: string | null;
 }
 /** `p` of the file is at `rotation * (unit * p) + seat`. */
 export interface HardwareCadPose {

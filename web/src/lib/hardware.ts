@@ -1,7 +1,7 @@
 import type { TFunction } from "i18next";
 
 import { ApiError } from "@/api/client";
-import type { HardwareOut, HardwareSource } from "@/api/types";
+import type { HardwareCategory, HardwareOut, HardwareSource } from "@/api/types";
 
 export const failure = (error: unknown, fallback: string) =>
   error instanceof ApiError ? error.detail : error instanceof Error ? error.message : fallback;
@@ -27,3 +27,16 @@ export const withMaker = (name: string, source: HardwareSource | null | undefine
   const maker = source ? [source.brand, source.part_number].filter(Boolean).join(" ") : "";
   return maker ? `${name} (${maker})` : name;
 };
+
+export const CATEGORIES: HardwareCategory[] = [
+  "screw", "nut", "washer", "insert", "standoff", "magnet", "bearing",
+  "threaded_rod", "pin", "spring", "o_ring", "rivet", "spacer", "custom",
+];
+
+export const fileUrl = (hardwareId: number, fileId: number) => `/api/hardware/${hardwareId}/files/${fileId}`;
+
+/** The file drawn where this maker is named: its own, else the entry's. */
+export function drawnCad(hardware: HardwareOut | null | undefined, sourceId?: number | null) {
+  const own = hardware?.sources?.find((s) => s.id === sourceId)?.cad;
+  return own && own.state !== "failed" ? own : (hardware?.cad ?? null);
+}

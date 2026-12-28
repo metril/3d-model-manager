@@ -4,6 +4,7 @@
  * outline); a step's content is held only once it has been changed.
  */
 import { withMaker } from "@/lib/hardware";
+import { placedCounts as placedInStep } from "./places";
 import type {
   GuideAction,
   GuideIn,
@@ -68,8 +69,12 @@ export function liveStep(draft: Draft, step: GuideStep & { section?: string; ver
   const { section: _section, version: _version, ...content } = step;
   const parts = new Set(draft.parts.map((p) => p.id));
   const items = new Set(draft.items.map((i) => i.id));
+  const gone = content.actions.some((a) => a.places?.some((p) => !items.has(p.item)));
   return {
     ...content,
+    actions: gone
+      ? content.actions.map((a) => ({ ...a, places: a.places?.filter((p) => items.has(p.item)) }))
+      : content.actions,
     parts: content.parts.filter((u) => parts.has(u.part)),
     hardware: content.hardware.filter((u) => items.has(u.item)),
   };
@@ -103,6 +108,7 @@ export function summaryOf(step: GuideStep): GuideStepSummary {
     hardware: step.hardware.map(({ item, quantity }) => ({ item, quantity })),
     photos: step.photos.map((p) => p.path),
     components,
+    placed: placedInStep(step),
   };
 }
 
@@ -139,11 +145,16 @@ export function viewOf(draft: Draft, base: ReadonlyMap<string, GuideStepSummary>
       const edited = draft.steps[id];
       let summary = edited ? cachedSummary(edited) : base.get(id);
       if (!summary) return [];
-      if (summary.parts.some((u) => !parts.has(u.part)) || summary.hardware.some((u) => !items.has(u.item))) {
+      if (
+        summary.parts.some((u) => !parts.has(u.part)) ||
+        summary.hardware.some((u) => !items.has(u.item)) ||
+        summary.placed?.some((u) => !items.has(u.item))
+      ) {
         summary = {
           ...summary,
           parts: summary.parts.filter((u) => parts.has(u.part)),
           hardware: summary.hardware.filter((u) => items.has(u.item)),
+          placed: summary.placed?.filter((u) => items.has(u.item)),
         };
       }
       byId.set(id, summary);
@@ -162,7 +173,11 @@ function usedIds(draft: Draft): Set<string> {
   const out = new Set(draft.reserved);
   for (const x of [...draft.notes, ...draft.parts, ...draft.items, ...draft.tools, ...draft.sections]) out.add(x.id);
   for (const id of draft.sections.flatMap((s) => s.steps)) out.add(id);
-  for (const step of Object.values(draft.steps)) for (const a of step.actions) out.add(a.id);
+  for (const step of Object.values(draft.steps))
+    for (const a of step.actions) {
+      out.add(a.id);
+      for (const p of a.places ?? []) out.add(p.id);
+    }
   return out;
 }
 
@@ -258,11 +273,20 @@ export function duplicateStep(draft: Draft, step: GuideStep, newStepId: string):
   if (!has(draft, step.id)) return draft;
   const source = draft.steps[step.id] ?? step;
   const taken = usedIds(draft).add(newStepId);
-  const actions = source.actions.map((a) => {
-    const actionId = newId(draft, "action", taken);
-    taken.add(actionId);
-    return { ...a, id: actionId };
-  });
+  // The copy's places are new ones, and its moves follow them.
+  const renamed = new Map<string, string>();
+  const fresh = (prefix: string) => {
+    const id = newId(draft, prefix, taken);
+    taken.add(id);
+    return id;
+  };
+  for (const a of source.actions) for (const p of a.places ?? []) renamed.set(p.id, fresh("place"));
+  const actions = source.actions.map((a) => ({
+    ...a,
+    id: fresh("action"),
+    places: a.places?.map((p) => ({ ...p, id: renamed.get(p.id)! })),
+    moves: a.moves.map((m) => ({ ...m, component: renamed.get(m.component) ?? m.component })),
+  }));
   const next = mapOrder(draft, (ids) => {
     const at = ids.indexOf(step.id);
     return at < 0 ? ids : [...ids.slice(0, at + 1), newStepId, ...ids.slice(at + 1)];
@@ -301,7 +325,13 @@ export function removeEntry(draft: Draft, key: ListKey, id: string): Draft {
       stepId,
       key === "parts"
         ? { ...s, parts: s.parts.filter((u) => u.part !== id) }
-        : { ...s, hardware: s.hardware.filter((u) => u.item !== id) },
+        : {
+            ...s,
+            hardware: s.hardware.filter((u) => u.item !== id),
+            actions: s.actions.map((a) =>
+              a.places?.some((p) => p.item === id) ? { ...a, places: a.places.filter((p) => p.item !== id) } : a,
+            ),
+          },
     ]),
   );
   return { ...out, steps };

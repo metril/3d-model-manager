@@ -36,6 +36,15 @@ describe("stepRows", () => {
     expect(stepRows(step(), step({ text: null, minutes: null }), undefined, names, t)).toEqual([]);
   });
 
+  it("shows places that differ, also when only a spot does", () => {
+    const placed = (x: number) =>
+      step({ actions: [action("a1", { text: "Push", places: [{ id: "p", item: "screw", at: [[x, 0, 0]], axis: [0, 0, 1] }] })] });
+    const line = (spot: string) => `guideEditor.diff.places screw × 1 · ${spot}`;
+    expect(lines(stepRows(placed(0), placed(5), undefined, names, t))).toEqual([["a1", line("0 0 0"), line("5 0 0")]]);
+    expect(lines(stepRows(placed(0), step(), undefined, names, t))).toEqual([["a1", line("0 0 0"), "—"]]);
+    expect(stepRows(placed(0), placed(0), undefined, names, t)).toEqual([]);
+  });
+
   it("shows what the other side changed to a deleted step", () => {
     const rows = stepRows(null, step({ title: "New" }), step(), names, t);
     expect(lines(rows)).toEqual([["title", "guideEditor.diff.deleted", "New"]]);

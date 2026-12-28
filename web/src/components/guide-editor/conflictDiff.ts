@@ -42,13 +42,41 @@ function placed({ component, placements }: { component: string; placements?: num
   return names.component(component) + (placements ? ` (${placements.map((i) => i + 1).join(", ")})` : "");
 }
 
+/** Spots shown per place. */
+const SPOTS = 4;
+
+/** What an action places. Against the other side, a place also says what is
+ * its own, so two that differ never read the same. */
+function placing(action: GuideAction, names: Names, other?: GuideAction): string {
+  return (action.places ?? [])
+    .map((place) => {
+      const theirs = other?.places?.find((p) => p.id === place.id);
+      const taken = new Set(theirs?.at.map((p) => p.join(" ")));
+      const spots = place.at.map((p) => p.join(" ")).filter((p) => !taken.has(p));
+      const own = (key: "axis" | "turn" | "path") => theirs && bare(place[key]) !== bare(theirs[key]);
+      return [
+        `${names.item(place.item)} × ${place.at.length}`,
+        spots.length ? spots.slice(0, SPOTS).join(", ") + (spots.length > SPOTS ? ", …" : "") : "",
+        own("axis") ? `⊥ ${place.axis.join(" ")}` : "",
+        own("turn") ? `${place.turn ?? 0}°` : "",
+        own("path") ? (place.path?.map((p) => p.join(" ")).join(" → ") ?? "") : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    })
+    .join("\n");
+}
+
 /** An action's aspects, each as text. */
-function aspects(action: GuideAction, names: Names, t: TFunction) {
+function aspects(action: GuideAction, names: Names, t: TFunction, other?: GuideAction) {
   const camera = action.camera;
   return {
     text: action.text,
     adds: action.adds.length ? t("guideEditor.diff.adds", { what: action.adds.map((a) => placed(a, names)).join(", ") }) : "",
     moves: action.moves.length ? t("guideEditor.diff.moves", { what: movement(action, names, t) }) : "",
+    places: action.places?.length
+      ? t("guideEditor.diff.places", { what: placing(action, names, other) })
+      : "",
     camera: camera ? t("guideEditor.diff.view", { what: camera.direction.join(" ") }) : "",
   };
 }
@@ -86,10 +114,10 @@ function actionRows(
   mine.forEach((action, i) => {
     const match = other.get(action.id);
     if (!match) return row(action.id, i + 1, whole(action, names.mine), "");
-    const a = aspects(action, names.mine, t);
-    const b = aspects(match, names.theirs, t);
+    const a = aspects(action, names.mine, t, match);
+    const b = aspects(match, names.theirs, t, action);
     const keys = (Object.keys(a) as (keyof typeof a)[]).filter((k) =>
-      k === "camera" ? bare(action.camera) !== bare(match.camera) : a[k] !== b[k],
+      k === "camera" || k === "places" ? bare(action[k]) !== bare(match[k]) : a[k] !== b[k],
     );
     const side = (all: typeof a) => keys.map((k) => all[k] || (k === "camera" ? t("guideEditor.diff.ownView") : "")).filter(Boolean).join("\n");
     if (keys.length) row(action.id, i + 1, side(a), side(b));

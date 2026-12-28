@@ -12,14 +12,21 @@ import { useViewerScene } from "@/components/viewer/useViewerScene";
 import { glbFiles } from "@/components/viewer/viewable";
 import { useEditor } from "./context";
 import { updateAction } from "./draft";
+import { updatePlace } from "./places";
+import { PlacingControls, PlacingStatus } from "./Placing";
+import { drawnHardware, slidePath } from "@/components/viewer/guide/hardware";
 import { moveStart, samePath, startAxis } from "./paths";
 import type { GuideDrag } from "@/components/viewer/guide/playback";
 import type { GuideStep, GuideVector } from "@/api/types";
 
 /** Drags the moves of the playing action that share the grabbed part's path. */
 function useDrag(step: GuideStep | undefined, onDrag: (actionId: string) => void) {
-  const { edit } = useEditor();
+  const { edit, draft } = useEditor();
   const { playback } = useViewerState();
+  const items = useRef(draft.items);
+  useLayoutEffect(() => {
+    items.current = draft.items;
+  });
   const latest = useRef(step);
   useLayoutEffect(() => {
     latest.current = step;
@@ -33,6 +40,22 @@ function useDrag(step: GuideStep | undefined, onDrag: (actionId: string) => void
       if (!step || !action) return null;
       const move = action.moves.find((m) => m.component === componentId);
       const added = action.adds.find((a) => a.component === componentId);
+      const place = action.places?.find((p) => p.id === componentId);
+      if (place) {
+        const item = items.current.find((i) => i.id === place.item);
+        const hardware = item && drawnHardware(item);
+        if (!hardware) return null;
+        const path = place.path ?? slidePath(place.axis, hardware);
+        const key = `drag:${action.id}:${++count.current}`;
+        return {
+          axis: startAxis(path),
+          to(delta) {
+            const next = moveStart(path, delta);
+            edit((d) => updateAction(d, step, action.id, (a) => updatePlace(a, place.id, { path: next })), key);
+          },
+          end: () => onDrag(action.id),
+        };
+      }
       if (!move && !added) return null;
       // One only added gets a path of its own, starting above.
       const path: GuideVector[] = move?.path ?? [[0, 0, 0], [0, 0, 0]];
@@ -60,7 +83,7 @@ function useDrag(step: GuideStep | undefined, onDrag: (actionId: string) => void
 
 export function EditorStage({ step, onDrag }: { step: GuideStep | undefined; onDrag: (actionId: string) => void }) {
   const { t } = useTranslation();
-  const { model, view } = useEditor();
+  const { model, view, placing } = useEditor();
   const { assembly, assemblyLoading, playback, actions } = useViewerState();
   const glbable = useMemo(() => glbFiles(model), [model]);
   const { stageProps: stage } = useViewerScene({
@@ -86,9 +109,13 @@ export function EditorStage({ step, onDrag }: { step: GuideStep | undefined; onD
     // Controls above and below the view, never over the model.
     <div className="flex h-full min-h-0 flex-col" data-testid="editor-stage">
       <div className="flex h-11 shrink-0 items-center gap-2 px-2">
-        <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-          {movable ? t("guideEditor.dragHint") : t("guideEditor.orbitHint")}
-        </p>
+        {placing && step ? (
+          <PlacingStatus step={step} />
+        ) : (
+          <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            {movable ? t("guideEditor.dragHint") : t("guideEditor.orbitHint")}
+          </p>
+        )}
         <Button
           type="button"
           variant="outline"
@@ -122,7 +149,7 @@ export function EditorStage({ step, onDrag }: { step: GuideStep | undefined; onD
       </div>
       {/* Its height is kept while nothing plays, so the view never resizes. */}
       <div className="h-[3.25rem] shrink-0 px-2 py-1">
-        <PlaybackBar editor playback={playback} actions={actions} />
+        {placing && step ? <PlacingControls step={step} /> : <PlaybackBar editor playback={playback} actions={actions} />}
       </div>
     </div>
   );

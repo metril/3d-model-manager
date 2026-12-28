@@ -1112,6 +1112,7 @@ export default function ModelViewer({
       <directionalLight position={[2.5, 4, 2.5]} intensity={lighting.key} />
       <directionalLight position={[-3, 1.5, 2]} intensity={lighting.fill} />
       <directionalLight position={[0, 2, -4]} intensity={lighting.rim} />
+      <directionalLight position={[-3, -2, -2.5]} intensity={lighting.under} />
 
       {/* No `preset`/`files` -- see the file header. These planes only ever
           render into a local cube render target, never fetched. */}
