@@ -477,8 +477,12 @@ async def test_proxy_up_event_turns_sharing_on_by_itself(db_session, exchange, r
     await _printers(db_session, ("A", "A1 mini"))
     await orcaslicer_proxy.resync(db_session, get_settings())
     assert _doc(exchange)["enabled"] is False  # no proxy yet
+    before = rds.pubsub_numsub("tdmm:events")[0][1]
     task = asyncio.create_task(orcaslicer_proxy.watch(get_settings()))
-    await asyncio.sleep(0.5)
+    for _ in range(300):  # an event sent before it listens would be lost
+        if rds.pubsub_numsub("tdmm:events")[0][1] > before:
+            break
+        await asyncio.sleep(0.1)
     rds.set("tdmm:orcaslicer:proxy", "{}", ex=60)
     rds.publish(
         "tdmm:events",

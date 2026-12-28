@@ -110,7 +110,8 @@ class StockOut(BaseModel):
     base_key: str = Field(description="The size: the same in every material and finish")
     owner: OwnerRef
     can_edit: bool
-    total: float
+    total: float = Field(description="Of the parts listed: with a place filter, that place's")
+    total_everywhere: float = Field(description="In all places")
     size_total: float = Field(description="Of the size, in all materials and finishes")
     parts: list[StockPart]
 

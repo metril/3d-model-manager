@@ -1989,6 +1989,7 @@ async def create_revision(
             backend_id=old_file_backend_id[old_file.id],
             created_by_user_id=created_by_user_id,
             plate_parts_v=old_file.plate_parts_v,
+            plate_parts_error=old_file.plate_parts_error,
         )
         db.add(new_file)
         new_files.append(new_file)

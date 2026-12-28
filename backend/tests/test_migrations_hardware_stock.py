@@ -1,3 +1,5 @@
+import json
+
 import asyncpg
 
 from alembic import command
@@ -37,7 +39,26 @@ async def test_up_and_down_with_rows(scratch_db) -> None:
         except asyncpg.UniqueViolationError:
             pass
 
+        await conn.execute("update print_jobs set skipped_objects = '[1]'")
+        await conn.execute("update file_parts set object_ids = '[1]'")
+
+        model = await conn.fetchval(
+            "insert into models (slug, name) values ('m', 'M') returning id"
+        )
+        rev = await conn.fetchval(
+            "insert into revisions (model_id, number, dir_name) values ($1, 1, 'rev-001') "
+            "returning id",
+            model,
+        )
+        await conn.execute(
+            "insert into revision_guides (revision_id, doc) values ($1, $2)",
+            rev,
+            '{"items": [{"id": "b", "source_id": 1, "quantity": 2}, {"id": "a"}], "x": 1}',
+        )
+
         await _run_alembic(sa_url, command.downgrade, _PREV)
+        doc = json.loads(await conn.fetchval("select doc from revision_guides"))
+        assert doc == {"items": [{"id": "b", "quantity": 2}, {"id": "a"}], "x": 1}
         row = await conn.fetchrow("select * from hardware_items where id = $1", made)
         assert (row["brand"], row["part_number"], row["hole_mm"]) == (" Acme  Co ", "N-1", 4.0)
         await _run_alembic(sa_url, command.upgrade, _REV)

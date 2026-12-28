@@ -47,11 +47,19 @@ def upgrade() -> None:
     op.create_index("ix_guide_builds_mine", "guide_builds", ["model_id", "user_id", "finished_at"])
     op.add_column("file_parts", sa.Column("plate", sa.Integer))
     op.add_column("file_parts", sa.Column("part_key", sa.String(500)))
+    op.add_column("file_parts", sa.Column("part_hash", sa.CHAR(64)))
+    op.add_column("file_parts", sa.Column("part_print", sa.Text))
     op.add_column("files", sa.Column("plate_parts_v", sa.SmallInteger))
+    op.add_column("files", sa.Column("plate_parts_error", sa.Text))
+    op.add_column("files", sa.Column("plate_parts_tries", sa.SmallInteger))
 
 
 def downgrade() -> None:
+    op.drop_column("files", "plate_parts_tries")
+    op.drop_column("files", "plate_parts_error")
     op.drop_column("files", "plate_parts_v")
+    op.drop_column("file_parts", "part_print")
+    op.drop_column("file_parts", "part_hash")
     op.drop_column("file_parts", "part_key")
     op.drop_column("file_parts", "plate")
     op.drop_table("guide_builds")

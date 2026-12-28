@@ -136,10 +136,11 @@ async def _parts(db: AsyncSession, project_id: int) -> list[ProjectItem]:
 
 def _count_done(
     parts: list[ProjectItem], runs: list[print_match.Run], rows: dict
-) -> tuple[dict[int, int], dict[int, list[tuple[print_match.Run, int]]]]:
-    """Copies done per line, and ``(run, copies)`` for each run a line took.
-    Every part recorded on a run's plate goes to the lines naming its file;
-    a run none of them takes counts once, for one line."""
+) -> tuple[dict[int, int], dict[int, list[tuple[print_match.Run, int]]], dict[int, int]]:
+    """Copies done per line, ``(run, copies)`` for each run a line took, and the
+    copies by runs alone. A completed run counts once for one line; every part
+    recorded on its plate then tops up the lines naming that part's file, so a
+    record only ever adds."""
     done: dict[int, int] = {}
     arcs: dict[int, list[tuple[print_match.Run, int]]] = {}
 
@@ -147,34 +148,57 @@ def _count_done(
         done[item_id] = done.get(item_id, 0) + copies
         arcs.setdefault(item_id, []).append((run, copies))
 
+    counted: list[tuple[print_match.Run, int | None]] = []
     for a in runs:
         if a.result != ArchiveResult.COMPLETED.value:
             continue
-        taken = False
-        for (fid, key), count in print_match.parts_on(rows, a.printed, a.plate).items():
-            if key is not None:  # one of several parts in a file: not the file itself
-                continue
-            cands = [
-                i for i in parts if i.file_id == fid and _matches(i, a.model_id, a.plate, {fid})
-            ]
-            cands.sort(key=lambda i: (i.plate is None, done.get(i.id, 0) >= i.quantity))
-            rooms = [(i.id, i.quantity - done.get(i.id, 0)) for i in cands]
-            for item_id, copies in print_match.spread(rooms, count):
-                give(item_id, a, copies)
-                taken = True
-        if taken:
-            continue
         # A hand-linked run whose file is unknown still counts for its model.
         files = a.file_ids or ({i.file_id for i in parts} if a.explicit else set())
-        cands = [i for i in parts if _matches(i, a.model_id, a.plate, files)]
-        if not cands:
-            continue
+        gone = _skipped_whole(rows, a.printed, a.plate, a.skipped)
+        cands = [
+            i for i in parts if i.file_id not in gone and _matches(i, a.model_id, a.plate, files)
+        ]
         # Prefer the most specific line, then the first with room left.
         cands.sort(
             key=lambda i: (i.plate is None, i.file_id is None, done.get(i.id, 0) >= i.quantity)
         )
-        give(cands[0].id, a, 1)
-    return done, arcs
+        if cands:
+            give(cands[0].id, a, 1)
+        counted.append((a, cands[0].id if cands else None))
+    alone = dict(done)
+    for a, taken in counted:
+        for fid, count in _on_plate(rows, a.printed, a.plate, a.skipped).items():
+            cands = [
+                i for i in parts if i.file_id == fid and _matches(i, a.model_id, a.plate, {fid})
+            ]
+            cands.sort(key=lambda i: (i.plate is None, done.get(i.id, 0) >= i.quantity))
+            if any(i.id == taken for i in cands):
+                count -= 1  # it has that one already
+            rooms = [(i.id, i.quantity - done.get(i.id, 0)) for i in cands]
+            for item_id, copies in print_match.spread(rooms, count):
+                give(item_id, a, copies)
+    return done, arcs, alone
+
+
+def _skipped_whole(rows: dict, files, plate: int | None, skipped: frozenset) -> set[int]:
+    """Files every one of whose objects on the plate was skipped."""
+    if not skipped:
+        return set()
+    left: dict[int, int] = {}
+    for (fid, *_), count in print_match.parts_on(rows, files, plate, skipped).items():
+        left[fid] = left.get(fid, 0) + count
+    return {fid for fid, count in left.items() if not count}
+
+
+def _on_plate(
+    rows: dict, files, plate: int | None, skipped: frozenset = frozenset()
+) -> dict[int, int]:
+    """Copies of whole files recorded on the plate (not parts inside one)."""
+    out: dict[int, int] = {}
+    for (fid, key, *_), count in print_match.parts_on(rows, files, plate, skipped).items():
+        if key is None:
+            out[fid] = out.get(fid, 0) + count
+    return out
 
 
 async def _count_queued(
@@ -182,6 +206,7 @@ async def _count_queued(
     project: Project,
     parts: list[ProjectItem],
     done: dict[int, int],
+    alone: dict[int, int],
     finished_jobs: set[int],
 ) -> dict[int, int]:
     """Copies still to print per item of ``project``. Each queue entry goes to one
@@ -216,23 +241,33 @@ async def _count_queued(
         )
         .distinct()
     )
-    competing = []  # (project, parts, done)
+    competing = []  # (project, parts, done by runs alone, done)
     for p in sorted([project, *others], key=lambda p: (p.created_at, p.id)):
         if p.id == project.id:
-            competing.append((p, parts, done))
+            competing.append((p, parts, alone, done))
             continue
         theirs = await _parts(db, p.id)
         runs = await _completed_archives(db, p, {i.model_id for i in theirs})
         rows = await print_match.plate_rows(db, {f for a in runs for f in a.printed})
-        competing.append((p, theirs, _count_done(theirs, runs, rows)[0]))
+        counts = _count_done(theirs, runs, rows)
+        competing.append((p, theirs, counts[2], counts[0]))
     families = await print_match.file_families(
         db, {f for e in entries for f in (e.file_id, e.sliced_file_id) if f is not None}
     )
     rows = await print_match.plate_rows(db, {f for fs in families.values() for f in fs})
     queued: dict[int, int] = {}
 
-    def best(e: PrintQueueEntry, files, fid: int | None = None) -> list[tuple]:
-        """The lines ``e`` may go to, best first (those naming ``fid`` only, if given)."""
+    skips: dict[int, frozenset[int]] = {}  # by entry; one job's say nothing of other copies
+    single = {e.print_job_id: e.id for e in entries if e.print_job_id and e.copies == 1}
+    if single:
+        found = await db.execute(
+            select(PrintJob.id, PrintJob.skipped_objects).where(PrintJob.id.in_(single))
+        )
+        skips = {single[job_id]: frozenset(ids) for job_id, ids in found if ids}
+
+    def best(e: PrintQueueEntry, files, full: bool, fid: int | None = None) -> list[tuple]:
+        """The lines ``e`` may go to, best first (those naming ``fid`` only, if given);
+        ``full`` counts what the plates recorded."""
         return sorted(
             (
                 got.get(i.id, 0) + queued.get(i.id, 0) >= i.quantity,
@@ -243,26 +278,37 @@ async def _count_queued(
                 i.id,
                 i.quantity - got.get(i.id, 0) - queued.get(i.id, 0),
             )
-            for rank, (p, items, got) in enumerate(competing)
+            for rank, (p, items, alone_, done_) in enumerate(competing)
+            for got in [done_ if full else alone_]
             if owner.get(e.id, p.id) == p.id
             for n, i in enumerate(items)
             if (fid is None or i.file_id == fid) and _matches(i, e.model_id, e.plate or 1, files)
         )
 
+    def files_of(e: PrintQueueEntry) -> frozenset[int]:
+        return families.get(e.file_id, frozenset()) | families.get(e.sliced_file_id, frozenset())
+
     # Entries with a known owner take their room first.
-    for e in sorted(entries, key=lambda e: e.id not in owner):
-        files = families.get(e.file_id, frozenset()) | families.get(e.sliced_file_id, frozenset())
+    entries.sort(key=lambda e: e.id not in owner)
+    taken: dict[int, int] = {}
+    line_file = {i.id: i.file_id for _, items, *_ in competing for i in items}
+    for e in entries:
         printed = [f for f in (e.sliced_file_id, e.file_id) if f is not None]
-        taken = False
-        for (fid, key), count in print_match.parts_on(rows, printed, e.plate).items():
-            if key is None:
-                rooms = [(c[-2], c[-1]) for c in best(e, {fid}, fid)]
-                for item_id, n in print_match.spread(rooms, count * e.copies):
-                    queued[item_id] = queued.get(item_id, 0) + n
-                    taken = True
-        if not taken and (cands := best(e, files)):
-            item_id = cands[0][-2]
+        gone = _skipped_whole(rows, printed, e.plate, skips.get(e.id, frozenset()))
+        cands = [c for c in best(e, files_of(e), False) if line_file[c[-2]] not in gone]
+        if cands:
+            item_id = taken[e.id] = cands[0][-2]
             queued[item_id] = queued.get(item_id, 0) + e.copies
+    for e in entries:
+        printed = [f for f in (e.sliced_file_id, e.file_id) if f is not None]
+        lost = skips.get(e.id, frozenset())
+        for fid, count in _on_plate(rows, printed, e.plate, lost).items():
+            rooms = [(c[-2], c[-1]) for c in best(e, {fid}, True, fid)]
+            copies = count * e.copies
+            if any(line == taken.get(e.id) for line, _ in rooms):
+                copies -= e.copies  # it has those already
+            for item_id, n in print_match.spread(rooms, copies):
+                queued[item_id] = queued.get(item_id, 0) + n
     return {i.id: queued.get(i.id, 0) for i in parts}
 
 
@@ -301,10 +347,10 @@ async def _rollup(db: AsyncSession, project: Project, ctx: AuthContext | None = 
     r = _Rollup(items, models, files)
     runs = await _completed_archives(db, project, mids, ctx)
     rows = await print_match.plate_rows(db, {f for a in runs for f in a.printed})
-    r.done, r.arcs = _count_done(parts, runs, rows)
+    r.done, r.arcs, alone = _count_done(parts, runs, rows)
     if mids:
         finished = {a.print_job_id for a in runs}
-        r.queued = await _count_queued(db, project, parts, r.done, finished)
+        r.queued = await _count_queued(db, project, parts, r.done, alone, finished)
     return r
 
 
@@ -428,7 +474,7 @@ def _cost(r: _Rollup) -> s.CostRollup:
         print_time_s=int(t),
         print_cost=round(cost, 2),
         purchased_cost=round(buy, 2),
-        total_cost=round(cost + buy, 2),
+        total_cost=round(round(cost, 2) + round(buy, 2), 2),
         estimated_remaining_cost=round(est, 2),
         complete=not unpriced,
         unpriced=unpriced,
@@ -819,7 +865,7 @@ async def add_from_guide(
     position = await _next_position(db, project_id)
     added = updated = unchanged = 0
     for ref, values in wanted.items():
-        given = {k: values[k] for k in _HAND_EDITED}
+        given = {k: values[k] for k in (*_HAND_EDITED, "source_id")}
         item = have.get(ref)
         if item is None:
             db.add(
@@ -835,13 +881,14 @@ async def add_from_guide(
             )
             added += 1
             continue
-        changes = {
-            k: values[k] for k in ("name", "file_id", "quantity", "hardware_id", "source_id")
-        }
+        changes = {k: values[k] for k in ("name", "file_id", "quantity", "hardware_id")}
         before = item.guide_values or {}
         for key in _HAND_EDITED:
             if _stored(item, key) == before.get(key):
                 changes[key] = values[key]
+        # A maker chosen by hand stays, unless the guide now names another part.
+        if item.source_id == before.get("source_id") or item.hardware_id != values["hardware_id"]:
+            changes["source_id"] = values["source_id"]
         changes = {k: v for k, v in changes.items() if _stored(item, k) != v}
         for key, value in changes.items():
             setattr(item, key, value)

@@ -96,7 +96,11 @@ export function useGuideTick(revisionId: number) {
       // Not while another waits: the answer would undo what it shows.
       if (queryClient.isMutating({ mutationKey: key }) !== 1) return;
       void queryClient.invalidateQueries({ queryKey: key });
-      void queryClient.invalidateQueries({ queryKey: ["guide-build"] });
+      // A first read still under way answers from before the tick, and
+      // invalidating alone would keep it.
+      void queryClient
+        .cancelQueries({ queryKey: ["guide-build"] })
+        .then(() => queryClient.invalidateQueries({ queryKey: ["guide-build"] }));
     },
   });
 }

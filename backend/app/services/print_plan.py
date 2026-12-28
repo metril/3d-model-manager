@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
+from app.services import file_parts
 from app.services.mcp_guard import deny_over_mcp
 from app.services.redis_pool import get_async_redis
 
@@ -469,6 +470,7 @@ async def create_job(
         plate_guard.acknowledge_plate(db, ctx, printer)  # commits with the job row below
     if "plate" not in req.model_fields_set:
         req.plate = resolve_plate(await db.get(BlobMeta, file.blob_hash), None, 1)
+    file_parts.retry(file)
     job = PrintJob(
         printer_id=printer_id,
         file_id=file.id,
@@ -544,6 +546,7 @@ def create_job_sync(
     if not preflight_ok(state):
         gs = state.get("gcode_state") if state else "unknown"
         raise ValueError(f"printer not ready (state={gs}); must be IDLE/FINISH/FAILED")
+    file_parts.retry(file)
     job = PrintJob(
         printer_id=printer_id,
         file_id=file.id,
