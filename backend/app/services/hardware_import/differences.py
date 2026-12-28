@@ -61,6 +61,11 @@ def take(session, settings, who, pack, found, row, item, source, spooled, made) 
                             spooled, made):  # fmt: skip
                 blocked[name] = "the file could not be read"
                 continue
+        elif name == "standard":
+            change("item", item, {"standard": candidate["standard"]})
+            session.flush()
+            for holder in (item, *item.sources):
+                _fit_again(settings, item, holder)
         elif name == "notes":
             change("item", item, {"notes": candidate["notes"]})
         else:
@@ -162,7 +167,7 @@ def untake(session: Session, taken: list, data: dict) -> dict[str, str]:
                 continue
         for k, (was, _) in before.items():
             setattr(holder, k, was)
-        if "key" in before:
+        if "key" in before or "standard" in before:
             columns = hardware_search.columns(
                 holder.category,
                 holder.spec,

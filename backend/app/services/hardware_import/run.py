@@ -238,7 +238,11 @@ def _compare_batch(session, row, who, reader, cache, pack, batch, done, keys) ->
         reads.append((table, line, found))
     candidates = [r.candidate for _, _, r in reads if r.candidate]
     existing = compare.lookup(session, pack, candidates, who.user_id)
-    stmt = select(HardwareImportRow.part_key, HardwareImportRow.maker_key).where(
+    stmt = select(
+        HardwareImportRow.part_key,
+        HardwareImportRow.maker_key,
+        HardwareImportRow.data[("candidate", "standard")].astext,
+    ).where(
         HardwareImportRow.import_id == row.id,
         any_of(
             HardwareImportRow.part_key,
@@ -246,7 +250,11 @@ def _compare_batch(session, row, who, reader, cache, pack, batch, done, keys) ->
             HardwareImportRow.part_key.type,
         ),
     )
-    seen = set(session.execute(stmt).tuples())
+    seen: set[tuple] = set()
+    standard_of: dict[str, str | None] = {}  # part: what its first row has
+    for key, maker, standard in session.execute(stmt.order_by(HardwareImportRow.n)):
+        seen.add((key, maker))
+        standard_of.setdefault(key, standard)
     ids = {i.id for i in existing.by_key.values()} | {i.id for i, _ in existing.by_address.values()}
     mine = select(HardwareStock.hardware_id, HardwareStock.source_id).where(
         HardwareStock.user_id == who.user_id, any_of(HardwareStock.hardware_id, ids)
@@ -276,6 +284,12 @@ def _compare_batch(session, row, who, reader, cache, pack, batch, done, keys) ->
         entry.part_key, entry.maker_key = candidate["key"], maker
         if candidate["quantity"] and not first:
             found.notes.append("the same part as an earlier row: their amounts add up")
+        earlier = standard_of.setdefault(candidate["key"], candidate["standard"])
+        said = candidate["stated_standard"]
+        if said and not compare.same_standard(earlier, said):
+            found.notes.append(
+                f"an earlier row of this part has standard {earlier or 'none'}, not {said}"
+            )
         entry.reason = "; ".join(found.notes)[:500] or None
         if item is None and candidate["key"] not in parts:
             entry.status = "new"

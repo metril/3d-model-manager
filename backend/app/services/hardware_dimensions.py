@@ -123,8 +123,6 @@ WASHER_STANDARDS = {
     "flat": ("ISO 7089", shapes.WASHER), "large": ("ISO 7093-1", shapes.LARGE_WASHER),
     "spring": ("DIN 127 B", shapes.SPRING_WASHER),
 }  # fmt: skip
-# Another name for a head with the same sizes.
-SAME_HEAD = {"DIN 912": "ISO 4762", "ISO 7380": "ISO 7380-1", "ISO 7046": "ISO 7046-1"}
 _FLUSH = "the part's own height: flush; add to it what should sit below the face"
 PRINT_ALLOWANCE = HardwareSize(
     value=0.2,
@@ -181,21 +179,10 @@ def _head_row(spec: dict, stated: str | None) -> _Head | None:
     if d is None or spec.get("self_tapping"):
         return None
     head = spec["head"]
-    said = " ".join((stated or "").upper().split())
-    said = SAME_HEAD.get(said, said)
-    usual = shapes.head_standard(head, spec.get("drive"))
-    drive = spec.get("drive")
-    against = (
-        head in ("countersunk", "pan")
-        and drive is not None
-        and said != usual
-        and not (said == "DIN 7985" and drive in ("phillips", "pozidriv"))
-    )
-    known = shapes.HEAD_TABLES.get(said, ("",))[0] == head
-    standard = said if known and not against else usual
+    standard, as_stated = shapes.head_of(head, spec.get("drive"), stated)
     if standard is None or not (row := shapes.HEAD_TABLES[standard][1].get(d)):
         return None
-    if stated and standard != said:
+    if stated and not as_stated:
         note = f"{standard} size; the entry says {stated}, check it"
         return _Head(standard, row, "estimate", note)
     return _Head(standard, row, "standard", standard)
@@ -425,19 +412,22 @@ def seat(category: str, spec: dict[str, Any]) -> str:
     return f"z=0 is the face that touches the part: body above{stud}"
 
 
-def estimated(category: str, spec: dict[str, Any]) -> str | None:
-    """What of the drawn shape (STEP, STL) is proportion and no standard."""
+def estimated(category: str, spec: dict[str, Any], standard: str | None = None) -> str | None:
+    """What of the drawn shape (STEP, STL) is proportion and no standard.
+    ``standard``: the one the entry states."""
     thread = spec.get("thread")
     d = shapes.diameter(thread) if thread else None
     metric = bool(thread) and thread.startswith("M")
     if category == "screw":
         head = spec["head"]
+        other = False  # the entry states one the head is not drawn by
         if head == "set":
             table = shapes.SET_SCREW_KEY
         else:
-            standard = shapes.head_standard(head, spec.get("drive"))
-            table = shapes.HEAD_TABLES[standard][1] if standard else {}
-        said = [] if metric and d in table else ["head"]
+            drawn, as_stated = shapes.head_of(head, spec.get("drive"), standard)
+            table = shapes.HEAD_TABLES[drawn][1] if drawn else {}
+            other = bool(standard) and not as_stated
+        said = [] if metric and d in table and not other else ["head"]
         # Every recess is drawn as a hexagon or a round hole.
         crossed = head in ("pan", "cheese")
         recessed = crossed or head in ("socket", "button", "button_flange", "low_profile",

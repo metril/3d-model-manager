@@ -623,3 +623,62 @@ async def test_a_stated_standard_is_kept(authenticated_client):
     assert [items[k]["standard"] for k in sorted(items)] == ["DIN 7991", "ISO 14581", "DIN 7985"]
     r = await authenticated_client.get(f"/api/hardware/{items['countersunk', 10]['id']}")
     assert r.json()["dimensions"]["head_diameter"]["from"] == "estimate"
+
+
+def standards(*rows: dict, version: str = "1.0.0") -> bytes:
+    return sized(*({"length": 8, "head": "countersunk", **r} for r in rows), version=version)
+
+
+async def test_a_new_standard_is_offered_and_can_be_undone(authenticated_client):
+    async def stored() -> str | None:
+        [item] = await catalogue(authenticated_client)
+        return item["standard"]
+
+    first = standards({"id": 1})
+    await apply(authenticated_client, await upload(authenticated_client, first, "a.json"))
+    assert await stored() == "ISO 10642"
+    # the same one written another way, and none at all, are no difference
+    for said in ({"standard": "ISO10642:2019"}, {}):
+        again = standards({"id": 1, **said}, version="1.0.1")
+        [row] = await entries(
+            authenticated_client, await upload(authenticated_client, again, "a.json")
+        )
+        assert row["status"] == "same", row
+
+    newer = standards({"id": 1, "standard": "DIN 965"}, version="1.1.0")
+    found = await upload(authenticated_client, newer, "a.json")
+    [row] = await entries(authenticated_client, found)
+    assert row["differences"] == {"standard": ["ISO 10642", "DIN 965"]}, row
+    await apply(authenticated_client, found)
+    assert await stored() == "ISO 10642"  # not without a tick
+
+    found = await upload(authenticated_client, newer, "a.json")
+    done = await apply(authenticated_client, found, take_all=True)
+    assert await stored() == "DIN 965"
+
+    async def search(q: str) -> int:
+        r = await authenticated_client.get("/api/hardware", params={"q": q})
+        return len(r.json()["items"])
+
+    assert await search("din965") == 1
+    r = await authenticated_client.post(f"/api/hardware/imports/{done['id']}/undo")
+    assert r.status_code == 200, r.text
+    assert await stored() == "ISO 10642" and await search("din965") == 0
+
+
+async def test_a_second_row_that_states_another_standard_says_so(authenticated_client):
+    pack = standards({"id": 1}, {"id": 2, "standard": "DIN 7991"})
+    found = await upload(authenticated_client, pack, "a.json")
+    _, second = await entries(authenticated_client, found)
+    assert "DIN 7991" in second["reason"] and "ISO 10642" in second["reason"], second
+
+
+async def test_a_stated_standard_is_what_is_drawn(authenticated_client):
+    pack = standards({"id": 1, "standard": "ISO 7046-1"}, {"id": 2, "length": 10, "standard": "x"})
+    await apply(authenticated_client, await upload(authenticated_client, pack, "a.json"))
+    one, two = sorted(await catalogue(authenticated_client), key=lambda i: i["spec"]["length"])
+    full = (await authenticated_client.get(f"/api/hardware/{one['id']}")).json()
+    drawn = max(r for r, _ in full["shape"]["solids"][0]["profile"]) * 2
+    assert drawn == full["dimensions"]["head_diameter"]["value"] == 5.5
+    r = await authenticated_client.get(f"/api/hardware/{two['id']}/shape.stl")
+    assert r.status_code == 200 and "head" in r.headers["X-Shape-Estimated"], r.text

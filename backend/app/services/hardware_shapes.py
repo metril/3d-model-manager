@@ -81,7 +81,7 @@ WASHER = {  # ISO 7089: (hole, outside, thickness)
     5: (5.3, 10, 1), 6: (6.4, 12, 1.6), 8: (8.4, 16, 1.6), 10: (10.5, 20, 2), 12: (13, 24, 2.5),
 }  # fmt: skip
 LARGE_WASHER = {  # ISO 7093-1, from M3
-    3: (3.2, 9, 0.8), 4: (4.3, 12, 1), 5: (5.3, 15, 1.2), 6: (6.4, 18, 1.6),
+    3: (3.2, 9, 0.8), 4: (4.3, 12, 1), 5: (5.3, 15, 1), 6: (6.4, 18, 1.6),
     8: (8.4, 24, 2), 10: (10.5, 30, 2.5), 12: (13, 37, 3),
 }  # fmt: skip
 SPRING_WASHER = {  # DIN 127 B: (hole, outside, thickness)
@@ -112,6 +112,40 @@ HEAD_TABLES = {  # standard: (head, table)
 def head_standard(head: str, drive: str | None) -> str | None:
     """The standard a metric screw of this head and drive is made to."""
     return _BY_DRIVE[head].get(drive) if head in _BY_DRIVE else _ONE.get(head)
+
+
+# Another name for a head with the same sizes.
+SAME_HEAD = {"DIN 912": "ISO 4762", "ISO 7380": "ISO 7380-1", "ISO 7046": "ISO 7046-1"}
+# "DIN EN ISO 4762", "ISO4762", "ISO 4762:2004"; a part's number may be one digit.
+_WRITTEN = re.compile(r"\b(?:DIN[\s-]*)??(?:EN[\s-]*)?(ISO|DIN)[\s-]*(\d+(?:-\d(?!\d))?)(?!\d)")
+
+
+def standards(text: str | None) -> list[str]:
+    """The standards a text names, each written the one way."""
+    found = (f"{body} {number}" for body, number in _WRITTEN.findall((text or "").upper()))
+    return list(dict.fromkeys(SAME_HEAD.get(name, name) for name in found))
+
+
+def _against(head: str, drive: str | None, standard: str) -> bool:
+    """Whether the drive says the screw is not made to ``standard``."""
+    if head not in _BY_DRIVE or drive is None or standard == head_standard(head, drive):
+        return False
+    return not (standard == "DIN 7985" and drive in _CROSS)
+
+
+def head_of(head: str, drive: str | None, stated: str | None) -> tuple[str | None, bool]:
+    """Whose sizes a metric screw's head has, and whether ``stated`` (the entry's
+    own standard) says so. One without a table, or one the drive contradicts,
+    leaves the drive's."""
+    usual = head_standard(head, drive)
+    fits = [
+        name
+        for name in standards(stated)
+        if HEAD_TABLES.get(name, ("",))[0] == head and not _against(head, drive, name)
+    ]
+    if not fits:
+        return usual, False
+    return fits[0], True  # the one named first
 
 
 # Thin series are wider with shields or seals ("688ZZ", "MR105-2RS").
@@ -174,9 +208,11 @@ def _corner(across: float, sides: int) -> float:
     return across / 2 / math.cos(math.pi / sides)
 
 
-def _screw(s: dict, d: float) -> list:
+def _screw(s: dict, d: float, stated: str | None = None) -> list:
     thread, head, length, r = s["thread"], s["head"], s["length"], d / 2
     shaft = ((0, -length), (r, -length))
+    standard = head_of(head, s.get("drive"), stated)[0]
+    table = HEAD_TABLES[standard][1] if standard else None
 
     def recess(top: float, key: float, depth: float) -> tuple:
         rs = min(_corner(key, 6), r * 1.3) if head != "set" else min(_corner(key, 6), r * 0.8)
@@ -215,7 +251,7 @@ def _screw(s: dict, d: float) -> list:
         # so the cone still seats flush in a countersink of the sharp diameter.
         dk, k = _row(COUNTERSUNK_SMALL, thread, d) or (1.87 * d, 0.6 * d)
         key = 0.65 * d
-        if s.get("drive") in (*_CROSS, "torx"):
+        if table is COUNTERSUNK_CROSS:
             dk, k = _row(COUNTERSUNK_CROSS, thread, d) or (dk, k)
         else:
             dk, k, key = _row(COUNTERSUNK, thread, d) or (dk, k, key)
@@ -238,8 +274,7 @@ def _screw(s: dict, d: float) -> list:
         rs = min(_corner(key, 6), 0.55 * rk)
         hole = ((rs, k), (rs, 0.45 * k), (0, 0.45 * k))
         return [_lathe(*shaft, (r, 0), (rk, 0), *dome, *hole)]
-    table = PAN_HEAD_ISO if s.get("drive") in (*_CROSS, "torx") else PAN_HEAD
-    dk, k = _row(table, thread, d) or (2 * d, 0.7 * d)
+    dk, k = _row(table or PAN_HEAD, thread, d) or (2 * d, 0.7 * d)
     rk = dk / 2
     dome = ((rk, 0.6 * k), (0.8 * rk, 0.9 * k), (0.5 * rk, k))
     rs = 0.4 * rk
@@ -421,7 +456,7 @@ def _extent(solids: list) -> float:
 
 
 @lru_cache(maxsize=4096)
-def _cached(category: str, spec_json: str) -> Shape | None:
+def _cached(category: str, spec_json: str, standard: str | None) -> Shape | None:
     s: dict[str, Any] = json.loads(spec_json)
     if category == "custom":
         if not s.get("size"):
@@ -433,10 +468,12 @@ def _cached(category: str, spec_json: str) -> Shape | None:
     else:
         if (d := diameter(s["thread"])) is None:
             return None
-        solids = _THREADED[category](s, d)
+        more = (standard,) if category == "screw" else ()
+        solids = _THREADED[category](s, d, *more)
     return Shape(length=_extent(solids), solids=solids, tone=_tone(category, s))
 
 
-def shape(category: str, spec: dict[str, Any]) -> Shape | None:
-    """Cached; treat the answer as read only."""
-    return _cached(category, json.dumps(spec, sort_keys=True))
+def shape(category: str, spec: dict[str, Any], standard: str | None = None) -> Shape | None:
+    """Cached; treat the answer as read only. ``standard``: the one the entry
+    states."""
+    return _cached(category, json.dumps(spec, sort_keys=True), standard)

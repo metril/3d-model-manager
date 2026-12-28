@@ -243,7 +243,7 @@ def shape_of(row: HardwareItem) -> Shape | None:
     """How the row is drawn without a file: by its pack's recipe, else its spec."""
     if row.pack_kind and row.pack_kind.get("shape"):
         return Shape.model_validate(row.pack_kind["shape"])
-    return hardware_shapes.shape(row.category, row.spec)
+    return hardware_shapes.shape(row.category, row.spec, row.standard)
 
 
 def shape_dict(row: HardwareItem) -> dict | None:
@@ -465,7 +465,7 @@ def _maker_inserts(understood: dict) -> list[tuple[dict, str]]:
 def suggestion(one: dict, note: str | None = None) -> HardwareSuggestion:
     """``one``: a built entry that the catalogue need not hold."""
     category, spec = one["category"], one["spec"]
-    drawn = hardware_shapes.shape(category, spec)
+    drawn = hardware_shapes.shape(category, spec, one["standard"])
     return HardwareSuggestion(
         spec=spec,
         name=one["name"],
@@ -473,8 +473,8 @@ def suggestion(one: dict, note: str | None = None) -> HardwareSuggestion:
         shape=drawn,
         seat=hardware_dimensions.seat(category, spec) if drawn else None,
         note=note,
-        dimensions=hardware_dimensions.dimensions(category, spec),
-        holes=(holes := hardware_dimensions.holes(category, spec)),
+        dimensions=hardware_dimensions.dimensions(category, spec, one["standard"]),
+        holes=(holes := hardware_dimensions.holes(category, spec, standard=one["standard"])),
         holes_note=hardware_dimensions.unsourced(category, spec, holes),
     )
 

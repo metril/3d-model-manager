@@ -437,10 +437,10 @@ class Drawn:
     estimated: str | None  # what of it is proportion and no standard
 
 
-async def _drawn(fmt: str, category: str, spec: dict, name: str) -> Drawn:
+async def _drawn(fmt: str, category: str, spec: dict, name: str, standard: str | None) -> Drawn:
     if fmt not in SHAPE_FORMATS:
         raise _missing("such format: step or stl")
-    found = hardware_shapes.shape(category, spec)
+    found = hardware_shapes.shape(category, spec, standard)
     if found is None:
         raise _missing("shape")
     shape = found.model_dump(mode="json")
@@ -455,7 +455,7 @@ async def _drawn(fmt: str, category: str, spec: dict, name: str) -> Drawn:
     except hardware_build.BuildFailed:
         message = "the CAD of this part could not be made: model it from its dimensions"
         raise OpError(status.HTTP_503_SERVICE_UNAVAILABLE, "cad_failed", message) from None
-    estimated = hardware_dimensions.estimated(category, spec)
+    estimated = hardware_dimensions.estimated(category, spec, standard)
     return Drawn(body, f"{_safe(name)} (simplified).{fmt}", estimated)
 
 
@@ -463,11 +463,11 @@ async def shape_file(db: AsyncSession, hardware_id: int, fmt: str) -> Drawn:
     """An entry's drawn shape as a stand-in for people's own CAD."""
     entry = await hardware.get(db, hardware_id, None)
     await db.commit()  # hold no connection while it is made
-    return await _drawn(fmt, entry.category, entry.spec, entry.name)
+    return await _drawn(fmt, entry.category, entry.spec, entry.name, entry.standard)
 
 
 async def spec_file(db: AsyncSession, text: str, fmt: str) -> Drawn:
     """The same of a part that need not be in the catalogue."""
     built = hardware.from_text(text)
     await db.commit()
-    return await _drawn(fmt, built["category"], built["spec"], built["name"])
+    return await _drawn(fmt, built["category"], built["spec"], built["name"], built["standard"])
