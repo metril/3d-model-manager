@@ -18,6 +18,7 @@ interface Orbit {
   target: THREE.Vector3;
   maxDistance: number;
   update: () => void;
+  enableDamping?: boolean;
   addEventListener: (type: "start", fn: () => void) => void;
   removeEventListener: (type: "start", fn: () => void) => void;
 }
@@ -29,9 +30,16 @@ interface Flight {
   ms: number;
 }
 
+/** A view that fits the action, looking the way the camera looks now. */
+type Wanted = GuideCamera | "fit";
+
 function createFlightState() {
   return {
-    wanted: null as GuideCamera | null,
+    wanted: null as Wanted | null,
+    /** Where the last flight left the camera, and in which step. */
+    left: null as { step: string | undefined; position: THREE.Vector3; target: THREE.Vector3 } | null,
+    /** The step whose view the person has taken over. */
+    turned: null as string | null,
     /** When the wait for the new parts to load began. */
     waiting: null as number | null,
     flight: null as Flight | null,
@@ -95,12 +103,31 @@ export function createGuideDriver(
     }
 
     /** `false` until the scene is measured. */
-    function launch(pose: GuideCamera): boolean {
+    function launch(wanted: Wanted): boolean {
       const group = frame.current;
       const current = model;
       const { camera, controls: ctl, size } = get();
       if (!group || !ctl || !current.box || size.height < 2) return false;
       group.updateWorldMatrix(true, false);
+      // A drag still coasting would carry on after the flight, and read as the
+      // person turning the view: it ends here.
+      const orbit = ctl as unknown as Orbit;
+      const damped = orbit.enableDamping;
+      orbit.enableDamping = false;
+      orbit.update();
+      orbit.enableDamping = damped;
+      let pose: GuideCamera;
+      if (wanted === "fit") {
+        const now = currentPose();
+        const { direction, up } = worldToPose(
+          now.target.clone().addScaledVector(now.direction, now.distance),
+          now.target,
+          now.up,
+          group.matrixWorld,
+        );
+        // Looking down the world's up, only the screen's says which way round.
+        pose = { direction, up: Math.abs(direction[2]) > 0.999 ? up : [0, 0, 1] };
+      } else pose = wanted;
       // Without a guide action: the assembled box, back from Y-up.
       const { shift, box: all } = current;
       const box =
@@ -141,6 +168,8 @@ export function createGuideDriver(
       if (t < 1) camera.up.lerpVectors(from.up, to.up, k).normalize();
       else camera.up.copy(to.up);
       place(state.target, state.direction, from.distance + (to.distance - from.distance) * k);
+      const orbit = get().controls as unknown as Orbit;
+      state.left = { step: stepId(), position: camera.position.clone(), target: orbit.target.clone() };
       if (t >= 1) state.flight = null;
     }
 
@@ -151,6 +180,23 @@ export function createGuideDriver(
       playback.setCameraOwned(false);
       get().camera.up.set(0, 1, 0);
     }
+
+  function stepId(): string | undefined {
+    const { actionId } = playback.getSnapshot();
+    return model.guide?.actions.find((a) => a.action.id === actionId)?.step.id;
+  }
+
+  /** The camera is no longer where the guide put it. */
+  function moved(): boolean {
+    const { left } = state;
+    const { camera, controls } = get();
+    if (!left || !controls) return false;
+    const slack = 1e-3 * left.position.distanceTo(left.target);
+    return (
+      camera.position.distanceTo(left.position) > slack ||
+      (controls as unknown as Orbit).target.distanceTo(left.target) > slack
+    );
+  }
 
   /** A part being fitted has not loaded yet: don't play it unseen. */
   function loading(now: number): boolean {
@@ -183,15 +229,26 @@ export function createGuideDriver(
   return {
     camera,
     release,
+    /** Leaving the guide: the next visit frames afresh. */
+    leave() {
+      state.left = null;
+      state.turned = null;
+      release();
+    },
     apply,
     update(next: AssemblySceneModel, fit: { refresh: () => unknown }) {
       model = next;
       bounds = fit;
     },
-    /** A new run of an action: to its camera, if it has one. */
+    /** A new run of an action: to its camera, or a fit of what it shows. A view
+     * the person has turned is left alone until the step changes. */
     restart() {
+      const step = stepId();
+      if (state.left && state.left.step !== step) state.left = state.turned = null;
+      else if (step && moved()) state.turned = step;
+      if (state.turned !== step) state.turned = null;
       state.flight = null;
-      state.wanted = model.guide?.camera ?? null;
+      state.wanted = model.guide?.camera ?? (state.turned ? null : "fit");
       get().invalidate();
     },
     frame() {
@@ -204,7 +261,9 @@ export function createGuideDriver(
         // The camera arrives first, then the parts move.
         if (state.wanted || state.flight || loading(now)) playback.hold();
         else playback.tick(now, current.duration);
-        apply();
+        // A tick can move on to the next action, whose motions come with the
+        // next render: these would put the fitted part back.
+        if (current.run === playback.getSnapshot().run) apply();
       }
       if ((current && playback.getSnapshot().playing) || state.flight) get().invalidate();
     },

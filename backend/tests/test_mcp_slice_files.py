@@ -64,7 +64,13 @@ async def _count(db, table) -> int:
 
 async def test_each_scope_lists_its_own_tools(app, person):  # noqa: F811
     expected = {
-        "inventory": {"list_spools", "save_spool", "list_materials", "create_material"},
+        "inventory": {
+            "list_spools",
+            "save_spool",
+            "list_materials",
+            "create_material",
+            "add_hardware",
+        },
         "slice": {"start_slice", "get_slice", "cancel_slice", "compare_slices", "list_recipes"},
         "files": {"move_files", "copy_file", "set_cover", "create_category"},
     }
@@ -72,7 +78,7 @@ async def test_each_scope_lists_its_own_tools(app, person):  # noqa: F811
         _, h = await person(scopes=["library", scope])
         async with connect(app, h) as client:
             names = {t.name for t in (await client.list_tools()).tools}
-        assert len(names) == 17 + len(tools) and tools <= names
+        assert len(names) == 20 + len(tools) and tools <= names
 
 
 async def test_slice_limits_hold_against_parallel_calls(app, rest, person, db_session, held):  # noqa: F811

@@ -163,7 +163,7 @@ async def test_an_existing_connection_gains_no_area(app, make_flow, mcp_url):
     assert r.status_code == 200 and r.json()["scope"] == "library"
     async with connect(app, {"Authorization": f"Bearer {r.json()['access_token']}"}) as client:
         names = {t.name for t in (await client.list_tools()).tools}
-    assert names == READ_TOOLS | set(WRITE_TOOLS) and len(names) == 17
+    assert names == READ_TOOLS | set(WRITE_TOOLS) and len(names) == 20
 
 
 async def test_keys_and_connections_share_the_limits_and_name_the_tool(

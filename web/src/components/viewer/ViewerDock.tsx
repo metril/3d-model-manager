@@ -42,7 +42,10 @@ export function ViewerDock({
   onQuickColor,
   morePanel,
   showColors = true,
+  compact = false,
 }: {
+  /** Only the More button. */
+  compact?: boolean;
   tools: ViewerToolsState;
   onToolsChange: (patch: Partial<ViewerToolsState>) => void;
   checkedList: number[];
@@ -60,6 +63,17 @@ export function ViewerDock({
     string
   >;
   const handleGridToggle = () => onToolsChange({ grid: !tools.grid });
+
+  if (compact) {
+    return (
+      <div
+        className="pointer-events-auto flex rounded-full border border-border bg-card/95 p-1 shadow-lg backdrop-blur-sm"
+        onKeyDown={(event) => event.stopPropagation()}
+      >
+        {morePanel}
+      </div>
+    );
+  }
 
   return (
     // Local `TooltipProvider` (mirrors `BackgroundSwatches`) keeps this

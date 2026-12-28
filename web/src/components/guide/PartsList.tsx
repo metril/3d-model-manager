@@ -2,10 +2,10 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { useTranslation } from "react-i18next";
 
 import { useGuideProgress, useGuideTick } from "@/api/guides";
-import type { GuideOut, GuideTickKind } from "@/api/types";
-import { partComponents, stepsUsing } from "@/components/guide/guideParts";
+import type { GuideOutline, GuideTickKind } from "@/api/types";
+import { partComponents, showInScroller, stepsUsing } from "@/components/guide/guideParts";
 import { Checkbox } from "@/components/ui/checkbox";
-import { useViewerState } from "@/components/model-detail/dock/viewerState";
+import { useGuideState } from "@/components/model-detail/dock/viewerState";
 import { cn } from "@/lib/utils";
 
 /** Header and rows share it. */
@@ -20,13 +20,12 @@ interface Row {
 
 /** Printed parts, bought items and tools, ticked as gathered. A printed part
  * lights up in 3D and lists its steps; a part picked in 3D lights up its row. */
-export function PartsList({ guide, onStep }: { guide: GuideOut; onStep: (stepId: string) => void }) {
+export function PartsList({ guide, onStep }: { guide: GuideOutline; onStep: (stepId: string) => void }) {
   const { t } = useTranslation();
-  const { assembly, playback } = useViewerState();
+  const { components, playback } = useGuideState();
   const progress = useGuideProgress(guide.revision_id);
   const tick = useGuideTick(guide.revision_id);
   const { selected } = useSyncExternalStore(playback.subscribe, playback.getSnapshot);
-  const components = assembly?.doc.components ?? [];
   const [pickedId, setPickedId] = useState<string | null>(null);
   const matches = guide.parts.filter((p) => partComponents(p, components).some((id) => selected.includes(id)));
   // Keeps the chosen row when two parts share a component, and shows one
@@ -39,7 +38,7 @@ export function PartsList({ guide, onStep }: { guide: GuideOut; onStep: (stepId:
 
   const openRow = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    openRow.current?.scrollIntoView?.({ block: "nearest" });
+    if (openRow.current) showInScroller(openRow.current);
   }, [open?.id]);
 
   function choose(id: string) {

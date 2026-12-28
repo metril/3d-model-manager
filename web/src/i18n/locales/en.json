@@ -5471,6 +5471,8 @@
     "billOfMaterials": "Bill of materials"
   },
   "guidePage": {
+    "loading": "Loading",
+    "loadMore": "Load more",
     "open": "Open guide",
     "back": "Model",
     "none": "No assembly guide yet.",

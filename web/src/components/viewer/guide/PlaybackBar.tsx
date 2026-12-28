@@ -1,5 +1,5 @@
-import { useEffect, useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
-import { ChevronLeftIcon, ChevronRightIcon, PauseIcon, PlayIcon, RotateCcwIcon, XIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
+import { ChevronLeftIcon, ChevronRightIcon, LoaderCircleIcon, PauseIcon, PlayIcon, RotateCcwIcon, XIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
@@ -23,9 +23,16 @@ export function PlaybackBar({
   editor?: boolean;
 }) {
   const { t } = useTranslation();
-  const { actionId, playing } = useSyncExternalStore(playback.subscribe, playback.getSnapshot);
-  const current = actions.find((a) => a.action.id === actionId);
-  const inStep = current ? actions.filter((a) => a.step === current.step) : [];
+  const { actionId, playing, loadFailed } = useSyncExternalStore(playback.subscribe, playback.getSnapshot);
+  const positions = useMemo(() => new Map(actions.map((a, i) => [a.action.id, i])), [actions]);
+  const current = actions[positions.get(actionId ?? "") ?? -1];
+  const inStep = useMemo(() => {
+    if (!current) return [];
+    const from = current.index - current.inStep;
+    let to = current.index + 1;
+    while (actions[to]?.step === current.step) to++;
+    return actions.slice(from, to);
+  }, [actions, current]);
   const at = current?.inStep ?? 0;
   const track = useRef<HTMLDivElement>(null);
 
@@ -127,7 +134,18 @@ export function PlaybackBar({
         ))}
       </div>
       <span className={cn("text-center tabular-nums", large ? "w-20" : "w-24")} aria-live="polite">
-        {t("viewer.guide.action", { n: at + 1, total: inStep.length })}
+        {current.pending && loadFailed ? (
+          <button type="button" className="min-h-7 text-destructive underline" onClick={playback.retryLoad}>
+            {t("common.retry")}
+          </button>
+        ) : (
+          <>
+            {current.pending && (
+              <LoaderCircleIcon role="status" aria-label={t("guidePage.loading")} className="mr-1 inline size-3 animate-spin" />
+            )}
+            {t("viewer.guide.action", { n: at + 1, total: inStep.length })}
+          </>
+        )}
       </span>
       {!large && !editor && button(t("viewer.guide.close"), <XIcon />, playback.stop)}
     </div>

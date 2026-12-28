@@ -55,7 +55,8 @@ def inlined(schema: type[BaseModel]) -> dict:
             return node
         if ref := node.get("$ref"):
             node = {**defs[ref.rsplit("/", 1)[1]], **{k: v for k, v in node.items() if k != "$ref"}}
-        return {k: expand(v) for k, v in node.items()}
+        # A union's mapping would point into the dropped $defs.
+        return {k: expand(v) for k, v in node.items() if k != "discriminator"}
 
     return expand(root)
 

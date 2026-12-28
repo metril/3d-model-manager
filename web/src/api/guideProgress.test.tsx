@@ -38,3 +38,25 @@ it("clears everything on start over, and restores it on failure", async () => {
   await act(async () => refuse(new ApiError(500, "no")));
   await waitFor(() => expect(result.current.progress.data?.part).toEqual(["a"]));
 });
+
+it("sends a tick and its undo in order, and keeps the undo on screen", async () => {
+  vi.spyOn(api, "get").mockResolvedValue(NO_PROGRESS);
+  const sent: boolean[] = [];
+  const answer: (() => void)[] = [];
+  vi.spyOn(api, "put").mockImplementation((_url, body) => {
+    sent.push((body as { done: boolean }).done);
+    return new Promise((resolve) => answer.push(() => resolve(NO_PROGRESS)));
+  });
+  const { result } = setup();
+  await waitFor(() => expect(result.current.progress.data).toBeDefined());
+  act(() => result.current.tick.mutate({ kind: "step", id: "s", done: true }));
+  act(() => result.current.tick.mutate({ kind: "step", id: "s", done: false }));
+  await waitFor(() => expect(sent).toEqual([true]));
+  await act(async () => answer[0]());
+  await waitFor(() => expect(sent).toEqual([true, false]));
+  expect(result.current.progress.data?.step).toEqual([]);
+  // Only the last one refetches.
+  expect(api.get).toHaveBeenCalledTimes(1);
+  await act(async () => answer[1]());
+  await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2));
+});

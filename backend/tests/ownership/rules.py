@@ -20,6 +20,7 @@ POST /api/trash/restore
 POST /api/trash/purge
 POST /api/models/{model_id}/revisions
 PUT /api/files/{file_id}/design-source
+PUT /api/revisions/{revision_id}/guide
 DELETE /api/files/{file_id}
 PATCH /api/files/{file_id}
 POST /api/files/{file_id}/slice
@@ -112,9 +113,11 @@ POST /api/ext/v2/library/models/{model_id}/versions
 PUT /api/ext/v2/library/versions/{version_id}/files
 PUT /api/ext/v2/library/files/{file_id}/design-source
 PUT /api/ext/v2/library/versions/{version_id}/assembly
+PUT /api/ext/v2/library/versions/{version_id}/guide
 MCP update_model
 MCP create_version
 MCP set_assembly
+MCP set_assembly_guide
 MCP set_design_source
 MCP save_spool
 MCP move_files
@@ -128,6 +131,8 @@ MCP restore_version
 # Shared lists: anyone with the permission adds, only admins change or delete.
 SHARED_ADMIN = """
 PATCH /api/suppliers/{supplier_id}
+PATCH /api/hardware/{hardware_id}
+DELETE /api/hardware/{hardware_id}
 DELETE /api/suppliers/{supplier_id}
 PATCH /api/storage-locations/{location_id}
 DELETE /api/storage-locations/{location_id}
@@ -150,6 +155,9 @@ POST /api/notes
 POST /api/tags
 POST /api/categories
 POST /api/materials
+POST /api/hardware
+POST /api/ext/v2/library/hardware
+MCP add_hardware
 POST /api/suppliers
 POST /api/storage-locations
 POST /api/storage-locations/{location_id}/sensors
@@ -201,6 +209,8 @@ MCP list_tags
 MCP get_parts
 MCP get_assembly
 MCP get_assembly_image
+MCP get_assembly_guide
+MCP find_hardware
 MCP get_design_source
 MCP get_upload_instructions
 MCP get_download_url

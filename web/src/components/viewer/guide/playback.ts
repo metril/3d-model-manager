@@ -41,9 +41,13 @@ export interface PlaybackSnapshot {
   run: number;
   /** Shown instead of the saved guide (editor preview). */
   draft: GuideOut | null;
+  /** The movements of the guide failed to load. */
+  loadFailed: boolean;
 }
 
-const IDLE: PlaybackSnapshot = { actionId: null, playing: false, speed: 1, selected: [], run: 0, draft: null };
+const IDLE: PlaybackSnapshot = { actionId: null, playing: false, speed: 1, selected: [], run: 0, draft: null, loadFailed: false };
+
+const HOLD_S = 1.5;
 
 export function prefersReducedMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -55,8 +59,12 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
   let snapshot = IDLE;
   let progress = 0;
   let last: number | null = null;
+  /** Seconds an action's end has been held (reduced motion). */
+  let held = 0;
   let onShow: (() => void) | null = null;
   let actions: FlatAction[] = [];
+  let positions = new Map<string, number>();
+  let retry: (() => void) | null = null;
   const listeners = new Set<() => void>();
   const progressListeners = new Set<(progress: number) => void>();
 
@@ -74,25 +82,29 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
     progressListeners.forEach((fn) => fn(progress));
   }
 
-  /** Runs from the current progress; reduced motion jumps to the end. */
+  /** Runs from the current progress. Reduced motion jumps to the action's end,
+   * which `tick` holds before going on. */
   function run(patch: Partial<PlaybackSnapshot> = {}) {
     const jump = reduced();
     if (jump) move(1);
     last = null;
-    update({ ...patch, playing: !jump });
+    held = 0;
+    update({ ...patch, playing: true });
   }
 
-  /** The actions of the step the current one is in. */
-  function inStep(): FlatAction[] {
-    const step = actions.find((a) => a.action.id === snapshot.actionId)?.step;
-    return step ? actions.filter((a) => a.step === step) : [];
-  }
+  const position = () => positions.get(snapshot.actionId ?? "") ?? -1;
 
   /** The next one in the same step. */
   function following(): string | undefined {
-    const step = inStep();
-    const at = step.findIndex((a) => a.action.id === snapshot.actionId);
-    return step[at + 1]?.action.id;
+    const at = position();
+    const next = actions[at + 1];
+    return at >= 0 && next?.step === actions[at].step ? next.action.id : undefined;
+  }
+
+  /** The first one of the current step. */
+  function first(): string | undefined {
+    const at = position();
+    return at >= 0 ? actions[at - actions[at].inStep].action.id : undefined;
   }
 
   const playback = {
@@ -124,7 +136,14 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
     /** The order playing runs through. */
     setActions(next: FlatAction[]) {
       actions = next;
+      positions = new Map(next.map((a, i) => [a.action.id, i]));
     },
+    /** Set while loading the movements has failed. */
+    setRetry(fn: (() => void) | null) {
+      retry = fn;
+      update({ loadFailed: fn !== null });
+    },
+    retryLoad: () => retry?.(),
     /** Called by every `show`, `replay` and part selection. */
     setOnShow(fn: (() => void) | null) {
       onShow = fn;
@@ -145,7 +164,7 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
     play() {
       if (snapshot.actionId === null) return;
       if (progress < 1) return run();
-      playback.show(following() ?? inStep()[0]?.action.id ?? snapshot.actionId);
+      playback.show(following() ?? first() ?? snapshot.actionId);
     },
     pause: () => update({ playing: false }),
     seek(to: number) {
@@ -162,8 +181,15 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
       // The first frame only starts the clock. A stall moves 0.25 s at most.
       const dt = last === null ? 0 : Math.min(0.25, Math.max(0, now - last) / 1000);
       last = now;
-      move(clamp(progress + (dt * snapshot.speed) / duration));
-      if (progress < 1) return;
+      if (reduced()) {
+        move(1);
+        held += dt;
+        // Asked here, not on show: the first one may still be fetching the guide.
+        if (held < HOLD_S && following()) return;
+      } else {
+        move(clamp(progress + (dt * snapshot.speed) / duration));
+        if (progress < 1) return;
+      }
       const next = following();
       if (next) playback.show(next);
       else update({ playing: false });

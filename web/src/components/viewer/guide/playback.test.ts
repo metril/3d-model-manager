@@ -44,11 +44,20 @@ it("pauses, seeks and resumes without restarting", () => {
   expect(playback.getSnapshot()).toMatchObject({ actionId: null, playing: false });
 });
 
-it("jumps to the end with reduced motion", () => {
+it("steps through the step with reduced motion, holding each end", () => {
   const playback = createGuidePlayback(() => true);
+  playback.setActions(flattenGuide(guide([action("a"), action("b")], [action("c")])));
   playback.show("a");
   expect(playback.getProgress()).toBe(1);
-  expect(playback.getSnapshot().playing).toBe(false);
+  expect(playback.getSnapshot().playing).toBe(true);
+  for (let t = 0; t <= 1400; t += 200) playback.tick(t, 1);
+  expect(playback.getSnapshot().actionId).toBe("a");
+  playback.tick(1600, 1);
+  expect(playback.getSnapshot().actionId).toBe("b");
+  // The step's last action is not held.
+  playback.tick(1800, 1);
+  expect(playback.getSnapshot()).toMatchObject({ actionId: "b", playing: false });
+  expect(playback.getProgress()).toBe(1);
 });
 
 it("plays on to the end of the step, then starts the step again", () => {

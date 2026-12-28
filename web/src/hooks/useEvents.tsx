@@ -11,7 +11,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { api } from "@/api/client";
-import { progressKey } from "@/api/guides";
+import { outlineKey, progressKey, warningsKey } from "@/api/guides";
 import type { AppEvent } from "@/api/types";
 import i18n from "@/i18n";
 import { goToModel } from "@/components/orcaslicer/orcaslicerNav";
@@ -137,9 +137,15 @@ export function EventsProvider({ children }: { children: ReactNode }) {
 
         // Ticks made on another device. While ours are still saving, their own
         // settling refetches.
-        if (parsed.type === "guide.progress") {
+        if (parsed.type === "guide_progress.updated") {
           const key = progressKey(parsed.revision_id);
           if (!queryClient.isMutating({ mutationKey: key })) void queryClient.invalidateQueries({ queryKey: key });
+          return;
+        }
+
+        if (parsed.type === "guide.warnings_counted") {
+          void queryClient.invalidateQueries({ queryKey: outlineKey(parsed.revision_id) });
+          void queryClient.resetQueries({ queryKey: warningsKey(parsed.revision_id) });
           return;
         }
 

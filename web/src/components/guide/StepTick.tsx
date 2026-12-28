@@ -1,19 +1,25 @@
 import { useTranslation } from "react-i18next";
 
-import { useGuideProgress, useGuideTick } from "@/api/guides";
-import type { GuideStep } from "@/api/types";
 import { Checkbox } from "@/components/ui/checkbox";
 
-export function StepTick({ revisionId, step }: { revisionId: number; step: GuideStep }) {
+export function StepTick({
+  title,
+  checked,
+  disabled,
+  onChange,
+}: {
+  title: string;
+  checked: boolean;
+  disabled: boolean;
+  onChange: (done: boolean) => void;
+}) {
   const { t } = useTranslation();
-  const progress = useGuideProgress(revisionId);
-  const tick = useGuideTick(revisionId);
   return (
     <Checkbox
-      aria-label={t("guidePage.stepDone", { name: step.title })}
-      checked={progress.data?.step.includes(step.id) ?? false}
-      disabled={!progress.data}
-      onCheckedChange={(done) => tick.mutate({ kind: "step", id: step.id, done: done === true })}
+      aria-label={t("guidePage.stepDone", { name: title })}
+      checked={checked}
+      disabled={disabled}
+      onCheckedChange={(done) => onChange(done === true)}
     />
   );
 }

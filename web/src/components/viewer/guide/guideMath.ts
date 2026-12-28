@@ -7,13 +7,23 @@
  * no action names is there from the start, as "fitted". At an action, named
  * placements are "new", earlier ones "fitted", later ones "hidden".
  */
-import type { GuideAction, GuideOut, GuideSection, GuideStep, GuideVector } from "@/api/types";
+import type {
+  GuideAction,
+  GuideMotionAction,
+  GuideOut,
+  GuideOutline,
+  GuideSection,
+  GuideStep,
+  GuideVector,
+} from "@/api/types";
 import { toYUp, unionBoxes, type Box, type Instance } from "@/components/viewer/assembly/assemblyMath";
 
 export interface FlatAction {
   action: GuideAction;
-  section: GuideSection;
-  step: GuideStep;
+  section: Pick<GuideSection, "id" | "title">;
+  step: Pick<GuideStep, "id" | "title">;
+  /** Its motion page isn't in yet. */
+  pending?: boolean;
   /** Position in the whole guide. */
   index: number;
   /** Position in its step. */
@@ -55,37 +65,100 @@ export function flattenGuide(guide: Pick<GuideOut, "sections"> | null | undefine
   return out;
 }
 
-export function actionFrame(components: GuideComponent[], actions: FlatAction[], index: number): ActionFrame {
-  // "fitted" until some action names the placement.
-  const frame: ActionFrame = new Map(
-    components.map((c) => [c.id, Array.from({ length: c.placements?.length || 1 }, () => ({ phase: "fitted", path: HOME }))]),
-  );
-  const named = new Set<PlacementMotion>();
+/** An outline's actions in order, with the movements loaded so far. One whose
+ * page isn't in names nothing, except that a step's first such action adds what
+ * its step names, so those still hide until their turn. */
+export function flattenOutline(
+  outline: Pick<GuideOutline, "sections"> | null | undefined,
+  motion: ReadonlyMap<string, GuideMotionAction>,
+): FlatAction[] {
+  const out: FlatAction[] = [];
+  for (const section of outline?.sections ?? []) {
+    for (const step of section.steps) {
+      let named = false;
+      step.actions.forEach((id, inStep) => {
+        const loaded = motion.get(id);
+        let adds = loaded?.adds ?? [];
+        if (!loaded && !named) {
+          named = true;
+          adds = Object.entries(step.components).map(([component, placements]) => ({ component, placements }));
+        }
+        const action = { id, text: "", adds, moves: loaded?.moves ?? [], camera: loaded?.camera };
+        out.push({ action, section, step, index: out.length, inStep, pending: !loaded });
+      });
+    }
+  }
+  return out;
+}
 
-  actions.forEach(({ action }, i) => {
+/** When one placement appears and how it has moved, by action position. */
+interface SlotIndex {
+  /** The actions naming it, ascending. */
+  named: number[];
+  /** Those that move it, ascending. */
+  moves: { at: number; path: GuideVector[] }[];
+}
+
+type GuideIndex = Map<string, (SlotIndex | undefined)[]>;
+
+const indexes = new WeakMap<FlatAction[], { components: GuideComponent[]; index: GuideIndex }>();
+
+/** Built once per guide and assembly, so showing an action replays nothing. */
+function guideIndex(components: GuideComponent[], actions: FlatAction[]): GuideIndex {
+  const cached = indexes.get(actions);
+  if (cached?.components === components) return cached.index;
+  const index: GuideIndex = new Map(
+    components.map((c) => [c.id, new Array<SlotIndex | undefined>(c.placements?.length || 1).fill(undefined)]),
+  );
+  actions.forEach(({ action }, at) => {
     // Adds first, so a move of the same placement decides its path.
     for (const ref of [...action.adds, ...action.moves]) {
-      const slots = frame.get(ref.component);
+      const slots = index.get(ref.component);
       if (!slots) continue;
       const path = "path" in ref ? (ref as { path: GuideVector[] }).path : undefined;
       for (const p of ref.placements ?? slots.keys()) {
-        const slot = slots[p];
-        if (!slot) continue;
-        const first = !named.has(slot);
-        named.add(slot);
-        if (i < index) {
-          slot.phase = "fitted";
-          if (path?.length) slot.path = [path[path.length - 1]];
-        } else if (i === index) {
-          slot.phase = "new";
-          if (path?.length) slot.path = path;
-        } else if (first) {
-          slot.phase = "hidden";
-        }
+        if (p < 0 || p >= slots.length) continue;
+        const slot = (slots[p] ??= { named: [], moves: [] });
+        if (slot.named.at(-1) !== at) slot.named.push(at);
+        if (!path?.length) continue;
+        if (slot.moves.at(-1)?.at === at) slot.moves.pop();
+        slot.moves.push({ at, path });
       }
     }
   });
-  return frame;
+  indexes.set(actions, { components, index });
+  return index;
+}
+
+/** How many of the ascending `list` come before `at`. */
+function before<T>(list: T[], at: number, position: (item: T) => number): number {
+  let low = 0;
+  let high = list.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (position(list[middle]) < at) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+export function actionFrame(components: GuideComponent[], actions: FlatAction[], index: number): ActionFrame {
+  return new Map(
+    [...guideIndex(components, actions)].map(([id, slots]) => [
+      id,
+      slots.map((slot): PlacementMotion => {
+        // "fitted" when no action names the placement.
+        if (!slot) return { phase: "fitted", path: HOME };
+        if (slot.named[0] > index) return { phase: "hidden", path: HOME };
+        const now = slot.named[before(slot.named, index, (n) => n)] === index;
+        const moved = before(slot.moves, index, (m) => m.at);
+        const move = slot.moves[moved];
+        const last = slot.moves[moved - 1];
+        const rest = last ? [last.path[last.path.length - 1]] : HOME;
+        return now ? { phase: "new", path: move?.at === index ? move.path : rest } : { phase: "fitted", path: rest };
+      }),
+    ]),
+  );
 }
 
 export function easeInOut(t: number): number {
