@@ -61,6 +61,7 @@ from app.api import (
     ext_library,
     ext_library_assemblies,
     ext_library_guides,
+    ext_library_hardware,
     ext_v2,
     external_links,
     features,
@@ -68,6 +69,7 @@ from app.api import (
     finance,
     guides,
     hardware,
+    hardware_import,
     hardware_stock,
     home_assistant,
     housekeeping,
@@ -133,6 +135,8 @@ api_router.include_router(ext.router)
 api_router.include_router(ext_v2.router)
 api_router.include_router(ext_library.router)
 api_router.include_router(ext_library_assemblies.router)
+# before the guides' ``/hardware/{hardware_id}``
+api_router.include_router(ext_library_hardware.router)
 api_router.include_router(ext_library_guides.router)
 api_router.include_router(events.router)
 api_router.include_router(slicer.router)
@@ -167,6 +171,7 @@ protected_router.include_router(blobs.router)
 protected_router.include_router(revisions.router)
 protected_router.include_router(assemblies.router)
 protected_router.include_router(guides.router)
+protected_router.include_router(hardware_import.router)  # before /hardware/{id}
 protected_router.include_router(hardware.router)
 protected_router.include_router(hardware_stock.router)
 protected_router.include_router(files.router)

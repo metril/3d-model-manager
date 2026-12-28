@@ -20,6 +20,9 @@ from app.config import Settings
 from app.models import (
     HardwareFile,
     HardwareItem,
+    HardwarePack,
+    HardwarePackEntry,
+    HardwarePackFile,
     HardwareSource,
     HardwareStock,
     Model,
@@ -43,6 +46,8 @@ from app.schemas.hardware import (
     HardwareSourceIn,
     HardwareSourceOut,
     HardwareSuggestion,
+    PackRef,
+    Shape,
     Spec,
 )
 from app.services import events, hardware_search, hardware_shapes, hardware_typed, layout
@@ -187,9 +192,16 @@ def build_spec(spec: dict) -> dict[str, Any]:
 # -- search ---------------------------------------------------------------
 
 
+def shape_of(row: HardwareItem) -> Shape | None:
+    """How the row is drawn without a file: by its pack's recipe, else its spec."""
+    if row.pack_kind and row.pack_kind.get("shape"):
+        return Shape.model_validate(row.pack_kind["shape"])
+    return hardware_shapes.shape(row.category, row.spec)
+
+
 def shape_dict(row: HardwareItem) -> dict | None:
     """The row's drawn form, as ``pipeline.hardware_mesh`` takes it."""
-    shape = hardware_shapes.shape(row.category, row.spec)
+    shape = shape_of(row)
     return None if shape is None else shape.model_dump(mode="json")
 
 
@@ -239,10 +251,10 @@ def out(
     files: list[HardwareFileOut] | None = None,
 ) -> HardwareOut:
     """``viewer``: ``(user id, is admin)``."""
-    computed = ("shape", "cad", "files", "can_edit", "sources")
+    computed = ("shape", "cad", "files", "packs", "can_edit", "sources")
     fields = [f for f in HardwareOut.model_fields if f not in computed]
     found = HardwareOut(**{f: getattr(row, f) for f in fields})
-    found.shape = hardware_shapes.shape(row.category, row.spec)
+    found.shape = shape_of(row)
     found.cad = _cad(row, row, viewer, names or {})
     for source in row.sources:
         entry = source_out(source)
@@ -261,12 +273,14 @@ async def listed(
         return []
     files: dict[int, list[HardwareFileOut]] = {}
     stmt = (
-        select(HardwareFile)
+        select(HardwareFile, HardwarePackFile.licenses)
+        .outerjoin(HardwarePackFile, HardwarePackFile.file_id == HardwareFile.id)
         .where(_in(HardwareFile.hardware_id, [r.id for r in rows]))
         .order_by(func.lower(HardwareFile.name), HardwareFile.id)
     )
-    for f in await db.scalars(stmt):
+    for f, licenses in await db.execute(stmt):
         entry = HardwareFileOut.model_validate(f, from_attributes=True)
+        entry.licenses = licenses
         files.setdefault(f.hardware_id, []).append(entry)
     holders = [*rows, *(s for r in rows for s in r.sources)]
     ids = {h.cad_by_user_id for h in holders if h.cad_by_user_id is not None}
@@ -274,7 +288,39 @@ async def listed(
     if ids:
         stmt = select(User.id, User.username).where(_in(User.id, ids))
         names = dict((await db.execute(stmt)).all())
-    return [out(r, viewer, names, files.get(r.id)) for r in rows]
+    packs = await _packs(db, [r.id for r in rows])
+    found = [out(r, viewer, names, files.get(r.id)) for r in rows]
+    for one in found:
+        one.packs = packs.get(one.id, [])
+    return found
+
+
+async def _packs(db: AsyncSession, ids: list[int]) -> dict[int, list[PackRef]]:
+    stmt = (
+        select(HardwarePackEntry, HardwarePack.descriptor)
+        .outerjoin(HardwarePack, HardwarePack.name == HardwarePackEntry.pack)
+        .where(_in(HardwarePackEntry.hardware_id, ids))
+        .order_by(HardwarePackEntry.id)
+    )
+    out_: dict[int, list[PackRef]] = {}
+    for row, meta in await db.execute(stmt):
+        meta = meta or {}
+        text = lambda k: meta.get(k) if isinstance(meta.get(k), str) else None  # noqa: B023,E731
+        listed_ = lambda k: meta.get(k) if isinstance(meta.get(k), list) else None  # noqa: B023,E731
+        out_.setdefault(row.hardware_id, []).append(
+            PackRef(
+                name=row.pack,
+                title=text("title"),
+                version=row.version,
+                source_id=row.source_id,
+                licenses=row.licenses or listed_("licenses"),
+                sources=row.sources or listed_("sources"),
+                contributors=listed_("contributors"),
+                homepage=text("homepage"),
+                extra=row.extra or None,
+            )
+        )
+    return out_
 
 
 async def get(db: AsyncSession, hardware_id: int, viewer: tuple[int, bool] | None) -> HardwareOut:
@@ -479,6 +525,9 @@ def short(item: HardwareOut) -> dict[str, Any]:
         out["cad"] = item.cad.state
     if item.files:
         out["files"] = [f.model_dump(exclude_none=True) for f in item.files]
+    if item.packs:
+        keys = {"name", "version", "licenses", "source_id"}
+        out["packs"] = [p.model_dump(include=keys, exclude_none=True) for p in item.packs]
     if item.cad and item.cad.state == "ready":
         out["pose_sure"] = item.cad.pose_sure
     return out
@@ -651,8 +700,9 @@ async def update(
     row = await _locked(db, hardware_id)
     _require_own(row, viewer)
     data = patch.model_dump(exclude_unset=True, exclude={"spec"})
-    if patch.spec is not None:
-        data |= build(patch.spec)
+    if patch.spec is not None and build(patch.spec)["spec"] != row.spec:
+        # Sent back unchanged, an entry keeps the identity and name its pack gave it.
+        data |= build(patch.spec) | {"pack_kind": None}
         other = await _by_key(db, data["key"])
         if other is not None and other.id != row.id:
             raise _taken()
@@ -664,7 +714,7 @@ async def update(
                 "someone else's guide or stock uses this entry, so what it is cannot change; "
                 "add the other part as its own entry",
             )
-    elif "spec" in patch.model_fields_set:
+    elif patch.spec is None and "spec" in patch.model_fields_set:
         raise ValidationOpError("invalid", [(("spec",), "cannot be empty: leave it out")])
     for field, value in data.items():
         setattr(row, field, value)

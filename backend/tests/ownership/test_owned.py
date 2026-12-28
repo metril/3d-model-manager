@@ -19,6 +19,8 @@ from sqlalchemy import text
 from app.models import (
     Base,
     FollowedCollection,
+    HardwareImport,
+    HardwareMapping,
     Import,
     Job,
     PendingImport,
@@ -1263,6 +1265,48 @@ simple(
     lambda s: f"/api/hardware/{s.hardware_id}/sources/{s.id}",
 )
 
+# -- hardware imports: private to who made them -----------------------------------
+
+
+async def _import(w, state: str) -> int:
+    row = HardwareImport(
+        user_id=w.owner.id, state=state, filename="l.txt", columns={}, total=0, done=0
+    )
+    return (await w.add(row)).id
+
+
+def _on_import(method: str, action: str, state: str, body: dict | None = None) -> None:
+    async def build(w):
+        url = f"/api/hardware/imports/{await _import(w, state)}{action}"
+        return method, url, {} if body is None else {"json": body}
+
+    case(f"{method} /api/hardware/imports/{{import_id}}{action}", refused=(404,))(build)
+    if action in ("", "/undo"):
+        return
+
+    async def lib(w):
+        verb, url, kw = await build(w)
+        headers = await w.key("library", "inventory")
+        return verb, url.replace("/api/", "/api/ext/v2/library/", 1), {**kw, "headers": headers}
+
+    route = f"{method} /api/ext/v2/library/hardware/imports/{{import_id}}{action}"
+    case(route, refused=(404,))(lib)
+
+
+_on_import("PUT", "/mapping", "ready", {"columns": {}})
+_on_import("POST", "/apply", "ready", {})
+_on_import("POST", "/cancel", "reading")
+_on_import("POST", "/resume", "cancelled")
+_on_import("POST", "/undo", "done")
+_on_import("DELETE", "", "ready")
+
+
+@case("DELETE /api/hardware/mappings/{mapping_id}", refused=(404,))
+async def _delete_mapping(w):
+    row = await w.add(HardwareMapping(user_id=w.owner.id, name="m", mapping={}))
+    return "DELETE", f"/api/hardware/mappings/{row.id}", {}
+
+
 _MCP = {e for e in rules.entries("OWNED") if e[0] == "MCP"}
 _OWNED = [e for e in rules.entries("OWNED") if e not in _MCP]
 _SHARED = rules.entries("SHARED_ADMIN")
@@ -1271,6 +1315,7 @@ _SHARED = rules.entries("SHARED_ADMIN")
 _NO_ADMIN = {e for e in _OWNED if e[1].startswith("/api/ext/v2/library/")} | {
     ("POST", "/api/ext/v2/models/{model_id}/revisions"),
     ("PUT", "/api/ext/v2/uploads"),
+    ("DELETE", "/api/hardware/mappings/{mapping_id}"),  # one's own way of reading
 }
 
 
@@ -1368,6 +1413,8 @@ async def test_mcp_write_tools_refuse_others(people, db_session, app, tool):  # 
     entry = (await _hardware(w)).id
     w.client = clients["intruder"]
     hw = ("update_hardware", "get_hardware_cad_upload", "set_hardware_cad_pose")
+    hw += ("apply_hardware_import",)
+    imported = await _import(w, "ready")
     area = dict.fromkeys(hw, "inventory") | {
         "save_spool": "inventory",
         "start_slice": "slice",
@@ -1380,6 +1427,7 @@ async def test_mcp_write_tools_refuse_others(people, db_session, app, tool):  # 
         "update_hardware": {"hardware_id": entry, "changes": {"notes": "x"}},
         "get_hardware_cad_upload": {"hardware_id": entry, "filename": "a.stl"},
         "set_hardware_cad_pose": {"hardware_id": entry, "pose": {"seat": [0, 0, 1]}},
+        "apply_hardware_import": {"import_id": imported},
         "restore_version": {"kind": "profile", "id": profile.id, "version": 1},
         "save_spool": {"spool_id": spool.id, "spool": {"brand": "x"}},
         "start_slice": {"file_id": fid, "base": "file"},

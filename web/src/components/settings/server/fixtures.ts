@@ -7,6 +7,7 @@ export function fakeServer(over: Partial<ServerSettingsOut["config"]> = {}, rest
       public_url: null,
       max_upload_bytes: 1073741824,
       max_download_bytes: 2147483648,
+      hardware_library_url: "",
       sse_heartbeat_s: 15,
       log_level: "INFO",
       slicer_enabled: true,

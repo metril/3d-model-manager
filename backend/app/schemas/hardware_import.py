@@ -1,0 +1,115 @@
+"""Shapes of the hardware pack imports."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from app.schemas.assemblies import _In, _text
+
+ImportState = Literal[
+    "reading", "ready", "applying", "undoing", "done", "failed", "cancelled", "undone"
+]
+RowStatus = Literal["new", "changed", "same", "refused"]
+Head = _text(200, 1)
+
+
+class MappingIn(_In):
+    """How to read the columns of a plain list; what is not named is guessed."""
+
+    columns: dict[Head, Head | None] = Field(
+        default_factory=dict,
+        description="Heading: a field or common column, 'text' for words to read, null to keep",
+    )
+    set: dict[Head, _text(100)] = Field(
+        default_factory=dict, description="Same in every row, such as kind or head"
+    )
+
+
+class ImportSelectIn(_In):
+    rows: list[int] | None = Field(None, description="Only these (rows[].n); none: all")
+    exclude: list[int] = Field(default_factory=list, description="But not these")
+    status: list[RowStatus] | None = Field(None, description="Only rows of these statuses")
+    kind: str | None = Field(None, description="Only this kind, as in rows[].kind")
+    q: str | None = Field(None, description="Only rows whose name holds this")
+    stock: bool = Field(
+        False, description="Also take quantity as your stock, where you have none of the part"
+    )
+
+
+class LibraryImportIn(_In):
+    pack: _text(200, 1) = Field(description="name from the library's list")
+
+
+class MappingSaveIn(_In):
+    name: _text(100, 1, strip=True)
+    mapping: MappingIn
+
+
+class MappingOut(BaseModel):
+    id: int
+    name: str
+    mapping: dict[str, Any]
+
+
+class ImportOut(BaseModel):
+    id: int
+    state: ImportState
+    filename: str
+    pack: dict[str, Any] | None = Field(None, description="name, version, licenses, sources, ...")
+    counts: dict[str, int] = Field(description="Rows: new, changed, same, refused")
+    picked: int = Field(0, description="Rows the last apply took")
+    total: int | None = None
+    done: int
+    error: str | None = None
+    notes: list[str] = []
+    columns: dict[str, str | None] | None = Field(None, description="How each column was read")
+    mapping: dict[str, Any] | None = None
+    kinds: dict[str, int] = {}
+    by_ai: bool = False
+    created_at: datetime
+
+
+class ImportRowOut(BaseModel):
+    n: int
+    table: str
+    line: int
+    status: RowStatus
+    reason: str | None = None
+    kind: str
+    name: str
+    spec: dict[str, Any] | None = None
+    maker: dict[str, Any] | None = None
+    notes: str | None = None
+    quantity: float | None = None
+    files: list[str] = Field(default_factory=list, description="Files the row names and are fine")
+    adds: list[str] = Field(default_factory=list, description="maker, empty fields, files")
+    differences: dict[str, list] = Field(
+        default_factory=dict, description="Kept as they are: field: [have, pack]"
+    )
+    picked: bool = False
+    applied: bool = False
+    hardware_id: int | None = None
+
+
+class ImportRowPage(BaseModel):
+    items: list[ImportRowOut]
+    total: int
+    next_cursor: int | None = None
+
+
+class LibraryPack(BaseModel):
+    name: str
+    title: str | None = None
+    version: str | None = None
+    parts: int | None = None
+    bytes: int | None = None
+    license: str | None = None
+    installed: str | None = Field(None, description="Version applied here")
+
+
+class LibraryOut(BaseModel):
+    enabled: bool
+    packs: list[LibraryPack] = []

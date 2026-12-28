@@ -40,6 +40,18 @@ PATCH /api/hardware-stock/{stock_id}
 DELETE /api/hardware-stock/{stock_id}
 PATCH /api/hardware/{hardware_id}/sources/{source_id}
 DELETE /api/hardware/{hardware_id}/sources/{source_id}
+PUT /api/hardware/imports/{import_id}/mapping
+POST /api/hardware/imports/{import_id}/apply
+POST /api/hardware/imports/{import_id}/cancel
+POST /api/hardware/imports/{import_id}/resume
+POST /api/hardware/imports/{import_id}/undo
+DELETE /api/hardware/imports/{import_id}
+DELETE /api/hardware/mappings/{mapping_id}
+PUT /api/ext/v2/library/hardware/imports/{import_id}/mapping
+POST /api/ext/v2/library/hardware/imports/{import_id}/apply
+POST /api/ext/v2/library/hardware/imports/{import_id}/cancel
+POST /api/ext/v2/library/hardware/imports/{import_id}/resume
+MCP apply_hardware_import
 PATCH /api/revisions/{revision_id}/guide
 DELETE /api/files/{file_id}
 PATCH /api/files/{file_id}
@@ -178,6 +190,12 @@ POST /api/materials
 POST /api/hardware
 POST /api/ext/v2/library/hardware
 MCP add_hardware
+POST /api/hardware/imports
+POST /api/hardware/imports/from-library
+PUT /api/hardware/mappings
+POST /api/ext/v2/library/hardware/imports
+POST /api/ext/v2/library/hardware/imports/from-library
+MCP preview_hardware_import
 POST /api/hardware/{hardware_id}/sources
 POST /api/hardware-stock
 POST /api/ext/v2/library/hardware-stock
@@ -235,6 +253,9 @@ MCP get_assembly
 MCP get_assembly_image
 MCP get_guide_step_image
 MCP get_assembly_guide
+MCP list_hardware_packs
+MCP get_hardware_import
+MCP get_hardware_import_upload
 PUT /api/revisions/{revision_id}/guide/progress
 DELETE /api/revisions/{revision_id}/guide/progress
 PUT /api/revisions/{revision_id}/guide/build
@@ -548,4 +569,6 @@ FOREIGN = {
     ("POST", "/api/imports"): "takes no collection here",
     ("POST", "/api/ext/imports"): "others' collections are refused",
     ("POST", "/api/ext/v2/imports"): "others' collections are refused",
+    ("POST", "/api/hardware/imports"): "another's saved mapping is not found",
+    ("POST", "/api/ext/v2/library/hardware/imports"): "another's saved mapping is not found",
 }

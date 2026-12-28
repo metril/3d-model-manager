@@ -25,7 +25,14 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from app.config import Settings, get_settings
-from app.models import HardwareFile, HardwareItem, HardwareSource, PartHoles, Revision
+from app.models import (
+    HardwareFile,
+    HardwareItem,
+    HardwarePackFile,
+    HardwareSource,
+    PartHoles,
+    Revision,
+)
 from app.models.enums import BlobFormat, DerivativeKind
 from app.models.library import Blob
 from app.pipeline import convert, hardware_cad, hardware_mesh, holes, parts, step_picture
@@ -518,6 +525,10 @@ def convert_hardware_cad(hardware_id: int, file_id: int, blob_hash: str) -> None
                 pose = _same_pose(holder.cad_pose, made, mesh, shape)
             else:
                 pose = hardware_cad.fit(mesh, shape, fmt) | {"by": "auto"} | made
+                pack = session.get(HardwarePackFile, file_id)
+                if pack is not None and pack.pose:  # the pack says how it sits
+                    differs = hardware_cad.size_differs(mesh.vertices, shape, pack.pose["unit"])
+                    pose |= pack.pose | {"by": "pack", "sure": True, "size_differs": differs}
             if not drawn:  # and no older one still converting takes it back
                 _drop_choices(session, file)
             holder.cad_state, holder.cad_pose, holder.cad_error = "ready", pose, None

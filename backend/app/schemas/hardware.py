@@ -308,6 +308,7 @@ class HardwareFileOut(BaseModel):
     # Chosen to be drawn: converting, or it could not be and the drawn one stayed.
     cad_state: Literal["pending", "failed"] | None = None
     cad_error: str | None = None
+    licenses: list | None = None  # of the pack it came from
 
 
 class CadOut(BaseModel):
@@ -422,6 +423,20 @@ class HardwareHave(BaseModel):
     quantity: float
 
 
+class PackRef(BaseModel):
+    """A pack that names an entry: where it came from and its licence."""
+
+    name: str
+    title: str | None = None
+    version: str | None = None
+    source_id: int | None = None  # of this maker
+    licenses: list | None = None
+    sources: list | None = None
+    contributors: list | None = None
+    homepage: str | None = None
+    extra: dict[str, Any] | None = Field(None, description="Columns the app does not know")
+
+
 class HardwareOut(BaseModel):
     id: int
     category: Category
@@ -434,6 +449,7 @@ class HardwareOut(BaseModel):
     shape: Shape | None = None  # how to draw it
     cad: CadOut | None = None  # its own file, drawn for every maker without one
     files: list[HardwareFileOut] = []
+    packs: list[PackRef] = []
     can_edit: bool = False  # its files
 
 

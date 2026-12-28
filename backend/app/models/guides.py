@@ -171,6 +171,8 @@ class HardwareItem(Drawn, Base):
     name: Mapped[str] = mapped_column(Text, nullable=False)
     standard: Mapped[str | None] = mapped_column(String(40))
     notes: Mapped[str | None] = mapped_column(Text)
+    # of a kind a pack brought: id, values, shape
+    pack_kind: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     created_by_user_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL")
     )
@@ -253,7 +255,9 @@ class HardwareFile(Base):
     )
 
 
-HardwareItem.sources = relationship(HardwareSource, lazy="selectin", order_by=HardwareSource.id)
+HardwareItem.sources = relationship(
+    HardwareSource, lazy="selectin", order_by=HardwareSource.id, passive_deletes="all"
+)
 
 
 class HardwareStock(Base):

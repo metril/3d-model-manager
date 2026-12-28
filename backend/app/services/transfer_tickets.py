@@ -34,6 +34,10 @@ def hardware_upload_target(hardware_id: int, name: str, source_id: int | None = 
     return ["PUT", "hardware_file", hardware_id, name, *of]
 
 
+def hardware_import_target(filename: str) -> list:
+    return ["POST", "hardware_import", filename]
+
+
 def hardware_download_target(hardware_id: int, file_id: int) -> list:
     return ["GET", "hardware_file", hardware_id, file_id]
 
@@ -50,6 +54,8 @@ def mint(settings: Settings, grant_id: int, target: list) -> str:
 def _target(request: Request) -> list | None:
     """What the request does, as a ticket names it."""
     try:
+        if request.method == "POST" and request.url.path.endswith("/library/hardware/imports"):
+            return hardware_import_target(request.query_params.get("filename", ""))
         if request.method == "PUT" and "version_id" in request.path_params:
             path = request.query_params.get("path")
             return upload_target(int(request.path_params["version_id"]), path)

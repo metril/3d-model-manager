@@ -120,6 +120,16 @@ A revision can also hold one assembly guide: notes, printed parts, bought parts,
 
 Bought parts can point at the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, magnets and bearings). Anyone who can edit spools can add to it; only an admin can change or delete an entry, and not delete one a guide uses.
 
+## Import and export hardware
+
+Screws, inserts and other parts can be imported into the shared catalogue from a spreadsheet, a list or a hardware pack, and exported again. For now this is done through the [API](api.md) or an [AI tool over MCP](mcp.md).
+
+- **A list:** CSV, TSV, XLSX, JSON or one part per line, such as `M3x8 socket head, 100`. The app shows how it read each column, and you can correct and save that.
+- **A pack:** a [Data Package](https://datapackage.org) as described in [the format](superpowers/specs/hardware-pack/FORMAT.md), with [examples](superpowers/specs/hardware-pack/examples). It can bring its own kinds of part, CAD files and licence.
+- **Preview first:** every row is marked new, changed, same or refused (with the reason). Nothing is written until you apply.
+- **Nothing of yours is overwritten:** an import only adds and fills empty fields; differences are shown. Stock is only added if you ask, and only for parts you have none of. Undo removes what the import added and nothing uses.
+- **A library of packs:** an admin can set its `https` address in the server settings. Nothing is downloaded until someone opens it.
+
 ## Record the original design
 
 If a file was made from a CAD design, choose **Design source…** in the file's menu. You can note the CAD tool and version, an `https` link, units, key parameters and which parts came from it. The app never opens the design file or fetches the link.

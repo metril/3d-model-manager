@@ -32,7 +32,6 @@ from app.services import (
     blob_parts,
     guides,
     hardware,
-    hardware_shapes,
 )
 from app.services import guide_store as store
 from app.services.library import OpError
@@ -208,7 +207,7 @@ def _drawn_form(entry, holder) -> tuple[dict, int, float] | None:
         corners = trimesh.bounds.corners(pose["box"])
         length = float(np.ptp(hardware_cad.posed(corners, shape["pose"])[:, 2]))
         return shape, pose["faces"], length
-    if (nominal := hardware_shapes.shape(entry.category, entry.spec)) is None:
+    if (nominal := hardware.shape_of(entry)) is None:
         return None
     shape = nominal.model_dump(mode="json")
     return shape, len(hardware_mesh.build(shape).faces), nominal.length

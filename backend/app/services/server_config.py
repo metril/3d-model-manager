@@ -150,6 +150,8 @@ class ServerConfig(BaseModel):
     max_download_bytes: int = Field(default=DEFAULT_MAX_DOWNLOAD_BYTES, ge=MIB)
     sse_heartbeat_s: int = Field(default=15, ge=5, le=120)
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    # Index of hardware packs to import from (https); empty: off.
+    hardware_library_url: str = ""
     slicer_enabled: bool = True
     slicer_url: str = "http://slicer:3001"
     slice_timeout_s: int = Field(default=600, ge=30, le=SLICE_TIMEOUT_MAX_S)
@@ -183,6 +185,14 @@ class ServerConfig(BaseModel):
         if parts.query or parts.fragment:
             raise ValueError("must not contain a query string or fragment")
         return v.rstrip("/")
+
+    @field_validator("hardware_library_url", mode="before")
+    @classmethod
+    def _library_url(cls, v: Any) -> Any:
+        v = (v or "").strip() if isinstance(v, str | None) else v
+        if not isinstance(v, str) or v and not v.startswith("https://"):
+            raise ValueError("must be an https URL, or empty")
+        return v
 
     @field_validator("slicer_url", "orcaslicer_url", "orcaslicer_launcher_url", mode="before")
     @classmethod

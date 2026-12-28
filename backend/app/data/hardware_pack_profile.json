@@ -1,0 +1,228 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://raw.githubusercontent.com/metril/3d-model-manager-hardware/main/profiles/hardware-pack/1.0/profile.json",
+  "title": "Hardware pack 1.0",
+  "description": "A Data Package v2 whose tables list parts to buy. Every property of ours on the standard's objects starts with 'part:'. Unknown properties are allowed everywhere.",
+  "allOf": [
+    {"$ref": "https://datapackage.org/profiles/2.0/datapackage.json"},
+    {
+      "type": "object",
+      "required": ["$schema", "name", "version", "resources"],
+      "properties": {
+        "$schema": {"type": "string", "pattern": "/hardware-pack/1\\.[0-9]+/profile\\.json$"},
+        "name": {"type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$", "description": "Which pack this is, in every version. Never changes."},
+        "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.+-]+)?$"},
+        "resources": {
+          "type": "array",
+          "items": {"$ref": "#/definitions/resource"},
+          "contains": {"type": "object", "required": ["part:role"], "properties": {"part:role": {"const": "parts"}}}
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "resource": {
+      "type": "object",
+      "properties": {
+        "part:role": {"type": "string", "description": "parts: a table of parts. kinds: definitions of kinds. file: more about a file that rows name. Any other: kept, not read."}
+      },
+      "allOf": [
+        {
+          "if": {"required": ["part:role"], "properties": {"part:role": {"const": "parts"}}},
+          "then": {
+            "required": ["schema"],
+            "properties": {
+              "type": {"const": "table"},
+              "part:set": {
+                "type": "object",
+                "description": "Values that are the same in every row, by our names: {\"kind\": \"screw\", \"material\": \"steel A2\"}. A cell that is not empty wins.",
+                "additionalProperties": {"type": ["string", "number", "boolean"]}
+              },
+              "schema": {
+                "type": "object",
+                "required": ["fields"],
+                "properties": {"fields": {"type": "array", "items": {"$ref": "#/definitions/column"}}}
+              }
+            }
+          }
+        },
+        {
+          "if": {"required": ["part:role", "data"], "properties": {"part:role": {"const": "kinds"}}},
+          "then": {"properties": {"data": {"$ref": "#/definitions/packKinds"}}}
+        },
+        {
+          "if": {"required": ["part:role"], "properties": {"part:role": {"const": "file"}}},
+          "then": {"required": ["path"], "properties": {"path": {"type": "string"}, "part:pose": {"$ref": "#/definitions/pose"}}}
+        }
+      ]
+    },
+    "column": {
+      "type": "object",
+      "properties": {
+        "part:field": {
+          "type": ["string", "null"],
+          "description": "The field of the kind, or the common column, this column fills. Absent: the one with the column's own name. null: none, keep it as an extra. 'text': words and sizes to be read, as 'M3x8 socket head'."
+        },
+        "part:unit": {"type": "string", "minLength": 1, "description": "Unit of the numbers in this column. Absent: the unit of the kind's field."},
+        "part:values": {"type": "object", "description": "This column's words in ours: {\"SHC\": \"socket\"}.", "additionalProperties": {"type": ["string", "number", "boolean"]}}
+      }
+    },
+    "pose": {
+      "type": "object",
+      "description": "Turns the CAD file into the part's frame: rotation * (unit * p) + seat. The seat is at 0, z points out of the hole.",
+      "properties": {
+        "unit": {"enum": ["mm", "inch"]},
+        "rotation": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "Quaternion x, y, z, w"},
+        "seat": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3, "description": "mm"}
+      }
+    },
+    "kindsFile": {
+      "type": "object",
+      "required": ["kinds"],
+      "properties": {
+        "kinds": {"type": "array", "items": {"$ref": "#/definitions/kind"}},
+        "tables": {"type": "object", "propertyNames": {"$ref": "#/definitions/word"}, "additionalProperties": {"$ref": "#/definitions/sizeTable"}}
+      }
+    },
+    "packKinds": {
+      "allOf": [
+        {"$ref": "#/definitions/kindsFile"},
+        {"properties": {"kinds": {"items": {"properties": {"id": {"pattern": ":"}}}}}}
+      ]
+    },
+    "word": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+    "kind": {
+      "type": "object",
+      "required": ["id", "version", "title", "fields", "name"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^([a-z0-9][a-z0-9-]*:)?[a-z][a-z0-9_]*$", "description": "Ids without a prefix belong to the app."},
+        "version": {"type": "integer", "minimum": 1},
+        "title": {"type": "string", "minLength": 1},
+        "plural": {"type": "string"},
+        "description": {"type": "string"},
+        "aliases": {"type": "array", "items": {"type": "string"}},
+        "seat": {"type": "string", "description": "into: the body goes into the part, below 0. onto: it sits on the part, above 0. Absent: onto."},
+        "tone": {"type": "string", "description": "steel, dark, brass, magnet ... A hint: unknown words draw as steel."},
+        "fields": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/field"}},
+        "interchangeable": {
+          "type": "array",
+          "description": "Groups of number fields that are the same part when swapped. The largest goes first.",
+          "items": {"type": "array", "minItems": 2, "items": {"$ref": "#/definitions/word"}}
+        },
+        "name": {"$ref": "#/definitions/texts"},
+        "standard": {"$ref": "#/definitions/texts"},
+        "shape": {"type": "array", "description": "The first whose 'when' holds is drawn.", "items": {"$ref": "#/definitions/recipe"}}
+      }
+    },
+    "field": {
+      "type": "object",
+      "required": ["name", "title", "type"],
+      "properties": {
+        "name": {"$ref": "#/definitions/word"},
+        "title": {"type": "string", "minLength": 1},
+        "type": {"type": "string", "description": "string, number, integer, boolean, array or object, as in Table Schema."},
+        "format": {"type": "string", "description": "A named way to write a text: thread, bearing_code."},
+        "unit": {"type": "string", "minLength": 1},
+        "description": {"type": "string"},
+        "aliases": {"type": "array", "items": {"type": "string"}, "description": "Other headings of a column with this."},
+        "identity": {"type": "boolean", "default": true, "description": "false: two parts that differ only here are the same part."},
+        "default": {"type": ["string", "number", "boolean"], "description": "Means the same as an empty cell."},
+        "when": {"$ref": "#/definitions/when"},
+        "options": {
+          "type": "array",
+          "description": "Known values. Not a limit: other values are kept.",
+          "items": {
+            "type": "object",
+            "required": ["value"],
+            "properties": {"value": {"type": ["string", "integer"]}, "label": {"type": "string"}, "aliases": {"type": "array", "items": {"type": "string"}}}
+          }
+        },
+        "constraints": {"type": "object", "description": "As in Table Schema: required, minimum, exclusiveMinimum, enum ..."}
+      }
+    },
+    "when": {
+      "type": "object",
+      "minProperties": 1,
+      "description": "Field: value, or a list of values. All must hold.",
+      "additionalProperties": {"type": ["string", "number", "boolean", "array"]}
+    },
+    "texts": {
+      "description": "A template, or cases of which the first that holds is used. {field} is the value; [...] is left out when a field in it is empty.",
+      "oneOf": [
+        {"type": "string", "minLength": 1},
+        {"type": "array", "minItems": 1, "items": {"type": "object", "required": ["text"], "properties": {"when": {"$ref": "#/definitions/when"}, "text": {"type": "string", "minLength": 1}}}}
+      ]
+    },
+    "expression": {
+      "description": "A number, or arithmetic of numbers, names, + - * / ( ), min(a, b) and max(a, b).",
+      "oneOf": [{"type": "number"}, {"type": "string", "maxLength": 200, "pattern": "^[a-z0-9_.+*/(), -]+$"}]
+    },
+    "sizeTable": {
+      "type": "object",
+      "required": ["columns", "rows"],
+      "properties": {
+        "note": {"type": "string"},
+        "columns": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/word"}},
+        "rows": {"type": "object", "additionalProperties": {"type": "array", "items": {"type": "number"}}}
+      }
+    },
+    "recipe": {
+      "type": "object",
+      "required": ["solids"],
+      "properties": {
+        "when": {"$ref": "#/definitions/when"},
+        "let": {
+          "type": "array",
+          "description": "In order: {name: expression}, or {table, by, else}, which gives the table's columns as names.",
+          "items": {
+            "type": "object",
+            "if": {"required": ["table"]},
+            "then": {
+              "required": ["by"],
+              "properties": {"table": {"$ref": "#/definitions/word"}, "by": {"type": "string"}, "else": {"type": "object", "additionalProperties": {"$ref": "#/definitions/expression"}}}
+            },
+            "else": {"additionalProperties": {"$ref": "#/definitions/expression"}}
+          }
+        },
+        "solids": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["solid"],
+            "properties": {"solid": {"type": "string"}},
+            "allOf": [
+              {
+                "if": {"properties": {"solid": {"const": "bar"}}},
+                "then": {
+                  "required": ["across", "from", "to"],
+                  "properties": {
+                    "across": {"$ref": "#/definitions/expression"}, "hole": {"$ref": "#/definitions/expression"},
+                    "from": {"$ref": "#/definitions/expression"}, "to": {"$ref": "#/definitions/expression"}, "sides": {"enum": [4, 6]}
+                  }
+                }
+              },
+              {
+                "if": {"properties": {"solid": {"const": "box"}}},
+                "then": {
+                  "required": ["size", "from"],
+                  "properties": {"size": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"$ref": "#/definitions/expression"}}, "from": {"$ref": "#/definitions/expression"}}
+                }
+              },
+              {
+                "if": {"properties": {"solid": {"const": "lathe"}}},
+                "then": {
+                  "required": ["points"],
+                  "properties": {
+                    "points": {"type": "array", "minItems": 3, "items": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/definitions/expression"}}},
+                    "hole": {"$ref": "#/definitions/expression"}, "sides": {"enum": [4, 6]}
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

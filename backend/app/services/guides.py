@@ -57,7 +57,7 @@ from app.schemas.guides import (
     GuidePatchIn,
     GuideWarning,
 )
-from app.services import assemblies, hardware, hardware_shapes, library
+from app.services import assemblies, hardware, library
 from app.services import guide_store as store
 from app.services.assemblies import ValidationOpError, parse_body
 from app.services.guide_store import BATCH, dumps
@@ -977,7 +977,7 @@ def _shapeless(catalogue: dict, items: Iterable[dict]) -> set[str]:
         if (row := catalogue.get(item["hardware_id"])) is None:
             continue
         cad = hardware.drawn(row, item.get("source_id")).cad_state
-        if cad not in ("ready", "pending") and not hardware_shapes.shape(row.category, row.spec):
+        if cad not in ("ready", "pending") and not hardware.shape_of(row):
             out.add(item["id"])
     return out
 
