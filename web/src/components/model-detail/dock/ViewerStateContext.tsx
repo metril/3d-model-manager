@@ -4,14 +4,16 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { useAssembly } from "@/api/assemblies";
-import { useGuide } from "@/api/guides";
+import { useGuideMotion, useGuideOutline } from "@/api/guides";
 import { useAssemblyView } from "@/components/viewer/assembly/useAssemblyView";
-import { flattenGuide } from "@/components/viewer/guide/guideMath";
+import { flattenGuide, flattenOutline } from "@/components/viewer/guide/guideMath";
 import type { FileOut, ModelDetail } from "@/api/types";
 import { createGuidePlayback } from "@/components/viewer/guide/playback";
 import { useGuideScene } from "@/components/viewer/guide/useGuideScene";
-import { ViewerStateContext } from "./viewerState";
+import { GuideStateContext, ViewerStateContext, type GuideStateValue } from "./viewerState";
 
+
+const NO_COMPONENTS: GuideStateValue["components"] = [];
 export function ViewerStateProvider({
   model,
   glbable,
@@ -34,9 +36,15 @@ export function ViewerStateProvider({
   const [playback] = useState(createGuidePlayback);
   const snapshot = useSyncExternalStore(playback.subscribe, playback.getSnapshot);
   const active = snapshot.actionId !== null;
-  const query = useGuide(active && !snapshot.draft ? revisionId : undefined);
-  const guide = snapshot.draft ?? query.data;
-  const actions = useMemo(() => flattenGuide(guide), [guide]);
+  const saving = active && !snapshot.draft;
+  const outline = useGuideOutline(saving ? revisionId : undefined).data;
+  const motion = useGuideMotion(revisionId, saving);
+  const { draft } = snapshot;
+  const actions = useMemo(
+    () => (draft ? flattenGuide(draft) : flattenOutline(outline, motion.actions)),
+    [draft, outline, motion.actions],
+  );
+  useEffect(() => playback.setRetry(motion.retry), [playback, motion.retry]);
   const assembly = useGuideScene(base, actions, playback, snapshot);
 
   // Playing an action brings the saved assembly on stage.
@@ -52,5 +60,12 @@ export function ViewerStateProvider({
   }, [playback, revisionId]);
 
   const value = { assembly, assemblyLoading: saved.isLoading, playback, actions };
-  return <ViewerStateContext.Provider value={value}>{children}</ViewerStateContext.Provider>;
+  const hasAssembly = assembly !== null;
+  const components = assembly?.doc.components ?? NO_COMPONENTS;
+  const guideState = useMemo(() => ({ playback, hasAssembly, components }), [playback, hasAssembly, components]);
+  return (
+    <ViewerStateContext.Provider value={value}>
+      <GuideStateContext.Provider value={guideState}>{children}</GuideStateContext.Provider>
+    </ViewerStateContext.Provider>
+  );
 }

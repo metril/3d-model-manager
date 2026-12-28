@@ -275,3 +275,37 @@ describe("EventsProvider replay + print_job.updated", () => {
     }
   });
 });
+
+describe("EventsProvider guide progress", () => {
+  it("refetches the ticks on guide_progress.updated", () => {
+    FakeEventSource.instances = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const queryClient = new QueryClient();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    render(
+      <QueryClientProvider client={queryClient}>
+        <EventsProvider>ready</EventsProvider>
+      </QueryClientProvider>,
+    );
+    const data = JSON.stringify({ type: "guide_progress.updated", revision_id: 4, user_id: 1 });
+    FakeEventSource.instances[0].onmessage?.({ data } as MessageEvent<string>);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["guide-progress", 4] });
+    vi.unstubAllGlobals();
+  });
+
+  it("reads the warnings count again on guide.warnings_counted", () => {
+    FakeEventSource.instances = [];
+    vi.stubGlobal("EventSource", FakeEventSource);
+    const queryClient = new QueryClient();
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    render(
+      <QueryClientProvider client={queryClient}>
+        <EventsProvider>ready</EventsProvider>
+      </QueryClientProvider>,
+    );
+    const data = JSON.stringify({ type: "guide.warnings_counted", revision_id: 4 });
+    FakeEventSource.instances[0].onmessage?.({ data } as MessageEvent<string>);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["models", "guide", 4, "outline"] });
+    vi.unstubAllGlobals();
+  });
+});

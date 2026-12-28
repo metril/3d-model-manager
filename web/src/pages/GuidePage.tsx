@@ -5,14 +5,14 @@ import { Link, getRouteApi } from "@tanstack/react-router";
 import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon, CircleCheckIcon, CircleIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { useGuide, useGuideProgress, useGuideTick, useResetGuideProgress } from "@/api/guides";
+import { useGuideOutline, useGuideProgress, useGuideTick, useResetGuideProgress } from "@/api/guides";
 import { useModel } from "@/api/library";
-import type { GuideOut, ModelDetail } from "@/api/types";
+import type { GuideOutline, ModelDetail } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { GuideNotes } from "@/components/guide/GuideNotes";
 import { GuideWarnings } from "@/components/guide/GuideWarnings";
 import { PartsList } from "@/components/guide/PartsList";
-import { StepDetails } from "@/components/guide/StepDetails";
+import { StepBody } from "@/components/guide/StepBody";
 import { ViewerStateProvider } from "@/components/model-detail/dock/ViewerStateContext";
 import { useViewerState } from "@/components/model-detail/dock/viewerState";
 import { Button } from "@/components/ui/button";
@@ -33,7 +33,7 @@ export function GuidePage() {
   const { t } = useTranslation();
   const modelQuery = useModel(slug);
   const model = modelQuery.data;
-  const guideQuery = useGuide(model?.current_revision?.id);
+  const guideQuery = useGuideOutline(model?.current_revision?.id);
   const glbable = useMemo(() => (model ? glbFiles(model) : []), [model]);
   useWakeLock();
 
@@ -84,7 +84,7 @@ function Stage({ model }: { model: ModelDetail }) {
   return <ViewerStage {...stageProps} assembly={assembly} variant="window" showWindowButtons={false} externalPlayback compact={!wide} />;
 }
 
-function Reader({ model, guide }: { model: ModelDetail; guide: GuideOut }) {
+function Reader({ model, guide }: { model: ModelDetail; guide: GuideOutline }) {
   const { t } = useTranslation();
   const { step: wanted } = routeApi.useSearch();
   const navigate = routeApi.useNavigate();
@@ -120,7 +120,7 @@ function Reader({ model, guide }: { model: ModelDetail; guide: GuideOut }) {
       const next = playback.getSnapshot().actionId;
       if (next === last) return;
       last = next;
-      const owner = steps.find((s) => s.step.actions.some((a) => a.id === next));
+      const owner = steps.find((s) => s.step.actions.includes(next ?? ""));
       if (owner && owner.step.id !== shownStep.current) go(owner.step.id);
     });
   }, [playback, steps, go]);
@@ -128,9 +128,9 @@ function Reader({ model, guide }: { model: ModelDetail; guide: GuideOut }) {
   // A new step plays from its first action.
   useEffect(() => {
     if (!hasStage) return;
-    const actions = steps.find((s) => s.step.id === stepId)?.step.actions ?? [];
-    if (actions.some((a) => a.id === playback.getSnapshot().actionId)) return;
-    if (actions.length) playback.show(actions[0].id);
+    const ids = steps.find((s) => s.step.id === stepId)?.step.actions ?? [];
+    if (ids.includes(playback.getSnapshot().actionId ?? "")) return;
+    if (ids.length) playback.show(ids[0]);
     else playback.stop();
   }, [hasStage, stepId, steps, playback]);
 
@@ -181,7 +181,7 @@ function Reader({ model, guide }: { model: ModelDetail; guide: GuideOut }) {
           <div className="sticky -top-6 z-10 flex h-[52svh] min-h-80 min-w-0 flex-col gap-2 bg-background py-1 lg:top-0 lg:h-[calc(100svh-13rem)] lg:self-start">
             <Stage model={model} />
             {/* Its height is kept while nothing plays, so the stage never resizes. */}
-            <div className={actions.length ? "h-24 shrink-0" : "hidden"}>
+            <div className={steps.some((s) => s.step.actions.length) ? "h-24 shrink-0" : "hidden"}>
               <PlaybackBar large playback={playback} actions={actions} />
             </div>
           </div>
@@ -203,10 +203,12 @@ function Reader({ model, guide }: { model: ModelDetail; guide: GuideOut }) {
                   </p>
                   <h2 className="text-base font-semibold break-words">{current.step.title}</h2>
                 </div>
-                <StepDetails
+                <StepBody
                   large
+                  revisionId={guide.revision_id}
+                  stepId={current.step.id}
+                  nextId={next}
                   guide={guide}
-                  step={current.step}
                   files={model.current_revision?.files ?? []}
                   actionId={actionId}
                   onAction={hasStage ? (id) => playback.show(id) : undefined}

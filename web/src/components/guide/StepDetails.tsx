@@ -1,9 +1,11 @@
+import { useMemo } from "react";
 import { TriangleAlertIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import type { FileOut, GuideOut, GuideStep } from "@/api/types";
+import type { FileOut, GuideOutline, GuideStep } from "@/api/types";
 import { MARKDOWN_CLASSNAME, renderMarkdown } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
+import { GuidePhoto } from "@/components/guide/GuidePhoto";
 
 /** Header and rows of the step's parts share it. */
 const COLUMNS = "grid grid-cols-[minmax(0,1fr)_4rem] gap-2";
@@ -17,7 +19,7 @@ export function StepDetails({
   onAction,
   large = false,
 }: {
-  guide: GuideOut;
+  guide: Pick<GuideOutline, "parts" | "items">;
   step: GuideStep;
   /** The version's files, for the photos. */
   files: FileOut[];
@@ -28,6 +30,7 @@ export function StepDetails({
   large?: boolean;
 }) {
   const { t } = useTranslation();
+  const html = useMemo(() => (step.text ? renderMarkdown(step.text) : ""), [step.text]);
   const meta = [
     step.minutes != null && t("guidePage.minutes", { n: step.minutes }),
     step.difficulty && t(`guidePage.difficulty.${step.difficulty}`),
@@ -64,7 +67,7 @@ export function StepDetails({
         </p>
       ))}
       {step.text && (
-        <div className={MARKDOWN_CLASSNAME} dangerouslySetInnerHTML={{ __html: renderMarkdown(step.text) }} />
+        <div className={MARKDOWN_CLASSNAME} dangerouslySetInnerHTML={{ __html: html }} />
       )}
       {step.actions.length > 0 && (
         <ol className="space-y-0.5">
@@ -119,21 +122,7 @@ export function StepDetails({
         <div className="grid grid-cols-2 gap-2">
           {step.photos.map((photo) => {
             const file = files.find((f) => f.rel_path === photo.path);
-            if (!file) return null;
-            const src = `/api/files/${file.id}/download?inline=1`;
-            return (
-              <figure key={photo.path} className="min-w-0">
-                <a href={src} target="_blank" rel="noreferrer">
-                  <img
-                    src={src}
-                    alt={photo.caption || t("guidePage.photo")}
-                    loading="lazy"
-                    className="aspect-4/3 w-full rounded-md border border-border object-cover"
-                  />
-                </a>
-                {photo.caption && <figcaption className="mt-1 text-xs text-muted-foreground">{photo.caption}</figcaption>}
-              </figure>
-            );
+            return file ? <GuidePhoto key={photo.path} file={file} caption={photo.caption} /> : null;
           })}
         </div>
       )}

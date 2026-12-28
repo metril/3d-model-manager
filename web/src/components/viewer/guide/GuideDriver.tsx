@@ -109,7 +109,7 @@ export function GuideDriver({
     if (!guided) return;
     return () => {
       for (const child of group?.children ?? []) child.position.set(0, 0, 0);
-      driver.release();
+      driver.leave();
       get().invalidate();
     };
   }, [guided, frame, driver, get]);

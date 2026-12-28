@@ -1,21 +1,57 @@
 /** A version's assembly guide (one document per version). */
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo } from "react";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQueries,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from "@tanstack/react-query";
 
 import { api, ApiError } from "@/api/client";
-import type { GuideIn, GuideOut, GuideProgress, GuideTickKind } from "@/api/types";
+import type {
+  GuideIn,
+  GuideMotionAction,
+  GuideMotionPage,
+  GuideOut,
+  GuideOutline,
+  GuidePatchIn,
+  GuidePatchOut,
+  GuideProgress,
+  GuideStepFull,
+  GuideStepsPage,
+  GuideTickKind,
+  GuideWarningsPage,
+} from "@/api/types";
 
 // Under "models", like the assembly: what refreshes a model refreshes this.
-const queryKey = (revisionId: number | undefined) => ["models", "guide", revisionId] as const;
+export const guideKey = (revisionId: number | undefined) => ["models", "guide", revisionId] as const;
+const queryKey = guideKey;
+
+/** Versions whose guide was emptied: it reads as none, yet saving over it
+ * takes its version. */
+const emptied = new Map<number, number>();
+export const emptiedGuideVersion = (revisionId: number): number | null => emptied.get(revisionId) ?? null;
 
 /** `null`: the version has no guide. */
-export async function fetchGuide(revisionId: number, signal?: AbortSignal): Promise<GuideOut | null> {
+async function fetchOrNone<T>(revisionId: number, path: string, signal?: AbortSignal): Promise<T | null> {
   try {
-    return await api.get<GuideOut>(`/revisions/${revisionId}/guide`, { signal });
+    const guide = await api.get<T>(`/revisions/${revisionId}/guide${path}`, { signal });
+    emptied.delete(revisionId);
+    return guide;
   } catch (error) {
-    if (error instanceof ApiError && error.status === 404 && error.code === "no_guide") return null;
-    throw error;
+    if (!(error instanceof ApiError && error.status === 404 && error.code === "no_guide")) throw error;
+    const version = /\d+/.exec(error.etag ?? "")?.[0];
+    if (version) emptied.set(revisionId, Number(version));
+    else emptied.delete(revisionId);
+    return null;
   }
 }
+
+export const fetchGuide = (revisionId: number, signal?: AbortSignal) => fetchOrNone<GuideOut>(revisionId, "", signal);
+export const fetchGuideOutline = (revisionId: number, signal?: AbortSignal) =>
+  fetchOrNone<GuideOutline>(revisionId, "/outline", signal);
 
 export function useGuide(revisionId: number | undefined) {
   return useQuery({
@@ -32,15 +68,23 @@ export function useSaveGuide(revisionId: number) {
   return useMutation({
     // The editor shows its own errors, and words a conflict itself.
     meta: { silentError: true },
-    mutationFn: ({ guide, version }: { guide: GuideIn; version: number | null }) =>
-      api.put<GuideOut>(`/revisions/${revisionId}/guide`, guide, {
-        headers: version === null ? { "If-None-Match": "*" } : { "If-Match": `"v${version}"` },
-      }),
-    onSuccess: (saved) => queryClient.setQueryData(queryKey(revisionId), saved),
+    mutationFn: ({ guide, version }: { guide: GuideIn; version: number | null }) => {
+      const current = version ?? emptiedGuideVersion(revisionId);
+      return api.put<GuideOut>(`/revisions/${revisionId}/guide`, guide, {
+        headers: current === null ? { "If-None-Match": "*" } : { "If-Match": `"v${current}"` },
+      });
+    },
+    onSuccess: (saved) => {
+      emptied.delete(revisionId);
+      queryClient.setQueryData(queryKey(revisionId), saved);
+      void queryClient.invalidateQueries({ queryKey: outlineKey(revisionId) });
+    },
   });
 }
 
 export const progressKey = (revisionId: number | undefined) => ["guide-progress", revisionId] as const;
+/** One guide's ticks reach the server in the order they were made. */
+const progressScope = (revisionId: number) => ({ id: `guide-progress-${revisionId}` });
 const progressUrl = (revisionId: number) => `/revisions/${revisionId}/guide/progress`;
 export const NO_PROGRESS: GuideProgress = { step: [], part: [], item: [], tool: [] };
 
@@ -72,6 +116,7 @@ export function useGuideTick(revisionId: number) {
     queryClient.setQueryData<GuideProgress>(key, (old) => ticked(old ?? NO_PROGRESS, tick));
   return useMutation({
     mutationKey: key,
+    scope: progressScope(revisionId),
     mutationFn: (tick: GuideTick) => api.put<GuideProgress>(progressUrl(revisionId), tick),
     onMutate: async (tick) => {
       await queryClient.cancelQueries({ queryKey: key });
@@ -80,7 +125,8 @@ export function useGuideTick(revisionId: number) {
     // Undo only this tick: others may be in flight.
     onError: (_error, tick) => void apply({ ...tick, done: !tick.done }),
     onSettled: () => {
-      if (queryClient.isMutating({ mutationKey: key }) === 1) return queryClient.invalidateQueries({ queryKey: key });
+      // Not while another waits: the answer would undo what it shows.
+      if (queryClient.isMutating({ mutationKey: key }) === 1) void queryClient.invalidateQueries({ queryKey: key });
     },
   });
 }
@@ -91,6 +137,7 @@ export function useResetGuideProgress(revisionId: number) {
   const key = progressKey(revisionId);
   return useMutation({
     mutationKey: key,
+    scope: progressScope(revisionId),
     mutationFn: () => api.delete<void>(progressUrl(revisionId)),
     onMutate: async () => {
       await queryClient.cancelQueries({ queryKey: key });
@@ -100,5 +147,186 @@ export function useResetGuideProgress(revisionId: number) {
     },
     onError: (_error, _variables, context) => void queryClient.setQueryData(key, context?.before),
     onSettled: () => queryClient.invalidateQueries({ queryKey: key }),
+  });
+}
+
+// -- reading in chunks ----------------------------------------------------
+// A guide is never loaded whole: its outline, the steps in view, and the
+// movements in pages.
+
+export const outlineKey = (revisionId: number | undefined) => [...guideKey(revisionId), "outline"] as const;
+export const warningsKey = (revisionId: number | undefined) => ["guide-warnings", revisionId] as const;
+const stepKey = (revisionId: number, id: string, version: number | undefined) =>
+  ["guide-step", revisionId, id, version] as const;
+
+/** `null`: the version has no guide. */
+export function useGuideOutline(revisionId: number | undefined) {
+  return useQuery({
+    queryKey: outlineKey(revisionId),
+    queryFn: ({ signal }) => fetchGuideOutline(revisionId!, signal),
+    enabled: revisionId !== undefined,
+    retry: false,
+  });
+}
+
+/** An answer of another version than the outline: the outline is read again,
+ * and only the steps it says have changed. */
+function outlineIsStale(queryClient: QueryClient, revisionId: number) {
+  void queryClient.invalidateQueries({ queryKey: outlineKey(revisionId) }, { cancelRefetch: false });
+}
+
+/** Steps asked for in the same tick go in one request. */
+const STEPS_PER_REQUEST = 20;
+interface Waiting {
+  promise: Promise<{ step: GuideStepFull | undefined; version: number }>;
+  resolve: (answer: { step: GuideStepFull | undefined; version: number }) => void;
+  reject: (error: unknown) => void;
+}
+type Asked = Map<string, Waiting>;
+const asked = new WeakMap<QueryClient, Map<number, Asked>>();
+
+function askForStep(queryClient: QueryClient, revisionId: number, id: string) {
+  let guides = asked.get(queryClient);
+  if (!guides) asked.set(queryClient, (guides = new Map()));
+  let batch = guides.get(revisionId);
+  if (!batch) {
+    guides.set(revisionId, (batch = new Map()));
+    queueMicrotask(() => void send(guides, revisionId));
+  }
+  let waiting = batch.get(id);
+  if (!waiting) {
+    const handlers = {} as Omit<Waiting, "promise">;
+    const promise: Waiting["promise"] = new Promise((resolve, reject) => Object.assign(handlers, { resolve, reject }));
+    batch.set(id, (waiting = { promise, ...handlers }));
+  }
+  return waiting.promise;
+}
+
+async function send(guides: Map<number, Asked>, revisionId: number) {
+  const batch = guides.get(revisionId)!;
+  guides.delete(revisionId);
+  const all = [...batch];
+  for (let from = 0; from < all.length; from += STEPS_PER_REQUEST) {
+    const some = all.slice(from, from + STEPS_PER_REQUEST);
+    const ids = some.map(([id]) => encodeURIComponent(id)).join(",");
+    try {
+      const answer = await api.get<GuideStepsPage>(`/revisions/${revisionId}/guide/steps?ids=${ids}`);
+      for (const [id, waiting] of some)
+        waiting.resolve({ step: answer.steps.find((s) => s.id === id), version: answer.version });
+    } catch (error) {
+      for (const [, waiting] of some) waiting.reject(error);
+    }
+  }
+}
+
+/** Full steps by id, cached by step and by the version that last changed it.
+ * An id the outline lacks is skipped. */
+export function useGuideSteps(revisionId: number, ids: (string | undefined)[]) {
+  const queryClient = useQueryClient();
+  const outline = useGuideOutline(revisionId).data;
+  const wanted = useMemo(() => {
+    const versions = new Map(outline?.sections.flatMap((s) => s.steps.map((step) => [step.id, step.version])));
+    return ids.filter((id): id is string => id !== undefined && versions.has(id)).map((id) => [id, versions.get(id)!] as const);
+  }, [outline, ids]);
+  return useQueries({
+    queries: wanted.map(([id, version]) => ({
+      queryKey: stepKey(revisionId, id, version),
+      queryFn: async () => {
+        const answer = await askForStep(queryClient, revisionId, id);
+        if (answer.version !== outline!.version) outlineIsStale(queryClient, revisionId);
+        if (!answer.step) throw new Error("guide_changed");
+        // Already newer than the outline: kept for when that catches up.
+        if (answer.step.version !== version)
+          queryClient.setQueryData(stepKey(revisionId, id, answer.step.version), answer.step);
+        return answer.step;
+      },
+      staleTime: Infinity,
+      retry: false,
+    })),
+    combine: (results) => ({
+      steps: new Map(results.flatMap((r) => (r.data ? [[r.data.id, r.data] as const] : []))),
+      isError: results.some((r) => r.isError),
+      retry: () => results.forEach((r) => r.isError && void r.refetch()),
+    }),
+  });
+}
+
+/** Pages of a guide, by cursor. A cursor of an older version is refused: the
+ * outline is read again and the pages start over under its version. */
+function usePages<T extends { version: number; next_cursor: string | null }>(
+  key: readonly unknown[],
+  revisionId: number | undefined,
+  path: string,
+  enabled: boolean,
+) {
+  const queryClient = useQueryClient();
+  return useInfiniteQuery({
+    queryKey: key,
+    queryFn: async ({ pageParam, signal }) => {
+      try {
+        const [name, query] = path.split("?");
+        const search = new URLSearchParams(query);
+        if (pageParam) search.set("cursor", pageParam);
+        return await api.get<T>(`/revisions/${revisionId}/guide/${name}?${search}`, { signal });
+      } catch (error) {
+        if (error instanceof ApiError && error.code === "guide_changed") outlineIsStale(queryClient, revisionId!);
+        throw error;
+      }
+    },
+    initialPageParam: "",
+    getNextPageParam: (page: T) => page.next_cursor ?? undefined,
+    enabled: enabled && revisionId !== undefined,
+    staleTime: Infinity,
+    retry: 1,
+  });
+}
+
+/** What playback needs of every action, loaded page after page. An action can
+ * play once the pages up to it are in. */
+export function useGuideMotion(revisionId: number | undefined, enabled = true) {
+  const queryClient = useQueryClient();
+  const version = useGuideOutline(enabled ? revisionId : undefined).data?.version;
+  const query = usePages<GuideMotionPage>(
+    ["guide-motion", revisionId, version],
+    revisionId,
+    // The largest page the server gives: fewer round trips.
+    "motion?limit=1000",
+    enabled && version !== undefined,
+  );
+  const { data, hasNextPage, isFetching, isError, fetchNextPage, refetch } = query;
+  useEffect(() => {
+    if (hasNextPage && !isFetching && !isError) void fetchNextPage();
+  }, [data, hasNextPage, isFetching, isError, fetchNextPage]);
+  const newer = data?.pages.some((page) => page.version !== version) ?? false;
+  useEffect(() => {
+    if (newer) outlineIsStale(queryClient, revisionId!);
+  }, [newer, queryClient, revisionId]);
+  const actions = useMemo(
+    () => new Map<string, GuideMotionAction>(data?.pages.flatMap((p) => p.actions.map((a) => [a.id, a]))),
+    [data],
+  );
+  const retry = useMemo(
+    () => (isError ? () => void (hasNextPage ? fetchNextPage() : refetch()) : null),
+    [isError, hasNextPage, fetchNextPage, refetch],
+  );
+  return { actions, retry };
+}
+
+/** Loaded while the list is open. */
+export function useGuideWarnings(revisionId: number | undefined, open = true) {
+  return usePages<GuideWarningsPage>(warningsKey(revisionId), revisionId, "warnings", open);
+}
+
+/** Changes part of a guide; `version` is what the changes were made against. */
+export function usePatchGuide(revisionId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { silentError: true },
+    mutationFn: ({ patch, version }: { patch: GuidePatchIn; version: number }) =>
+      api.patch<GuidePatchOut>(`/revisions/${revisionId}/guide`, patch, { headers: { "If-Match": `"v${version}"` } }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: guideKey(revisionId) });
+      void queryClient.invalidateQueries({ queryKey: warningsKey(revisionId) });
+    },
   });
 }

@@ -3,8 +3,8 @@ import type { ReactNode } from "react";
 import { BookOpenIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
-import { useGuide } from "@/api/guides";
-import type { GuideOut, ModelDetail } from "@/api/types";
+import { useGuideOutline } from "@/api/guides";
+import type { GuideOutline, ModelDetail } from "@/api/types";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -18,10 +18,10 @@ export function GuideCard({
   model: ModelDetail;
   title: string;
   action?: ReactNode;
-  children: (guide: GuideOut) => ReactNode;
+  children: (guide: GuideOutline) => ReactNode;
 }) {
   const { t } = useTranslation();
-  const query = useGuide(model.current_revision?.id);
+  const query = useGuideOutline(model.current_revision?.id);
   const guide = query.data;
   return (
     <Card>
