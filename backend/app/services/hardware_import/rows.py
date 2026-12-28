@@ -462,7 +462,7 @@ class Reader:
             built["key"] = kind.key(values)
             built["name"] = kind.name(values)
             built["standard"] = kind.standard(values)
-        if built["standard"] is None and (standard := take("standard")):
+        if standard := take("standard"):  # what the file states wins over a guess
             built["standard"] = standard[:40]
         source = None
         if any(v is not None for v in (entry.brand, entry.part_number, entry.hole_mm, url)):

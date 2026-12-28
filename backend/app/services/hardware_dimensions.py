@@ -15,7 +15,8 @@ here are frozen, a test per row in ``tests/test_hardware_dimensions.py``:
 - inch tap drills (75 % thread): bd_warehouse and LittleMachineShop.com's "Tap
   & Clearance Drill Sizes" chart, row for row;
 - counterbores: DIN 974-1 row 1, from published charts of it, not the standard;
-- countersinks: ISO 10642, theoretical maximum head diameter;
+- countersinks: the theoretical maximum head diameter of ISO 10642, and of ISO
+  7046-1 and 14581 from published tables (bd_warehouse agrees for 14581);
 - drive depths: the t min of ISO 4762, 7380-1 and 10642 (bd_warehouse);
 - heat-set inserts: what ruthex and CNC Kitchen publish, from bd_warehouse
   (Apache-2.0, https://github.com/gumyr/bd_warehouse). Not their McMaster rows."""
@@ -24,6 +25,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
@@ -81,6 +83,9 @@ COUNTERBORE = {  # DIN 974-1 row 1, for ISO 4762 without washer
 COUNTERSINK = {  # ISO 10642 dk, theoretical maximum
     3: 6.72, 4: 8.96, 5: 11.2, 6: 13.44, 8: 17.92, 10: 22.4, 12: 26.88,
 }  # fmt: skip
+COUNTERSINK_CROSS = {  # ISO 7046-1 and ISO 14581 dk, theoretical maximum
+    2: 4.4, 2.5: 5.5, 3: 6.3, 4: 9.4, 5: 10.4, 6: 12.6, 8: 17.3, 10: 20,
+}  # fmt: skip
 DRIVE_DEPTH = {
     "socket": {2: 1, 2.5: 1.1, 3: 1.3, 4: 2, 5: 2.5, 6: 3, 8: 4, 10: 5, 12: 6},
     "button": {3: 1.04, 4: 1.3, 5: 1.56, 6: 2.08, 8: 2.6, 10: 3.12, 12: 4.16},
@@ -118,11 +123,8 @@ WASHER_STANDARDS = {
     "flat": ("ISO 7089", shapes.WASHER), "large": ("ISO 7093-1", shapes.LARGE_WASHER),
     "spring": ("DIN 127 B", shapes.SPRING_WASHER),
 }  # fmt: skip
-_HEADS = {
-    "socket": ("ISO 4762", shapes.SOCKET_HEAD), "button": ("ISO 7380-1", shapes.BUTTON_HEAD),
-    "countersunk": ("ISO 10642", shapes.COUNTERSUNK), "pan": ("DIN 7985", shapes.PAN_HEAD),
-    "hex": ("ISO 4017", shapes.HEX_HEAD),
-}  # fmt: skip
+# Another name for a head with the same sizes.
+SAME_HEAD = {"DIN 912": "ISO 4762", "ISO 7380": "ISO 7380-1", "ISO 7046": "ISO 7046-1"}
 _FLUSH = "the part's own height: flush; add to it what should sit below the face"
 PRINT_ALLOWANCE = HardwareSize(
     value=0.2,
@@ -160,17 +162,37 @@ def _pitch(thread: str) -> HardwareSize | None:
     return None
 
 
-def _head_row(spec: dict) -> tuple[str, tuple] | None:
-    """The standard of the screw's head and its row, where one applies."""
+@dataclass
+class _Head:
+    standard: str  # whose sizes these are
+    row: tuple
+    origin: str
+    note: str
+
+    def size(self, value: float, more: str = "", unit: str = "mm") -> HardwareSize:
+        return _size(value, self.origin, self.note + more, unit)
+
+
+def _head_row(spec: dict, stated: str | None) -> _Head | None:
+    """The head's sizes, where a table applies. ``stated``: the entry's own
+    standard, which wins; one without a table makes the usual sizes an estimate."""
     d = _metric(spec["thread"])
-    if d is None or spec.get("self_tapping") or spec["head"] not in _HEADS:
+    if d is None or spec.get("self_tapping"):
         return None
-    standard, table = _HEADS[spec["head"]]
-    row = table.get(d)
-    return (standard, row) if row else None
+    head = spec["head"]
+    said = " ".join((stated or "").upper().split())
+    said = SAME_HEAD.get(said, said)
+    usual = shapes.head_standard(head, spec.get("drive"))
+    standard = said if shapes.HEAD_TABLES.get(said, ("",))[0] == head else usual
+    if standard is None or not (row := shapes.HEAD_TABLES[standard][1].get(d)):
+        return None
+    if stated and standard != said:
+        note = f"{standard} size; the entry says {stated}, check it"
+        return _Head(standard, row, "estimate", note)
+    return _Head(standard, row, "standard", standard)
 
 
-def _screw(spec: dict, d: float | None, out: dict) -> None:
+def _screw(spec: dict, d: float | None, stated: str | None, out: dict) -> None:
     head, top = spec["head"], spec["head"] in ("countersunk", "set")
     where = "overall, head included" if top else "from under the head"
     out["length"] = _size(spec["length"], note=where)
@@ -181,26 +203,29 @@ def _screw(spec: dict, d: float | None, out: dict) -> None:
         if (key := shapes.SET_SCREW_KEY.get(d)) and spec.get("drive") in (None, "hex"):
             out["drive_size"] = _std(key, "ISO 4026, hex key")
         return
-    if not (found := _head_row(spec)):
+    if not (found := _head_row(spec, stated)):
         return
-    standard, row = found
-    out["body_diameter"] = _std(d, f"{standard}, shank at most the thread size")
+    row = found.row
+    out["body_diameter"] = found.size(d, ", shank at most the thread size")
     if head == "hex":
-        out["head_across_flats"] = _std(row[0], standard)
-        out["head_height"] = _std(row[1], standard)
+        out["head_across_flats"] = found.size(row[0])
+        out["head_height"] = found.size(row[1])
         return
-    real = f"{standard}: the real head at its least diameter, the one to draw"
-    out["head_diameter"] = _std(row[0], real if head == "countersunk" else standard)
-    out["head_height"] = _std(row[1], standard)
+    real = ": the real head, the one to draw" if head == "countersunk" else ""
+    out["head_diameter"] = found.size(row[0], real)
+    out["head_height"] = found.size(row[1])
     if head == "countersunk":
-        out["head_angle"] = _std(90, standard, "deg")
+        out["head_angle"] = found.size(90, unit="deg")
     if len(row) == 3 and spec.get("drive") in (None, "hex"):
-        out["drive_size"] = _std(row[2], f"{standard}, hex key")
+        out["drive_size"] = found.size(row[2], ", hex key")
         if depth := DRIVE_DEPTH.get(head, {}).get(d):
-            out["drive_depth"] = _std(depth, f"{standard}, least")
+            out["drive_depth"] = found.size(depth, ", least")
 
 
-def dimensions(category: str, spec: dict[str, Any]) -> dict[str, HardwareSize]:
+def dimensions(
+    category: str, spec: dict[str, Any], standard: str | None = None
+) -> dict[str, HardwareSize]:
+    """``standard``: the one the entry states, if it has an entry."""
     out: dict[str, HardwareSize] = {}
     thread = spec.get("thread")
     d = _metric(thread) if thread else None
@@ -210,7 +235,7 @@ def dimensions(category: str, spec: dict[str, Any]) -> dict[str, HardwareSize]:
             out["pitch"] = pitch
     match category:
         case "screw":
-            _screw(spec, d, out)
+            _screw(spec, d, standard, out)
         case "nut":
             standard, table = NUT_STANDARDS.get(spec["style"], (None, {}))
             if row := table.get(d):
@@ -289,7 +314,10 @@ def _insert_hole(spec: dict, makers: Sequence[tuple[str, float]]) -> HardwareSiz
 
 
 def holes(
-    category: str, spec: dict[str, Any], makers: Sequence[tuple[str, float]] = ()
+    category: str,
+    spec: dict[str, Any],
+    makers: Sequence[tuple[str, float]] = (),
+    standard: str | None = None,
 ) -> dict[str, HardwareSize]:
     """``makers``: ``(name, hole_mm)`` of the entry's makers that give one."""
     out: dict[str, HardwareSize] = {}
@@ -305,17 +333,19 @@ def holes(
         elif drill := TAP_DRILL_FINE.get(thread) if "x" in thread else TAP_DRILL.get(d):
             out["tap_drill"] = _std(drill, "ISO 2306, to cut a thread")
     match category:
-        case "screw" if found := _head_row(spec):
-            standard, row = found
+        case "screw" if found := _head_row(spec, standard):
             if spec["head"] == "socket" and (bore := COUNTERBORE.get(d)):
                 out["counterbore_diameter"] = _std(bore, "DIN 974-1")
-                out["counterbore_depth"] = _std(
-                    row[1], f"head height, {standard}: flush; deeper to sink it"
+                out["counterbore_depth"] = _size(
+                    found.row[1],
+                    found.origin,
+                    f"head height, {found.note}: flush; deeper to sink it",
                 )
-            if spec["head"] == "countersunk" and (sink := COUNTERSINK.get(d)):
-                note = f"{standard}: theoretical sharp edge; takes the real head flush or below"
-                out["countersink_diameter"] = _std(sink, note)
-                out["countersink_angle"] = _std(90, standard, "deg")
+            sinks = COUNTERSINK if found.standard == "ISO 10642" else COUNTERSINK_CROSS
+            if spec["head"] == "countersunk" and (sink := sinks.get(d)):
+                more = ": theoretical sharp edge; takes the real head flush or below"
+                out["countersink_diameter"] = found.size(sink, more)
+                out["countersink_angle"] = found.size(90, unit="deg")
         case "nut" if spec["style"] != "flange":
             standard, table = NUT_STANDARDS.get(spec["style"], (None, {}))
             if row := table.get(d):
@@ -393,7 +423,11 @@ def estimated(category: str, spec: dict[str, Any]) -> str | None:
     metric = bool(thread) and thread.startswith("M")
     if category == "screw":
         head = spec["head"]
-        table = shapes.SET_SCREW_KEY if head == "set" else _HEADS.get(head, (None, {}))[1]
+        if head == "set":
+            table = shapes.SET_SCREW_KEY
+        else:
+            standard = shapes.head_standard(head, spec.get("drive"))
+            table = shapes.HEAD_TABLES[standard][1] if standard else {}
         said = [] if metric and d in table else ["head"]
         # Every recess is drawn as a hexagon or a round hole.
         crossed = head in ("pan", "cheese")

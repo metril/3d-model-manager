@@ -422,3 +422,51 @@ async def test_a_guide_item_may_give_a_spec(app, client, member):  # noqa: F811
     assert r.status_code == 200, r.text
     r = await client.get(LIB, params={"q": "m4 nut"}, headers=both)
     assert r.json()["total"] == 1, r.text
+
+
+def cs(head: str = "countersunk", drive: str | None = None, **more) -> dict:
+    spec = {"category": "screw", "head": head, "thread": "M4", "length": 10}
+    return spec | ({"drive": drive} if drive else {}) | more
+
+
+@pytest.mark.parametrize(
+    "head, drive, standard, diameter",
+    [
+        ("countersunk", None, "ISO 10642", 7.53),
+        ("countersunk", "hex", "ISO 10642", 7.53),
+        ("countersunk", "phillips", "ISO 7046-1", 8.4),
+        ("countersunk", "pozidriv", "ISO 7046-1", 8.4),
+        ("countersunk", "torx", "ISO 14581", 8.4),
+        ("pan", None, "DIN 7985", 8),
+        ("pan", "phillips", "ISO 7045", 8),
+        ("pan", "torx", "ISO 14583", 8),
+    ],
+)
+def test_the_head_standard_goes_by_the_drive(head, drive, standard, diameter):
+    found = dims.dimensions("screw", cs(head, drive))["head_diameter"]
+    assert (found.value, found.origin) == (diameter, "standard")
+    assert found.note.startswith(standard)
+    if head == "countersunk":
+        sink = dims.holes("screw", cs(head, drive))["countersink_diameter"]
+        assert sink.value == (9.4 if diameter == 8.4 else 8.96)
+        assert sink.note.startswith(standard)
+
+
+@pytest.mark.parametrize("head, drive", [("countersunk", "slotted"), ("pan", "hex")])
+def test_a_drive_without_a_table_has_no_head_sizes(head, drive):
+    assert "head_diameter" not in dims.dimensions("screw", cs(head, drive))
+    assert "head" in dims.estimated("screw", cs(head, drive))
+
+
+def test_a_stated_standard_wins_over_the_guess():
+    spec = cs("pan", "phillips")
+    found = dims.dimensions("screw", spec, "DIN 7985")["head_height"]
+    assert (found.value, found.origin) == (3.1, "standard") and found.note == "DIN 7985"
+    # one without a table: the usual sizes, and not as that standard's
+    found = dims.dimensions("screw", cs(), "DIN 7991")["head_diameter"]
+    assert (found.value, found.origin) == (7.53, "estimate") and "DIN 7991" in found.note
+    sink = dims.holes("screw", cs(), standard="DIN 7991")["countersink_diameter"]
+    assert sink.origin == "estimate"
+    # the same head by another name
+    button = dims.dimensions("screw", cs("button"), "ISO 7380")["head_diameter"]
+    assert button.origin == "standard"

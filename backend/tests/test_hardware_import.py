@@ -605,3 +605,21 @@ async def test_a_messy_german_list(authenticated_client):
     assert found["guessed"] == {"Artikel": "text", "Abmessung": "thread", "Stk": "quantity"}, found
     rows = await entries(authenticated_client, found)
     assert [r["status"] for r in rows][1] == "new" and found["counts"]["new"] >= 2, rows
+
+
+async def test_a_stated_standard_is_kept(authenticated_client):
+    pack = (
+        "kind,head,thread,length,drive,standard\n"
+        "screw,countersunk,M4,10,,DIN 7991\n"
+        "screw,countersunk,M4,12,torx,\n"
+        "screw,pan,M4,10,phillips,DIN 7985\n"
+    )
+    found = await upload(authenticated_client, pack.encode(), "standards.csv")
+    done = await apply(authenticated_client, found)
+    assert done["done"] == 3, (found, await entries(authenticated_client, found))
+    items = {
+        (i["spec"]["head"], i["spec"]["length"]): i for i in await catalogue(authenticated_client)
+    }
+    assert [items[k]["standard"] for k in sorted(items)] == ["DIN 7991", "ISO 14581", "DIN 7985"]
+    r = await authenticated_client.get(f"/api/hardware/{items['countersunk', 10]['id']}")
+    assert r.json()["dimensions"]["head_diameter"]["from"] == "estimate"

@@ -172,6 +172,8 @@ def _standard(s: dict[str, Any]) -> str | None:
         return None
     match s["category"]:
         case "screw" if not s.get("self_tapping"):
+            if s.get("drive") and s["head"] in ("countersunk", "pan"):
+                return hardware_shapes.head_standard(s["head"], s["drive"])
             return _SCREW_HEADS.get(s["head"])
         case "nut" if s["style"] == "hex":
             return "ISO 4032"
@@ -320,9 +322,9 @@ def out(
         found.sources.append(entry)
     drawn_ids = {row.cad_file_id, *(s.cad_file_id for s in row.sources)}
     found.files = [f.model_copy(update={"drawn": f.id in drawn_ids}) for f in files or []]
-    found.dimensions = hardware_dimensions.dimensions(row.category, row.spec)
+    found.dimensions = hardware_dimensions.dimensions(row.category, row.spec, row.standard)
     makers = [(maker(s), s.hole_mm) for s in row.sources if s.hole_mm is not None]
-    found.holes = hardware_dimensions.holes(row.category, row.spec, makers)
+    found.holes = hardware_dimensions.holes(row.category, row.spec, makers, row.standard)
     found.holes_note = hardware_dimensions.unsourced(row.category, row.spec, found.holes)
     if found.shape is not None:
         found.seat = hardware_dimensions.seat(row.category, row.spec)

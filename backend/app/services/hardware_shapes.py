@@ -45,6 +45,15 @@ COUNTERSUNK_SMALL = {1.6: (3.0, 1), 2: (3.8, 1.2), 2.5: (4.7, 1.5)}
 PAN_HEAD = {  # DIN 7985: (head diameter, head height)
     2: (4, 1.6), 2.5: (5, 2), 3: (6, 2.4), 4: (8, 3.1), 5: (10, 3.8), 6: (12, 4.6), 8: (16, 6),
 }  # fmt: skip
+# Cross and torx heads: (head diameter, head height).
+COUNTERSUNK_CROSS = {  # ISO 7046-1 and ISO 14581: the real head (dk actual)
+    2: (3.8, 1.2), 2.5: (4.7, 1.5), 3: (5.5, 1.65), 4: (8.4, 2.7), 5: (9.3, 2.7),
+    6: (11.3, 3.3), 8: (15.8, 4.65), 10: (18.3, 5),
+}  # fmt: skip
+PAN_HEAD_ISO = {  # ISO 7045 and ISO 14583
+    2: (4, 1.6), 2.5: (5, 2.1), 3: (5.6, 2.4), 4: (8, 3.1), 5: (9.5, 3.7), 6: (12, 4.6),
+    8: (16, 6), 10: (20, 7.5),
+}  # fmt: skip
 HEX_HEAD = {  # ISO 4017: (across flats, head height)
     2: (4, 1.4), 2.5: (5, 1.7), 3: (5.5, 2), 4: (7, 2.8), 5: (8, 3.5), 6: (10, 4),
     8: (13, 5.3), 10: (16, 6.4), 12: (18, 7.5),
@@ -72,7 +81,7 @@ WASHER = {  # ISO 7089: (hole, outside, thickness)
     5: (5.3, 10, 1), 6: (6.4, 12, 1.6), 8: (8.4, 16, 1.6), 10: (10.5, 20, 2), 12: (13, 24, 2.5),
 }  # fmt: skip
 LARGE_WASHER = {  # ISO 7093-1, from M3
-    3: (3.2, 9, 0.8), 4: (4.3, 12, 1), 5: (5.3, 15, 1), 6: (6.4, 18, 1.6),
+    3: (3.2, 9, 0.8), 4: (4.3, 12, 1), 5: (5.3, 15, 1.2), 6: (6.4, 18, 1.6),
     8: (8.4, 24, 2), 10: (10.5, 30, 2.5), 12: (13, 37, 3),
 }  # fmt: skip
 SPRING_WASHER = {  # DIN 127 B: (hole, outside, thickness)
@@ -80,6 +89,29 @@ SPRING_WASHER = {  # DIN 127 B: (hole, outside, thickness)
     5: (5.1, 9.2, 1.2), 6: (6.1, 11.8, 1.6), 8: (8.1, 14.8, 2), 10: (10.2, 18.1, 2.2),
     12: (12.2, 21.1, 2.5),
 }  # fmt: skip
+
+
+_CROSS = ("phillips", "pozidriv")
+# head: {drive: standard}; ``None`` is the drive not said. A head that is not
+# listed has one standard, whatever the drive.
+_BY_DRIVE = {
+    "countersunk": {None: "ISO 10642", "hex": "ISO 10642", "torx": "ISO 14581"}
+    | dict.fromkeys(_CROSS, "ISO 7046-1"),
+    "pan": {None: "DIN 7985", "torx": "ISO 14583"} | dict.fromkeys(_CROSS, "ISO 7045"),
+}
+_ONE = {"socket": "ISO 4762", "button": "ISO 7380-1", "hex": "ISO 4017"}
+HEAD_TABLES = {  # standard: (head, table)
+    "ISO 4762": ("socket", SOCKET_HEAD), "ISO 7380-1": ("button", BUTTON_HEAD),
+    "ISO 10642": ("countersunk", COUNTERSUNK), "ISO 7046-1": ("countersunk", COUNTERSUNK_CROSS),
+    "ISO 14581": ("countersunk", COUNTERSUNK_CROSS), "DIN 7985": ("pan", PAN_HEAD),
+    "ISO 7045": ("pan", PAN_HEAD_ISO), "ISO 14583": ("pan", PAN_HEAD_ISO),
+    "ISO 4017": ("hex", HEX_HEAD),
+}  # fmt: skip
+
+
+def head_standard(head: str, drive: str | None) -> str | None:
+    """The standard a metric screw of this head and drive is made to."""
+    return _BY_DRIVE[head].get(drive) if head in _BY_DRIVE else _ONE.get(head)
 
 
 # Thin series are wider with shields or seals ("688ZZ", "MR105-2RS").
@@ -182,7 +214,11 @@ def _screw(s: dict, d: float) -> list:
         # A real head is about 0.85 of the sharp 2.2 d; the rim makes up the height,
         # so the cone still seats flush in a countersink of the sharp diameter.
         dk, k = _row(COUNTERSUNK_SMALL, thread, d) or (1.87 * d, 0.6 * d)
-        dk, k, key = _row(COUNTERSUNK, thread, d) or (dk, k, 0.65 * d)
+        key = 0.65 * d
+        if s.get("drive") in (*_CROSS, "torx"):
+            dk, k = _row(COUNTERSUNK_CROSS, thread, d) or (dk, k)
+        else:
+            dk, k, key = _row(COUNTERSUNK, thread, d) or (dk, k, key)
         top = dk / 2
         cone = min(length, k)  # a screw shorter than its head ends in the cone
         low = min(top, r + k - cone)
@@ -202,7 +238,8 @@ def _screw(s: dict, d: float) -> list:
         rs = min(_corner(key, 6), 0.55 * rk)
         hole = ((rs, k), (rs, 0.45 * k), (0, 0.45 * k))
         return [_lathe(*shaft, (r, 0), (rk, 0), *dome, *hole)]
-    dk, k = _row(PAN_HEAD, thread, d) or (2 * d, 0.7 * d)
+    table = PAN_HEAD_ISO if s.get("drive") in (*_CROSS, "torx") else PAN_HEAD
+    dk, k = _row(table, thread, d) or (2 * d, 0.7 * d)
     rk = dk / 2
     dome = ((rk, 0.6 * k), (0.8 * rk, 0.9 * k), (0.5 * rk, k))
     rs = 0.4 * rk

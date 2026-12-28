@@ -19,7 +19,11 @@
       "standard": [
         {"when": {"head": "socket", "thread.system": "M", "self_tapping": false}, "text": "ISO 4762"},
         {"when": {"head": "button", "thread.system": "M", "self_tapping": false}, "text": "ISO 7380"},
-        {"when": {"head": "countersunk", "thread.system": "M", "self_tapping": false}, "text": "ISO 10642"},
+        {"when": {"head": "countersunk", "thread.system": "M", "self_tapping": false, "drive": [null, "hex"]}, "text": "ISO 10642"},
+        {"when": {"head": "countersunk", "thread.system": "M", "self_tapping": false, "drive": ["phillips", "pozidriv"]}, "text": "ISO 7046-1"},
+        {"when": {"head": "countersunk", "thread.system": "M", "self_tapping": false, "drive": "torx"}, "text": "ISO 14581"},
+        {"when": {"head": "pan", "thread.system": "M", "self_tapping": false, "drive": ["phillips", "pozidriv"]}, "text": "ISO 7045"},
+        {"when": {"head": "pan", "thread.system": "M", "self_tapping": false, "drive": "torx"}, "text": "ISO 14583"},
         {"when": {"head": "hex", "thread.system": "M", "self_tapping": false}, "text": "ISO 4017"}
       ],
       "fields": [
@@ -126,6 +130,25 @@
           ]
         },
         {
+          "when": {"head": "countersunk", "drive": ["torx", "phillips", "pozidriv"]},
+          "let": [
+            {"d": "thread.d"},
+            {"table": "countersunk_cross", "by": "thread.size", "else": {"dk": "1.87*d", "k": "0.6*d"}},
+            {"key": "0.65*d"},
+            {"cone": "min(length, k)"},
+            {"rb": "min(dk/2, d/2 + k - cone)"},
+            {"rim": "max(min(0, dk/2 - d/2 - k), -cone)"},
+            {"rs": "min(0.5773502692*key, 0.65*d)"},
+            {"deep": "0.6*min(length, k)"}
+          ],
+          "solids": [
+            {
+              "solid": "lathe",
+              "points": [[0, "-length"], ["rb", "-length"], ["rb", "-cone"], ["dk/2", "rim"], ["dk/2", 0], ["rs", 0], ["rs", "-deep"], [0, "-deep"]]
+            }
+          ]
+        },
+        {
           "when": {"head": "countersunk"},
           "let": [
             {"d": "thread.d"},
@@ -140,6 +163,27 @@
             {
               "solid": "lathe",
               "points": [[0, "-length"], ["rb", "-length"], ["rb", "-cone"], ["dk/2", "rim"], ["dk/2", 0], ["rs", 0], ["rs", "-deep"], [0, "-deep"]]
+            }
+          ]
+        },
+        {
+          "when": {"head": "pan", "drive": ["torx", "phillips", "pozidriv"]},
+          "let": [{"d": "thread.d"}, {"table": "pan_head_cross", "by": "thread.size", "else": {"dk": "2*d", "k": "0.7*d"}}, {"rk": "dk/2"}],
+          "solids": [
+            {
+              "solid": "lathe",
+              "points": [
+                [0, "-length"],
+                ["d/2", "-length"],
+                ["d/2", 0],
+                ["rk", 0],
+                ["rk", "0.6*k"],
+                ["0.8*rk", "0.9*k"],
+                ["0.5*rk", "k"],
+                ["0.4*rk", "k"],
+                ["0.4*rk", "0.4*k"],
+                [0, "0.4*k"]
+              ]
             }
           ]
         },
@@ -916,6 +960,16 @@
         "M12": [23.12, 7.44, 8]
       }
     },
+    "countersunk_cross": {
+      "note": "ISO 7046-1 and ISO 14581, real head: head diameter, head height",
+      "columns": ["dk", "k"],
+      "rows": {"M1.6": [3.0, 1], "M2": [3.8, 1.2], "M2.5": [4.7, 1.5], "M3": [5.5, 1.65], "M4": [8.4, 2.7], "M5": [9.3, 2.7], "M6": [11.3, 3.3], "M8": [15.8, 4.65], "M10": [18.3, 5]}
+    },
+    "pan_head_cross": {
+      "note": "ISO 7045 and ISO 14583: head diameter, head height",
+      "columns": ["dk", "k"],
+      "rows": {"M2": [4, 1.6], "M2.5": [5, 2.1], "M3": [5.6, 2.4], "M4": [8, 3.1], "M5": [9.5, 3.7], "M6": [12, 4.6], "M8": [16, 6], "M10": [20, 7.5]}
+    },
     "pan_head": {
       "note": "DIN 7985: head diameter, head height",
       "columns": ["dk", "k"],
@@ -997,7 +1051,7 @@
       "rows": {
         "M3": [3.2, 9, 0.8],
         "M4": [4.3, 12, 1],
-        "M5": [5.3, 15, 1],
+        "M5": [5.3, 15, 1.2],
         "M6": [6.4, 18, 1.6],
         "M8": [8.4, 24, 2],
         "M10": [10.5, 30, 2.5],
