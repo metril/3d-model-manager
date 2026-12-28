@@ -3,9 +3,11 @@ it. Callers hold no rules."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any, get_args
@@ -20,13 +22,17 @@ from sqlalchemy import (
     and_,
     case,
     cast,
+    column,
     func,
     literal,
     or_,
     select,
     true,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, insert
+from sqlalchemy import (
+    delete as sql_delete,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,6 +46,7 @@ from app.models import (
     HardwareSource,
     HardwareStock,
     Model,
+    ProjectItem,
     Revision,
     RevisionGuide,
     User,
@@ -68,6 +75,7 @@ from app.schemas.hardware import (
     Spec,
     thread_form,
 )
+from app.schemas.hardware_import import DeleteItem, DeleteKept, DeleteOut
 from app.services import (
     events,
     hardware_dimensions,
@@ -82,6 +90,7 @@ from app.services.library import OpError
 from app.services.mcp_guard import deny_over_mcp
 
 _BATCH = 500  # rows of one insert
+BATCH_LOCK = 0x4857504B  # one batch of an import, or one delete of many, at a time
 logger = logging.getLogger(__name__)
 
 _SCREW_HEADS = {"socket": "ISO 4762", "button": "ISO 7380", "countersunk": "ISO 10642"}
@@ -1226,6 +1235,83 @@ async def _fit_again(
     return None
 
 
+async def _kept(db: AsyncSession, rows: list, viewer: tuple[int, bool]) -> dict[int, str]:
+    """Of these entries (locked, to delete them), those that stay, and why."""
+    why = {row.id: "not_yours" for row in rows if not may_edit(row, *viewer)}
+    own = [row.id for row in rows if row.id not in why]
+    if not own:
+        return why
+    items = func.jsonb_array_elements(RevisionGuide.doc["items"])
+    item = items.table_valued(column("value", JSONB)).lateral()
+    used = cast(item.c.value["hardware_id"].astext, BigInteger)
+    stmt = select(used).select_from(RevisionGuide).join(item, true()).where(_in(used, own))
+    why |= dict.fromkeys(await db.scalars(stmt.distinct()), "in_guide")
+    stmt = select(HardwareStock.hardware_id).where(_in(HardwareStock.hardware_id, own))
+    for hardware_id in await db.scalars(stmt.distinct()):
+        why.setdefault(hardware_id, "in_stock")
+    return why
+
+
+_PAGE = 100  # names of a preview at a time
+
+
+async def delete_many(
+    db: AsyncSession,
+    settings: Settings,
+    viewer: tuple[int, bool],
+    where: list,
+    *,
+    preview: bool,
+    digest: str | None = None,
+    start: int = 0,
+) -> DeleteOut:
+    """Every entry ``where`` names that may go; the rest stay. ``preview`` changes
+    nothing and lists them; a delete takes its ``digest`` and refuses (409) when
+    what would go is no longer that. ``where`` empty is the whole catalogue: the
+    caller refuses a choice that names nothing."""
+    deny_over_mcp()
+    if not preview and digest is None:
+        raise OpError(422, "invalid", "digest: preview with count first and send its digest")
+    stmt = select(
+        HardwareItem.id, HardwareItem.created_by_user_id, HardwareItem.key, HardwareItem.name
+    )
+    stmt = stmt.where(*where).order_by(HardwareItem.id)
+    if not preview:
+        # An import's undo locks entries in its own order: wait for its batch first.
+        await db.execute(select(func.pg_advisory_xact_lock(BATCH_LOCK)))
+        stmt = stmt.with_for_update()  # as ``delete`` locks one, and in id order
+    rows = (await db.execute(stmt)).all()
+    kept = await _kept(db, rows, viewer)
+    gone = [row.id for row in rows if row.id not in kept]
+    # What each is, too: an entry edited since is not the one that was confirmed.
+    shown = json.dumps([(row.id, row.key, row.name) for row in rows if row.id not in kept])
+    seen = hashlib.sha256(shown.encode()).hexdigest()
+    out = DeleteOut(deleted=len(gone), kept=DeleteKept(**Counter(kept.values())), digest=seen)
+    if preview:
+        listed = select(func.count(ProjectItem.hardware_id.distinct()))
+        out.on_parts_lists = await db.scalar(listed.where(_in(ProjectItem.hardware_id, gone)))
+        # What goes first, then what stays; each as the catalogue lists them.
+        stmt = select(HardwareItem.id, HardwareItem.name)
+        stmt = stmt.where(_in(HardwareItem.id, [row.id for row in rows])).order_by(
+            _in(HardwareItem.id, kept),
+            HardwareItem.rank,
+            HardwareItem.category,
+            HardwareItem.sort_key,
+            HardwareItem.id,
+        )
+        found = await db.execute(stmt.offset(start).limit(_PAGE))
+        out.items = [DeleteItem(id=i, name=name, why=kept.get(i)) for i, name in found]
+        if start + _PAGE < len(rows):
+            out.next = start + _PAGE
+    elif digest != seen:
+        raise OpError(status.HTTP_409_CONFLICT, "changed", "what would be deleted has changed")
+    elif gone:
+        await db.execute(sql_delete(HardwareItem).where(_in(HardwareItem.id, gone)))
+        await db.commit()
+        await _announce(settings, gone)
+    return out
+
+
 async def delete(
     db: AsyncSession, settings: Settings, viewer: tuple[int, bool], hardware_id: int
 ) -> None:
@@ -1233,12 +1319,11 @@ async def delete(
     # The lock holds off guide writes (they share-lock what they name).
     row = await _locked(db, hardware_id)
     _require_own(row, viewer)
-    used = await db.scalar(_guides_with(row.id).limit(1))
-    if used is not None:
-        raise OpError(status.HTTP_409_CONFLICT, "in_use", "an assembly guide uses this entry")
-    stocked = select(HardwareStock.id).where(HardwareStock.hardware_id == row.id).limit(1)
-    if await db.scalar(stocked) is not None:
-        raise OpError(status.HTTP_409_CONFLICT, "in_use", "someone has this entry in stock")
+    match (await _kept(db, [row], viewer)).get(row.id):
+        case "in_guide":
+            raise OpError(status.HTTP_409_CONFLICT, "in_use", "an assembly guide uses this entry")
+        case "in_stock":
+            raise OpError(status.HTTP_409_CONFLICT, "in_use", "someone has this entry in stock")
     await db.delete(row)
     await db.commit()
     await _announce(settings, [hardware_id])

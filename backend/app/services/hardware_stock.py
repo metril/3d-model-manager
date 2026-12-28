@@ -301,7 +301,9 @@ async def announce(settings: Settings, user_id: int) -> None:
 
 async def _known(db: AsyncSession, column, ids: set[int]) -> set[int]:
     """Those that exist, kept from being removed until the commit."""
-    stmt = select(column).where(column == _any(ids)).with_for_update(read=True, key_share=True)
+    # In id order, as a delete of many locks them: neither deadlocks the other.
+    stmt = select(column).where(column == _any(ids)).order_by(column)
+    stmt = stmt.with_for_update(read=True, key_share=True)
     return set(await db.scalars(stmt)) if ids else set()
 
 

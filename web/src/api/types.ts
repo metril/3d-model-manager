@@ -3676,6 +3676,23 @@ export interface HardwareExportIn {
   files?: HardwareExportFiles;
 }
 
+/** `POST /api/hardware/delete`: as an export's choice, but never "all". */
+export type HardwareDeleteIn = Omit<HardwareExportIn, "files">;
+
+export type HardwareKeptWhy = "not_yours" | "in_guide" | "in_stock";
+
+export interface HardwareDeleteOut {
+  deleted: number;
+  kept: Record<HardwareKeptWhy, number>;
+  /** Of a preview, to delete by. */
+  digest: string | null;
+  /** A preview's page: what goes, then what stays. */
+  items: { id: number; name: string; why: HardwareKeptWhy | null }[];
+  next: number | null;
+  /** Of a preview: parts to go that a project's parts list names. */
+  on_parts_lists: number;
+}
+
 export interface HardwareExportCount {
   parts: number;
   files: number;
