@@ -134,7 +134,40 @@ async def test_up_and_down_with_rows(scratch_db) -> None:
             "update hardware_sources set cad_file_id = $1, cad_state = 'pending'", file
         )
 
+        # kinds the schema before cannot read, used by a guide, a project and stock
+        new = "insert into hardware_items (key, category, spec, name) "
+        new += "values ($1, $2, $3, $4) returning id"
+        clip = await conn.fetchval(new, "c", "custom", '{"category": "custom"}', "Clip")
+        thumb = await conn.fetchval(
+            new, "t", "screw", '{"category": "screw", "head": "thumb"}', "Thumb screw"
+        )
+        items = [
+            {"id": "s", "hardware_id": used, "quantity": 1},
+            {"id": "c", "hardware_id": clip, "quantity": 2},
+            {"id": "t", "hardware_id": thumb, "name": "mine", "quantity": 1},
+        ]
+        await conn.execute(
+            "update revision_guides set doc = jsonb_set(doc, '{items}', $1)", json.dumps(items)
+        )
+        await conn.execute(stock, user, clip, 3)
+        await conn.execute(
+            "insert into project_items (project_id, kind, hardware_id) "
+            "values ($1, 'purchased', $2)",
+            project,
+            thumb,
+        )
+
         await _run_alembic(sa_url, command.downgrade, _PREV)
+        doc = json.loads(await conn.fetchval("select doc from revision_guides"))
+        assert [(i["id"], i["hardware_id"], i.get("name")) for i in doc["items"]] == [
+            ("s", used, None),
+            ("c", None, "Clip"),
+            ("t", None, "mine"),
+        ]
+        left = await conn.fetch("select id from hardware_items where id = any($1)", [clip, thumb])
+        assert left == []
+        names = await conn.fetch("select name from project_items where hardware_id is null")
+        assert [r["name"] for r in names] == ["Thumb screw"]
         assert await conn.fetchval("select count(*) from hardware_stock") == 1
         assert await conn.fetchval("select brand from hardware_sources") == "ruthex"
         assert await _steps(conn) == before

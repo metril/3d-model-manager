@@ -321,6 +321,7 @@ class CadOut(BaseModel):
     pose_sure: bool = False
     size_differs: bool = False
     mesh_url: str | None = None
+    length: float | None = None  # mm, z extent of the posed box; None until ready
     by: str | None = None
     can_edit: bool = False
 

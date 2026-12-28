@@ -331,6 +331,12 @@ celery_app.conf.beat_schedule["location-sensors-poll"] = {
     "schedule": _location_sensors.POLL_INTERVAL_S,
 }
 
+# CAD files of catalogue items whose conversion was never queued, or lost.
+celery_app.conf.beat_schedule["hardware-cad-requeue"] = {
+    "task": "app.tasks.assembly_views.requeue_hardware_cad",
+    "schedule": 60,
+}
+
 # Beat re-fires every interval whether or not a worker is up: without an
 # expiry a backlog of stale ticks floods the queue after an outage. A tick
 # older than its own interval is superseded by the next one, so drop it.

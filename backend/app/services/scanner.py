@@ -585,6 +585,8 @@ def _reconcile_known(
         new_blob = Blob(hash=new_hash, size=entry.size, kind=kind, format=format_)
         session.add(new_blob)
         session.flush()
+    else:
+        layout.learn_format(new_blob, *layout.infer_blob_kind_format(file.rel_path))
 
     file.blob_hash = new_hash
     file.mtime = entry.mtime

@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 import trimesh
 from celery.exceptions import SoftTimeLimitExceeded
-from sqlalchemy import func, update
+from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
@@ -28,7 +28,7 @@ from app.config import Settings, get_settings
 from app.models import HardwareFile, HardwareItem, HardwareSource, PartHoles, Revision
 from app.models.enums import BlobFormat, DerivativeKind
 from app.models.library import Blob
-from app.pipeline import convert, hardware_cad, hardware_mesh, holes, parts, step_picture
+from app.pipeline import convert, hardware_cad, hardware_mesh, holes, parts, sandbox, step_picture
 from app.pipeline.render import render_glb_png
 from app.services import (
     assembly_views,
@@ -40,6 +40,7 @@ from app.services import (
     part_holes,
     step_views,
 )
+from app.services import hardware_cad as hardware_files
 from app.services.redis_pool import get_sync_redis
 from app.tasks import base
 from app.tasks.celery_app import celery_app
@@ -421,8 +422,9 @@ def find_part_holes(blob_hash: str, part_key: str, node: str | None) -> None:
             mesh = _part_mesh(settings, blob_hash, node)
             found = holes.find_in(mesh, time.monotonic() + _HOLE_SECONDS)
             _store_holes(blob_hash, part_key, found)
-    except OSError:  # storage away: the next read asks again
+    except OSError:  # storage away, or the mesh is gone: tried again later
         logger.warning("could not read a part to search for holes", exc_info=True)
+        client.set(part_holes.failed_key(blob_hash, part_key), "1", ex=part_holes.LOCK_TTL_S)
     except Exception:
         logger.warning("could not search %s for holes", blob_hash, exc_info=True)
         _store_holes(blob_hash, part_key, None)
@@ -455,9 +457,11 @@ def _convert_cad(settings: Settings, file_id: int) -> tuple[str, trimesh.Trimesh
         blob_hash, name = file.blob_hash, file.name
         kept_as = session.get(Blob, blob_hash).format
     fmt = layout.infer_blob_kind_format(name)[1]
-    mesh = hardware_cad.convert_file(
-        hardware_cad.source_path(settings, blob_hash, kept_as.value), fmt
-    )
+    kept = hardware_cad.source_path(settings, blob_hash, kept_as.value)
+    with tempfile.TemporaryDirectory(prefix="tdmm-cad-") as tmp:
+        src = Path(tmp) / f"file.{fmt.value}"  # readers go by the suffix
+        src.symlink_to(kept.resolve(strict=True))
+        mesh = hardware_cad.convert_file(src, fmt)
     data = mesh.export(file_type="glb")
     derivatives.publish_bytes(data, hardware_cad.mesh_path(settings, blob_hash))
     return blob_hash, mesh, fmt
@@ -484,7 +488,12 @@ def convert_hardware_cad(hardware_id: int, file_id: int, blob_hash: str) -> None
     """Reduce an entry's drawn file to a small mesh and find how it sits."""
     settings = get_settings()
     client = get_sync_redis(settings.redis_url)
-    attempts = f"hardware_cad:attempts:{file_id}:{blob_hash}"
+    queued, attempts = hardware_files.redis_keys(file_id, blob_hash)
+    with base.sync_session() as session:
+        file = session.get(HardwareFile, file_id)
+        if file is None or file.cad_state != "pending":
+            client.delete(queued, attempts)
+            return  # removed, done already, or another was chosen
     runs = client.incr(attempts)
     client.expire(attempts, _ATTEMPTS_TTL_S)
     mesh = fmt = error = None
@@ -495,9 +504,11 @@ def convert_hardware_cad(hardware_id: int, file_id: int, blob_hash: str) -> None
             blob_hash, mesh, fmt = _convert_cad(settings, file_id)
         except SoftTimeLimitExceeded:
             error = "converting it took too long"
-        except Exception as exc:  # hostile or broken files: whatever the reader raises
+        except sandbox.TooMuchMemory as exc:
+            error = str(exc)
+        except Exception:  # hostile or broken files: whatever the reader raises
             logger.warning("could not convert hardware file %s", file_id, exc_info=True)
-            error = f"could not read the file ({type(exc).__name__})"
+            error = "could not read the file"
     with base.sync_session() as session:
         row = session.get(HardwareItem, hardware_id, with_for_update=True)
         file = session.get(HardwareFile, file_id)
@@ -530,3 +541,27 @@ def convert_hardware_cad(hardware_id: int, file_id: int, blob_hash: str) -> None
     client.delete(attempts)
     payload = {"type": "hardware.updated", "ids": [hardware_id]}
     events.publish_event_sync(settings.redis_url, payload)
+
+
+REQUEUE_INTERVAL_S = 60
+
+
+@celery_app.task(name="app.tasks.assembly_views.requeue_hardware_cad", **_LIMITS)
+def requeue_hardware_cad() -> None:
+    """Conversions that wait with nothing queued: the broker was away, or the
+    task was lost."""
+    client = get_sync_redis(get_settings().redis_url)
+    stmt = select(HardwareFile.hardware_id, HardwareFile.id, HardwareFile.blob_hash).where(
+        HardwareFile.cad_state == "pending"
+    )
+    with base.sync_session() as session:
+        waiting = session.execute(stmt).all()
+    for hardware_id, file_id, blob_hash in waiting:
+        queued, _ = hardware_files.redis_keys(file_id, blob_hash)
+        if not client.set(queued, "1", nx=True, ex=hardware_files.QUEUED_TTL_S):
+            continue
+        try:
+            convert_hardware_cad.apply_async(args=[hardware_id, file_id, blob_hash])
+        except Exception:
+            client.delete(queued)
+            raise

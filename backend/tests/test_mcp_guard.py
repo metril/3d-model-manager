@@ -457,6 +457,7 @@ _EXEMPT: dict[str, str] = {
         services.hardware_cad:queue
         services.part_holes:_queue
         tasks.assembly_views:render_step_hw
+        tasks.assembly_views:requeue_hardware_cad
         tasks.relocate:copy_model_file
         api.combine:combine_files
         services.blob_parts:release

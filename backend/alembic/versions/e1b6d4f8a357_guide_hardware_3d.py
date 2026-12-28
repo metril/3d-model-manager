@@ -235,9 +235,42 @@ def _searchable() -> None:
     )
 
 
+# What the catalogue held before this revision.
+_OLD = (
+    "h.category in ('screw', 'nut', 'washer', 'insert', 'standoff', 'magnet', 'bearing') "
+    "and (h.category <> 'screw' or h.spec->>'head' in "
+    "('socket', 'button', 'countersunk', 'pan', 'hex', 'set'))"
+)
+_NEW_IDS = f"(select h.id from hardware_items h where not ({_OLD}))"
+
+
+def _drop_new_kinds() -> None:
+    """Entries the schema before cannot read go. Guides and projects keep the
+    part by its name, as one of their own; stock of it cannot be kept."""
+    op.execute(
+        "update revision_guides g set doc = jsonb_set(g.doc, '{items}', ("
+        "select jsonb_agg(case when h.id is null then i else i || jsonb_build_object("
+        "'hardware_id', null, 'source_id', null, "
+        "'name', coalesce(i->>'name', left(h.name, 200))) end order by n) "
+        "from jsonb_array_elements(g.doc->'items') with ordinality x(i, n) "
+        "left join hardware_items h on h.id = (i->>'hardware_id')::bigint "
+        f"and not ({_OLD}))) "
+        "where exists (select 1 from jsonb_array_elements(g.doc->'items') i "
+        f"where (i->>'hardware_id')::bigint in {_NEW_IDS})"
+    )
+    op.execute(
+        "update project_items p set name = coalesce(p.name, h.name), hardware_id = null, "
+        "source_id = null from hardware_items h "
+        f"where h.id = p.hardware_id and not ({_OLD})"
+    )
+    op.execute(f"delete from hardware_stock where hardware_id in {_NEW_IDS}")
+    op.execute(f"delete from hardware_items where id in {_NEW_IDS}")
+
+
 def downgrade() -> None:
     bind = op.get_bind()
     _drop_places(bind)
+    _drop_new_kinds()
     _rewrite("- 'places'", "- 'placed'")
     op.execute("delete from guide_uses where kind in ('place', 'placed')")
     op.execute("update revision_guides set warning_count = null, warning_inputs = null")

@@ -15,7 +15,7 @@ from scipy.spatial.transform import Rotation
 
 from app.config import Settings
 from app.models.enums import BlobFormat
-from app.pipeline import convert, hardware_mesh
+from app.pipeline import convert, hardware_mesh, sandbox
 
 VERSION = 1
 MAX_FACES = 5_000  # a guide shows hundreds of copies
@@ -40,7 +40,9 @@ def files(settings: Settings, blob_hash: str) -> list[Path]:
 
 
 def source_path(settings: Settings, blob_hash: str, fmt: str) -> Path:
-    return folder(settings, blob_hash) / f"{blob_hash}.{fmt}"
+    """The same whatever ``fmt``: a blob's format can be learnt later, and the
+    readers take it from the file's name."""
+    return folder(settings, blob_hash) / f"{blob_hash}.file"
 
 
 def mesh_path(settings: Settings, blob_hash: str) -> Path:
@@ -78,6 +80,7 @@ def reduce(mesh: trimesh.Trimesh, limit: int = MAX_FACES) -> trimesh.Trimesh:
     return out
 
 
+@sandbox.bounded
 def convert_file(src: Path, fmt: BlobFormat) -> trimesh.Trimesh:
     """The library's converter, then back to the file's own axes."""
     with tempfile.TemporaryDirectory(prefix="tdmm-cad-") as tmp:
@@ -111,6 +114,11 @@ def posed(vertices: np.ndarray, pose: dict) -> np.ndarray:
     scale = INCH if pose["unit"] == "inch" else 1.0
     turn = Rotation.from_quat(pose["rotation"]).as_matrix()
     return np.asarray(vertices) * scale @ turn.T + np.asarray(pose["seat"])
+
+
+def posed_length(pose: dict) -> float:
+    """z extent of the posed bounding box of a converted file."""
+    return float(np.ptp(posed(trimesh.bounds.corners(pose["box"]), pose)[:, 2]))
 
 
 def _sample(mesh: trimesh.Trimesh) -> np.ndarray:

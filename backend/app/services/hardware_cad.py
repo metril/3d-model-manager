@@ -11,6 +11,7 @@ import logging
 import os
 import shutil
 import tempfile
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.models import HardwareFile, HardwareItem, HardwareSource
 from app.models.enums import BlobKind
 from app.models.library import Blob
@@ -32,6 +33,7 @@ from app.services import hardware, layout, spool
 from app.services.assemblies import parse_body
 from app.services.library import OpError
 from app.services.mcp_guard import deny_over_mcp
+from app.services.redis_pool import get_async_redis
 from app.services.server_config import get_server_config
 
 logger = logging.getLogger(__name__)
@@ -115,20 +117,48 @@ async def _choose(db: AsyncSession, holder: Holder, file: HardwareFile) -> None:
         _draw(holder, file)
 
 
+async def draw_again(db: AsyncSession, holder: Holder) -> HardwareFile:
+    """The drawn file is to be converted anew: its mesh is gone."""
+    file = await db.get(HardwareFile, holder.cad_file_id, populate_existing=True)
+    _draw(holder, file)
+    return file
+
+
 async def _forget(db: AsyncSession, *where) -> None:
     stmt = update(HardwareFile).where(*where, HardwareFile.cad_state == "pending")
     await db.execute(stmt.values(cad_state=None))
 
 
+QUEUED_TTL_S = 20 * 60  # longer than a conversion may take
+
+
+def redis_keys(file_id: int, blob_hash: str) -> tuple[str, str]:
+    """``(queued, attempts)`` of one conversion."""
+    base = f"hardware_cad:{file_id}:{blob_hash}"
+    return f"{base}:queued", f"{base}:attempts"
+
+
 async def queue(hardware_id: int, file_id: int, blob_hash: str) -> None:
+    """Ask for a conversion. One that could not be asked for is asked for again
+    by ``tasks.assembly_views.requeue_hardware_cad``."""
     from app.tasks.assembly_views import convert_hardware_cad  # imports this module
 
+    queued, attempts = redis_keys(file_id, blob_hash)
     args = [hardware_id, file_id, blob_hash]
     send = functools.partial(convert_hardware_cad.apply_async, args=args)
+    client = get_async_redis(get_settings().redis_url)
     try:
-        await anyio.to_thread.run_sync(send)
+        await client.delete(attempts)  # a person asked: it may try again
+        await client.set(queued, "1", ex=QUEUED_TTL_S)
+        try:
+            await anyio.to_thread.run_sync(send)
+        except Exception:
+            await client.delete(queued)
+            raise
     except Exception:
         logger.warning("could not queue a CAD conversion", exc_info=True)
+    finally:
+        await client.aclose()
 
 
 async def _commit(
@@ -187,7 +217,7 @@ async def upload(
 
         def keep() -> None:
             dest.parent.mkdir(parents=True, exist_ok=True)
-            tmp = dest.with_name(f".{dest.name}.{os.getpid()}")
+            tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}")
             shutil.move(spooled, tmp)
             tmp.replace(dest)
 
@@ -256,6 +286,10 @@ async def set_pose(
             raise OpError(422, "invalid", "set the pose once the new file is converted")
         await _choose(db, holder, file)
         return await _commit(db, settings, row, viewer, file)
+    if wanted.file_id is not None and holder.cad_state != "ready" and not pose_fields:
+        file = await _file(db, hardware_id, wanted.file_id)  # try it again
+        _draw(holder, file)
+        return await _commit(db, settings, row, viewer, file)
     if wanted.file_id is not None:  # the drawn one after all
         await _forget(db, *_of(hardware_id, source_id))
     if holder.cad_state != "ready":
@@ -263,6 +297,10 @@ async def set_pose(
     pose = {**holder.cad_pose, **pose_fields}
     shape = hardware.shape_dict(row)
     path = cad.mesh_path(settings, pose["blob"])
+    if not await anyio.to_thread.run_sync(path.is_file):  # make it once more
+        file = await _file(db, hardware_id, holder.cad_file_id)
+        _draw(holder, file)
+        return await _commit(db, settings, row, viewer, file)
 
     def differs() -> bool:
         mesh = trimesh.load(path, force="mesh", process=False)
