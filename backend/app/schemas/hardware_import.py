@@ -85,15 +85,59 @@ class ExportGroup(ExportMatch):
     )
 
 
-class ExportIn(_In):
-    """Parts named by ids, groups or match together; none of the three: all."""
+class _Chosen(_In):
+    """Parts named by ids, groups or match together."""
 
-    ids: list[_Id] | None = Field(None, description="Only these entries; null: all")
+    ids: list[_Id] | None = Field(None, description="Only these entries")
     groups: list[ExportGroup] | None = Field(None, description="Whole groups")
     match: ExportMatch | None = Field(None, description="All that a search matches")
     exclude: list[_Id] = Field(default_factory=list, description="Left out of groups and match")
+
+
+class ExportIn(_Chosen):
+    """None of ids, groups and match: the whole catalogue."""
+
     files: bool | ExportFiles = Field(True, description="none, cad or all; true is all")
     count: bool = Field(False, description="Answer what it would hold, not the pack")
+
+
+class DeleteIn(_Chosen):
+    """Unlike an export, something must be named."""
+
+    count: bool = Field(False, description="Answer what it would do, and change nothing")
+    start: int = Field(0, ge=0, lt=2**31, description="With count: `next` of the page before")
+    digest: str | None = Field(
+        None, max_length=64, description="Of the preview; required to delete"
+    )
+
+
+class DeleteKept(BaseModel):
+    not_yours: int = 0
+    in_guide: int = 0
+    in_stock: int = 0
+
+
+class DeleteItem(BaseModel):
+    id: int
+    name: str
+    why: Literal["not_yours", "in_guide", "in_stock"] | None = Field(
+        None, description="Why it is kept; null: it is deleted"
+    )
+
+
+class DeleteOut(BaseModel):
+    deleted: int
+    kept: DeleteKept
+    digest: str | None = Field(None, description="Of the ids that would be deleted")
+    items: list[DeleteItem] = Field(default_factory=list, description="A page, of a preview")
+    next: int | None = None
+    on_parts_lists: int = Field(
+        0, description="Of a preview: parts to be deleted that a project's parts list names"
+    )
+
+
+# A choice of many thousand groups is more than the usual request.
+CHOICE_MAX_BODY = 16 * 1024 * 1024
 
 
 class ExportCount(BaseModel):

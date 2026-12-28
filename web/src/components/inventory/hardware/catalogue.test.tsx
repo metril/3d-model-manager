@@ -14,7 +14,7 @@ import { CatalogueList } from "./CatalogueList";
 import { HardwareFiles } from "./HardwareFiles";
 import { useUploads } from "./uploads";
 
-const server = vi.hoisted(() => ({ groups: [] as unknown[], parts: [] as unknown[], got: [] as string[], suggested: [] as unknown[], posted: [] as unknown[], uploads: [] as string[], refuse: "" }));
+const server = vi.hoisted(() => ({ groups: [] as unknown[], parts: [] as unknown[], got: [] as string[], suggested: [] as unknown[], posted: [] as unknown[], uploads: [] as string[], refuse: "", deletes: [] as unknown[], doomed: 1, stale: false, listed: 0 }));
 
 vi.mock("@/api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/client")>()),
@@ -28,6 +28,17 @@ vi.mock("@/api/client", async (importOriginal) => ({
     },
     post: async (url: string, body: unknown) => {
       if (url === "/hardware/export") return { parts: 1, files: 0, bytes: 0 };
+      if (url === "/hardware/delete") {
+        server.deletes.push(body);
+        const sent = body as { count?: boolean; digest?: string; start?: number };
+        if (!sent.count && server.stale) {
+          server.stale = false;
+          server.doomed += 1;
+          throw new ApiError(409, "changed");
+        }
+        const items = [{ id: 7, name: "Doomed part", why: null }, { id: 8, name: "Held part", why: "in_stock" }];
+        return { deleted: server.doomed, kept: { not_yours: 2, in_guide: 0, in_stock: 1 }, digest: `d${server.doomed}`, items: sent.count ? items : [], next: null, on_parts_lists: server.listed };
+      }
       server.posted.push(body);
       return { results: [{ index: 0, status: "added", item: { id: 4, name: "Bearing 608", files: [], sources: [] }, error: null }] };
     },
@@ -61,7 +72,7 @@ function Files({ hardware }: { hardware: HardwareOut }) {
 
 describe("catalogue", () => {
   beforeEach(() => {
-    Object.assign(server, { groups: [], parts: [], got: [], suggested: [], posted: [], uploads: [], refuse: "" });
+    Object.assign(server, { groups: [], parts: [], got: [], suggested: [], posted: [], uploads: [], refuse: "", deletes: [], doomed: 1, stale: false, listed: 0 });
   });
 
   const M3 = { category: "screw", kind: null, key: "socket|M3", variant: "socket", size: "M3", count: 1 };
@@ -88,7 +99,7 @@ describe("catalogue", () => {
     Object.assign(server, { groups: [M3], parts: [bolt] });
     wrap(<Catalogue start={{ q: "m3" }} />);
     const name = await screen.findByRole("button", { name: bolt.name });
-    fireEvent.click(screen.getByRole("checkbox", { name: `Tick ${bolt.name} for export` }));
+    fireEvent.click(screen.getByRole("checkbox", { name: `Tick ${bolt.name}` }));
     fireEvent.click(screen.getByRole("button", { name: `Add stock of ${bolt.name}` }));
     expect(server.got).not.toContain("/hardware/7");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -127,9 +138,79 @@ describe("catalogue", () => {
   it("ticks a whole group without loading it, and counts it", async () => {
     Object.assign(server, { groups: [M3] });
     wrap(<Catalogue />);
-    fireEvent.click(await screen.findByRole("checkbox", { name: "Tick all of Screw · Socket · M3 for export" }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Tick all of Screw · Socket · M3" }));
     expect(await screen.findByRole("button", { name: "1 ticked, clear" })).toBeTruthy();
     expect(server.got.some((u) => u.startsWith("/hardware?"))).toBe(false);
+  });
+
+  it("lists what goes and what stays, deletes it and hands the focus on", async () => {
+    Object.assign(server, { groups: [M3], parts: [bolt] });
+    wrap(<Catalogue />);
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: "Select all 1 matching" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(await dialog.findByText("1 part will be deleted. Kept: 2 added by someone else, 1 in stock.")).toBeTruthy();
+    const rowOf = (name: string) => dialog.getByText(name).closest("[role=row]")?.textContent;
+    expect(rowOf("Doomed part")).toBe("Doomed part");
+    expect(rowOf("Held part")).toBe("Held partIn stock");
+    expect(dialog.queryByRole("checkbox")).toBeNull();
+    const chosen = { ids: [], groups: [{ category: "screw", key: "socket|M3" }], exclude: [] };
+    expect(server.deletes).toEqual([{ ...chosen, count: true, start: 0 }]);
+    fireEvent.click(dialog.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(server.deletes.at(-1)).toEqual({ ...chosen, digest: "d1" });
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "New catalogue item" })));
+  });
+
+  it("lists again and says so when what would go has changed", async () => {
+    Object.assign(server, { groups: [M3], parts: [bolt], stale: true, listed: 12 });
+    wrap(<Catalogue />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Tick all of Screw · Socket · M3" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await dialog.findByText(/1 part will be deleted/);
+    fireEvent.click(dialog.getByRole("button", { name: "Delete" }));
+    expect(await dialog.findByText(/2 parts will be deleted/)).toBeTruthy();
+    expect(dialog.getByRole("alert").textContent).toContain("The list has changed.");
+    expect(dialog.getByText("12 are on parts lists. Those lines stay but lose their link to the catalogue.")).toBeTruthy();
+    const confirm = dialog.getByRole("button", { name: "Delete" });
+    expect(confirm).toHaveProperty("disabled", true);
+    fireEvent.click(dialog.getByRole("button", { name: "Review the new list" }));
+    expect(confirm).toHaveProperty("disabled", false);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(server.deletes.at(-1)).toMatchObject({ digest: "d2" });
+  });
+
+  it("asks for no second look when a list is read again unchanged", async () => {
+    Object.assign(server, { groups: [M3], parts: [bolt] });
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <Catalogue />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Tick all of Screw · Socket · M3" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await dialog.findByText(/1 part will be deleted/);
+    await client.invalidateQueries({ queryKey: ["hardware"] });
+    expect(server.deletes).toHaveLength(2);
+    expect(dialog.queryByRole("button", { name: "Review the new list" })).toBeNull();
+    await waitFor(() => expect(dialog.getByRole("button", { name: "Delete" })).toHaveProperty("disabled", false));
+  });
+
+  it("cannot confirm a delete of nothing", async () => {
+    Object.assign(server, { groups: [M3], parts: [bolt], doomed: 0 });
+    wrap(<Catalogue />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Tick all of Screw · Socket · M3" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByRole("button", { name: "Delete" })).toHaveProperty("disabled", true);
+    expect(await dialog.findByText(/None of them can be deleted/)).toBeTruthy();
+    expect(dialog.getByRole("button", { name: "Delete" })).toHaveProperty("disabled", true);
   });
 
   it("offers a typed part first, and choosing it adds it", async () => {

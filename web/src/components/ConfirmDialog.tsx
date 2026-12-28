@@ -33,6 +33,11 @@ interface ConfirmDialogProps {
    * shows a spinner and can't be dismissed. The caller closes it when done. */
   pending?: boolean;
   onConfirm: () => void;
+  /** Shown between the description and the buttons. */
+  children?: ReactNode;
+  className?: string;
+  /** To send focus elsewhere than the opener. */
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /** Reusable confirm-then-act dialog (Task 8: archive model, delete file). */
@@ -49,6 +54,9 @@ export function ConfirmDialog({
   confirmDisabled,
   pending: pendingProp,
   onConfirm,
+  children,
+  className,
+  onCloseAutoFocus: closeFocus,
 }: ConfirmDialogProps) {
   const [internalOpen, setInternalOpen] = useState(false);
   const isControlled = openProp !== undefined;
@@ -78,16 +86,17 @@ export function ConfirmDialog({
         }
         onCancel();
       }
-    : undefined;
+    : closeFocus;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       {trigger ? <DialogTrigger asChild>{trigger}</DialogTrigger> : null}
-      <DialogContent onCloseAutoFocus={onCloseAutoFocus}>
+      <DialogContent className={className} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description ? <DialogDescription>{description}</DialogDescription> : null}
         </DialogHeader>
+        {children}
         <DialogFooter showCloseButton closeLabel={cancelLabel}>
           <Button
             type="button"

@@ -5,6 +5,8 @@ import { api, ApiError } from "@/api/client";
 import type {
   HardwareCadPatch,
   HardwareCategory,
+  HardwareDeleteIn,
+  HardwareDeleteOut,
   HardwareExportCount,
   HardwareExportIn,
   HardwareExportMatch,
@@ -69,6 +71,18 @@ const params = (values: object) => {
   return out;
 };
 
+/** Every group a search matches, the pages not loaded yet too. */
+export async function allHardwareGroups(match: HardwareExportMatch) {
+  const out: HardwareGroup[] = [];
+  let cursor: string | null | undefined;
+  do {
+    const page = await api.get<HardwareGroupPage>(`/hardware/groups?${params({ ...match, page_size: 200, cursor })}`);
+    out.push(...page.groups);
+    cursor = page.next_cursor;
+  } while (cursor);
+  return out;
+}
+
 /** The groups of what a search and its filters match, paged. */
 export function useHardwareGroups(match: HardwareExportMatch) {
   return useInfiniteQuery({
@@ -109,6 +123,31 @@ export function useExportCount(body: HardwareExportIn | null) {
     queryFn: ({ signal }) => api.post<HardwareExportCount>("/hardware/export", { ...body, count: true }, { signal }),
     enabled: body !== null,
     placeholderData: keepPreviousData,
+  });
+}
+
+/** What deleting a choice would do, in pages; counted anew each time it is asked. */
+export function useDeletePreview(body: HardwareDeleteIn) {
+  return useInfiniteQuery({
+    queryKey: ["hardware", "delete-preview", body],
+    queryFn: ({ pageParam, signal }) => api.post<HardwareDeleteOut>("/hardware/delete", { ...body, count: true, start: pageParam }, { signal }),
+    initialPageParam: 0,
+    getNextPageParam: (last) => last.next ?? undefined,
+    gcTime: 0,
+  });
+}
+
+export function useDeleteMany() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    // The dialog says what went wrong: a changed list is not a toast's business.
+    meta: { silentError: true },
+    mutationFn: (body: HardwareDeleteIn & { digest: string }) => api.post<HardwareDeleteOut>("/hardware/delete", body),
+    onSettled: () => {
+      // Not the count it was confirmed by: its dialog is closing.
+      void queryClient.invalidateQueries({ queryKey: ["hardware"], predicate: (query) => query.queryKey[1] !== "delete-preview" });
+      void queryClient.invalidateQueries({ queryKey: ["hardware-stock"] });
+    },
   });
 }
 

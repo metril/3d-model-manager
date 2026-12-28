@@ -57,7 +57,6 @@ logger = logging.getLogger(__name__)
 
 READ_BATCH = 500
 APPLY_BATCH = 100
-_BATCH_LOCK = 0x4857504B
 STATES = ("reading", "applying", "undoing")  # the worker has something to do
 
 
@@ -467,7 +466,7 @@ def apply(session: Session, settings: Settings, row: HardwareImport, who: Who) -
 def _batch_lock(session: Session) -> None:
     """One batch writes to the catalogue at a time, until it commits: two imports
     of the same parts then neither deadlock nor add one twice."""
-    session.execute(select(func.pg_advisory_xact_lock(_BATCH_LOCK)))
+    session.execute(select(func.pg_advisory_xact_lock(hardware.BATCH_LOCK)))
 
 
 def _convert(import_id: int) -> None:

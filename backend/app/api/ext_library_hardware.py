@@ -18,6 +18,7 @@ from app.api.hardware_import import (
     schema_response,
 )
 from app.schemas.hardware_import import (
+    CHOICE_MAX_BODY,
     ExportFiles,
     ExportIn,
     ImportOut,
@@ -91,7 +92,8 @@ async def export_ticked(
     auth: Annotated[KeyAuth, Depends(require_key)],
 ):
     await db.commit()
-    wanted = parse_body(ExportIn, await read_body(request))
+    body = await read_body(request, CHOICE_MAX_BODY)
+    wanted = parse_body(ExportIn, body, CHOICE_MAX_BODY)
     of = [*(wanted.groups or ()), *([wanted.match] if wanted.match else ())]
     if any(x.mine for x in of):  # one's own stock is inventory
         _inventory(actor, auth)

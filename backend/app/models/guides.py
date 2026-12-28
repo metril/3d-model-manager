@@ -139,7 +139,7 @@ class Drawn:
             use_alter=True,
             name=f"fk_{cls.__tablename__}_cad_file_id",
         )
-        return mapped_column(BigInteger, key)
+        return mapped_column(BigInteger, key, index=True)
 
     @declared_attr
     def cad_by_user_id(cls) -> Mapped[int | None]:  # noqa: N805

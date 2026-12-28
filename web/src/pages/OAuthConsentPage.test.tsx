@@ -68,7 +68,7 @@ describe("OAuthConsentPage", () => {
     expect(screen.getByText("It can't print, queue or delete files.")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Manage your models" })).toBeDisabled();
     expect(screen.getByRole("switch", { name: "Manage your models" })).toBeChecked();
-    expect(screen.getByRole("switch", { name: "Edit your spools" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "Edit your spools and hardware" })).toBeChecked();
     expect(screen.getByRole("switch", { name: "Slice your models" })).not.toBeChecked();
     expect(screen.getByRole("switch", { name: "Slice your models" })).toBeDisabled();
   });
@@ -87,7 +87,7 @@ describe("OAuthConsentPage", () => {
 
   it("sends the switched-on areas and follows the redirect", async () => {
     renderPage();
-    fireEvent.click(await screen.findByRole("switch", { name: "Edit your spools" }));
+    fireEvent.click(await screen.findByRole("switch", { name: "Edit your spools and hardware" }));
     fireEvent.click(screen.getByRole("button", { name: "Allow" }));
     await waitFor(() => expect(assign).toHaveBeenCalledWith("http://127.0.0.1:1234/cb?code=x"));
     expect(postMock).toHaveBeenCalledWith("/oauth/requests/abc/decision", {

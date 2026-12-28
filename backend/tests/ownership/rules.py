@@ -26,6 +26,7 @@ DELETE /api/guide-comments/{comment_id}
 POST /api/projects/{project_id}/items/from-guide
 PATCH /api/hardware/{hardware_id}
 DELETE /api/hardware/{hardware_id}
+POST /api/hardware/delete
 PUT /api/hardware/{hardware_id}/files
 DELETE /api/hardware/{hardware_id}/files/{file_id}
 PATCH /api/hardware/{hardware_id}/cad
