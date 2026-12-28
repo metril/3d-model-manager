@@ -1345,7 +1345,14 @@ export type AppEvent =
   | OrcaSlicerSessionUpdatedEvent
   | OrcaSlicerPrintersChangedEvent
   | GuideProgressEvent
-  | GuideWarningsEvent;
+  | GuideWarningsEvent
+  | HardwareUpdatedEvent;
+
+/** Catalogue entries were added, changed or deleted. */
+export interface HardwareUpdatedEvent {
+  type: "hardware.updated";
+  ids: number[];
+}
 
 /** A guide's warnings were counted again. */
 export interface GuideWarningsEvent {

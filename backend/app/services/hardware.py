@@ -25,7 +25,7 @@ from app.schemas.hardware import (
     Spec,
     thread_form,
 )
-from app.services import file_ops
+from app.services import events, file_ops
 from app.services.assemblies import ValidationOpError, parse_body
 from app.services.library import OpError
 from app.services.mcp_guard import deny_over_mcp
@@ -229,6 +229,11 @@ def short(item: HardwareOut) -> dict[str, Any]:
 # -- write ----------------------------------------------------------------
 
 
+async def _announce(settings: Settings, ids: list[int]) -> None:
+    """After the commit: open pages reread what shows these entries."""
+    await events.publish_event(settings.redis_url, {"type": "hardware.updated", "ids": ids})
+
+
 async def _by_key(db: AsyncSession, key: str) -> HardwareItem | None:
     return await db.scalar(select(HardwareItem).where(HardwareItem.key == key))
 
@@ -298,6 +303,8 @@ async def add(
         key = built["key"]
         state = "added" if key in added and claim.get(key) == index else "exists"
         results[index] = HardwareResult(index=index, status=state, item=out(rows[key]))
+    if added:
+        await _announce(settings, sorted(rows[key].id for key in added))
     return HardwareAddOut(results=[results[i] for i in sorted(results)])
 
 
@@ -324,7 +331,7 @@ def _taken() -> OpError:
 
 
 async def update(
-    db: AsyncSession, is_admin: bool, hardware_id: int, body: bytes | dict
+    db: AsyncSession, settings: Settings, is_admin: bool, hardware_id: int, body: bytes | dict
 ) -> HardwareOut:
     _require_admin(is_admin)
     patch = parse_body(HardwarePatchIn, body)
@@ -346,10 +353,11 @@ async def update(
         raise _taken() from None
     result = out(row)
     await db.commit()
+    await _announce(settings, [result.id])
     return result
 
 
-async def delete(db: AsyncSession, is_admin: bool, hardware_id: int) -> None:
+async def delete(db: AsyncSession, settings: Settings, is_admin: bool, hardware_id: int) -> None:
     deny_over_mcp()
     _require_admin(is_admin)
     # The lock holds off guide writes (they share-lock what they name).
@@ -363,3 +371,4 @@ async def delete(db: AsyncSession, is_admin: bool, hardware_id: int) -> None:
         raise OpError(status.HTTP_409_CONFLICT, "in_use", "an assembly guide uses this entry")
     await db.delete(row)
     await db.commit()
+    await _announce(settings, [hardware_id])

@@ -11,7 +11,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 
 import { api } from "@/api/client";
-import { outlineKey, progressKey, warningsKey } from "@/api/guides";
+import { hardwareChanged, outlineKey, progressKey, warningsKey } from "@/api/guides";
 import type { AppEvent } from "@/api/types";
 import i18n from "@/i18n";
 import { goToModel } from "@/components/orcaslicer/orcaslicerNav";
@@ -32,7 +32,7 @@ export const RECONNECT_MAX_MS = 30_000;
 /** Everything the stream keeps fresh; refetched after a re-open. */
 const RESYNC_KEYS = [
   "queue", "jobs", "models", "printers", "print-jobs",
-  "archives", "spools", "imports", "scan", "revisions", "slice-job", "orcaslicer", "guide-progress",
+  "archives", "spools", "imports", "scan", "revisions", "slice-job", "orcaslicer", "guide-progress", "guide-warnings",
 ];
 
 export function EventsProvider({ children }: { children: ReactNode }) {
@@ -146,6 +146,11 @@ export function EventsProvider({ children }: { children: ReactNode }) {
         if (parsed.type === "guide.warnings_counted") {
           void queryClient.invalidateQueries({ queryKey: outlineKey(parsed.revision_id) });
           void queryClient.resetQueries({ queryKey: warningsKey(parsed.revision_id) });
+          return;
+        }
+
+        if (parsed.type === "hardware.updated") {
+          void hardwareChanged(queryClient, parsed.ids);
           return;
         }
 

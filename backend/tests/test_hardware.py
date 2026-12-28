@@ -12,8 +12,10 @@ import pytest
 import redis as redis_lib
 
 from alembic import command
+from app.api.events import _forward
 from app.schemas.hardware import HardwareEntryIn
 from app.services import hardware
+from app.services.events import CHANNEL
 from tests.assembly_helpers import BASE, NEW, make_model
 from tests.migration_helpers import BACKEND_DIR, _run_alembic
 from tests.test_mcp import app, call, connect  # noqa: F401  (fixtures)
@@ -153,6 +155,60 @@ async def test_admin_only_change_and_delete(client, member, make_user, login_as)
     assert r.status_code == 409, r.text
     assert (await admin.delete(f"/api/hardware/{second['item']['id']}")).status_code == 204
     assert (await admin.delete("/api/hardware/999999")).status_code == 404
+
+
+async def test_changes_are_announced(app, client, member, make_user, login_as, rds):  # noqa: F811
+    sub = rds.pubsub(ignore_subscribe_messages=True)
+    sub.subscribe(CHANNEL)
+    sub.get_message(timeout=1)
+
+    def sent() -> list[str]:
+        found = []
+        while message := sub.get_message(timeout=1):
+            if "hardware." in (data := message["data"].decode()):
+                found.append(data)
+        return found
+
+    def said(*ids) -> list[dict]:
+        return [{"type": "hardware.updated", "ids": sorted(ids)}]
+
+    ids = [r["item"]["id"] for r in await add(member, screw(8), screw(10))]
+    seen = sent()
+    assert [json.loads(m) for m in seen] == said(*ids)  # once per request
+    assert _forward(seen[0], set(), False, False, user_id=1)
+    assert not _forward(seen[0], set(), True, True)  # API keys
+    await add(member, screw(8))  # nothing new
+    assert sent() == []
+
+    admin = await login_as(await make_user("admin"))
+    _, vid = await make_model(client, await mint(member, "library"))
+    url = f"/api/hardware/{ids[0]}"
+    doc = {"items": [{"id": "s", "hardware_id": ids[0], "quantity": 2}]}
+    doc["sections"] = [{"id": "a", "title": "A", "steps": [{"id": "one", "title": "One"}]}]
+    guide = f"/api/revisions/{vid}/guide"
+    r = await member.put(guide, json=doc, headers=NEW)
+    assert r.status_code == 200, r.text
+    before = await member.get(f"{guide}/warnings")
+    assert "M3 x 8" in before.text
+
+    assert (await admin.patch(url, json={"spec": screw(12)["spec"]})).status_code == 200
+    assert [json.loads(m) for m in sent()] == said(ids[0])
+    # The warnings name it anew, and an old copy is not confirmed.
+    since = {"If-None-Match": before.headers["etag"]}
+    r = await member.get(f"{guide}/warnings", headers=since)
+    assert r.status_code == 200 and "M3 x 12" in r.text, r.text
+
+    assert (await admin.delete(url)).status_code == 409
+    assert sent() == []
+    assert (await admin.delete(f"/api/hardware/{ids[1]}")).status_code == 204
+    assert [json.loads(m) for m in sent()] == said(ids[1])
+
+    async with connect(app, await mint(member, "library", "inventory")) as mcp:
+        out, error = await call(mcp, "add_hardware", hardware_list={"items": [screw(16)]})
+        assert error is None, error
+    added = (await member.get("/api/hardware", params={"q": "m3 16"})).json()["items"]
+    assert [json.loads(m) for m in sent()] == said(added[0]["id"])
+    sub.close()
 
 
 async def test_key_scopes(client, member):
