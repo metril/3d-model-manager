@@ -83,31 +83,16 @@ export function EditorStage({ step, onDrag }: { step: GuideStep | undefined; onD
     );
   }
   return (
-    <div className="relative h-full min-h-0 overflow-hidden" data-testid="editor-stage">
-      <MeshCanvas
-        parts={assembly.parts}
-        assembly={assembly.scene}
-        background={stage.background}
-        lighting={stage.lighting}
-        tools={{ ...stage.tools, grid: false }}
-        plateSize={stage.plateSize}
-        fitSignal={stage.fitSignal}
-        apiRef={stage.viewerApiRef}
-        onStats={stage.onStats}
-        onPartLoaded={noop}
-        onExplodeModeChange={noop}
-        onCameraPresetClear={noop}
-        viewCube
-        hasCoverThumbnail={false}
-      />
-      <div className="pointer-events-none absolute inset-x-3 top-3 flex items-start justify-between gap-2">
-        <p className="min-w-0 rounded-lg border border-border bg-card/95 px-2.5 py-1.5 text-xs">
+    // Controls above and below the view, never over the model.
+    <div className="flex h-full min-h-0 flex-col" data-testid="editor-stage">
+      <div className="flex h-11 shrink-0 items-center gap-2 px-2">
+        <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
           {movable ? t("guideEditor.dragHint") : t("guideEditor.orbitHint")}
         </p>
         <Button
           type="button"
           variant="outline"
-          className="pointer-events-auto"
+          className="w-[110px]"
           onClick={() => {
             playback.setCameraOwned(false);
             stage.onFit();
@@ -117,7 +102,26 @@ export function EditorStage({ step, onDrag }: { step: GuideStep | undefined; onD
           {t("guideEditor.resetView")}
         </Button>
       </div>
-      <div className="absolute inset-x-3 bottom-3">
+      <div className="relative min-h-0 flex-1 overflow-hidden">
+        <MeshCanvas
+          parts={assembly.parts}
+          assembly={assembly.scene}
+          background={stage.background}
+          lighting={stage.lighting}
+          tools={{ ...stage.tools, grid: false }}
+          plateSize={stage.plateSize}
+          fitSignal={stage.fitSignal}
+          apiRef={stage.viewerApiRef}
+          onStats={stage.onStats}
+          onPartLoaded={noop}
+          onExplodeModeChange={noop}
+          onCameraPresetClear={noop}
+          viewCube
+          hasCoverThumbnail={false}
+        />
+      </div>
+      {/* Its height is kept while nothing plays, so the view never resizes. */}
+      <div className="h-[3.25rem] shrink-0 px-2 py-1">
         <PlaybackBar editor playback={playback} actions={actions} />
       </div>
     </div>

@@ -5470,7 +5470,17 @@
     "assemblyGuide": "Assembly guide",
     "billOfMaterials": "Bill of materials"
   },
+  "guidePrint": {
+    "back": "Guide",
+    "print": "Print",
+    "ready": "Ready to print",
+    "steps": "Loading steps {{n}}/{{total}}",
+    "pictures": "Loading pictures {{n}}/{{total}}",
+    "qrCaption": "Open in the app",
+    "qrLabel": "QR code to this guide"
+  },
   "guidePage": {
+    "csv": "CSV",
     "loading": "Loading",
     "loadMore": "Load more",
     "open": "Open guide",
@@ -6174,7 +6184,7 @@
     "camera": "Camera",
     "useView": "Use current view",
     "clearView": "Clear the saved view",
-    "dragHint": "Drag a highlighted part to set where it starts",
+    "dragHint": "Drag a highlighted part to set its start",
     "orbitHint": "Drag to look around",
     "resetView": "Reset view",
     "noAssembly": "This version has no assembly, so there is nothing to move.",

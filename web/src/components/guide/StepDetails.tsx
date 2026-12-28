@@ -6,6 +6,7 @@ import type { FileOut, GuideOutline, GuideStep } from "@/api/types";
 import { MARKDOWN_CLASSNAME, renderMarkdown } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
 import { GuidePhoto } from "@/components/guide/GuidePhoto";
+import { stepNeeds } from "@/components/guide/guideParts";
 import type { GuidePlayback } from "@/components/viewer/guide/playback";
 
 /** Header and rows of the step's parts share it. */
@@ -59,23 +60,7 @@ export function StepDetails({
     step.minutes != null && t("guidePage.minutes", { n: step.minutes }),
     step.difficulty && t(`guidePage.difficulty.${step.difficulty}`),
   ].filter(Boolean);
-  const needs = [
-    ...step.parts.map((p) => ({
-      key: `p:${p.part}`,
-      name: guide.parts.find((x) => x.id === p.part)?.name ?? p.part,
-      quantity: String(p.quantity),
-      where: null as string | null | undefined,
-    })),
-    ...step.hardware.map((h) => {
-      const item = guide.items.find((x) => x.id === h.item);
-      return {
-        key: `h:${h.item}:${h.where ?? ""}`,
-        name: item?.name ?? h.item,
-        quantity: `${h.quantity}${item?.unit ? ` ${item.unit}` : ""}`,
-        where: h.where,
-      };
-    }),
-  ];
+  const needs = stepNeeds(guide, step);
   const actionClass = cn(
     "flex w-full items-start gap-2 rounded-md px-2 text-left",
     large ? "min-h-11 py-2.5" : "min-h-8 py-1.5",

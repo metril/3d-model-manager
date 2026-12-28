@@ -12,6 +12,8 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EditGuideButton } from "@/components/guide/EditGuideButton";
 import { GuideNotes } from "@/components/guide/GuideNotes";
 import { GuideWarnings } from "@/components/guide/GuideWarnings";
+import { PartsCsvButton } from "@/components/guide/PartsCsvButton";
+import { PrintGuideLink } from "@/components/guide/PrintGuideLink";
 import { PartsList } from "@/components/guide/PartsList";
 import { StepBody } from "@/components/guide/StepBody";
 import { ViewerStateProvider } from "@/components/model-detail/dock/ViewerStateContext";
@@ -165,6 +167,7 @@ function Reader({ model, guide }: { model: ModelDetail; guide: GuideOutline }) {
           {model.name}
         </h1>
         <EditGuideButton model={model} large />
+        <PrintGuideLink slug={model.slug} large />
         <ConfirmDialog
           trigger={
             <Button type="button" variant="outline" className="h-10 max-sm:ml-auto">
@@ -225,6 +228,9 @@ function Reader({ model, guide }: { model: ModelDetail; guide: GuideOutline }) {
             )}
           </TabsContent>
           <TabsContent value="parts" className="min-w-0 space-y-4">
+            <div className="flex justify-end">
+              <PartsCsvButton revisionId={guide.revision_id} />
+            </div>
             <GuideWarnings guide={guide} />
             <PartsList guide={guide} onStep={go} />
           </TabsContent>

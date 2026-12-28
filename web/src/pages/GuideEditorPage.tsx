@@ -586,7 +586,7 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
 
         <TabsContent value="steps" forceMount className="min-h-0 data-[state=inactive]:hidden">
           <div className="flex h-full min-h-0 flex-col lg:grid lg:grid-cols-[220px_minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)_minmax(0,310px)] xl:grid-cols-[260px_minmax(0,1fr)_400px]">
-            <div className="h-[40svh] min-h-60 shrink-0 lg:col-start-2 lg:row-start-1 lg:h-auto lg:min-h-0">
+            <div className="h-[40svh] min-h-72 shrink-0 lg:col-start-2 lg:row-start-1 lg:h-auto lg:min-h-0">
               {tab === "steps" && <EditorStage step={step} onDrag={setOpenId} />}
             </div>
             <div role="tablist" aria-label={t("guideEditor.panes")} className="grid shrink-0 grid-cols-3 gap-1 border-y border-border p-1 lg:hidden">

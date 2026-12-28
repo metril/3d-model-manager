@@ -328,6 +328,41 @@ export function useGuideMotion(revisionId: number | undefined, enabled = true) {
   return { actions, retry };
 }
 
+/** Every step, page after page, for printing. Starts over when the guide
+ * changes meanwhile; `steps` is null until all are in. */
+export function useGuideAllSteps(revisionId: number | undefined, outline: GuideOutline | null | undefined) {
+  const queryClient = useQueryClient();
+  const key = useMemo(() => ["guide-print-steps", revisionId], [revisionId]);
+  const query = usePages<GuideStepsPage>(key, revisionId, "steps?limit=100", outline != null);
+  const { data, error, hasNextPage, isFetching, isError, fetchNextPage, refetch } = query;
+  useEffect(() => {
+    if (hasNextPage && !isFetching && !isError) void fetchNextPage();
+  }, [data, hasNextPage, isFetching, isError, fetchNextPage]);
+
+  const read = data?.pages[0].version;
+  const startOver =
+    read !== undefined &&
+    outline != null &&
+    (read < outline.version ||
+      data!.pages.some((page) => page.version !== read) ||
+      (error instanceof ApiError && error.code === "guide_changed"));
+  useEffect(() => {
+    if (startOver) void queryClient.resetQueries({ queryKey: key });
+  }, [startOver, queryClient, key]);
+  const newer = read !== undefined && outline != null && read > outline.version;
+  useEffect(() => {
+    if (newer) outlineIsStale(queryClient, revisionId!);
+  }, [newer, queryClient, revisionId]);
+
+  const loaded = useMemo(() => data?.pages.flatMap((page) => page.steps) ?? [], [data]);
+  return {
+    loaded,
+    complete: data !== undefined && !hasNextPage && !startOver && !newer,
+    isError: isError && !startOver,
+    retry: () => void (hasNextPage ? fetchNextPage() : refetch()),
+  };
+}
+
 /** Loaded while the list is open. */
 export function useGuideWarnings(revisionId: number | undefined, open = true) {
   return usePages<GuideWarningsPage>(warningsKey(revisionId), revisionId, "warnings", open);

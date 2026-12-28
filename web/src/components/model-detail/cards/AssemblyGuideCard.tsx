@@ -10,6 +10,7 @@ import { GuideNotes } from "@/components/guide/GuideNotes";
 import { GuideWarnings } from "@/components/guide/GuideWarnings";
 import { LazyContent } from "@/components/guide/LazyContent";
 import { StepBody } from "@/components/guide/StepBody";
+import { PrintGuideLink } from "@/components/guide/PrintGuideLink";
 import { StepTick } from "@/components/guide/StepTick";
 import { useGuideState } from "@/components/model-detail/dock/viewerState";
 import { Button } from "@/components/ui/button";
@@ -25,6 +26,7 @@ export function AssemblyGuideCard({ model }: { model: ModelDetail }) {
       action={
         <div className="flex gap-2">
           <EditGuideButton model={model} />
+          <PrintGuideLink slug={model.slug} />
           <Button asChild variant="outline" size="sm">
             <Link to="/models/$slug/guide" params={{ slug: model.slug }}>
               {t("guidePage.open")}
