@@ -427,9 +427,10 @@ async def _list_warnings(db: AsyncSession, ctx: Context, scope: Scope | None) ->
             message = f"{part.name!r}: {total} listed, the assembly places {placed[key]}"
             warn("part_count", message, part=part.id)
     sums = await used("item", None if scope is None else scope.items) if has_steps else {}
+    names = {i.id: i.name for i in ctx.items}  # as the catalogue has them now
     for item in items if has_steps else []:
         total = sums.get(item["id"])
-        label = item["name"] or item.get("hardware_name") or item["id"]
+        label = names.get(item["id"]) or item["name"] or item.get("hardware_name") or item["id"]
         if total is None:
             warn("item_unused", f"no step uses {label!r}", item=item["id"])
         elif total != _exact(item["quantity"]):
@@ -833,7 +834,8 @@ async def read_warnings(
 ) -> tuple[str, bytes | None]:
     model, revision_id, row = await _open_written(db, actor, version_id)
     ctx = await _context(db, actor, model, revision_id, row.version, row.doc)
-    tag = _tag(row.version, await warning_inputs(db, ctx))
+    names = repr([i.name for i in ctx.items])  # in the messages, not in the count
+    tag = _tag(row.version, await warning_inputs(db, ctx), names)
     if fresh(if_none_match, tag):
         return tag, None
     found, next_ = await warnings_page(db, ctx, cursor, limit)

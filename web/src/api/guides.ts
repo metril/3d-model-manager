@@ -363,6 +363,26 @@ export function useGuideAllSteps(revisionId: number | undefined, outline: GuideO
   };
 }
 
+/** Rereads the guides that show one of these catalogue entries, outline and
+ * warnings: those on screen now, the others when next opened. A guide being
+ * read may bring an old name, so it is read again too. */
+export async function hardwareChanged(queryClient: QueryClient, ids: number[]) {
+  const changed = new Set(ids);
+  const hit = queryClient.getQueryCache().findAll({
+    queryKey: ["models", "guide"],
+    predicate: (query) =>
+      query.state.fetchStatus !== "idle" ||
+      !!(query.state.data as GuideOutline | null | undefined)?.items.some(
+        (item) => item.hardware_id != null && changed.has(item.hardware_id),
+      ),
+  });
+  const revisions = new Set(hit.map((query) => query.queryKey[2] as number));
+  const keys = [...revisions].flatMap((id) => [guideKey(id), warningsKey(id)]);
+  // Cancelled first: an answer on its way would count as fresh.
+  await Promise.all(keys.map((queryKey) => queryClient.cancelQueries({ queryKey })));
+  await Promise.all(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
+}
+
 /** Loaded while the list is open. */
 export function useGuideWarnings(revisionId: number | undefined, open = true) {
   return usePages<GuideWarningsPage>(warningsKey(revisionId), revisionId, "warnings", open);

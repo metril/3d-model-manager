@@ -16,6 +16,7 @@ import { RevisionsCard } from "@/components/model-detail/cards/RevisionsCard";
 import { SpecsCard } from "@/components/model-detail/cards/SpecsCard";
 import { TagsLinksCard } from "@/components/model-detail/cards/TagsLinksCard";
 import { PortalContainerContext } from "@/lib/portalContainer";
+import { useKeptScroll } from "@/lib/useKeptScroll";
 import { usePanelPortalContainer } from "@/lib/usePanelPortalContainer";
 import { useModelDetail } from "./ModelDetailContext";
 import type { PanelId } from "./panelMeta";
@@ -119,10 +120,11 @@ export function PanelContent({ id, fill }: { id: PanelId; fill?: boolean }) {
  * the panel render in the same window (a pop-out), not behind it. */
 function PanelFrame({ api, fill, children }: { api: IDockviewPanelProps["api"]; fill?: boolean; children: React.ReactNode }) {
   const container = usePanelPortalContainer(api);
+  const scroll = useKeptScroll(api);
 
   return (
     <PortalContainerContext.Provider value={container}>
-      <div className={fill ? "h-full overflow-hidden p-2" : "h-full overflow-auto p-2"}>
+      <div {...scroll} className={fill ? "h-full overflow-hidden p-2" : "h-full overflow-auto p-2"}>
         {children}
       </div>
     </PortalContainerContext.Provider>

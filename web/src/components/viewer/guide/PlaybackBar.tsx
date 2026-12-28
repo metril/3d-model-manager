@@ -134,7 +134,7 @@ export function PlaybackBar({
         ))}
       </div>
       <span className={cn("text-center tabular-nums", large ? "w-20" : "w-24")} aria-live="polite">
-        {current.pending && loadFailed ? (
+        {loadFailed ? (
           <button type="button" className="min-h-7 text-destructive underline" onClick={playback.retryLoad}>
             {t("common.retry")}
           </button>

@@ -46,6 +46,8 @@ function createFlightState() {
     aim: null as { camera: GuideCamera; scene: string } | null,
     /** When the wait for the parts to be measured began. */
     measuring: null as number | null,
+    /** Instances the wait ran out on: not waited for again. */
+    unmeasured: new Set<number>(),
     /** Where the last flight left the camera, and in which step. */
     left: null as { step: string | undefined; position: THREE.Vector3; target: THREE.Vector3 } | null,
     /** The step whose view the person has taken over. */
@@ -127,9 +129,11 @@ export function createGuideDriver(
       const current = model;
       const { camera, controls: ctl, size } = get();
       if (!group || !ctl || !current.box || size.height < 2) return false;
-      if (current.instances?.some((i) => !i.box)) {
+      const missing = current.instances?.filter((i) => !i.box && !state.unmeasured.has(i.id));
+      if (missing?.length) {
         state.measuring ??= performance.now();
         if (performance.now() - state.measuring < MEASURE_MS) return false;
+        for (const i of missing) state.unmeasured.add(i.id);
       }
       state.measuring = null;
       const scene = sceneKey(group);

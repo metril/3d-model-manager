@@ -1348,12 +1348,19 @@ export type AppEvent =
   | OrcaSlicerPrintersChangedEvent
   | GuideProgressEvent
   | GuideWarningsEvent
-  | GuideCommentsEvent;
+  | GuideCommentsEvent
+  | HardwareUpdatedEvent;
 
 /** A comment on a guide was added, changed or removed. */
 export interface GuideCommentsEvent {
   type: "guide.comments_changed";
   revision_id: number;
+}
+
+/** Catalogue entries were added, changed or deleted. */
+export interface HardwareUpdatedEvent {
+  type: "hardware.updated";
+  ids: number[];
 }
 
 /** A guide's warnings were counted again. */

@@ -26,7 +26,11 @@ export function LazyContent({ children, className }: { children: ReactNode; clas
           const visible = entries[entries.length - 1].isIntersecting;
           // Focus stays where the keyboard left it.
           if (!visible && element.contains(element.ownerDocument.activeElement)) return;
-          if (!visible && element.childElementCount) element.style.minHeight = `${element.offsetHeight}px`;
+          if (!visible && element.childElementCount) {
+            // A hidden dock panel measures nothing: its rows stay as they are.
+            if (!element.offsetHeight) return;
+            element.style.minHeight = `${element.offsetHeight}px`;
+          }
           setNear(visible);
         },
         { root: scroller(element), rootMargin: "100% 0px" },
