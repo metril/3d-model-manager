@@ -40,7 +40,8 @@ _PORTS = {"http": 80, "https": 443}
 _INSTRUCTIONS = """\
 A library of 3D-print models. Nothing here prints, queues a print or deletes files. Uploads \
 never overwrite a file; tools that replace other data say so.
-A long answer ends with next_cursor: call the same tool with it as cursor.
+A long read ends with next_cursor: call the same tool with it as cursor. A write never pages: \
+when its answer is cut, rest names the tool that reads it all.
 Order: create_model, then upload each file (get_upload_instructions, then send the HTTP \
 request yourself), then poll get_version until neither conversion.state nor \
 conversion.parts is pending, then set_assembly, then check it with get_assembly_image.

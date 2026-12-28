@@ -5,6 +5,7 @@ scripts are never stored. About ``KEEP`` versions stay (see ``_prune``)."""
 from __future__ import annotations
 
 import copy
+from collections.abc import Sequence
 
 from fastapi import HTTPException, status
 from sqlalchemy import delete, func, select
@@ -159,6 +160,46 @@ async def version_of(db: AsyncSession, owner, row_id: int, version: int) -> dict
             status.HTTP_422_UNPROCESSABLE_CONTENT, "nothing came before this version"
         )
     return found
+
+
+async def recent_changes(
+    db: AsyncSession, recipe_ids: Sequence[int], *, limit: int
+) -> dict[int, list[tuple[int, str, bool, list[str]]]]:
+    """``entries`` for many recipes in one query, newest first and without
+    names: ``(version, at, by_ai, changed keys)``, creations left out."""
+    if not recipe_ids:
+        return {}
+    ranked = (
+        select(
+            SlicerVersion.id,
+            func.row_number()
+            .over(partition_by=SlicerVersion.recipe_id, order_by=SlicerVersion.version.desc())
+            .label("rank"),
+        )
+        .where(SlicerVersion.recipe_id.in_(recipe_ids))
+        .subquery()
+    )
+    rows = await db.execute(
+        select(PrintRecipe, SlicerVersion)
+        .join(SlicerVersion, SlicerVersion.recipe_id == PrintRecipe.id)
+        .join(ranked, ranked.c.id == SlicerVersion.id)
+        .where(ranked.c.rank <= limit)
+        .order_by(PrintRecipe.id, SlicerVersion.version.desc())
+    )
+    out: dict[int, list[tuple[int, str, bool, list[str]]]] = {}
+    # Per recipe: the state and version that follow the one being read.
+    newer: dict[int, tuple[dict, int]] = {}
+    for recipe, v in rows.tuples():
+        after, above = newer.get(recipe.id) or (snapshot(recipe), None)
+        newer[recipe.id] = (v.snapshot, v.version)
+        if _is_creation(v.snapshot):
+            continue
+        # Pruned versions in between: the changes are not all this author's.
+        gap = above is not None and above != v.version + 1
+        keys = [c["key"] for c in _changes(v.snapshot, after)]
+        entry = (v.version, v.created_at.isoformat(), not gap and v.via != "app", keys)
+        out.setdefault(recipe.id, []).append(entry)
+    return out
 
 
 def _changes(before: dict, after: dict) -> list[dict]:

@@ -220,7 +220,13 @@ def register(tool: Callable, app: FastAPI) -> None:
                 "locations": [{"id": i, "name": name} for i, name in places],
             }
 
-        return answers.paged(await read(app, ctx, op), ("items", "locations"), cursor)
+        return answers.paged(
+            await read(app, ctx, op),
+            ("items", "locations"),
+            cursor,
+            of=("list_spools", q, mine, archived, page),
+            by_id=True,
+        )
 
     @tool(
         "Add a filament spool of your own (leave spool_id out; material_type is needed), or "
@@ -249,7 +255,7 @@ def register(tool: Callable, app: FastAPI) -> None:
         return await write(app, ctx, "save_spool", op)
 
     @tool(
-        f"The material list everyone shares, {_PAGE} per page, by name: id, name, kind, color, "
+        f"The material list everyone shares, {_PAGE} per page, by id: id, name, kind, color, "
         "vendor, notes. Use an id as a spool's material_id. A long page ends with "
         "next_cursor: pass it back as cursor.",
         title="List materials",
@@ -265,11 +271,13 @@ def register(tool: Callable, app: FastAPI) -> None:
         async def op(db: AsyncSession, settings: Settings, actor: Actor) -> dict[str, Any]:
             if not 1 <= page <= 1_000_000:
                 raise OpError(422, "invalid", "page must be 1 or more")
-            rows = await materials.list_materials(db)  # a short catalog: paged here
+            # A short catalog: paged here, by id so that a new one shifts nothing.
+            rows = sorted(await materials.list_materials(db), key=lambda m: m.id)
             items = rows[(page - 1) * _PAGE : page * _PAGE]
             return {"items": [m.model_dump() for m in items], "total": len(rows)}
 
-        return answers.paged(await read(app, ctx, op), ("items",), cursor)
+        found = await read(app, ctx, op)
+        return answers.paged(found, ("items",), cursor, of=("list_materials", page), by_id=True)
 
     @tool(
         "Add a material to the list everyone shares. Check list_materials first: an existing "

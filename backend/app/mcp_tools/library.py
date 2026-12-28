@@ -62,14 +62,22 @@ _API = "/api/ext/v2/library"
 _KEY_PLACEHOLDER = "Bearer <your key>"
 
 
-def _fit(png: bytes) -> bytes:
+def _fit(png: bytes, size: int = 1024) -> bytes:
+    """``png`` at most ``size`` pixels wide and high, and small enough to send.
+    Pictures are drawn 1024 wide, so that size needs no look inside."""
+    if size < 1024:
+        png = _scaled(png, size)
     while len(png) > _MAX_IMAGE:
-        picture = PILImage.open(io.BytesIO(png))
-        picture.thumbnail((picture.width * 3 // 4, picture.height * 3 // 4))
-        out = io.BytesIO()
-        picture.save(out, format="PNG")
-        png = out.getvalue()
+        png = _scaled(png, max(PILImage.open(io.BytesIO(png)).size) * 3 // 4)
     return png
+
+
+def _scaled(png: bytes, size: int) -> bytes:
+    picture = PILImage.open(io.BytesIO(png))
+    picture.thumbnail((size, size))
+    out = io.BytesIO()
+    picture.save(out, format="PNG")
+    return out.getvalue()
 
 
 def _authorization(auth: KeyAuth, settings: Settings, target: list) -> str:
@@ -79,7 +87,9 @@ def _authorization(auth: KeyAuth, settings: Settings, target: list) -> str:
     return f"Bearer {transfer_tickets.mint(settings, auth.key.id, target)}"
 
 
-async def _picture(app: FastAPI, ctx: Context, lookup: Callable, caption: str) -> list:
+async def _picture(
+    app: FastAPI, ctx: Context, lookup: Callable, caption: str, size: int = 1024
+) -> list:
     deadline = time.monotonic() + _IMAGE_WAIT_S
     while True:
         # A session per look: none is held while waiting.
@@ -92,7 +102,7 @@ async def _picture(app: FastAPI, ctx: Context, lookup: Callable, caption: str) -
             # Pruned just now? Then look again, which redraws it.
             with contextlib.suppress(FileNotFoundError):
                 data = await anyio.Path(image.result).read_bytes()
-                data = await anyio.to_thread.run_sync(_fit, data)
+                data = await anyio.to_thread.run_sync(_fit, data, size)
                 return [Image(data=data, format="png"), f"{caption}{left_out}"]
         if time.monotonic() + retry > deadline:
             return [f"The picture is being drawn: ask again in {retry} s.{left_out}"]
@@ -109,11 +119,19 @@ _PAGES = " A long answer ends with next_cursor: call again with it as cursor."
 
 
 def register(tool: Callable, app: FastAPI) -> None:
-    async def paged(ctx: Context, op: Callable, keys: tuple[str, ...], cursor: str | None) -> str:
-        return answers.paged(await read(app, ctx, op), keys, cursor)
+    async def paged(
+        ctx: Context,
+        op: Callable,
+        keys: tuple[str, ...],
+        cursor: str | None,
+        of: object = None,
+        by_id: bool = False,
+    ) -> str:
+        return answers.paged(await read(app, ctx, op), keys, cursor, of=of, by_id=by_id)
 
-    async def items(ctx: Context, op: Callable, cursor: str | None) -> str:
-        return answers.paged({"items": await read(app, ctx, op)}, ("items",), cursor)
+    async def items(ctx: Context, op: Callable, cursor: str | None, of: object) -> str:
+        found = {"items": await read(app, ctx, op)}
+        return answers.paged(found, ("items",), cursor, of=of, by_id=True)
 
     @tool(
         "Find models in the library (everyone's, without trashed and archived ones), newest "
@@ -155,22 +173,24 @@ def register(tool: Callable, app: FastAPI) -> None:
             ),
             ("items",),
             cursor,
+            of=("search_models", q, tag, category_id, mine, page, page_size),
         )
 
     @tool(
-        "One model: name, description, category, tags, metadata, current_version_id and "
-        "editable. For its files call get_version with current_version_id. Only an editable "
-        "model can be changed." + _PAGES,
+        "One model: name, description, category, tags, metadata, current_version_id, "
+        "cover_file_id (the file shown as cover, if it is one of the model's) and editable. "
+        "For its files call get_version with current_version_id. Only an editable model can "
+        "be changed." + _PAGES,
         title="Get a model",
         read_only=True,
     )
     async def get_model(ctx: Context, model_id: ModelId, cursor: Cursor = None) -> str:
-        return await paged(
-            ctx,
-            lambda db, s, a: library_ops.get_model(db, s, a, model_id),
-            ("metadata",),
-            cursor,
-        )
+        async def op(db: AsyncSession, settings: Settings, actor: Actor) -> dict:
+            model = await library_ops.get_model(db, settings, actor, model_id)
+            cover = await library_ops.cover_file_id(db, model_id)
+            return model.model_dump() | {"cover_file_id": cover}
+
+        return await paged(ctx, op, ("metadata",), cursor, of=("get_model", model_id), by_id=True)
 
     @tool(
         "A model's versions, oldest first, as items: id, number, name, note and is_current. "
@@ -181,7 +201,10 @@ def register(tool: Callable, app: FastAPI) -> None:
     )
     async def list_versions(ctx: Context, model_id: ModelId, cursor: Cursor = None) -> str:
         return await items(
-            ctx, lambda db, s, a: library_ops.list_versions(db, s, a, model_id), cursor
+            ctx,
+            lambda db, s, a: library_ops.list_versions(db, s, a, model_id),
+            cursor,
+            ("list_versions", model_id),
         )
 
     @tool(
@@ -198,6 +221,8 @@ def register(tool: Callable, app: FastAPI) -> None:
             lambda db, s, a: library_ops.get_version(db, s, a, version_id),
             ("files",),
             cursor,
+            of=("get_version", version_id),
+            by_id=True,
         )
 
     @tool(
@@ -206,7 +231,7 @@ def register(tool: Callable, app: FastAPI) -> None:
         read_only=True,
     )
     async def list_categories(ctx: Context, cursor: Cursor = None) -> str:
-        return await items(ctx, library_ops.list_categories, cursor)
+        return await items(ctx, library_ops.list_categories, cursor, "list_categories")
 
     @tool(
         "All tags (id and name), as items. A model can have several; reuse "
@@ -215,7 +240,7 @@ def register(tool: Callable, app: FastAPI) -> None:
         read_only=True,
     )
     async def list_tags(ctx: Context, cursor: Cursor = None) -> str:
-        return await items(ctx, library_ops.list_tags, cursor)
+        return await items(ctx, library_ops.list_tags, cursor, "list_tags")
 
     @tool(
         "The parts inside a 3MF or STEP file, for assemblies and guides: use a part's key as "
@@ -232,6 +257,7 @@ def register(tool: Callable, app: FastAPI) -> None:
             lambda db, s, a: assemblies.get_file_parts(db, s, a, file_id),
             ("parts",),
             cursor,
+            of=("get_parts", file_id),
         )
 
     @tool(
@@ -250,6 +276,7 @@ def register(tool: Callable, app: FastAPI) -> None:
             lambda db, s, a: assemblies.get_assembly(db, s, a, version_id),
             ("groups", "components", "views"),
             cursor,
+            of=("get_assembly", version_id),
         )
 
     @tool(
@@ -278,8 +305,10 @@ def register(tool: Callable, app: FastAPI) -> None:
     @tool(
         "The picture of one action of an assembly guide (an action id from get_assembly_guide): "
         "what it adds or moves is highlighted where it starts, with arrows to where it goes; "
-        "with end, the state after it. Use it to check a guide. Components it had to leave "
-        "out are named. If it is still being drawn, call again after the time given.",
+        "with end, the state after it. The arrows are only in this picture: the app moves the "
+        "part instead, without arrows. Use it to check a guide: pictures are large, so ask "
+        "for the ones to check, not all by habit. Components it had to leave out are named. If "
+        "it is still being drawn, call again after the time given.",
         title="Picture of a guide step",
         read_only=True,
     )
@@ -288,12 +317,16 @@ def register(tool: Callable, app: FastAPI) -> None:
         version_id: VersionNo,
         action_id: Annotated[str, Field(description="Id of an action in a step")],
         end: Annotated[bool, Field(description="The state after the action")] = False,
+        size: Annotated[
+            int, Field(ge=256, le=1024, description="Width and height in pixels; 512 saves much")
+        ] = 1024,
     ) -> list:
         return await _picture(
             app,
             ctx,
             lambda db, s, a: step_views.lookup(db, s, a, version_id, action_id, end),
             f"Action {action_id}, {'after' if end else 'at the start'}.",
+            size,
         )
 
     @tool(
@@ -398,6 +431,7 @@ def register(tool: Callable, app: FastAPI) -> None:
             lambda db, s, a: design_sources.get_design_source(db, s, a, file_id),
             ("parameters", "extra", "links"),
             cursor,
+            of=("get_design_source", file_id),
         )
 
     @tool(
@@ -418,16 +452,17 @@ def register(tool: Callable, app: FastAPI) -> None:
                 db, s, a, assemblies.parse_body(LibraryModelCreate, model)
             ),
         )
-        # The rest of a long answer is read with get_model.
-        return answers.paged(out, ("metadata",), None)
+        return answers.written(out, ("metadata",), "get_model")
 
     @tool(
         "Start a new version of your own model, to change or remove files without touching "
         "what is there: the old version stays, the new one becomes current. It starts as a "
         "copy (files, assembly, guide, design sources) without replace_paths; upload those "
-        "to the new version. Do this before uploading over an existing path. Returns the new "
-        "id and awaiting_paths (when too long, the first of them and awaiting_paths_total: "
-        "the rest are your other replace_paths).",
+        "to the new version. Components and guide parts whose file then differs show changed: "
+        "accept_changed true (set_assembly, update_assembly_guide) accepts them. Do this "
+        "before uploading over an existing path. Returns the new id and awaiting_paths (when "
+        "too long, the first of them and awaiting_paths_total: the rest are your other "
+        "replace_paths).",
         title="Create a version",
         idempotent=False,
     )
@@ -469,7 +504,7 @@ def register(tool: Callable, app: FastAPI) -> None:
                 db, s, a, model_id, assemblies.parse_body(LibraryModelPatch, changes)
             ),
         )
-        return answers.paged(out, ("metadata",), None)
+        return answers.written(out, ("metadata",), "get_model")
 
     @tool(
         "Replace the whole assembly of the current version of your own model: what you leave out "
@@ -477,7 +512,7 @@ def register(tool: Callable, app: FastAPI) -> None:
         "the fields a read adds (version, revision_id, status, file_id, blob_hash, format, node, "
         "bbox), which are refused. Units are mm, Z up, as the files have them; a placement with "
         "zero position and rotation [0,0,0,1] puts a part where its file has it. Returns the "
-        "saved assembly (read the rest of a long one with get_assembly). Check it with "
+        "saved assembly (of a long one only a part: get_assembly reads it all). Check it with "
         "get_assembly_image.",
         title="Set an assembly",
         destructive=True,
@@ -499,7 +534,7 @@ def register(tool: Callable, app: FastAPI) -> None:
                 db, s, a, version_id, assembly, expected_version
             ),
         )
-        return answers.paged(out, ("groups", "components", "views"), None)
+        return answers.written(out, ("groups", "components", "views"), "get_assembly")
 
     @tool(
         "Write the current version's assembly guide: operations applied in order, all or "
@@ -551,7 +586,7 @@ def register(tool: Callable, app: FastAPI) -> None:
                 db, s, a, file_id, design_source, expected_version
             ),
         )
-        return answers.paged(out, ("parameters", "extra", "links"), None)
+        return answers.written(out, ("parameters", "extra", "links"), "get_design_source")
 
     @tool(
         "How to add one NEW file to the current version of your own model: returns method, "

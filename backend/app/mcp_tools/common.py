@@ -93,6 +93,8 @@ def _next(code: str, detail: str) -> str | None:
             return find and f"ids come from {find}"
     if code == "not_found" and detail == "no such view":
         return "view ids come from get_assembly"
+    if code == "not_owner" and tool == "save_spool":
+        return None  # its detail says what to do
     return _NEXT.get(code)
 
 

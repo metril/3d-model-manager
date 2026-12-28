@@ -431,8 +431,9 @@ def test_long_answers_come_in_pages_that_lose_nothing():
         assert pages < 20
     assert links == data["links"]
     assert '\\"' * 60_000 in pieces and '"empty"' in pieces
+    first = json.loads(answers.paged(data, keys, None))["next_cursor"]
     with pytest.raises(ToolError, match="changed"):
-        answers.paged(data | {"version": 4}, keys, "3.1")
+        answers.paged(data | {"version": 4}, keys, first)
     with pytest.raises(ToolError, match="next_cursor"):
         answers.paged(data, keys, "nonsense")
 

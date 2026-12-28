@@ -183,7 +183,7 @@ def register(tool: Callable, app: FastAPI) -> None:
             if kind == "profile":
                 return await profile_ops.ai_restore(db, a.user_id, id, version)
             auth = request_state(ctx)["mcp_auth"]
-            return await recipe_ops.ai_restore(db, auth.ctx, id, version)
+            return await recipe_ops.ai_restore(db, auth.recipe_ctx(), id, version)
 
         return await write(app, ctx, "restore_version", op)
 
@@ -209,8 +209,8 @@ def register(tool: Callable, app: FastAPI) -> None:
     ) -> dict[str, Any]:
         async def op(db, s, a):
             printer(ctx, printer_id)
-            auth = request_state(ctx)["mcp_auth"]
-            rows = await recipe_ops.listing(db, s, auth.ctx, printer_id=printer_id, q=query)
+            named = request_state(ctx)["mcp_auth"].recipe_ctx()
+            rows = await recipe_ops.listing(db, s, named, printer_id=printer_id, q=query)
             fields = {
                 "id",
                 "name",
@@ -226,18 +226,22 @@ def register(tool: Callable, app: FastAPI) -> None:
                 "changed_by_ai",
             }
             start = (max(page, 1) - 1) * 30
+            shown = rows[start : start + 30]
+            history = await recipe_ops.ai_histories(
+                db, [r.id for r in shown if r.created_by_user_id == a.user_id]
+            )
             items = []
-            for r in rows[start : start + 30]:
+            for r in shown:
                 yours = r.created_by_user_id == a.user_id
                 item = {**r.model_dump(include=fields), "yours": yours}
-                if yours and (history := await recipe_ops.ai_history(db, r.id)):
-                    item["history"] = history
+                if r.id in history:
+                    item["history"] = history[r.id]
                 items.append(item)
             return {
                 "total": len(rows),
                 "page": max(page, 1),
                 "items": items,
-                "printers": await recipe_ops.ai_printers(db, auth.ctx),
+                "printers": await recipe_ops.ai_printers(db, named),
             }
 
         return fit(await write(app, ctx, "list_recipes", op, audit=False))
@@ -245,11 +249,11 @@ def register(tool: Callable, app: FastAPI) -> None:
     @tool(
         "Create, copy or change a print recipe; give only what differs. Without source_id: a "
         "new one (name, printer_profile_id and process_profile_id needed). With source_id and "
-        "name: a copy, ' (AI)' added to the name. With source_id only: changes it, or saves a "
-        "copy instead (saved_as_copy, reason) when it is not yours or a print, batch or "
-        "pipeline uses it. Fields left out stay; name them in reset to clear them. A change "
-        "in place replaces the old values; restore_version undoes it. How many printers it "
-        "goes to cannot be changed.",
+        "name: a copy. The name of a new one or a copy gets ' (AI)' added. With source_id "
+        "only: changes it, or saves a copy instead (saved_as_copy, reason) when it is not "
+        "yours or a print, batch or pipeline uses it. Fields left out stay; name them in reset "
+        "to clear them. A change in place replaces the old values; restore_version undoes "
+        "it. How many printers it goes to cannot be changed.",
         title="Save a slicing recipe",
         destructive=True,
         idempotent=False,
@@ -319,6 +323,6 @@ def register(tool: Callable, app: FastAPI) -> None:
             printer(ctx, target_printer_id)
             auth = request_state(ctx)["mcp_auth"]
             fields = {k: v for k, v in given.items() if v is not None}
-            return await recipe_ops.ai_save(db, auth.ctx, source_id, fields, reset or [])
+            return await recipe_ops.ai_save(db, auth.recipe_ctx(), source_id, fields, reset or [])
 
         return await write(app, ctx, "save_recipe", op)

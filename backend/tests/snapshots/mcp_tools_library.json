@@ -85,7 +85,7 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "One model: name, description, category, tags, metadata, current_version_id and editable. For its files call get_version with current_version_id. Only an editable model can be changed. A long answer ends with next_cursor: call again with it as cursor.",
+  "description": "One model: name, description, category, tags, metadata, current_version_id, cover_file_id (the file shown as cover, if it is one of the model's) and editable. For its files call get_version with current_version_id. Only an editable model can be changed. A long answer ends with next_cursor: call again with it as cursor.",
   "inputSchema": {
    "properties": {
     "cursor": {
@@ -351,7 +351,7 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "The picture of one action of an assembly guide (an action id from get_assembly_guide): what it adds or moves is highlighted where it starts, with arrows to where it goes; with end, the state after it. Use it to check a guide. Components it had to leave out are named. If it is still being drawn, call again after the time given.",
+  "description": "The picture of one action of an assembly guide (an action id from get_assembly_guide): what it adds or moves is highlighted where it starts, with arrows to where it goes; with end, the state after it. The arrows are only in this picture: the app moves the part instead, without arrows. Use it to check a guide: pictures are large, so ask for the ones to check, not all by habit. Components it had to leave out are named. If it is still being drawn, call again after the time given.",
   "inputSchema": {
    "properties": {
     "action_id": {
@@ -362,6 +362,13 @@
      "default": false,
      "description": "The state after the action",
      "type": "boolean"
+    },
+    "size": {
+     "default": 1024,
+     "description": "Width and height in pixels; 512 saves much",
+     "maximum": 1024,
+     "minimum": 256,
+     "type": "integer"
     },
     "version_id": {
      "description": "Version id, from get_model",
@@ -662,7 +669,7 @@
    "openWorldHint": false,
    "readOnlyHint": false
   },
-  "description": "Start a new version of your own model, to change or remove files without touching what is there: the old version stays, the new one becomes current. It starts as a copy (files, assembly, guide, design sources) without replace_paths; upload those to the new version. Do this before uploading over an existing path. Returns the new id and awaiting_paths (when too long, the first of them and awaiting_paths_total: the rest are your other replace_paths).",
+  "description": "Start a new version of your own model, to change or remove files without touching what is there: the old version stays, the new one becomes current. It starts as a copy (files, assembly, guide, design sources) without replace_paths; upload those to the new version. Components and guide parts whose file then differs show changed: accept_changed true (set_assembly, update_assembly_guide) accepts them. Do this before uploading over an existing path. Returns the new id and awaiting_paths (when too long, the first of them and awaiting_paths_total: the rest are your other replace_paths).",
   "inputSchema": {
    "properties": {
     "model_id": {
@@ -848,7 +855,7 @@
    "openWorldHint": false,
    "readOnlyHint": false
   },
-  "description": "Replace the whole assembly of the current version of your own model: what you leave out is gone, with no undo. Read it with get_assembly first and send what you keep, without the fields a read adds (version, revision_id, status, file_id, blob_hash, format, node, bbox), which are refused. Units are mm, Z up, as the files have them; a placement with zero position and rotation [0,0,0,1] puts a part where its file has it. Returns the saved assembly (read the rest of a long one with get_assembly). Check it with get_assembly_image.",
+  "description": "Replace the whole assembly of the current version of your own model: what you leave out is gone, with no undo. Read it with get_assembly first and send what you keep, without the fields a read adds (version, revision_id, status, file_id, blob_hash, format, node, bbox), which are refused. Units are mm, Z up, as the files have them; a placement with zero position and rotation [0,0,0,1] puts a part where its file has it. Returns the saved assembly (of a long one only a part: get_assembly reads it all). Check it with get_assembly_image.",
   "inputSchema": {
    "properties": {
     "assembly": {
@@ -1843,7 +1850,7 @@
                  "type": "string"
                 },
                 "moves": {
-                 "description": "Components that slide into place",
+                 "description": "Components that slide into place. A part stays at its path's last offset in later actions, until moved again",
                  "items": {
                   "additionalProperties": false,
                   "properties": {

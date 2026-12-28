@@ -171,7 +171,10 @@ class GuideAction(_In):
         default_factory=list, max_length=100, description="Components that appear"
     )
     moves: list[GuideMove] = Field(
-        default_factory=list, max_length=100, description="Components that slide into place"
+        default_factory=list,
+        max_length=100,
+        description="Components that slide into place. A part stays at its path's last "
+        "offset in later actions, until moved again",
     )
     camera: GuideCamera | None = Field(
         None, description="View for this action; absent: three-quarter view"

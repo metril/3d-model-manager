@@ -293,19 +293,16 @@ async def _free_name(db: AsyncSession, wanted: str) -> str:
     return name
 
 
-async def ai_history(db: AsyncSession, recipe_id: int) -> list[dict]:
-    """The last changes that can be undone, newest first."""
-    recipe = await get_or_404(db, recipe_id)
-    return [
-        {
-            "version": e["version"],
-            "at": e["at"],
-            "by_ai": e["by_ai"],
-            "changed": sorted(c["key"] for c in e["changes"]),
-        }
-        for e in await slicer_history.entries(db, recipe, limit=5)
-        if not e["created"]
-    ]
+async def ai_histories(db: AsyncSession, recipe_ids: Sequence[int]) -> dict[int, list[dict]]:
+    """Each recipe's last changes that can be undone, newest first."""
+    found = await slicer_history.recent_changes(db, recipe_ids, limit=5)
+    return {
+        recipe_id: [
+            {"version": v, "at": at, "by_ai": by_ai, "changed": sorted(keys)}
+            for v, at, by_ai, keys in changes
+        ]
+        for recipe_id, changes in found.items()
+    }
 
 
 async def ai_printers(db: AsyncSession, ctx: AuthContext) -> list[dict]:
@@ -318,8 +315,10 @@ async def ai_printers(db: AsyncSession, ctx: AuthContext) -> list[dict]:
             "id": i,
             "name": name,
             "model": model,
-            # As ``slice_jobs.require_mcp_start`` asks.
-            "can_print": (acl := ctx.printer_acl.get(i)) is not None and acl.can_print,
+            # As naming it in a recipe asks.
+            "can_print": "printers:print" in ctx.perms
+            and (acl := ctx.printer_acl.get(i)) is not None
+            and acl.can_print,
         }
         for i, name, model in await db.execute(stmt)
     ]
