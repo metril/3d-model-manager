@@ -116,9 +116,21 @@ Lengths are in millimeters with Z up. A new revision copies the assembly. Compon
 
 ## Assembly guides and parts lists
 
-A revision can also hold one assembly guide: notes, printed parts, bought parts, tools and numbered steps with photos. It is written through the [API](api.md) or an [AI tool over MCP](mcp.md), and the parts list downloads as CSV. A new revision copies the guide. Problems such as a missing file or a count that does not add up are listed as warnings.
+A revision can hold one assembly guide: printed parts, bought parts, tools and numbered steps that play in 3D on the model itself. Choose **Create guide** on the model page, or let an [AI tool over MCP](mcp.md) write one for you to check. Only the model's owner and admins can edit it. A new revision copies the guide.
 
-Bought parts can point at the shared hardware catalogue (screws, nuts, washers, inserts, standoffs, magnets and bearings). Anyone who can edit spools can add to it; only an admin can change or delete an entry, and not delete one a guide uses.
+- **Follow it:** step through the build and click an instruction to play only that one. Ticks are your own and are saved. You can print the guide or save it as a PDF, with pictures and a QR code back to the app, and download the parts list as CSV.
+- **Edit it:** sections and steps on the left, the model in the middle, the step's details on the right. Problems such as a missing file or a count that does not add up are listed under **things to check**. Others can comment on a step.
+- **Print progress and cost:** the guide knows which parts you have printed, offers the plates that are left, and adds up the cost. Set **Copies** to build several.
+- **Finish build:** starts the count over and, if you like, takes the bought parts from your stock. You can undo it.
+
+## Hardware
+
+**Inventory > Hardware** holds screws, nuts, washers, inserts, standoffs, magnets, bearings and any other bought part. The catalogue is shared; stock belongs to each person.
+
+- **Find or add a part:** type a size, such as `M3x8 socket head`, `608` or `1/4-20 x 1/2 hex`. Standard sizes need no entry first.
+- **Makers:** the same size from two makers is one part, so its stock counts together and still shows how much is from whom. Another material is another part. A guide can name the maker it needs.
+- **CAD and other files:** add STEP, STL, 3MF, data sheets or pictures to a part, for all makers or one. Guides draw your CAD file, or a simple shape without threads if there is none.
+- **Who can change it:** anyone who can edit spools can add parts. A part is changed or deleted by the person who added it, or an admin, and not while a guide or stock depends on it.
 
 ## Import and export hardware
 
@@ -126,7 +138,7 @@ Screws, inserts and other parts can be imported into the shared catalogue from a
 
 - **A list:** CSV, TSV, XLSX, JSON or one part per line, such as `M3x8 socket head, 100`. The app shows how it read each column, and you can correct and save that.
 - **A pack:** a [Data Package](https://datapackage.org) as described in [the format](hardware-packs.md), with [examples](../backend/tests/hardware_packs). It can bring its own kinds of part, CAD files and licence.
-- **Preview first:** every row is marked new, changed, same or refused (with the reason). Nothing is written until you apply.
+- **Preview first:** every row is marked new, adds to yours, different, there already or refused (with the reason). Nothing is written until you apply.
 - **Nothing of yours is overwritten:** an import only adds and fills empty fields. A difference is taken only if you tick it, only on your own entries and never where someone else relies on the part; undo puts it back. Stock is only added if you ask, and only for parts you have none of. Undo takes back the stock the import added (while the amount is unchanged), then removes the parts and makers it added. It keeps those that were changed or added to since, or that stock, a project or a guide uses, and says why.
 - **A library of packs:** the standard packs come from [3d-model-manager-hardware](https://github.com/metril/3d-model-manager-hardware). An admin can set another `https` address in the server settings, or empty it to turn the library off. Nothing is downloaded until someone opens the Library tab.
 - **Inch parts** show lengths as fractions, such as `#4-40 x 3/16"`; search finds them by the fraction or the millimetres.
