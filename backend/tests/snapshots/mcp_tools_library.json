@@ -768,7 +768,7 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "How to download a file of a catalogue entry (find_hardware lists them): send the returned request. Where Authorization says <your key>, put your API key there.",
+  "description": "How to download a file of a catalogue entry (find_hardware lists them): send the returned request as it is.",
   "inputSchema": {
    "properties": {
     "file_id": {
@@ -2863,7 +2863,7 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "How to add one NEW file to the current version of your own model: returns method, url, headers and max_bytes. Send that HTTP request yourself with the file as the raw body; no bytes pass through MCP. Where Authorization says <your key>, put your API key there; a ticket given instead works for this request only, for 10 minutes. An existing path is refused: call create_version with replace_paths first. If the upload answers 409 'duplicate' (another model has the same bytes) and that is intended, add &allow_duplicate=true.",
+  "description": "How to add one NEW file to the current version of your own model: returns method, url, headers and max_bytes. Send that HTTP request yourself with the file as the raw body; no bytes pass through MCP. Its Authorization works for this request only, for 10 minutes. An existing path is refused: call create_version with replace_paths first. If the upload answers 409 'duplicate' (another model has the same bytes) and that is intended, add &allow_duplicate=true.",
   "inputSchema": {
    "properties": {
     "path": {
@@ -2891,7 +2891,7 @@
    "openWorldHint": false,
    "readOnlyHint": true
   },
-  "description": "How to download one file: returns method, url and headers. Send that HTTP request yourself; no bytes pass through MCP. Where Authorization says <your key>, put your API key there; a ticket given instead works for this file only, for 10 minutes.",
+  "description": "How to download one file: returns method, url and headers. Send that HTTP request yourself; no bytes pass through MCP. Its Authorization works for this file only, for 10 minutes.",
   "inputSchema": {
    "properties": {
     "file_id": {

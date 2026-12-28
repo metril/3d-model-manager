@@ -124,6 +124,9 @@ class ImportOut(BaseModel):
         None, description="What runs, or was stopped and resume goes on with"
     )
     applied: int = Field(0, description="Rows that have been applied")
+    undoable_parts: int = Field(
+        0, description="Catalogue entries this import added that an undo would try to remove"
+    )
     undo: UndoOut | None = Field(None, description="What an undo removed and kept")
 
 

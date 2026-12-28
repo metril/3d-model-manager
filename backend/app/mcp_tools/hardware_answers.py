@@ -15,23 +15,17 @@ from app.services import hardware, hardware_dimensions, transfer_tickets
 from app.services.key_auth import KeyAuth
 from app.services.library import OpError
 
-_PLACEHOLDER = "Bearer <your key>"
-
 
 class Links:
-    """Download requests: with a key the person's own header serves them all,
-    a signed-in connection gets a ticket for each."""
+    """Download requests, each with a ticket for it."""
 
     def __init__(self, settings: Settings, auth: KeyAuth, origin: str) -> None:
         self.settings, self.auth = settings, auth
         self.base = f"{origin}/api/ext/v2/library/hardware"
 
     def request(self, path: str, target: list) -> dict[str, str]:
-        out = {"url": f"{self.base}/{path}"}
-        if self.auth.kind != "key":
-            ticket = transfer_tickets.mint(self.settings, self.auth.key.id, target)
-            out["authorization"] = f"Bearer {ticket}"
-        return out
+        authorization = transfer_tickets.authorization(self.settings, self.auth, target)
+        return {"url": f"{self.base}/{path}", "authorization": authorization}
 
     def cad(self, part: int | str) -> dict[str, dict]:
         out = {}
@@ -133,15 +127,11 @@ async def get(
         "print_allowance": hardware_dimensions.PRINT_ALLOWANCE.model_dump(mode="json"),
         "cad_is": "mm, seat at 0, axis +z out of the hole, simplified (no threads)",
     }
-    if links.auth.kind == "key":
-        out["download"] = {"method": "GET", "headers": {"Authorization": _PLACEHOLDER}}
-    else:
-        lasts = f"each url works for {transfer_tickets.TTL_S // 60} minutes; ask again after"
-        out["download"] = {
-            "method": "GET",
-            "headers": "Authorization of each url",
-            "expires": lasts,
-        }
+    out["download"] = {
+        "method": "GET",
+        "headers": "Authorization of each url",
+        "expires": f"each url works for {transfer_tickets.TTL_S // 60} minutes; ask again after",
+    }
     out["parts"] = []
     used = len(guide_answers.dumps(out))
     for n in range(start, len(parts)):

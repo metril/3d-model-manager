@@ -101,8 +101,7 @@ def register(tool: Callable, app: FastAPI) -> None:
 
     @tool(
         "How to send a pack or list file (zip, CSV, XLSX, JSON) to preview: send the returned "
-        "request with the file as the raw body; its answer is the import. Where Authorization "
-        "says <your key>, put your API key there.",
+        "request with the file as the raw body; its answer is the import.",
         title="Get hardware import upload",
         read_only=True,
     )
@@ -114,11 +113,8 @@ def register(tool: Callable, app: FastAPI) -> None:
 
         async def build(db: AsyncSession, settings: Settings, actor: Actor) -> UploadTransfer:
             require_write(actor)
-            auth = state["mcp_auth"]
-            authorization = "Bearer <your key>"
-            if auth.kind != "key":
-                target = transfer_tickets.hardware_import_target(filename)
-                authorization = f"Bearer {transfer_tickets.mint(settings, auth.key.id, target)}"
+            target = transfer_tickets.hardware_import_target(filename)
+            authorization = transfer_tickets.authorization(settings, state["mcp_auth"], target)
             url = f"{state['mcp_origin']}/api/ext/v2/library/hardware/imports"
             return UploadTransfer(
                 method="POST",

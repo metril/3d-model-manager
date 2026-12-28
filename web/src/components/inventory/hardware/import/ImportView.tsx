@@ -7,6 +7,7 @@ import { useAuth } from "@/api/auth";
 import { RUNNING, useApplyImport, useImport, useImportAction, useImportChanges } from "@/api/hardwareImports";
 import { ApiError } from "@/api/client";
 import type { HardwareImport } from "@/api/types";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DialogFooter } from "@/components/ui/dialog";
@@ -193,9 +194,22 @@ function Loaded({ row, review, onReview, onBack, onClose }: Omit<Props, "id"> & 
             </Button>
           )}
           {!listing && undoable && (
-            <Button type="button" variant="outline" disabled={act.isPending} onClick={() => act.mutate("undo", { onError: fail })}>
-              {t("hardwareImport.undo")}
-            </Button>
+            <ConfirmDialog
+              trigger={
+                <Button type="button" variant="outline" disabled={act.isPending}>
+                  {t("hardwareImport.undo")}
+                </Button>
+              }
+              title={t("hardwareImport.undoTitle")}
+              description={
+                row.undoable_parts
+                  ? t("hardwareImport.undoParts", { count: row.undoable_parts })
+                  : t("hardwareImport.undoOther")
+              }
+              confirmLabel={t("hardwareImport.undo")}
+              destructive
+              onConfirm={() => act.mutate("undo", { onError: fail })}
+            />
           )}
           {!listing && resumable && (
             <Button type="button" disabled={act.isPending} onClick={() => act.mutate("resume", { onError: fail })}>

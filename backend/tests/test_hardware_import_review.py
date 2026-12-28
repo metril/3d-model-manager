@@ -715,3 +715,72 @@ async def test_an_imports_cad_files_take_turns(authenticated_client, monkeypatch
         await anyio.to_thread.run_sync(assembly_views.convert_import_cad, found["id"])
         states = [i["cad"]["state"] for i in await catalogue(authenticated_client)]
         assert states.count("ready") == turn and len(queued) == turn + 1, states
+
+
+# -- last check: undo and the pack's note -----------------------------------
+
+
+async def _note(db) -> tuple | None:
+    stmt = text("select version, descriptor->>'title' from hardware_packs where name = 'p'")
+    row = (await db.execute(stmt)).first()
+    return row and tuple(row)
+
+
+async def test_undo_takes_back_the_packs_note(authenticated_client, db_session):
+    client = authenticated_client
+    one = pack("p", [([screw(8)], None)])
+    two = pack("p", [([screw(8), screw(10)], None)], version="1.1.0")
+    first = await imported(client, one, "a.zip")
+    second = await imported(client, two, "b.zip")
+    assert (await _note(db_session))[0] == "1.1.0"
+    await undo(client, second)
+    assert (await _note(db_session))[0] == "1.0.0"
+    await undo(client, first)
+    assert await _note(db_session) is None
+
+
+async def test_undo_of_the_older_import_first(authenticated_client, db_session):
+    client = authenticated_client
+    first = await imported(client, pack("p", [([screw(8)], None)]), "a.zip")
+    two = pack("p", [([screw(10)], None)], version="1.1.0")
+    second = await imported(client, two, "b.zip")
+    await undo(client, first)
+    assert (await _note(db_session))[0] == "1.1.0"
+    await undo(client, second)
+    assert await _note(db_session) is None
+
+
+async def test_the_note_stays_with_parts_that_stayed(authenticated_client, db_session):
+    client = authenticated_client
+    found = await imported(client, pack("p", [([screw(8)], None)]), "a.zip")
+    [item] = await catalogue(client)
+    await client.patch(f"/api/hardware/{item['id']}", json={"notes": "mine"})
+    await undo(client, found)
+    assert (await _note(db_session))[0] == "1.0.0"
+
+
+async def test_undoable_parts(authenticated_client):
+    client = authenticated_client
+    await imported(client, b"M3x8 socket head\n")
+    found = await imported(client, b"M3x8 socket head\nM4x10 button head\n", "m.txt")
+    assert (found := await client.get(f"/api/hardware/imports/{found['id']}"))
+    assert found.json()["undoable_parts"] == 1 and found.json()["applied"] >= 1
+
+
+async def test_a_key_column_is_not_unknown(authenticated_client):
+    fields = [
+        {"name": "id", "part:field": None},
+        {"name": "kind"},
+        {"name": "odd", "part:field": None},
+    ]
+    fields += [{"name": k} for k in ("head", "thread", "length")]
+    row = screw(8, id="a", odd="o")
+    table = {"name": "t", "part:role": "parts", "data": [row]}
+    table["schema"] = {"fields": fields, "primaryKey": ["id"]}
+    descriptor = {"$schema": SCHEMA, "name": "p", "version": "1", "resources": [table]}
+    data = zipped({"datapackage.json": json.dumps(descriptor)})
+    found = await upload(authenticated_client, data, "a.zip")
+    found = (await authenticated_client.get(f"/api/hardware/imports/{found['id']}")).json()
+    assert "id" not in found["columns"] and found["columns"]["odd"] is None
+    [one] = await entries(authenticated_client, found)
+    assert "a" in json.dumps(one)

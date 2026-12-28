@@ -80,6 +80,14 @@ class BuildCost(BaseModel):
     unpriced: list[BuildUnpriced] = Field(default_factory=list)
 
 
+class BuildLast(BaseModel):
+    """The newest finished build."""
+
+    id: int
+    finished_at: datetime
+    can_undo: bool = Field(description="False while another build is open")
+
+
 class BuildOut(BaseModel):
     id: int | None
     copies: int
@@ -88,6 +96,7 @@ class BuildOut(BaseModel):
     parts: list[BuildPart]
     items: list[BuildItem]
     cost: BuildCost
+    last_finished: BuildLast | None = None
 
 
 class BuildPutIn(BaseModel):

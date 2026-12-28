@@ -7,18 +7,20 @@ from __future__ import annotations
 
 import hmac
 import time
+from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import Request
 
 from app.config import Settings
-from app.models import OAuthGrant
-from app.services import key_auth, oauth
+from app.models import ApiToken, OAuthGrant
+from app.services import api_tokens, key_auth, oauth
 from app.services.server_config import get_server_config
 
 PREFIX = "tdmm_tk_"
 TTL_S = 600
+_KINDS = {"key": "k", "connection": "g"}
 
 
 def upload_target(version_id: int, path: str) -> list:
@@ -47,13 +49,24 @@ def hardware_shape_target(part: int | str, fmt: str) -> list:
     return ["GET", "hardware_shape", part, fmt]
 
 
-def _sign(settings: Settings, grant_id: int, expires: int, target: list) -> str:
-    return oauth.mac(settings, "ticket", grant_id, expires, *target)
+def _sign(
+    settings: Settings, kind: str, ident: int, secret: str, expires: int, target: list
+) -> str:
+    return oauth.mac(settings, "ticket", kind, ident, secret, expires, *target)
 
 
-def mint(settings: Settings, grant_id: int, target: list) -> str:
+def _secret(kind: str, row) -> str:
+    """What a ticket is bound to besides the id: a rotated key has a new one."""
+    return row.token_hash if kind == _KINDS["key"] else ""
+
+
+def authorization(settings: Settings, auth: key_auth.KeyAuth, target: list) -> str:
+    """The ``Authorization`` header for one request: a ticket for ``target``,
+    good while the key or connection behind ``auth`` is."""
+    kind, ident = _KINDS[auth.kind], auth.key.id
     expires = int(time.time()) + TTL_S
-    return f"{PREFIX}{grant_id}.{expires}.{_sign(settings, grant_id, expires, target)}"
+    sig = _sign(settings, kind, ident, _secret(kind, auth.key), expires, target)
+    return f"Bearer {PREFIX}{kind}{ident}.{expires}.{sig}"
 
 
 def _target(request: Request) -> list | None:
@@ -87,21 +100,32 @@ def _target(request: Request) -> list | None:
 async def authenticate(
     db: AsyncSession, settings: Settings, request: Request, ticket: str
 ) -> key_auth.KeyAuth:
-    refused = HTTPException(
-        status.HTTP_401_UNAUTHORIZED, "Not authenticated", {"WWW-Authenticate": "Bearer"}
+    """The key or connection behind ``ticket``, if it is good for ``request``
+    and they are still there. Counts in their rate limit. 401 otherwise."""
+    bad = HTTPException(
+        status.HTTP_401_UNAUTHORIZED, "invalid or expired ticket", {"WWW-Authenticate": "Bearer"}
     )
-    parts = ticket.removeprefix(PREFIX).split(".")
+    try:
+        named, expires, signature = ticket.removeprefix(PREFIX).split(".")
+        kind, ident, expires = named[:1], int(named[1:]), int(expires)
+    except ValueError:
+        raise bad from None
     target = _target(request)
-    if target is None or len(parts) != 3 or not all(p.isascii() for p in parts):
-        raise refused
-    grant_id, expires, signature = parts
-    if not all(n.isdecimal() and len(n) < 19 for n in (grant_id, expires)):
-        raise refused
-    expected = _sign(settings, int(grant_id), int(expires), target)
-    if not hmac.compare_digest(signature, expected) or int(expires) <= time.time():
-        raise refused
+    model = {"k": ApiToken, "g": OAuthGrant}.get(kind)
+    if target is None or model is None or not 0 < ident < 2**63 or expires < time.time():
+        raise bad
+    row = await db.get(model, ident, populate_existing=True)
+    if row is None:
+        raise bad
+    expected = _sign(settings, kind, ident, _secret(kind, row), expires, target)
+    if not hmac.compare_digest(signature.encode(), expected.encode()):
+        raise bad
+    if model is ApiToken:
+        if row.expires_at is not None and row.expires_at <= datetime.now(UTC):
+            raise bad
+        await api_tokens.touch(db, row)
+        return await key_auth.admit(db, settings, row)
     offer = oauth.oauth_offer(await get_server_config(db, settings), request)
-    grant = await db.get(OAuthGrant, int(grant_id))
-    if offer is None or grant is None:
-        raise refused
-    return await oauth.grant_auth(db, settings, offer, grant)
+    if offer is None:
+        raise bad
+    return await oauth.grant_auth(db, settings, offer, row)

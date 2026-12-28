@@ -10,6 +10,7 @@ const build = (cost: Partial<GuideBuild["cost"]>): GuideBuild => ({
   copies: 1,
   started_at: null,
   reading: false,
+  last_finished: null,
   parts: [{ id: "a", needed: 1, done: 0, printing: 0, queued: 0, missing: 1, ticked: false, print: null }],
   items: [],
   cost: { print: 0, bought: 0, total: 0, complete: true, currency: "EUR", unpriced: [], ...cost },

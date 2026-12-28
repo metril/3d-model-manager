@@ -32,6 +32,7 @@ from app.schemas.builds import (
     BuildFinishIn,
     BuildFinishOut,
     BuildItem,
+    BuildLast,
     BuildOut,
     BuildPart,
     BuildPrint,
@@ -595,6 +596,7 @@ async def _build(
             shopping.append((item, line, price))
 
     unread = await _unread(db, model.id)
+    last = await _last_finished(db, model.id, actor.user_id)
     return BuildOut(
         id=build.id if build is not None else None,
         copies=copies,
@@ -610,6 +612,23 @@ async def _build(
             currency=cfg.currency,
             unpriced=list(unpriced.values()),
         ),
+        # What ``undo`` takes: the newest one, while no build is open.
+        last_finished=None
+        if last is None
+        else BuildLast(id=last.id, finished_at=last.finished_at, can_undo=build is None),
+    )
+
+
+async def _last_finished(db: AsyncSession, model_id: int, user_id: int) -> GuideBuild | None:
+    return await db.scalar(
+        select(GuideBuild)
+        .where(
+            GuideBuild.model_id == model_id,
+            GuideBuild.user_id == user_id,
+            GuideBuild.finished_at.is_not(None),
+        )
+        .order_by(GuideBuild.finished_at.desc())
+        .limit(1)
     )
 
 
@@ -754,16 +773,7 @@ async def finish(
     model, revision_id, guide = await _guide(db, actor, revision_id)
     model_id = model.id
     row, since = await _locked(db, model_id, actor.user_id)
-    last = await db.scalar(
-        select(GuideBuild)
-        .where(
-            GuideBuild.model_id == model_id,
-            GuideBuild.user_id == actor.user_id,
-            GuideBuild.finished_at.is_not(None),
-        )
-        .order_by(GuideBuild.finished_at.desc())
-        .limit(1)
-    )
+    last = await _last_finished(db, model_id, actor.user_id)
     if (
         last is not None
         and last.started_at == body.started_at
@@ -776,8 +786,16 @@ async def finish(
     if (body.build, body.copies, body.started_at) != seen:
         raise OpError(status.HTTP_409_CONFLICT, "build_changed", "the build changed: read it again")
     now = await _build(db, settings, actor, model, revision_id, guide)
-    if not (body.take or any(p.done or p.ticked for p in now.parts)) and not any(
-        i.ticked for i in now.items
+    ticked_step = select(GuideProgress.item_id).where(
+        GuideProgress.revision_id == revision_id,
+        GuideProgress.user_id == actor.user_id,
+        GuideProgress.kind == "step",
+    )
+    if not (
+        body.take
+        or any(p.done or p.ticked for p in now.parts)
+        or any(i.ticked for i in now.items)
+        or await db.scalar(ticked_step.limit(1))
     ):
         raise OpError(
             status.HTTP_409_CONFLICT,

@@ -328,9 +328,47 @@ def _install(session: Session, settings: Settings, row: HardwareImport, package:
             continue
         kept.append(resource)
     descriptor = {**row.pack, "resources": kept}
-    values = {"version": _version(row.pack), "descriptor": descriptor, "updated_at": func.now()}
+    now = datetime.now(UTC)
+    before = session.get(HardwarePack, pack, with_for_update=True, populate_existing=True)
+    session.refresh(row, with_for_update=True)
+    options = dict(row.options or {})
+    # for undo: the note as the first apply found it, and when this one wrote it
+    options.setdefault("pack_before", _note(before))
+    row.options = options | {"pack_wrote": now.isoformat()}
+    values = {"version": _version(row.pack), "descriptor": descriptor, "updated_at": now}
     stmt = insert(HardwarePack).values(name=pack, **values)
     session.execute(stmt.on_conflict_do_update(index_elements=["name"], set_=values))
+
+
+def _note(pack: HardwarePack | None) -> dict | None:
+    if pack is None:
+        return None
+    fields = {"version": pack.version, "descriptor": pack.descriptor}
+    return fields | {"updated_at": pack.updated_at.astimezone(UTC).isoformat()}
+
+
+def _take_back_note(session: Session, row: HardwareImport) -> None:
+    """The pack's note as it was before this import. Where a later one has
+    written it since, that one goes back to what this one found."""
+    options = row.options or {}
+    wrote = options.get("pack_wrote")
+    if wrote is None or any(_report(row)["kept"][k] for k in ("entries", "makers")):
+        return
+    name, before = row.pack["name"], options.get("pack_before")
+    note = session.get(HardwarePack, name, with_for_update=True, populate_existing=True)
+    if note is not None and note.updated_at == datetime.fromisoformat(wrote):
+        if before is None:
+            session.delete(note)
+        else:
+            note.version, note.descriptor = before["version"], before["descriptor"]
+            note.updated_at = datetime.fromisoformat(before["updated_at"])
+        return
+    later = select(HardwareImport).where(
+        HardwareImport.pack["name"].astext == name,
+        HardwareImport.options[("pack_before", "updated_at")].astext == wrote,
+    )
+    for other in session.scalars(later.with_for_update()):
+        other.options = {**other.options, "pack_before": before}
 
 
 def check_allowed(session: Session, user_id: int) -> None:
@@ -860,6 +898,7 @@ def undo(session: Session, settings: Settings, row: HardwareImport, who: Who) ->
             session.refresh(row)
             if row.state != "undoing":
                 return
+    _take_back_note(session, row)
     row.state = "undone"
     _progress(session, settings, row, row.total or row.done)
 

@@ -3603,6 +3603,8 @@ export interface HardwareImport {
   phase: "reading" | "applying" | "undoing" | null;
   /** Rows that have been applied: then the mapping cannot change. */
   applied: number;
+  /** Catalogue entries this import added that an undo would try to remove. */
+  undoable_parts?: number;
   /** What an undo removed and kept; `kept.entries`/`makers` are listed per row. */
   undo: { removed: HardwareUndoCounts; kept: HardwareUndoCounts } | null;
 }
@@ -4258,6 +4260,8 @@ export interface GuideBuild {
   parts: GuideBuildPart[];
   items: GuideBuildItem[];
   cost: GuideBuildCost;
+  /** The newest finished build; `can_undo` is false while another is open. */
+  last_finished: { id: number; finished_at: string; can_undo: boolean } | null;
 }
 
 export interface GuideBuildPutIn {
