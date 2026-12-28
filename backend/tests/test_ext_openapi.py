@@ -11,7 +11,7 @@ from fastapi.routing import iter_route_contexts
 from app.main import create_app
 from app.services import ext_openapi
 
-SCOPES = {"any", "read", "control", "queue", "upload", "library"}
+SCOPES = {"any", "read", "control", "queue", "upload", "library", "inventory"}
 
 
 @pytest.fixture(scope="module")
@@ -135,6 +135,8 @@ def test_scopes_come_from_the_guard(spec):
     assert scope("post", "/queue") == "queue"
     assert scope("put", "/uploads") == "upload"
     assert scope("put", "/library/versions/{version_id}/files") == "library"
+    # an inventory key always holds library too
+    assert scope("post", "/library/hardware") == "inventory"
 
 
 async def test_document_is_public(client):

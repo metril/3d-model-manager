@@ -31,6 +31,7 @@ from app.models.collections import (
 from app.models.detection import FailureDetection
 from app.models.drying import ScheduledDrying
 from app.models.external_link import ExternalLink
+from app.models.guides import HardwareItem, RevisionGuide
 from app.models.home_assistant import HaLink
 from app.models.inventory import (
     ColorCatalogEntry,
@@ -111,6 +112,7 @@ __all__ = [
     "Group",
     "GroupMember",
     "HaLink",
+    "HardwareItem",
     "VirtualPrinter",
     "Import",
     "Job",
@@ -152,6 +154,7 @@ __all__ = [
     "RemoteCollectionItem",
     "Revision",
     "RevisionAssembly",
+    "RevisionGuide",
     "ScanRun",
     "Session",
     "Setting",
