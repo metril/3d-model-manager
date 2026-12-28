@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
 import type { ModelDetail } from "@/api/types";
+import { EditGuideButton } from "@/components/guide/EditGuideButton";
 import { GuideCard } from "@/components/guide/GuideCard";
 import { GuideNotes } from "@/components/guide/GuideNotes";
 import { GuideWarnings } from "@/components/guide/GuideWarnings";
@@ -21,12 +22,16 @@ export function AssemblyGuideCard({ model }: { model: ModelDetail }) {
       model={model}
       title={t("mdPanels.assemblyGuide")}
       action={
-        <Button asChild variant="outline" size="sm">
-          <Link to="/models/$slug/guide" params={{ slug: model.slug }}>
-            {t("guidePage.open")}
-          </Link>
-        </Button>
+        <div className="flex gap-2">
+          <EditGuideButton model={model} />
+          <Button asChild variant="outline" size="sm">
+            <Link to="/models/$slug/guide" params={{ slug: model.slug }}>
+              {t("guidePage.open")}
+            </Link>
+          </Button>
+        </div>
       }
+      empty={<EditGuideButton model={model} create />}
     >
       {(guide) => (
         <>

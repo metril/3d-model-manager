@@ -21,6 +21,15 @@ export interface CameraApi {
   flyTo: (pose: GuideCamera) => void;
 }
 
+/** Editor only: a drag of a highlighted part, moving where it starts. */
+export interface GuideDrag {
+  /** Unit, assembly frame: the way a drag goes without Shift. */
+  axis: GuideVector;
+  /** The way since the press, assembly mm. */
+  to: (delta: GuideVector) => void;
+  end: () => void;
+}
+
 export interface PlaybackSnapshot {
   /** `null`: no guide playback, the assembly shows as usual. */
   actionId: string | null;
@@ -89,6 +98,11 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
   const playback = {
     /** The scene's camera, `null` while it isn't on stage. */
     camera: null as CameraApi | null,
+    /** `null` outside the editor, or for a part it won't move. */
+    dragger: null as ((componentId: string) => GuideDrag | null) | null,
+    setDragger(dragger: ((componentId: string) => GuideDrag | null) | null) {
+      playback.dragger = dragger;
+    },
     /** An action's camera owns the view: automatic refits stay out. */
     cameraOwned: false,
     setCameraOwned(owned: boolean) {

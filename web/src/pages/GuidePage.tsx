@@ -9,6 +9,7 @@ import { useGuide, useGuideProgress, useGuideTick, useResetGuideProgress } from 
 import { useModel } from "@/api/library";
 import type { GuideOut, ModelDetail } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { EditGuideButton } from "@/components/guide/EditGuideButton";
 import { GuideNotes } from "@/components/guide/GuideNotes";
 import { GuideWarnings } from "@/components/guide/GuideWarnings";
 import { PartsList } from "@/components/guide/PartsList";
@@ -44,6 +45,7 @@ export function GuidePage() {
         <p className="text-muted-foreground">
           {modelQuery.isError || guideQuery.isError ? t("guidePage.loadError") : t("guidePage.none")}
         </p>
+        {model && guide === null && <EditGuideButton model={model} create />}
         <BackLink slug={slug} />
       </div>
     );
@@ -156,6 +158,7 @@ function Reader({ model, guide }: { model: ModelDetail; guide: GuideOut }) {
         <h1 className="min-w-0 flex-1 truncate max-sm:order-last max-sm:basis-full text-lg font-semibold" title={model.name}>
           {model.name}
         </h1>
+        <EditGuideButton model={model} large />
         <ConfirmDialog
           trigger={
             <Button type="button" variant="outline" className="h-10 max-sm:ml-auto">

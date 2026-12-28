@@ -233,6 +233,14 @@ const guideRoute = createRoute({
   component: lazyRouteComponent(() => import("@/pages/GuidePage"), "GuidePage"),
 });
 
+// The guide editor, a full page of its own (no shell).
+const guideEditRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/models/$slug/guide/edit",
+  beforeLoad: sessionGuard,
+  component: lazyRouteComponent(() => import("@/pages/GuideEditorPage"), "GuideEditorPage"),
+});
+
 const addRoute = createRoute({
   getParentRoute: () => authenticatedRoute,
   path: "/add",
@@ -475,6 +483,7 @@ export const routeTree = rootRoute.addChildren([
   viewerWindowRoute,
   oauthConsentRoute,
   orcaslicerRoute,
+  guideEditRoute,
   cameraWindowRoute,
   cameraShortcutRoute,
   camWallRoute,

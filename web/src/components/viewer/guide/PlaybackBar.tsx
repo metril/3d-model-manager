@@ -14,10 +14,13 @@ export function PlaybackBar({
   playback,
   actions,
   large = false,
+  editor = false,
 }: {
   playback: GuidePlayback;
   actions: FlatAction[];
   large?: boolean;
+  /** The editor's: play, a wide scrubber and the count. */
+  editor?: boolean;
 }) {
   const { t } = useTranslation();
   const { actionId, playing } = useSyncExternalStore(playback.subscribe, playback.getSnapshot);
@@ -81,10 +84,15 @@ export function PlaybackBar({
       className={cn(
         "pointer-events-auto flex max-w-full flex-wrap items-center justify-center gap-x-2 gap-y-1 rounded-lg border border-border bg-card/95 px-2 py-1 text-xs shadow-sm backdrop-blur-sm",
         large && "w-full",
+        editor && "w-full flex-nowrap gap-x-3 py-1.5",
       )}
       onKeyDown={(event) => event.stopPropagation()}
     >
-      <div className={cn("flex items-center gap-1", large && "min-w-0 flex-1")}>
+      {editor &&
+        (playing
+          ? button(t("viewer.guide.pause"), <PauseIcon />, playback.pause)
+          : button(t("viewer.guide.play"), <PlayIcon />, playback.play))}
+      <div className={cn("flex items-center gap-1", large && "min-w-0 flex-1", editor && "hidden")}>
         {button(t("viewer.guide.previous"), <ChevronLeftIcon />, () => playback.show(previous.action.id), !previous)}
         {playing
           ? button(t("viewer.guide.pause"), <PauseIcon />, playback.pause)
@@ -101,7 +109,7 @@ export function PlaybackBar({
         aria-valuemax={inStep.length}
         className={cn(
           "flex cursor-pointer touch-none items-center gap-0.5 rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-          large ? "-order-1 h-9 w-full" : "h-7 w-40 max-sm:w-28",
+          editor ? "h-7 min-w-0 flex-1" : large ? "-order-1 h-9 w-full" : "h-7 w-40 max-sm:w-28",
         )}
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture?.(event.pointerId);
@@ -121,7 +129,7 @@ export function PlaybackBar({
       <span className={cn("text-center tabular-nums", large ? "w-20" : "w-24")} aria-live="polite">
         {t("viewer.guide.action", { n: at + 1, total: inStep.length })}
       </span>
-      {!large && button(t("viewer.guide.close"), <XIcon />, playback.stop)}
+      {!large && !editor && button(t("viewer.guide.close"), <XIcon />, playback.stop)}
     </div>
   );
 }

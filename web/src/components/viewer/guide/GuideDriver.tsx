@@ -7,6 +7,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useBounds } from "@react-three/drei";
 
 import type { AssemblySceneModel } from "@/components/viewer/assembly/useAssemblyView";
+import { attachPartDrag } from "@/components/viewer/guide/dragStart";
 import { createGuideDriver } from "@/components/viewer/guide/driver";
 import { isShown } from "@/components/viewer/isShown";
 import type { GuidePlayback } from "@/components/viewer/guide/playback";
@@ -62,6 +63,14 @@ export function GuideDriver({
       playback.setCameraOwned(false);
     };
   }, [playback, driver]);
+
+  // Editor: dragging a highlighted part. Its listeners run in the capture phase,
+  // ahead of the picking below and the orbit controls.
+  const latest = useRef(model);
+  useLayoutEffect(() => {
+    latest.current = model;
+  });
+  useEffect(() => attachPartDrag(get, frame, playback, () => latest.current), [get, frame, playback]);
 
   // A click picks the part under it (not a drag). A listener rather than R3F
   // events, which would raycast on every pointer move.
