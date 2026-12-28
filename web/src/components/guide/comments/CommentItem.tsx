@@ -4,6 +4,8 @@ import { useDeleteGuideComment, usePatchGuideComment } from "@/api/guideComments
 import type { GuideComment } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
+import { ROW_LINE } from "@/components/ui/row-line";
+import { cn } from "@/lib/utils";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime, formatRelativeTime } from "@/lib/format";
 
@@ -39,7 +41,7 @@ export function CommentItem({
   const name = (who: GuideComment["author"]) => who?.name ?? t("guideComments.someone");
 
   return (
-    <li className="space-y-1 border-b border-border/50 py-3 last:border-0">
+    <li className={cn(ROW_LINE, "space-y-1 py-3")}>
       {where &&
         (onWhere ? (
           <button

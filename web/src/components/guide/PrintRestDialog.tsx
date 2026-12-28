@@ -15,6 +15,7 @@ import { isSliceable } from "@/components/slice/sliceable";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { canSliceModel } from "@/components/model-detail/permissions";
+import { ROW_LINE } from "@/components/ui/row-line";
 
 /** The queue takes this many copies at once. */
 const MAX_COPIES = 50;
@@ -22,8 +23,8 @@ const MAX_COPIES = 50;
 interface Plate {
   fileId: number;
   plate: number;
-  runs: number;
-  parts: string[];
+  /** By part: list lines of the same one add up. */
+  wanted: Map<string, { name: string; gives: number; missing: number }>;
 }
 
 /** Name, plate, runs, button. Narrow: plate and runs under the name. */
@@ -59,11 +60,13 @@ export function PrintRestDialog({
       unsliced.push({ id: part.id, name: listed.name, path: listed.ref.path });
       continue;
     }
-    const { file_id, plate, gives, runs } = part.print;
+    const { file_id, plate, gives } = part.print;
     const key = `${file_id}:${plate}`;
-    const at = plates.get(key) ?? { fileId: file_id, plate, runs: 0, parts: [] };
-    at.runs = Math.max(at.runs, runs);
-    at.parts.push(t("guideBuild.gives", { name: listed.name, n: gives }));
+    const at = plates.get(key) ?? { fileId: file_id, plate, wanted: new Map() };
+    const ref = JSON.stringify([listed.ref.path, listed.ref.part ?? null]);
+    const same = at.wanted.get(ref);
+    if (same) same.missing += part.missing;
+    else at.wanted.set(ref, { name: listed.name, gives, missing: part.missing });
     plates.set(key, at);
   }
   const canSlice = !!features.data?.slicer_configured && canSliceModel(auth, model);
@@ -86,19 +89,22 @@ export function PrintRestDialog({
               {[...plates.entries()].map(([key, p]) => {
                 const file = files.get(p.fileId);
                 const label = name(file, p.fileId);
+                const wanted = [...p.wanted.values()];
+                const runs = Math.max(...wanted.map((w) => Math.ceil(w.missing / w.gives)));
+                const gives = wanted.map((w) => t("guideBuild.gives", { name: w.name, n: w.gives })).join(", ");
                 return (
-                  <div role="row" key={key} className={`${COLUMNS} border-b border-border/50 py-1 last:border-0`}>
+                  <div role="row" key={key} className={`${COLUMNS} ${ROW_LINE} py-1`}>
                     <span role="cell" className="min-w-0">
                       <span className="block truncate" title={label}>{label}</span>
-                      <span className="block truncate text-xs text-muted-foreground" title={p.parts.join(", ")}>
-                        {p.parts.join(", ")}
+                      <span className="block truncate text-xs text-muted-foreground" title={gives}>
+                        {gives}
                       </span>
                       <span className="block truncate text-xs text-muted-foreground @md:hidden">
-                        {t("guideBuild.plateRuns", { plate: p.plate, count: p.runs })}
+                        {t("guideBuild.plateRuns", { plate: p.plate, count: runs })}
                       </span>
                     </span>
                     <span role="cell" className="hidden text-right tabular-nums @md:block">{p.plate}</span>
-                    <span role="cell" className="hidden text-right tabular-nums @md:block">{p.runs}</span>
+                    <span role="cell" className="hidden text-right tabular-nums @md:block">{runs}</span>
                     <span role="cell">
                       <Button
                         type="button"
@@ -106,7 +112,7 @@ export function PrintRestDialog({
                         className="w-[110px]"
                         aria-label={t("guideBuild.printPlate", { name: label, plate: p.plate })}
                         onClick={() =>
-                          setSending({ file: p.fileId, format: file?.format, plate: p.plate, copies: Math.min(p.runs, MAX_COPIES) })
+                          setSending({ file: p.fileId, format: file?.format, plate: p.plate, copies: Math.min(runs, MAX_COPIES) })
                         }
                       >
                         {t("guideBuild.print")}
@@ -123,7 +129,7 @@ export function PrintRestDialog({
               {unsliced.map((part) => {
                 const file = model.current_revision?.files.find((f) => f.rel_path === part.path);
                 return (
-                  <div key={part.id} className="grid grid-cols-[minmax(0,1fr)_110px] items-center gap-2 border-b border-border/50 py-1 last:border-0">
+                  <div key={part.id} className={`grid grid-cols-[minmax(0,1fr)_110px] items-center gap-2 py-1 ${ROW_LINE}`}>
                     <span className="min-w-0">
                       <span className="block truncate" title={part.name}>{part.name}</span>
                       <span className="block truncate text-xs text-muted-foreground" title={part.path}>{part.path}</span>

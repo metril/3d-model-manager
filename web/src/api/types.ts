@@ -3878,6 +3878,8 @@ export interface GuideBuildPutIn {
 
 export interface GuideBuildFinishIn {
   build: number | null;
+  /** As the build was read: the same finish sent again is answered as the first was. */
+  started_at: string | null;
   copies: number;
   /** Stock to lower, each `quantity > 0`; may be empty. */
   take: { item_id?: string | null; stock_id: number; quantity: number }[];

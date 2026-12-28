@@ -6476,7 +6476,8 @@
         "no_price": "No price"
       }
     },
-    "perCopy": "{{n}} per copy"
+    "perCopy": "{{n}} per copy",
+    "empty": "Nothing printed or ticked yet."
   },
   "hardwarePage": {
     "title": "Hardware",
