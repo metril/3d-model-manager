@@ -259,6 +259,11 @@ def shape_dict(row: HardwareItem) -> dict | None:
     return None if shape is None else shape.model_dump(mode="json")
 
 
+def fit_hints(row: HardwareItem) -> dict:
+    """What posing a file of this entry needs beside its drawn form."""
+    return hardware_dimensions.fit_hints(row.category, row.spec, row.standard)
+
+
 def _cad(
     row: HardwareItem, holder: Any, viewer: tuple[int, bool] | None, names: dict
 ) -> CadOut | None:
@@ -1209,7 +1214,10 @@ async def _fit_again(
 
     def work() -> dict:
         mesh = trimesh.load(path, force="mesh", process=False)
-        return hardware_cad.fit(mesh, shape, fmt) | {"by": "auto", "faces": len(mesh.faces)}
+        return hardware_cad.fit(mesh, shape, fmt, fit_hints(row)) | {
+            "by": "auto",
+            "faces": len(mesh.faces),
+        }
 
     try:
         holder.cad_pose = {**holder.cad_pose, **await anyio.to_thread.run_sync(work)}

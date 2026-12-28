@@ -682,3 +682,26 @@ async def test_a_stated_standard_is_what_is_drawn(authenticated_client):
     assert drawn == full["dimensions"]["head_diameter"]["value"] == 5.5
     r = await authenticated_client.get(f"/api/hardware/{two['id']}/shape.stl")
     assert r.status_code == 200 and "head" in r.headers["X-Shape-Estimated"], r.text
+
+
+async def test_two_makers_of_a_new_part_in_two_tables(authenticated_client):
+    def table(name, licence, brand):
+        row = {"kind": "insert", "thread": "M3", "length": 5.7, "outside_diameter": 4.6}
+        return {"name": name, "licenses": [{"name": licence}], "data": [row | {"brand": brand}]}
+
+    tables = [table("one", "Apache-2.0", "ruthex"), table("two", "CC0-1.0", "CNC Kitchen")]
+    data = json.dumps({"name": "acme", "resources": tables}).encode()
+
+    async def brands() -> list[str]:
+        [item] = await catalogue(authenticated_client)
+        return sorted(s["brand"] for s in item["sources"])
+
+    await apply(authenticated_client, await upload(authenticated_client, data, "datapackage.json"))
+    assert await brands() == ["CNC Kitchen", "ruthex"]
+
+    # out again, and into an empty catalogue
+    pack = (await authenticated_client.get("/api/hardware/export")).content
+    [item] = await catalogue(authenticated_client)
+    assert (await authenticated_client.delete(f"/api/hardware/{item['id']}")).status_code == 204
+    await apply(authenticated_client, await upload(authenticated_client, pack, "export.zip"))
+    assert await brands() == ["CNC Kitchen", "ruthex"]

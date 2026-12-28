@@ -109,7 +109,8 @@ def target(found: Found, candidate: dict) -> tuple[HardwareItem | None, Hardware
     if item is None or not wanted:
         return item, None
     key = hardware.maker_key(wanted["brand"], wanted["part_number"])
-    source = next((s for s in item.sources if s.id == source_id), None)
+    # a maker added in this batch has no id yet: no address names it
+    source = next((s for s in item.sources if source_id and s.id == source_id), None)
     return item, source or next((s for s in item.sources if s.maker_key == key), None)
 
 

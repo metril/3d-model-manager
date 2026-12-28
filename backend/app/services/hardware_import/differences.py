@@ -88,7 +88,7 @@ def _fit_again(settings: Settings, item: HardwareItem, holder) -> None:
     blob, fmt = holder.cad_pose["blob"], layout.infer_blob_kind_format(holder.cad_name)[1]
     try:
         mesh = trimesh.load(cad.mesh_path(settings, blob), force="mesh", process=False)
-        fit = cad.fit(mesh, hardware.shape_dict(item), fmt)
+        fit = cad.fit(mesh, hardware.shape_dict(item), fmt, hardware.fit_hints(item))
         holder.cad_pose = {**holder.cad_pose, **fit, "by": "auto", "faces": len(mesh.faces)}
     except OSError:
         logger.warning("could not fit the CAD file of entry %s again", item.id, exc_info=True)
