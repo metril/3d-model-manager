@@ -306,6 +306,7 @@ A file a tool sliced is marked **Sliced by AI**. A sliced file uploaded with a l
 - "Create a model called Wall hook and upload `hook.stl` from this folder."
 - "I changed `lid.stl`. Upload it as a new version of the Storage box model."
 - "Build an assembly for my Lamp model with an exploded view, then show me the picture."
+- "Write an assembly guide with a parts list for my Lamp model."
 - "Mark `bracket.stl` as made in OpenSCAD, with these parameters."
 
 Uploading a file from your computer needs a tool that can read local files and send HTTP requests, such as a coding agent.
@@ -328,6 +329,8 @@ Read:
 | `get_assembly` | A version's assembly and saved exploded views |
 | `get_assembly_image` | A picture of the assembly, whole or exploded |
 | `get_design_source` | The CAD details recorded for a file |
+| `get_assembly_guide` | A version's assembly guide, parts list and warnings |
+| `find_hardware` | Search the shared hardware catalogue |
 | `get_download_url` | How to download a file |
 
 Write:
@@ -339,6 +342,7 @@ Write:
 | `update_model` | Change name, description, category, tags or metadata |
 | `get_upload_instructions` | How to upload one new file |
 | `set_assembly` | Replace the assembly of the current version |
+| `set_assembly_guide` | Replace the assembly guide and parts list of the current version |
 | `set_design_source` | Record or remove the CAD details of a file |
 
 See [your library](library.md) for what versions, assemblies and design sources are.
@@ -348,7 +352,7 @@ Areas add these:
 | Area | Tools |
 |---|---|
 | Change print settings | `find_profiles`, `get_profile`, `compare_profiles`, `save_profile`, `list_recipes`, `save_recipe`, `restore_version` |
-| Edit your spools | `list_spools`, `save_spool`, `list_materials`, `create_material` |
+| Edit your spools | `list_spools`, `save_spool`, `list_materials`, `create_material`, `add_hardware` (also needs the right to change your models; at most 1000 new entries an hour) |
 | Slice your models | `start_slice`, `get_slice`, `cancel_slice`, `compare_slices`, `list_recipes` |
 | Rename, move and copy your files | `move_files`, `copy_file`, `set_cover`, `create_category` |
 
@@ -361,7 +365,7 @@ Whatever you allow, a tool can't:
 - delete or replace files, models, profiles or recipes. A changed file goes into a new version, and the old one stays;
 - change scripts.
 
-It can rename models, change their details, replace a model's tags, and replace an assembly or design source record. Ask it to show you the change first if that matters to you. If you lose the right to do something in the app, your tools lose it too.
+It can rename models, change their details, replace a model's tags, and replace an assembly, assembly guide or design source record. Ask it to show you the change first if that matters to you. If you lose the right to do something in the app, your tools lose it too.
 
 Writes are recorded in the audit log. You can revoke a key or remove a connected tool under **Settings > API** at any time, and it stops working at once. Changing your password removes all your keys and connections.
 

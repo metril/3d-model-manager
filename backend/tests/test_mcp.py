@@ -56,6 +56,8 @@ READ_TOOLS = {
     "get_assembly",
     "get_design_source",
     "get_assembly_image",
+    "get_assembly_guide",
+    "find_hardware",
     "get_upload_instructions",
     "get_download_url",
 }
@@ -65,6 +67,7 @@ WRITE_TOOLS = {
     "update_model": True,
     "set_assembly": True,
     "set_design_source": True,
+    "set_assembly_guide": True,
 }
 
 
