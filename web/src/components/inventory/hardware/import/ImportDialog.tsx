@@ -3,10 +3,20 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { useImport } from "@/api/hardwareImports";
+import type { HardwareImport } from "@/api/types";
+
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ImportView } from "./ImportView";
 import { newReview, type Review } from "./review";
 import { SourceStep } from "./SourceStep";
+
+/** What has happened to the catalogue so far. */
+function promise(row: HardwareImport | undefined) {
+  if (!row || row.state === "ready" || row.state === "reading") return "hardwareImport.desc";
+  if ((row.state === "cancelled" || row.state === "failed") && !row.done) return "hardwareImport.about.nothing";
+  return `hardwareImport.about.${row.state}`;
+}
 
 export function ImportDialog({
   open,
@@ -24,6 +34,7 @@ export function ImportDialog({
   const [id, setId] = useState<number | null>(start ?? null);
   const [reviews, setReviews] = useState<Record<number, Review>>({});
   const [wasOpen, setWasOpen] = useState(open);
+  const shown = useImport(open ? id : null).data;
   if (open !== wasOpen) {
     setWasOpen(open);
     if (open && start !== undefined) setId(start);
@@ -42,7 +53,7 @@ export function ImportDialog({
       >
         <DialogHeader>
           <DialogTitle>{t("hardwareImport.title")}</DialogTitle>
-          <DialogDescription>{t("hardwareImport.desc")}</DialogDescription>
+          <DialogDescription>{t(promise(id === null ? undefined : shown))}</DialogDescription>
         </DialogHeader>
         {id === null ? (
           <SourceStep onOpen={setId} onClose={onClose} />

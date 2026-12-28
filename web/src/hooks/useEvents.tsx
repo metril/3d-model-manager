@@ -46,6 +46,8 @@ function importMoved(queryClient: QueryClient, event: HardwareImportUpdatedEvent
   void queryClient.invalidateQueries({ queryKey: importKey(id) });
   void queryClient.invalidateQueries({ queryKey: IMPORT_LIST });
   void queryClient.invalidateQueries({ queryKey: importRowsKey(id) });
+  // The library says which packs are added here.
+  if (state === "done" || state === "undone") void queryClient.invalidateQueries({ queryKey: ["hardware-packs"] });
 }
 
 /** Everything the stream keeps fresh; refetched after a re-open. */

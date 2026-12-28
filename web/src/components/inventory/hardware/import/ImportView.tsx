@@ -3,7 +3,8 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
-import { RUNNING, useApplyImport, useImport, useImportAction } from "@/api/hardwareImports";
+import { useAuth } from "@/api/auth";
+import { RUNNING, useApplyImport, useImport, useImportAction, useImportChanges } from "@/api/hardwareImports";
 import type { HardwareImport } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -15,7 +16,7 @@ import { Columns } from "./Columns";
 import { PackHead } from "./PackHead";
 import type { Review } from "./review";
 import { ReviewList } from "./ReviewList";
-import { applyBody, pickedCount } from "./selection";
+import { applyBody } from "./selection";
 
 interface Props {
   id: number;
@@ -47,14 +48,21 @@ function Loaded({ row, review, onReview, onBack, onClose }: Omit<Props, "id"> & 
   const { t } = useTranslation();
   const apply = useApplyImport(row.id);
   const act = useImportAction(row.id);
+  const { data: me } = useAuth();
   const [tab, setTab] = useState("parts");
+  const [confirmed, setConfirmed] = useState(false);
   const fail = (error: unknown) => toast.error(failure(error, t("hardwarePage.saveFailed")));
   const running = RUNNING.has(row.state);
   const listing = row.columns !== null && (row.state === "ready" || (review.open && !running));
   const unknown = Object.entries(row.columns ?? {}).filter(([, v]) => !v).map(([k]) => k);
-  const count = pickedCount(review.selection, row.counts);
+  const stockOnly = row.stock_only ?? 0;
+  const body = applyBody(review.selection);
+  const count = useImportChanges(row, body, listing && row.state !== "undone").data?.changes;
+  const guesses = Object.keys(row.guessed ?? {});
+  const unconfirmed = guesses.length > 0 && !confirmed;
   const hasStock = Object.values(row.columns ?? {}).includes("quantity");
   const canMap = row.state === "ready" || row.state === "failed";
+  const mapping = listing && tab === "columns" && canMap;
   const resumable = row.state === "cancelled" || row.state === "failed";
   const undoable = (row.state === "done" || resumable) && row.picked > 0 && row.done > 0;
 
@@ -78,8 +86,8 @@ function Loaded({ row, review, onReview, onBack, onClose }: Omit<Props, "id"> & 
               </TabsTrigger>
             </TabsList>
           </Tabs>
-          {tab === "columns" && canMap ? (
-            <Columns key={JSON.stringify(row.columns)} row={row} />
+          {mapping ? (
+            <Columns key={JSON.stringify(row.columns)} row={row} onBack={onBack} />
           ) : (
             <>
               {unknown.length > 0 && (
@@ -90,6 +98,17 @@ function Loaded({ row, review, onReview, onBack, onClose }: Omit<Props, "id"> & 
                       {t("hardwareImport.match")}
                     </button>
                   )}
+                </p>
+              )}
+              {guesses.length > 0 && (
+                <p className="text-sm break-words">
+                  {t("hardwareImport.guessed", {
+                    what: guesses.map((h) => `${h} = ${t(`hardwareImport.field.${row.guessed![h]}`, { defaultValue: row.guessed![h] })}`).join(", "),
+                  })}{" "}
+                  <label className="inline-flex items-center gap-2 align-middle whitespace-nowrap">
+                    {t("hardwareImport.guessRight")}
+                    <Checkbox checked={confirmed} onCheckedChange={(v) => setConfirmed(v === true)} />
+                  </label>
                 </p>
               )}
               <ReviewList
@@ -109,7 +128,7 @@ function Loaded({ row, review, onReview, onBack, onClose }: Omit<Props, "id"> & 
             <>
               <Progress aria-label={t(`hardwareImport.state.${row.state}`)} value={row.total ? (row.done / row.total) * 100 : 0} />
               <p className="tabular-nums">
-                {row.total ? t("hardwareImport.progress", { done: row.done, total: row.total }) : t("hardwareImport.read", { count: row.done })}
+                {row.total ? t("hardwareImport.progress", { done: row.done, count: row.total }) : t("hardwareImport.read", { count: row.done })}
               </p>
               <p className="text-sm text-muted-foreground">{t("hardwareImport.carriesOn")}</p>
             </>
@@ -117,7 +136,7 @@ function Loaded({ row, review, onReview, onBack, onClose }: Omit<Props, "id"> & 
             <>
               {row.error && <p role="alert" className="break-words text-destructive">{row.error}</p>}
               {row.state !== "undone" && row.picked > 0 && (
-                <p>{t("hardwareImport.progress", { done: row.done, total: row.picked })}</p>
+                <p>{t("hardwareImport.progress", { done: row.done, count: row.picked })}</p>
               )}
               {row.counts.refused > 0 && row.columns !== null && (
                 <p>
@@ -135,54 +154,60 @@ function Loaded({ row, review, onReview, onBack, onClose }: Omit<Props, "id"> & 
           )}
         </div>
       )}
-      <DialogFooter className="items-center">
-        <Button type="button" variant="outline" className="sm:mr-auto" onClick={onBack}>{t("hardwareImport.back")}</Button>
-        {listing && tab === "parts" && hasStock && (
-          <label className="flex items-center gap-2">
-            {t("hardwareImport.stock")}
-            <Checkbox checked={review.stock} onCheckedChange={(v) => onReview((r) => ({ ...r, stock: v === true }))} />
-          </label>
-        )}
-        {running && (
-          <Button type="button" variant="outline" disabled={act.isPending} onClick={() => act.mutate("cancel", { onError: fail })}>
-            {t("hardwareImport.stop")}
-          </Button>
-        )}
-        {!listing && undoable && (
-          <Button type="button" variant="outline" disabled={act.isPending} onClick={() => act.mutate("undo", { onError: fail })}>
-            {t("hardwareImport.undo")}
-          </Button>
-        )}
-        {!listing && resumable && (
-          <Button type="button" disabled={act.isPending} onClick={() => act.mutate("resume", { onError: fail })}>
-            {t(row.state === "failed" ? "hardwareImport.retry" : "hardwareImport.goOn")}
-          </Button>
-        )}
-        {!listing && !running && row.columns !== null && (
-          <Button type="button" variant="outline" onClick={() => onReview((r) => ({ ...r, open: true, status: undefined }))}>
-            {t("hardwareImport.showList")}
-          </Button>
-        )}
-        {!listing && row.state === "done" && (
-          <Button type="button" onClick={onClose}>{t("common.close")}</Button>
-        )}
-        {listing && tab === "parts" && (
-          <Button
-            type="button"
-            className="sm:min-w-32"
-            disabled={count <= 0 || apply.isPending}
-            title={count <= 0 ? t("hardwareImport.nothingTicked") : undefined}
-            onClick={() =>
-              apply.mutate(
-                { ...applyBody(review.selection), ...(review.stock && { stock: true }) },
-                { onSuccess: () => onReview((r) => ({ ...r, open: false })), onError: fail },
-              )
-            }
-          >
-            {t("hardwareImport.importN", { count })}
-          </Button>
-        )}
-      </DialogFooter>
+      {/* Back first and the main one last: on a phone the main one is on top. */}
+      {!mapping && (
+        <DialogFooter className="sm:items-center">
+          <Button type="button" variant="outline" className="sm:mr-auto" onClick={onBack}>{t("hardwareImport.back")}</Button>
+          {listing && (hasStock || stockOnly > 0) && (
+            <label className="flex items-center justify-center gap-2">
+              {t("hardwareImport.stock", { name: me?.username ?? "" })}
+              <Checkbox
+                checked={review.selection.stock}
+                onCheckedChange={(v) => onReview((r) => ({ ...r, selection: { ...r.selection, stock: v === true } }))}
+              />
+            </label>
+          )}
+          {running && (
+            <Button type="button" variant="outline" disabled={act.isPending} onClick={() => act.mutate("cancel", { onError: fail })}>
+              {t("hardwareImport.stop")}
+            </Button>
+          )}
+          {!listing && !running && row.columns !== null && (
+            <Button type="button" variant="outline" onClick={() => onReview((r) => ({ ...r, open: true, status: undefined }))}>
+              {t("hardwareImport.showList")}
+            </Button>
+          )}
+          {!listing && undoable && (
+            <Button type="button" variant="outline" disabled={act.isPending} onClick={() => act.mutate("undo", { onError: fail })}>
+              {t("hardwareImport.undo")}
+            </Button>
+          )}
+          {!listing && resumable && (
+            <Button type="button" disabled={act.isPending} onClick={() => act.mutate("resume", { onError: fail })}>
+              {t(row.state === "failed" ? "hardwareImport.retry" : "hardwareImport.goOn")}
+            </Button>
+          )}
+          {!listing && row.state === "done" && (
+            <Button type="button" onClick={onClose}>{t("common.close")}</Button>
+          )}
+          {listing && (
+            <Button
+              type="button"
+              className="sm:min-w-32"
+              disabled={!count || unconfirmed || apply.isPending}
+              title={unconfirmed ? t("hardwareImport.confirmFirst") : count === 0 ? t("hardwareImport.nothingTicked") : undefined}
+              onClick={() =>
+                apply.mutate(
+                  { ...body, ...(guesses.length > 0 && { confirm_guesses: true }) },
+                  { onSuccess: () => onReview((r) => ({ ...r, open: false })), onError: fail },
+                )
+              }
+            >
+              {count === undefined ? t("hardwareImport.button") : t("hardwareImport.importN", { count })}
+            </Button>
+          )}
+        </DialogFooter>
+      )}
     </>
   );
 }

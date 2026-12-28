@@ -1,6 +1,6 @@
 /** Hardware pack imports: the file goes up, the worker reads and applies it, and
  * `hardware_import.updated` says when to look again (`useEvents`). */
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, ApiError } from "@/api/client";
 import type {
@@ -54,6 +54,17 @@ export const useImportRows = (id: number, filter: RowFilter) =>
     queryFn: ({ pageParam, signal }) => rowsPage(id, filter, pageParam, 200, signal),
     initialPageParam: 0,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
+  });
+
+/** How many rows a choice would change: the same question `apply` answers, writing nothing. */
+// Keyed by where the import stands, not under the rows: those are invalidated
+// the moment it starts to apply, when this question is refused.
+export const useImportChanges = (row: Pick<HardwareImport, "id" | "state" | "done">, body: HardwareImportSelect, enabled: boolean) =>
+  useQuery({
+    queryKey: ["hardware-import-changes", row.id, row.state, row.done, body],
+    queryFn: () => api.post<HardwareImport>(`/hardware/imports/${row.id}/apply`, { ...body, dry_run: true }),
+    enabled,
+    placeholderData: keepPreviousData,
   });
 
 /** The file as the raw body, with progress. */

@@ -1,6 +1,6 @@
 /** The rows of an import, to tick: read on as you scroll, only those in view drawn. */
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeftRightIcon, BanIcon, CheckIcon, PlusIcon } from "lucide-react";
+import { ArrowLeftRightIcon, BanIcon, CheckIcon, PlusIcon, SquarePlusIcon } from "lucide-react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -16,10 +16,10 @@ import { ROW_LINE } from "@/components/ui/row-line";
 import { useDebouncedValue } from "@/lib/format";
 import { failure } from "@/lib/hardware";
 import { cn } from "@/lib/utils";
-import { isPicked, setRows, setStatuses, setTake, statusesState, TAKEABLE, type Selection } from "./selection";
+import { canPick, HARMLESS, isPicked, setRows, setStatuses, statusesState, type Selection } from "./selection";
 
-const STATUSES: HardwareImportRowStatus[] = ["new", "changed", "same", "refused"];
-const ICONS = { new: PlusIcon, changed: ArrowLeftRightIcon, same: CheckIcon, refused: BanIcon };
+const STATUSES: HardwareImportRowStatus[] = ["new", "adds", "differs", "same", "refused"];
+const ICONS = { new: PlusIcon, adds: SquarePlusIcon, differs: ArrowLeftRightIcon, same: CheckIcon, refused: BanIcon };
 const COLUMNS = "grid grid-cols-[1rem_minmax(0,1fr)_6.5rem] gap-x-3 px-3 @2xl:grid-cols-[1rem_minmax(0,1fr)_8rem_7rem]";
 const WIDE = "hidden min-w-0 truncate text-muted-foreground @2xl:block";
 const HEADER = 36;
@@ -35,50 +35,32 @@ function useFieldName() {
 
 type Select = (update: (s: Selection) => Selection) => void;
 
-function Differences({ row, selection, onSelect, name }: { row: HardwareImportRow; selection: Selection; onSelect: Select; name: string }) {
+function Differences({ row }: { row: HardwareImportRow }) {
   const { t } = useTranslation();
   const fieldName = useFieldName();
-  const entries = Object.entries(row.differences);
-  if (!entries.length) return null;
   const blocked = row.blocked ?? {};
-  const takable = entries.some(([field]) => !(field in blocked));
-  const taken = selection.takeAll ? isPicked(selection, row) : selection.take.has(row.n);
   return (
-    <div className="mt-1 text-xs">
-      <table className="w-full table-fixed">
-        <thead className="text-muted-foreground">
-          <tr>
-            <th scope="col" className="w-1/4 text-left font-medium">{t("hardwareImport.differs")}</th>
-            <th scope="col" className="text-left font-medium">{t("hardwareImport.yours")}</th>
-            <th scope="col" className="text-left font-medium">{t("hardwareImport.packs")}</th>
+    <table className="mt-1 w-full table-fixed text-xs">
+      <thead className="text-muted-foreground">
+        <tr>
+          <th scope="col" className="w-1/4 text-left font-medium">{t("hardwareImport.differs")}</th>
+          <th scope="col" className="text-left font-medium">{t("hardwareImport.yours")}</th>
+          <th scope="col" className="text-left font-medium">{t("hardwareImport.packs")}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {Object.entries(row.differences).map(([field, [have, pack]]) => (
+          <tr key={field} className="align-top break-words">
+            <th scope="row" className="pr-2 text-left font-normal">{fieldName(field)}</th>
+            <td className="pr-2">{field.startsWith("file ") ? t(have ? "hardwareImport.fileKept" : "hardwareImport.fileNone") : shown(have)}</td>
+            <td>
+              {field.startsWith("file ") ? t("hardwareImport.fileOther") : shown(pack)}
+              {blocked[field] && <span className="block text-muted-foreground">{t("hardwareImport.stays", { why: blocked[field] })}</span>}
+            </td>
           </tr>
-        </thead>
-        <tbody>
-          {entries.map(([field, [have, pack]]) => (
-            <tr key={field} className="align-top break-words">
-              <th scope="row" className="pr-2 text-left font-normal">{fieldName(field)}</th>
-              <td className="pr-2">{field.startsWith("file ") ? t(have ? "hardwareImport.fileKept" : "hardwareImport.fileNone") : shown(have)}</td>
-              <td>
-                {field.startsWith("file ") ? t("hardwareImport.fileOther") : shown(pack)}
-                {blocked[field] && <span className="block text-muted-foreground">{t("hardwareImport.stays", { why: blocked[field] })}</span>}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      {takable && (
-        <label className="mt-1 flex items-center gap-2">
-          {t("hardwareImport.takePack")}
-          <Checkbox
-            checked={taken}
-            disabled={selection.takeAll}
-            title={selection.takeAll ? t("hardwareImport.takeAllOn") : undefined}
-            aria-label={t("hardwareImport.takePackOf", { name })}
-            onCheckedChange={(v) => onSelect((s) => setTake(s, row, v === true))}
-          />
-        </label>
-      )}
-    </div>
+        ))}
+      </tbody>
+    </table>
   );
 }
 
@@ -94,15 +76,25 @@ function Row({ row, selection, onSelect }: { row: HardwareImportRow; selection: 
     row.files.length > 0 && t("hardwareImport.fileCount", { count: row.files.length }),
   ].filter(Boolean);
   const where = t("hardwareImport.line", { line: row.line, table: row.table });
+  const pickable = canPick(selection, row);
+  // Why it can't be ticked, or what ticking it does.
+  const differs = row.status === "differs";
+  const why = refused
+    ? (row.reason ?? undefined)
+    : !pickable
+      ? t(differs ? "hardwareImport.noneTakable" : "hardwareImport.nothingToChange")
+      : differs
+        ? t("hardwareImport.takes")
+        : undefined;
   const name = row.name || where;
   return (
     <>
       <span role="cell" className="pt-0.5">
         <Checkbox
           checked={isPicked(selection, row)}
-          disabled={refused}
-          title={refused ? (row.reason ?? undefined) : undefined}
-          aria-label={t("hardwareImport.tick", { name })}
+          disabled={!pickable}
+          title={why}
+          aria-label={t(differs ? "hardwareImport.takePackOf" : "hardwareImport.tick", { name })}
           onCheckedChange={(v) => onSelect((s) => setRows(s, [row], v === true))}
         />
       </span>
@@ -110,9 +102,10 @@ function Row({ row, selection, onSelect }: { row: HardwareImportRow; selection: 
         {name}
         {detail.length > 0 && <span className="block text-xs text-muted-foreground">{detail.join(" · ")}</span>}
         {row.reason && <span className="block text-xs text-muted-foreground">{refused ? `${where}: ${row.reason}` : row.reason}</span>}
+        {differs && pickable && <span className="block text-xs text-muted-foreground">{t("hardwareImport.takes")}</span>}
         {row.adds.length > 0 && (
           <span className="block text-xs text-muted-foreground">
-            {t("hardwareImport.adds", { what: row.adds.map(fieldName).join(", ") })}
+            {t(differs ? "hardwareImport.alsoAdds" : "hardwareImport.adds", { what: row.adds.map(fieldName).join(", ") })}
           </span>
         )}
       </span>
@@ -124,7 +117,7 @@ function Row({ row, selection, onSelect }: { row: HardwareImportRow; selection: 
       {/* Under the name and the columns after it: they need the width. */}
       {Object.keys(row.differences).length > 0 && (
         <span role="cell" className="col-start-2 col-end-[-1] min-w-0">
-          <Differences row={row} selection={selection} onSelect={onSelect} name={name} />
+          <Differences row={row} />
         </span>
       )}
     </>
@@ -175,10 +168,12 @@ export function ReviewList({
     if (scroller.current) scroller.current.scrollTop = 0;
   }, [status, kind, q]);
 
-  const statuses = status ? TAKEABLE.filter((s) => s === status) : TAKEABLE;
+  // Differences are only ticked wholesale when they are what is shown.
+  const statuses = status ? [status].filter((s) => s === "differs" || HARMLESS.includes(s)) : HARMLESS;
   // By status alone the counts say how many are ticked; by kind or words, the rows read.
   const narrowed = Boolean(kind || q);
-  const pickable = items.filter((r) => r.status !== "refused");
+  const bulk = (rows: HardwareImportRow[]) => rows.filter((r) => canPick(selection, r) && (status === "differs" || r.status !== "differs"));
+  const pickable = bulk(items);
   const ticked = pickable.filter((r) => isPicked(selection, r)).length;
   const headState = !narrowed
     ? statusesState(selection, statuses, row.counts)
@@ -189,7 +184,8 @@ export function ReviewList({
         : "indeterminate";
 
   const tickShown = async (value: boolean) => {
-    if (!narrowed) return onSelect((s) => setStatuses(s, statuses, value));
+    // Differences are ticked row by row, so their rows are read.
+    if (!narrowed && status !== "differs") return onSelect((s) => setStatuses(s, statuses, value));
     setTicking(true);
     try {
       const rows: HardwareImportRow[] = [];
@@ -198,7 +194,7 @@ export function ReviewList({
         rows.push(...page.items);
         cursor = page.next_cursor;
       }
-      onSelect((s) => setRows(s, rows, value));
+      onSelect((s) => setRows(s, bulk(rows), value));
     } catch (error) {
       toast.error(failure(error, t("hardwareImport.loadFailed")));
     } finally {
@@ -206,7 +202,7 @@ export function ReviewList({
     }
   };
 
-  const sum = STATUSES.reduce((n, s) => n + row.counts[s], 0);
+  const sum = STATUSES.reduce((n, s) => n + (row.counts[s] ?? 0), 0);
   return (
     <div className="@container flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
       <div role="group" aria-label={t("hardwareImport.show")} className="flex shrink-0 flex-wrap gap-1">
@@ -220,7 +216,7 @@ export function ReviewList({
             className="aria-pressed:border-primary aria-pressed:bg-primary/15 aria-pressed:ring-1 aria-pressed:ring-primary aria-pressed:ring-inset"
             onClick={() => onStatus(s)}
           >
-            {t(`hardwareImport.status.${s ?? "all"}`)} <span className="tabular-nums">{s ? row.counts[s] : sum}</span>
+            {t(`hardwareImport.status.${s ?? "all"}`)} <span className="tabular-nums">{(s ? (row.counts[s] ?? 0) : sum).toLocaleString()}</span>
           </Button>
         ))}
       </div>
@@ -230,7 +226,7 @@ export function ReviewList({
           <select id="import-kind" className={cn(nativeSelectClass, "w-full min-w-0 @md:w-48")} value={kind} onChange={(e) => setKind(e.target.value)}>
             <option value="">{t("hardwarePage.anyKind")}</option>
             {Object.entries(row.kinds).map(([k, n]) => (
-              <option key={k} value={k}>{`${k} (${n})`}</option>
+              <option key={k} value={k}>{`${k} (${n.toLocaleString()})`}</option>
             ))}
           </select>
         </div>
@@ -238,12 +234,6 @@ export function ReviewList({
           <Label htmlFor="import-search" className="w-12 shrink-0 @md:w-auto">{t("hardwarePage.search")}</Label>
           <Input id="import-search" className="w-full min-w-0 @md:w-48" maxLength={200} value={text} onChange={(e) => setText(e.target.value)} />
         </div>
-        {row.counts.changed > 0 && (
-          <label className="flex items-center gap-2 text-sm">
-            {t("hardwareImport.takeAll")}
-            <Checkbox checked={selection.takeAll} onCheckedChange={(v) => onSelect((s) => ({ ...s, takeAll: v === true }))} />
-          </label>
-        )}
       </div>
       <div ref={scroller} role="table" aria-label={t("hardwareImport.parts")} aria-rowcount={total} className="min-h-64 flex-1 overflow-y-auto rounded-lg border border-border bg-card">
         <div role="row" className={cn(COLUMNS, "sticky top-0 z-10 h-9 items-center border-b border-border bg-card text-xs font-medium text-muted-foreground")}>
@@ -251,7 +241,7 @@ export function ReviewList({
             <Checkbox
               checked={headState}
               disabled={ticking || !statuses.length || !total}
-              title={!statuses.length ? t("hardwareImport.refusedNoTick") : undefined}
+              title={!statuses.length ? t(status === "same" ? "hardwareImport.nothingToChange" : "hardwareImport.refusedNoTick") : undefined}
               aria-label={t("hardwareImport.allShown")}
               onCheckedChange={() => void tickShown(headState !== true)}
             />

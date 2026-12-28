@@ -5,12 +5,11 @@ import { initialSelection, type Selection } from "./selection";
 export interface Review {
   selection: Selection;
   status?: HardwareImportRowStatus;
-  stock: boolean;
   /** The list again after an end. */
   open: boolean;
 }
 
-export const newReview = (): Review => ({ selection: initialSelection(), stock: false, open: false });
+export const newReview = (): Review => ({ selection: initialSelection(), open: false });
 
 export const packTitle = (row: HardwareImport) => {
   const name = row.pack?.title || row.pack?.name;

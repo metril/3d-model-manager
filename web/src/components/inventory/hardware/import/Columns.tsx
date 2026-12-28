@@ -8,6 +8,7 @@ import { useDeleteMapping, useMappings, usePackKinds, useSaveMapping, useSetMapp
 import type { HardwareImport, HardwareMapping } from "@/api/types";
 import { COMPACT } from "@/components/guide-editor/fields";
 import { Button } from "@/components/ui/button";
+import { DialogFooter } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { nativeSelectClass } from "@/components/ui/native-select";
@@ -21,7 +22,7 @@ type Unit = (typeof UNITS)[number];
 const GRID =
   "grid grid-cols-1 gap-x-3 gap-y-1 px-3 py-2 @lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_12rem_110px] @lg:items-center";
 
-export function Columns({ row }: { row: HardwareImport }) {
+export function Columns({ row, onBack }: { row: HardwareImport; onBack: () => void }) {
   const { t } = useTranslation();
   const kinds = usePackKinds().data ?? [];
   const read = row.columns ?? {};
@@ -63,6 +64,7 @@ export function Columns({ row }: { row: HardwareImport }) {
   };
 
   return (
+    <>
     <div className="@container flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">
       <div role="table" aria-label={t("hardwareImport.columns")} className="shrink-0 rounded-lg border border-border bg-card">
         <div role="row" className={cn(GRID, "hidden border-b border-border text-xs font-medium text-muted-foreground @lg:grid")}>
@@ -196,11 +198,13 @@ export function Columns({ row }: { row: HardwareImport }) {
           </Button>
         </form>
       </div>
-      <div className="flex justify-end">
+    </div>
+      <DialogFooter>
+        <Button type="button" variant="outline" className="sm:mr-auto" onClick={onBack}>{t("hardwareImport.back")}</Button>
         <Button type="button" disabled={apply.isPending} onClick={() => apply.mutate(mapping, { onError: fail })}>
           {t("hardwareImport.readAgain")}
         </Button>
-      </div>
-    </div>
+      </DialogFooter>
+    </>
   );
 }
