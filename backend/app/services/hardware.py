@@ -259,9 +259,9 @@ def shape_dict(row: HardwareItem) -> dict | None:
     return None if shape is None else shape.model_dump(mode="json")
 
 
-def known_sizes(row: HardwareItem) -> dict | None:
-    """The stated sizes to check a file by, where the drawn form is a guess."""
-    return hardware_dimensions.known_sizes(row.category, row.spec, row.standard)
+def fit_hints(row: HardwareItem) -> dict:
+    """What posing a file of this entry needs beside its drawn form."""
+    return hardware_dimensions.fit_hints(row.category, row.spec, row.standard)
 
 
 def _cad(
@@ -1214,7 +1214,7 @@ async def _fit_again(
 
     def work() -> dict:
         mesh = trimesh.load(path, force="mesh", process=False)
-        return hardware_cad.fit(mesh, shape, fmt, known_sizes(row)) | {
+        return hardware_cad.fit(mesh, shape, fmt, fit_hints(row)) | {
             "by": "auto",
             "faces": len(mesh.faces),
         }

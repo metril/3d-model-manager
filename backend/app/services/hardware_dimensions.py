@@ -448,23 +448,65 @@ def estimated(category: str, spec: dict[str, Any], standard: str | None = None) 
     return None
 
 
-def known_sizes(category: str, spec: dict[str, Any], standard: str | None = None) -> dict | None:
+def _minor(thread: str, d: float) -> float:
+    """Where a plain shaft or bore of this thread may be modelled."""
+    if "-" in thread:  # inch: threads per inch
+        tpi = re.search(r"-([0-9]+)", thread)
+        pitch = 25.4 / int(tpi[1]) if tpi else None
+    else:
+        found = _pitch(thread)
+        pitch = found.value if found else None
+    return d - 1.2269 * pitch if pitch else 0.7 * d
+
+
+def _sizes(category: str, spec: dict[str, Any], standard: str | None) -> dict | None:
     """``None`` when the drawn shape's outer sizes are a standard's or the part's
-    own. Else what of them is stated, for ``pipeline.hardware_cad.size_differs``."""
+    own. Else what of them is stated, as ``{what: (low, high, reach)}`` for
+    ``pipeline.hardware_cad.size_differs``."""
     said = estimated(category, spec, standard) or ""
+    thread = spec.get("thread")
+    d = shapes.diameter(thread) if thread else None
+
+    def about(value: float, reach: float = 0) -> tuple:
+        return 0.9 * value, 1.1 * value, reach
+
+    def threaded(reach: float) -> tuple:
+        return 0.95 * _minor(thread, d), 1.1 * d, reach
+
     if category == "screw" and "head" in said.split(" and "):
-        d = shapes.diameter(spec["thread"])
-        if spec["head"] in ("countersunk", "set"):
-            return {"height": spec["length"]}
-        if spec["head"] == "shoulder":
-            return {"depth": spec["shoulder_length"] + spec["length"]}
-        return {"depth": spec["length"]} | ({"shaft": d} if d else {})
+        head, length = spec["head"], spec["length"]
+        if head in ("countersunk", "set"):
+            out = {"height": about(length)}
+            # a short countersunk screw is mostly its head
+            if d and (head == "set" or length >= 1.5 * d):
+                out["shaft"] = threaded(0.4 * length)
+            return out
+        if head == "shoulder":
+            sl = spec["shoulder_length"]
+            out = {"depth": about(sl + length)}
+            out["shoulder"] = about(spec["shoulder_diameter"], sl)
+        else:
+            out = {"depth": about(length)}
+        return out | ({"shaft": threaded(0.6 * length)} if d else {})
     if category == "rivet":
-        return {"depth": spec["length"], "shaft": spec["diameter"]}
+        length, across = spec["length"], spec["diameter"]
+        return {"depth": about(length), "shaft": about(across, 0.6 * length)}
     if category == "standoff":
         if spec["ends"] == "female_female":
-            return {"height": spec["length"]}
-        return {"above": spec["length"]}
+            return {"height": about(spec["length"])}
+        return {"above": about(spec["length"])} | ({"shaft": threaded(0.5 * d)} if d else {})
     if category in ("nut", "washer") and said:
-        return {}  # only the thread is stated, which no outer size is
+        # only the thread is stated: the bore, loosely
+        return {"bore": (min(0.8 * d, 0.95 * _minor(thread, d)), 1.5 * d, 0)} if d else {}
     return None
+
+
+def fit_hints(category: str, spec: dict[str, Any], standard: str | None = None) -> dict:
+    """What ``pipeline.hardware_cad`` cannot read off the drawn shape: the stated
+    sizes where it is a guess, and what tells a part's two ends apart."""
+    end = None
+    if category == "insert" and spec.get("style") != "wood":
+        end = "lead"
+    elif category == "screw" and spec["head"] == "set":
+        end = "drive"
+    return {"sizes": _sizes(category, spec, standard), "end": end}
