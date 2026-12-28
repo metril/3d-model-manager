@@ -1189,7 +1189,10 @@ async def _delete_hardware(w):
 
 @case("POST /api/hardware/delete", refused=(200,))  # others' parts are kept
 async def _delete_many_hardware(w):
-    return "POST", "/api/hardware/delete", {"json": {"ids": [(await _hardware(w)).id]}}
+    body = {"ids": [(await _hardware(w)).id]}
+    # As the actor sees it: a delete takes the digest of its own preview.
+    seen = await w.client.post("/api/hardware/delete", json=body | {"count": True})
+    return "POST", "/api/hardware/delete", {"json": body | {"digest": seen.json()["digest"]}}
 
 
 async def _file(w) -> tuple[int, int]:

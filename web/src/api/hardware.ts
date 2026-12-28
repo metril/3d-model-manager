@@ -126,12 +126,13 @@ export function useExportCount(body: HardwareExportIn | null) {
   });
 }
 
-/** What deleting a choice would do; counted anew each time it is asked. */
-export function useDeletePreview(body: HardwareDeleteIn | null) {
-  return useQuery({
+/** What deleting a choice would do, in pages; counted anew each time it is asked. */
+export function useDeletePreview(body: HardwareDeleteIn) {
+  return useInfiniteQuery({
     queryKey: ["hardware", "delete-preview", body],
-    queryFn: ({ signal }) => api.post<HardwareDeleteOut>("/hardware/delete", { ...body, count: true }, { signal }),
-    enabled: body !== null,
+    queryFn: ({ pageParam, signal }) => api.post<HardwareDeleteOut>("/hardware/delete", { ...body, count: true, start: pageParam }, { signal }),
+    initialPageParam: 0,
+    getNextPageParam: (last) => last.next ?? undefined,
     gcTime: 0,
   });
 }
@@ -139,7 +140,9 @@ export function useDeletePreview(body: HardwareDeleteIn | null) {
 export function useDeleteMany() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (body: HardwareDeleteIn) => api.post<HardwareDeleteOut>("/hardware/delete", body),
+    // The dialog says what went wrong: a changed list is not a toast's business.
+    meta: { silentError: true },
+    mutationFn: (body: HardwareDeleteIn & { digest: string }) => api.post<HardwareDeleteOut>("/hardware/delete", body),
     onSettled: () => {
       // Not the count it was confirmed by: its dialog is closing.
       void queryClient.invalidateQueries({ queryKey: ["hardware"], predicate: (query) => query.queryKey[1] !== "delete-preview" });

@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+
+import asyncpg
 import pytest
 
 from app.services import hardware
@@ -16,14 +20,20 @@ M3 = {"category": "screw", "key": "socket|M3"}
 NONE_KEPT = {"not_yours": 0, "in_guide": 0, "in_stock": 0}
 
 
+async def preview(client, body, **more) -> dict:
+    r = await client.post(URL, json=body | {"count": True} | more)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
 async def delete(client, body) -> dict:
     """The preview and the delete agree."""
-    preview = await client.post(URL, json=body | {"count": True})
-    assert preview.status_code == 200, preview.text
-    r = await client.post(URL, json=body)
+    before = await preview(client, body)
+    r = await client.post(URL, json=body | {"digest": before["digest"]})
     assert r.status_code == 200, r.text
-    assert r.json() == preview.json()
-    return r.json()
+    done = r.json()
+    assert (done["deleted"], done["kept"]) == (before["deleted"], before["kept"])
+    return {"deleted": done["deleted"], "kept": done["kept"]}
 
 
 async def names(client) -> set[str]:
@@ -54,12 +64,17 @@ async def test_ids_groups_match_and_exclude(member):  # noqa: F811
         {"match": {}},
         {"match": {"q": "  ", "mine": False, "thread": ""}},
         {"files": "all", "ids": [1]},
+        # a search that narrows nothing adds everything to what else is named
+        {"ids": [1], "match": {}},
+        {"groups": [M3], "match": {"q": " \t "}},
+        {"ids": [1], "match": {"q": None, "kind": "", "head": "", "mine": False}},
+        {"ids": [1], "match": {"q": " (,_) ", "thread": None, "length_from": None}},
     ],
 )
 async def test_an_empty_choice_is_never_everything(member, body):  # noqa: F811
     await add(member, screw(8))
     for count in (True, False):
-        r = await member.post(URL, json=body | {"count": count})
+        r = await member.post(URL, json=body | {"count": count, "digest": "x"})
         assert r.status_code == 422, r.text
     assert len(await names(member)) == 1
 
@@ -97,3 +112,72 @@ async def test_many_are_announced_once(member, monkeypatch):  # noqa: F811
     sent.clear()
     assert (await delete(member, {"match": {"category": "custom"}}))["deleted"] == 150
     assert [len(ids) for ids in sent] == [150]
+
+
+async def test_a_delete_is_of_what_was_previewed(member):  # noqa: F811
+    await add(member, screw(8), screw(10))
+    body = {"groups": [M3]}
+    assert (await member.post(URL, json=body)).status_code == 422  # no digest
+    seen = await preview(member, body)
+    await add(member, screw(12))
+    r = await member.post(URL, json=body | {"digest": seen["digest"]})
+    assert (r.status_code, r.json()["code"]) == (409, "changed"), r.text
+    assert len(await names(member)) == 3
+    assert (await delete(member, body))["deleted"] == 3
+
+
+async def test_the_preview_lists_every_part_in_pages(client, member, make_user, login_as):  # noqa: F811
+    other = await login_as(await make_user("member"))
+    await add(other, screw(6))
+    mine = await add(member, *[screw(n) for n in range(8, 130)])
+    stocked = mine[0]["item"]["id"]
+    r = await member.post(
+        "/api/hardware-stock", json={"entries": [{"hardware_id": stocked, "quantity": 1}]}
+    )
+    assert r.status_code == 200, r.text
+    body = {"match": {"category": "screw"}}
+    first = await preview(member, body)
+    assert len(first["items"]) == 100 and first["next"] == 100
+    second = await preview(member, body, start=first["next"])
+    assert second["next"] is None and second["digest"] == first["digest"]
+    listed = first["items"] + second["items"]
+    assert len({i["id"] for i in listed}) == 123
+    assert [i["why"] for i in listed[:121]] == [None] * 121  # what goes comes first
+    assert sorted(i["why"] for i in listed[121:]) == ["in_stock", "not_yours"]
+    assert listed[0]["name"] == "Screw, socket head, M3 x 9"
+
+
+async def test_many_groups_fit_in_one_request(member):  # noqa: F811
+    await add(member, screw(8))
+    groups = [{"category": "screw", "key": f"socket|M{n}", "q": "x" * 60} for n in range(12_000)]
+    body = {"groups": groups}
+    assert len(json.dumps(body)) > 1024 * 1024
+    assert (await preview(member, body))["deleted"] == 0
+    r = await member.post("/api/hardware/export", json=body | {"count": True})
+    assert r.status_code == 200, r.text
+
+
+async def test_waits_for_an_import_batch_instead_of_deadlocking(member, migrated_db):  # noqa: F811
+    """An undo holds the batch lock and locks entries newest first."""
+    items = await add(member, screw(8), screw(10))
+    low, high = sorted(i["item"]["id"] for i in items)
+    seen = await preview(member, {"ids": [low, high]})
+    conn = await asyncpg.connect(migrated_db.replace("+asyncpg", ""))
+    lock = "select id from hardware_items where id = $1 for update"
+    try:
+        async with conn.transaction():
+            await conn.execute("select pg_advisory_xact_lock($1)", hardware.BATCH_LOCK)
+            await conn.execute(lock, high)
+            task = asyncio.create_task(
+                member.post(URL, json={"ids": [low, high], "digest": seen["digest"]})
+            )
+            waiting = "select count(*) from pg_locks where not granted"
+            async with asyncio.timeout(20):
+                while not await conn.fetchval(waiting):
+                    await asyncio.sleep(0.02)
+            await conn.execute(lock, low)  # a deadlock here, or in the request
+        r = await task
+    finally:
+        await conn.close()
+    assert r.status_code == 200, r.text
+    assert r.json()["deleted"] == 2

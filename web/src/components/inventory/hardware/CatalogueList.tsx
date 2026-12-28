@@ -254,6 +254,7 @@ export function CatalogueList({
       {deleting && chosen && (
         <BulkDeleteDialog
           chosen={chosen}
+          focusAfter={newButton}
           onClose={() => setDeleting(false)}
           onDone={() => {
             setSelection(NOTHING);

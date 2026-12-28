@@ -25,7 +25,7 @@ from app.schemas.hardware import (
     HardwareOut,
     HardwareSourceOut,
 )
-from app.schemas.hardware_import import DeleteIn, DeleteKept, DeleteOut
+from app.schemas.hardware_import import CHOICE_MAX_BODY, DeleteIn, DeleteOut
 from app.services import hardware, hardware_cad, hardware_export, hardware_stock
 from app.services.assemblies import parse_body
 from app.services.hardware import Filters as Filtered
@@ -211,13 +211,14 @@ async def delete_many_hardware(
     """Every chosen entry that may go; the others are kept and counted."""
     deny_over_mcp()
     await db.commit()
-    wanted = parse_body(DeleteIn, await read_body(request))
+    wanted = parse_body(DeleteIn, await read_body(request, CHOICE_MAX_BODY), CHOICE_MAX_BODY)
     if hardware_export.names_nothing(wanted):
         raise OpError(422, "invalid", "name what to delete: ids, groups or a match that narrows")
     where = hardware_export.selection(wanted, ctx.user.id)
     viewer = (ctx.user.id, ctx.is_admin)
-    deleted, kept = await hardware.delete_many(db, settings, viewer, where, wanted.count)
-    return DeleteOut(deleted=deleted, kept=DeleteKept(**kept))
+    return await hardware.delete_many(
+        db, settings, viewer, where, preview=wanted.count, digest=wanted.digest, start=wanted.start
+    )
 
 
 @router.get("/hardware/kinds", response_model=list[HardwareKind])

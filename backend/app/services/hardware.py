@@ -3,6 +3,7 @@ it. Callers hold no rules."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
@@ -73,6 +74,7 @@ from app.schemas.hardware import (
     Spec,
     thread_form,
 )
+from app.schemas.hardware_import import DeleteItem, DeleteKept, DeleteOut
 from app.services import (
     events,
     hardware_dimensions,
@@ -87,6 +89,7 @@ from app.services.library import OpError
 from app.services.mcp_guard import deny_over_mcp
 
 _BATCH = 500  # rows of one insert
+BATCH_LOCK = 0x4857504B  # one batch of an import, or one delete of many, at a time
 logger = logging.getLogger(__name__)
 
 _SCREW_HEADS = {"socket": "ISO 4762", "button": "ISO 7380", "countersunk": "ISO 10642"}
@@ -1248,29 +1251,58 @@ async def _kept(db: AsyncSession, rows: list, viewer: tuple[int, bool]) -> dict[
     return why
 
 
+_PAGE = 100  # names of a preview at a time
+
+
 async def delete_many(
     db: AsyncSession,
     settings: Settings,
     viewer: tuple[int, bool],
     where: list,
+    *,
     preview: bool,
-) -> tuple[int, Counter[str]]:
-    """Every entry ``where`` names that may go: ``(how many, why the rest stay)``.
-    ``preview`` changes nothing. ``where`` empty is the whole catalogue: the
+    digest: str | None = None,
+    start: int = 0,
+) -> DeleteOut:
+    """Every entry ``where`` names that may go; the rest stay. ``preview`` changes
+    nothing and lists them; a delete takes its ``digest`` and refuses (409) when
+    what would go is no longer that. ``where`` empty is the whole catalogue: the
     caller refuses a choice that names nothing."""
     deny_over_mcp()
+    if not preview and digest is None:
+        raise OpError(422, "invalid", "digest: preview with count first and send its digest")
     stmt = select(HardwareItem.id, HardwareItem.created_by_user_id).where(*where)
     stmt = stmt.order_by(HardwareItem.id)
-    if not preview:  # as ``delete`` locks one, and in id order
-        stmt = stmt.with_for_update()
+    if not preview:
+        # An import's undo locks entries in its own order: wait for its batch first.
+        await db.execute(select(func.pg_advisory_xact_lock(BATCH_LOCK)))
+        stmt = stmt.with_for_update()  # as ``delete`` locks one, and in id order
     rows = (await db.execute(stmt)).all()
     kept = await _kept(db, rows, viewer)
     gone = [row.id for row in rows if row.id not in kept]
-    if gone and not preview:
+    seen = hashlib.sha256(",".join(map(str, gone)).encode()).hexdigest()
+    out = DeleteOut(deleted=len(gone), kept=DeleteKept(**Counter(kept.values())), digest=seen)
+    if preview:
+        # What goes first, then what stays; each as the catalogue lists them.
+        stmt = select(HardwareItem.id, HardwareItem.name)
+        stmt = stmt.where(_in(HardwareItem.id, [row.id for row in rows])).order_by(
+            _in(HardwareItem.id, kept),
+            HardwareItem.rank,
+            HardwareItem.category,
+            HardwareItem.sort_key,
+            HardwareItem.id,
+        )
+        found = await db.execute(stmt.offset(start).limit(_PAGE))
+        out.items = [DeleteItem(id=i, name=name, why=kept.get(i)) for i, name in found]
+        if start + _PAGE < len(rows):
+            out.next = start + _PAGE
+    elif digest != seen:
+        raise OpError(status.HTTP_409_CONFLICT, "changed", "what would be deleted has changed")
+    elif gone:
         await db.execute(sql_delete(HardwareItem).where(_in(HardwareItem.id, gone)))
         await db.commit()
         await _announce(settings, gone)
-    return len(gone), Counter(kept.values())
+    return out
 
 
 async def delete(

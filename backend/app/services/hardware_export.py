@@ -394,13 +394,12 @@ def _matching(of: ExportMatch, user_id: int) -> list:
     return hardware.matching(of.q, of.category, of.kind, filters)[0]
 
 
-def names_nothing(wanted: ExportIn | DeleteIn) -> bool:
-    """No id, no group and no search that narrows."""
-    if wanted.ids or wanted.groups:
-        return False
+def names_nothing(wanted: DeleteIn) -> bool:
+    """Nothing named, or a search that does not narrow: it adds every part to
+    whatever else is named."""
     of = wanted.match
     if of is None:
-        return True
+        return not (wanted.ids or wanted.groups)
     words = hardware_search.words(of.q or "")
     return not (words or _matching(of.model_copy(update={"q": None}), 0))
 

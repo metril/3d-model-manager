@@ -17,6 +17,7 @@ from app.api.ext_library_assemblies import read_body
 from app.config import Settings, get_settings
 from app.db import get_db
 from app.schemas.hardware_import import (
+    CHOICE_MAX_BODY,
     ExportCount,
     ExportFiles,
     ExportIn,
@@ -109,7 +110,8 @@ async def export_ticked(
 ):
     """As GET, for more entries than a query string holds, and for groups and searches."""
     await db.commit()
-    wanted = parse_body(ExportIn, await read_body(request))
+    body = await read_body(request, CHOICE_MAX_BODY)
+    wanted = parse_body(ExportIn, body, CHOICE_MAX_BODY)
     return await export_selection(db, settings, wanted, ctx.user.id)
 
 

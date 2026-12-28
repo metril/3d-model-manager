@@ -6609,7 +6609,15 @@
       "not_yours": "{{count, number}} added by someone else",
       "in_guide": "{{count, number}} used in a guide",
       "in_stock": "{{count, number}} in stock",
-      "failed": "Could not count the parts."
+      "failed": "Could not count the parts.",
+      "changed": "The list has changed.",
+      "list": "Parts chosen",
+      "keptColumn": "Kept",
+      "why": {
+        "not_yours": "Not yours",
+        "in_guide": "In a guide",
+        "in_stock": "In stock"
+      }
     },
     "title": "Hardware",
     "subtitle": "Screws, inserts, magnets, bearings and more.",
