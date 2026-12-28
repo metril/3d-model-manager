@@ -22,7 +22,7 @@ from app.virtual_printer import print_name
 
 log = logging.getLogger(__name__)
 
-PLATE_PARTS_V = 1  # what ``File.plate_parts_v`` says has been read
+PLATE_PARTS_V = 2  # what ``File.plate_parts_v`` says has been read
 MAX_TRIES = 3  # readings that did not end, before a file is given up on
 
 _PLATE_SUFFIX = re.compile(r"_plate_\d+$", re.I)  # OrcaSlicer's, on a multi-plate project
@@ -290,9 +290,20 @@ def forget_sync(session: SyncSession, file: File) -> None:
 
 
 def store_sync(session: SyncSession, file_id: int, links: Sequence[PartLink]) -> None:
-    """Store ``links`` for the print ``file_id`` unless it already has some, and mark
-    its plates read."""
+    """Store ``links`` for the print ``file_id`` unless it already has some (those
+    only get their objects' ids), and mark its plates read."""
     if session.scalar(select(FilePart.id).where(FilePart.file_id == file_id).limit(1)):
+        for link in links:
+            if link.object_ids:
+                session.execute(
+                    update(FilePart)
+                    .where(
+                        FilePart.file_id == file_id,
+                        FilePart.plate == link.plate,
+                        FilePart.name == link.name,
+                    )
+                    .values(object_ids=link.object_ids)
+                )
         mark_read_sync(session, file_id)
         return
     named = list({link.file_id for link in links if link.file_id is not None})

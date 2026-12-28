@@ -29,7 +29,7 @@ from sqlalchemy import or_, select
 
 from app.config import Settings, get_settings
 from app.logging_config import LevelPoller, configure_logging
-from app.models import Printer, PrintJob
+from app.models import File, Printer, PrintJob
 from app.models.enums import ArchiveResult, PrintJobOrigin, PrintJobState, QueueState
 from app.models.library import PrintQueueEntry
 from app.printers import commands as cmds
@@ -52,6 +52,7 @@ from app.printers.obico_watcher import ObicoSupervisor
 from app.printers.registry import build_adapter
 from app.services import (
     camera_state,
+    file_parts,
     ha_state,
     hms,
     kprofiles,
@@ -106,6 +107,8 @@ KPROFILE_RETRY_S = 2.5
 # How long a started job's printer must stay IDLE (no end report) before the
 # job is failed as interrupted, so one stale report after a reconnect is ignored.
 INTERRUPTED_GRACE_S = 30.0
+# How long a skip we sent outlives a printer list that does not name it yet.
+SKIP_CONFIRM_S = 60.0
 INTERRUPTED_ERROR = "print interrupted: the printer went idle without finishing"
 
 
@@ -120,6 +123,10 @@ def terminal_result(
     if print_error in CANCEL_ERROR_CODES:
         return ArchiveResult.CANCELED
     return ArchiveResult.FAILED
+
+
+def _refused(reply: dict | None) -> bool:
+    return str((reply or {}).get("result", "")).lower() in ("fail", "failed")
 
 
 def _hms_code(h: dict) -> int:
@@ -145,6 +152,19 @@ def _enqueue_archive(print_job_id: int, result: ArchiveResult) -> None:
     from app.tasks.archive import archive_print
 
     archive_print.apply_async(args=[print_job_id, result.value])
+
+
+def _read_ids_later(session, file_id: int | None) -> None:
+    """A skip names objects by id: a file read before the ids were kept is read
+    again, on the worker. Never raises."""
+    from app.tasks.slicing import read_plate_parts
+
+    try:
+        file = session.get(File, file_id) if file_id is not None else None
+        if file is not None and (file.plate_parts_v or 0) < file_parts.PLATE_PARTS_V:
+            read_plate_parts.apply_async(args=[file.revision_id])
+    except Exception:  # noqa: BLE001 -- the guide page asks for the reading too
+        log.warning("printerd: could not queue a reading of plates", exc_info=True)
 
 
 def _sensor_snapshot(public: PrinterPublicState) -> dict:
@@ -242,6 +262,11 @@ class PrinterWorker:
         self._push_stop = threading.Event()
         self._push_thread: threading.Thread | None = None
         self._last_reply: dict | None = None
+        # Skips we sent that the printer's list has not shown yet: (job id,
+        # object id) -> (when sent, did the printer answer). And, for an answer
+        # that comes after the wait for it, sequence_id -> (job id, object ids).
+        self._skips_sent: dict[tuple[int, int], tuple[float, bool]] = {}
+        self._skip_answers: dict[str, tuple[int, list[int]]] = {}
         self._kp_evt = threading.Event()
         self._kp_results: dict[str, dict] = {}
         self._mark_data_gap()  # startup: nothing is known until the first report
@@ -502,6 +527,13 @@ class PrinterWorker:
             self._on_kprofile_table(reply)
             return
         self.devmode.on_reply(reply, time.monotonic())
+        if reply.get("command") == "skip_objects" and (
+            late := self._skip_answers.pop(str(reply.get("sequence_id")), None)
+        ):
+            if _refused(reply):
+                self._take_back_skip(*late)
+            else:
+                self._skip_answered(*late)
         self._last_reply = reply
         self._reply_evt.set()
         if self._public is not None:
@@ -532,8 +564,15 @@ class PrinterWorker:
         self._track_failed_at(public.gcode_state, prev_gcode)
         # DB-side effects first, then ONE state write: the status publisher then
         # builds with the fresh DB overlay (paused_at, spools) in the same delta.
+        # The printer's skip list, only from a message that carried it. Before
+        # the transition, so a run that ends here already has it; after, for a
+        # run this very report starts.
+        listed = report.get("s_obj")
         try:
+            kept = listed is not None and self._keep_printer_skips(public, listed)
             self._transition_active_job(public)
+            if listed is not None and not kept:
+                self._keep_printer_skips(public, listed)
             self._watch_interrupted(public)
             self._auto_assign_on_tray_change(public)
             self._persist_nozzle(public)
@@ -727,25 +766,98 @@ class PrinterWorker:
             .first()
         )
 
-    def _keep_skipped(self, object_ids: list[int]) -> None:
-        """Add an accepted skip to the running print: what it names is not made.
-        The printer's status is not read for this (no field of it is known to
-        list them), so skips made elsewhere are not seen."""
+    def _keep_skipped(self, object_ids: list[int], answer_due: str | None = None) -> None:
+        """A skip we sent and the printer did not refuse: it counts on the
+        running print until the printer's own list says otherwise.
+        ``answer_due`` is the sequence_id of an answer still to come; a skip
+        never answered nor listed is taken back when the print ends."""
         try:
-            with base.sync_session() as session:
-                job = self._active_job(session)
+            with self._report_lock, base.sync_session() as session:
+                job = self._started_job(session) or self._active_job(session)
                 if job is None:
                     return
-                job.skipped_objects = sorted(set(job.skipped_objects or ()) | set(object_ids))
-                session.commit()
-                publish_print_job_event_sync(
-                    self.settings.redis_url,
-                    print_job_id=job.id,
-                    printer_id=self.printer_id,
-                    state=job.state.value,
-                )
+                new = set(object_ids) - set(job.skipped_objects or ())
+                now = time.monotonic()
+                answered = answer_due is None
+                self._skips_sent.update({(job.id, i): (now, answered) for i in new})
+                if answer_due is not None:
+                    self._skip_answers[answer_due] = (job.id, sorted(new))
+                self._store_skipped(session, job, set(job.skipped_objects or ()) | new)
         except Exception:  # noqa: BLE001 -- the printer has skipped them either way
             log.exception("printerd: keeping skipped objects failed for %s", self.printer_id)
+
+    def _skip_answered(self, job_id: int, object_ids: list[int]) -> None:
+        with self._report_lock:
+            for i in object_ids:
+                if entry := self._skips_sent.get((job_id, i)):
+                    self._skips_sent[job_id, i] = (entry[0], True)
+
+    def _drop_unanswered_skips(self, job: PrintJob) -> None:
+        """The print ended: what the printer neither answered nor listed was
+        never more than our word for it."""
+        keys = [k for k in self._skips_sent if k[0] == job.id]
+        gone = {k[1] for k in keys if not self._skips_sent.pop(k)[1]}
+        if gone:
+            job.skipped_objects = sorted(set(job.skipped_objects or ()) - gone) or None
+
+    def _take_back_skip(self, job_id: int, object_ids: list[int]) -> None:
+        """The printer refused a skip after we stopped waiting for its answer.
+        What its list has shown meanwhile stays."""
+        try:
+            with self._report_lock, base.sync_session() as session:
+                job = session.get(PrintJob, job_id)
+                gone = {i for i in object_ids if self._skips_sent.pop((job_id, i), None)}
+                if job is not None:
+                    self._store_skipped(session, job, set(job.skipped_objects or ()) - gone)
+        except Exception:  # noqa: BLE001 -- the next list from the printer corrects it
+            log.exception("printerd: taking back a skip failed for %s", self.printer_id)
+
+    def _keep_printer_skips(self, public: PrinterPublicState, listed: list[int]) -> bool:
+        """The printer's ``s_obj`` list, put on the run it is printing. It is
+        the truth while the print is live, except for a skip we sent moments
+        ago; once the print ended it only adds. True when there was a run."""
+        gcode = public.gcode_state
+        live = gcode in cmds.PRINTING_STATES
+        if not live and gcode not in ("FINISH", "FAILED"):
+            return False  # preparing or idle: not a list of a running print
+        try:
+            with base.sync_session() as session:
+                job = self._started_job(session)
+                if job is None:
+                    return False
+                names = (job.subtask_name, public.subtask_name)
+                if all(names) and names[0] != names[1]:
+                    return True  # another print's list
+                ids = set(listed)
+                if live:
+                    now = time.monotonic()
+                    for key, (sent, _answered) in list(self._skips_sent.items()):
+                        if key[0] != job.id:
+                            continue
+                        if key[1] in ids or now - sent > SKIP_CONFIRM_S:
+                            del self._skips_sent[key]
+                        else:
+                            ids.add(key[1])
+                else:
+                    ids |= set(job.skipped_objects or ())
+                self._store_skipped(session, job, ids)
+                return True
+        except Exception:  # noqa: BLE001 -- must not stop the report's transition
+            log.exception("printerd: reading skipped objects failed for %s", self.printer_id)
+            return False
+
+    def _store_skipped(self, session, job: PrintJob, ids: set[int]) -> None:
+        if ids == set(job.skipped_objects or ()):
+            return
+        job.skipped_objects = sorted(ids) or None
+        session.commit()
+        _read_ids_later(session, job.file_id)
+        publish_print_job_event_sync(
+            self.settings.redis_url,
+            print_job_id=job.id,
+            printer_id=self.printer_id,
+            state=job.state.value,
+        )
 
     def _error_baseline(self, job, public: PrinterPublicState) -> int:
         """The printer's ``print_error`` when this job was sent (persisted, so it
@@ -1070,6 +1182,7 @@ class PrinterWorker:
             if new_state == PrintJobState.PRINTING and job.tray_snapshot is None:
                 job.tray_snapshot = {"start": _tray_pcts(public.trays)}
             if new_state in _TERMINAL:
+                self._drop_unanswered_skips(job)
                 with contextlib.suppress(Exception):
                     pause_eta.clear_points(self.redis, self.printer_id)
                 job.finished_at = now
@@ -1199,11 +1312,10 @@ class PrinterWorker:
                     "code": "dev_mode_off",
                     "message": str((reply or {}).get("reason", "")),
                 }
-            if command == "skip_objects" and str((reply or {}).get("result", "")).lower() not in (
-                "fail",
-                "failed",
-            ):
-                self._keep_skipped(clean["object_ids"])
+            if command == "skip_objects" and not _refused(reply):
+                # "" when there is no sequence_id to match a late answer on.
+                due = str(expected or "") if reply is None else None
+                self._keep_skipped(clean["object_ids"], due)
             if (post := self._kprofile_post(command, clean, reply)) is not None:
                 return post
             return {"ok": True}

@@ -119,6 +119,19 @@ async def _outs(
     sizes = await _size_totals(
         db, {g[0] for g in found}, {rows[0][1].base_key for rows in found.values()}
     )
+    everywhere = {}
+    if location_id is not None and found:
+        rows = await db.execute(
+            select(
+                HardwareStock.user_id, HardwareStock.hardware_id, func.sum(HardwareStock.quantity)
+            )
+            .where(
+                HardwareStock.user_id == _any({g[0] for g in found}),
+                HardwareStock.hardware_id == _any({g[1] for g in found}),
+            )
+            .group_by(HardwareStock.user_id, HardwareStock.hardware_id)
+        )
+        everywhere = {(user, hid): total for user, hid, total in rows}
     out = []
     for group in groups:
         if not (rows := found.get(group)):
@@ -136,13 +149,15 @@ async def _outs(
             )
             for row, _, source, place, _ in rows
         ]
+        total = sum((r[0].quantity for r in rows), Decimal(0))
         out.append(
             StockOut(
                 hardware=hardware.out(item),
                 base_key=item.base_key,
                 owner=OwnerRef(id=user.id, name=user.display_name or user.username),
                 can_edit=can_edit(user.id),
-                total=plain(sum((r[0].quantity for r in rows), Decimal(0))),
+                total=plain(total),
+                total_everywhere=plain(everywhere.get(group, total)),
                 size_total=plain(sizes[(user.id, item.base_key)]),
                 parts=parts,
             )
@@ -349,6 +364,34 @@ def _invalid(index: int, code: str, message: str) -> StockResult:
     return StockResult(index=index, status="invalid", error=StockError(code=code, message=message))
 
 
+async def _takes_from_nothing(db: AsyncSession, user_id: int, entry: StockEntryIn) -> bool:
+    """A removal from a part or maker the person has no row of, among the
+    entries that could add either."""
+    if entry.add is None or entry.add.quantize(_CENT) >= 0:
+        return False
+    if not (entry.spec or entry.brand or entry.part_number):
+        return False
+    stmt = (
+        select(HardwareStock.id)
+        .join(HardwareItem, HardwareItem.id == HardwareStock.hardware_id)
+        .outerjoin(HardwareSource, HardwareSource.id == HardwareStock.source_id)
+        .where(HardwareStock.user_id == user_id)
+    )
+    if entry.spec is None:
+        stmt = stmt.where(HardwareStock.hardware_id == entry.hardware_id)
+    else:
+        try:
+            stmt = stmt.where(HardwareItem.key == hardware.build(entry.spec)["key"])
+        except OpError:
+            return False  # adding it will say why
+    if entry.brand or entry.part_number:
+        key = hardware.maker_key(entry.brand, entry.part_number)
+        stmt = stmt.where(HardwareSource.maker_key == key)
+    else:
+        stmt = stmt.where(HardwareStock.source_id.is_(None))
+    return await db.scalar(stmt.limit(1)) is None
+
+
 async def save(
     db: AsyncSession,
     settings: Settings,
@@ -373,6 +416,11 @@ async def save(
     for index, entry in list(entries.items()):
         if entry.location_id is not None and entry.location_id not in places:
             results[index] = _invalid(index, "unknown_location", "no such location")
+            del entries[index]
+    # Refused before anything is added for it: what would be new has nothing to take.
+    for index, entry in list(entries.items()):
+        if await _takes_from_nothing(db, user_id, entry):
+            results[index] = _invalid(index, "below_zero", "only 0 are there")
             del entries[index]
     ids = await _add_specs(db, settings, user_id, entries, results, added_by_ai)
     ids |= {i: e.hardware_id for i, e in entries.items() if e.hardware_id is not None}

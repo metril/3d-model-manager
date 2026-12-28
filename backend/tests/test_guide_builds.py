@@ -11,7 +11,7 @@ import zipfile
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, func, select, text, update
 
 from app.api.events import _forward
 from app.config import get_settings
@@ -442,10 +442,10 @@ async def test_an_unreadable_file_is_given_up_on(env, tmp_path, monkeypatch, rds
     fid = await _unread_file(env, tmp_path, buf.getvalue())
     read_plate_parts(env.vid)
     row = await env.db.get(File, fid, populate_existing=True)
-    assert row.plate_parts_v == 1 and "ParseError" in row.plate_parts_error
+    assert row.plate_parts_v == file_parts.PLATE_PARTS_V and "ParseError" in row.plate_parts_error
     assert (await _get(env, url))["reading"] is False
     # a newer reader tries it again
-    monkeypatch.setattr(file_parts, "PLATE_PARTS_V", 2)
+    monkeypatch.setattr(file_parts, "PLATE_PARTS_V", file_parts.PLATE_PARTS_V + 1)
     assert (await _get(env, url))["reading"] is True
 
 
@@ -494,7 +494,7 @@ async def test_a_given_up_file_is_tried_again(env, tmp_path, monkeypatch, rds, a
     assert row.plate_parts_tries is None
     await _get(env, url)  # queues the reading
     await env.db.refresh(row)
-    assert row.plate_parts_v == 1
+    assert row.plate_parts_v == file_parts.PLATE_PARTS_V
 
 
 async def test_a_skip_during_the_print_is_left_out(env, tmp_path, rds):  # noqa: F811
@@ -520,6 +520,29 @@ async def test_a_skip_during_the_print_is_left_out(env, tmp_path, rds):  # noqa:
     await env.db.execute(delete(PrintArchive))
     await env.db.commit()
     assert _counts(await _get(env, url), "printing")["knob"] == 1
+
+
+async def test_a_file_read_before_ids_were_kept_gets_them(env, tmp_path, rds):  # noqa: F811
+    url, _ = await _setup(env)
+    path = tmp_path / "old.gcode.3mf"
+    with zipfile.ZipFile(path, "w") as zf:
+        zf.writestr(
+            "Metadata/slice_info.config",
+            '<config><plate><metadata key="index" value="1"/>'
+            '<object identify_id="11" name="knob.stl"/></plate></config>',
+        )
+    fid = await _unread_file(env, tmp_path, path.read_bytes())
+    read_plate_parts(env.vid)
+    rows = select(FilePart.id, FilePart.object_ids).where(FilePart.file_id == fid)
+    ((row_id, _),) = (await env.db.execute(rows)).all()
+    # as the first reader left it
+    await env.db.execute(update(FilePart).values(object_ids=None))
+    await env.db.execute(update(File).where(File.id == fid).values(plate_parts_v=1))
+    await env.db.commit()
+    assert (await _get(env, url))["reading"] is True
+    read_plate_parts(env.vid)
+    assert (await env.db.execute(rows)).all() == [(row_id, [11])]
+    assert (await _get(env, url))["reading"] is False
 
 
 async def test_skipped_objects_are_not_counted(env, tmp_path, rds):  # noqa: F811
@@ -653,4 +676,6 @@ async def test_a_slice_records_every_plate(env, tmp_path, db_session):
         (2, "frame", source),
         (2, None, None),
     ]
-    assert (await env.db.get(File, fid, populate_existing=True)).plate_parts_v == 1
+    assert (
+        await env.db.get(File, fid, populate_existing=True)
+    ).plate_parts_v == file_parts.PLATE_PARTS_V

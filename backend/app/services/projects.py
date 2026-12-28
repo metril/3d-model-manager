@@ -865,7 +865,7 @@ async def add_from_guide(
     position = await _next_position(db, project_id)
     added = updated = unchanged = 0
     for ref, values in wanted.items():
-        given = {k: values[k] for k in _HAND_EDITED}
+        given = {k: values[k] for k in (*_HAND_EDITED, "source_id")}
         item = have.get(ref)
         if item is None:
             db.add(
@@ -881,13 +881,14 @@ async def add_from_guide(
             )
             added += 1
             continue
-        changes = {
-            k: values[k] for k in ("name", "file_id", "quantity", "hardware_id", "source_id")
-        }
+        changes = {k: values[k] for k in ("name", "file_id", "quantity", "hardware_id")}
         before = item.guide_values or {}
         for key in _HAND_EDITED:
             if _stored(item, key) == before.get(key):
                 changes[key] = values[key]
+        # A maker chosen by hand stays, unless the guide now names another part.
+        if item.source_id == before.get("source_id") or item.hardware_id != values["hardware_id"]:
+            changes["source_id"] = values["source_id"]
         changes = {k: v for k, v in changes.items() if _stored(item, k) != v}
         for key, value in changes.items():
             setattr(item, key, value)

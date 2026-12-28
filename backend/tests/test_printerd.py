@@ -3,6 +3,7 @@ import logging
 import threading
 import time
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 import redis as redis_lib
@@ -1542,3 +1543,115 @@ def test_an_accepted_skip_is_kept_on_the_run(worker):
     adapter.reply = {"command": "skip_objects", "result": "fail"}
     w.handle_command("skip_objects", {"object_ids": [9]})
     assert kept() == [1, 3]
+
+
+def _kept(pid: int) -> list | None:
+    with base.sync_session() as s:
+        return s.scalar(
+            select(PrintJob.skipped_objects)
+            .where(PrintJob.printer_id == pid)
+            .order_by(PrintJob.id.desc())
+            .limit(1)
+        )
+
+
+def _status(state: str, **more) -> dict:
+    return {"gcode_state": state, "subtask_name": "x", **more}
+
+
+def test_the_printers_list_is_the_truth_and_silence_changes_nothing(worker, monkeypatch):
+    w, _adapter, pid, _c = worker
+    now = [1000.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0], time=time.time, sleep=time.sleep)
+    monkeypatch.setattr(printerd_module, "time", clock)  # printerd's clock only
+    # A run started outside the app, its first status already listing a skip
+    # made on the printer's screen.
+    w.handle_report(_status("RUNNING", s_obj=[7]))
+    assert _kept(pid) == [7]
+    w.handle_report(_status("RUNNING"))
+    assert _kept(pid) == [7]
+    # Ours counts at once and outlives a list that does not name it yet...
+    w.handle_command("skip_objects", {"object_ids": [3]})
+    w.handle_report(_status("RUNNING", s_obj=[7]))
+    assert _kept(pid) == [3, 7]
+    # ...but not one that comes long after.
+    now[0] += printerd_module.SKIP_CONFIRM_S + 1
+    w.handle_report(_status("RUNNING", s_obj=[7]))
+    assert _kept(pid) == [7]
+    w.handle_command("skip_objects", {"object_ids": [3]})
+    w.handle_report(_status("RUNNING", s_obj=[3, 7]))
+    w.handle_report(_status("FINISH", s_obj=[]))
+    assert _kept(pid) == [3, 7]
+
+
+def test_a_late_refusal_is_taken_back(worker):
+    w, _adapter, pid, _c = worker
+    w.handle_report(_status("RUNNING", s_obj=[1]))
+    w._keep_skipped([2], "77")
+    assert _kept(pid) == [1, 2]
+    w.handle_reply({"command": "skip_objects", "sequence_id": "77", "result": "fail"})
+    assert _kept(pid) == [1]
+
+
+def test_a_skip_never_answered_nor_listed_is_taken_back_at_the_end(worker):
+    w, adapter, pid, _c = worker
+    w.handle_report(_status("RUNNING", s_obj=[]))
+    w.handle_command("skip_objects", {"object_ids": [2]})  # no answer
+    adapter.reply = {"command": "skip_objects", "result": "success"}
+    w.handle_command("skip_objects", {"object_ids": [5]})
+    assert _kept(pid) == [2, 5]
+    w.handle_report(_status("FINISH"))
+    assert _kept(pid) == [5]
+
+
+def test_a_restart_mid_print_reaches_the_same_run(worker):
+    w, _adapter, pid, _c = worker
+    job_id = _seed_active_job(pid)
+    with base.sync_session() as s:
+        job = s.get(PrintJob, job_id)
+        job.state, job.started_at = PrintJobState.PRINTING, datetime.now(UTC)
+        s.commit()
+    w.handle_report({"gcode_state": "RUNNING", "subtask_name": "other", "s_obj": [9]})
+    assert _kept(pid) is None
+    w.handle_report({"gcode_state": "FINISH", "subtask_name": "w", "s_obj": [4]})
+    assert _state(job_id) == "finished"
+    assert _kept(pid) == [4]
+
+
+def test_an_earlier_prints_list_stays_off_a_new_run(worker):
+    w, _adapter, pid, _c = worker
+    w.handle_report(_status("RUNNING", s_obj=[5]))
+    w.handle_report(_status("FINISH"))
+    job_id = _seed_job_again(pid)
+    # The printer still shows the finished print, then prepares the reprint.
+    w.handle_report(_status("FINISH", s_obj=[5]))
+    w.handle_report(_status("PREPARE", s_obj=[5]))
+    w.handle_report(_status("RUNNING"))
+    assert _state(job_id) == "printing"
+    assert _kept(pid) is None
+
+
+def _seed_job_again(printer_id: int) -> int:
+    """A reprint queued from the app, not started yet."""
+    with base.sync_session() as s:
+        job = PrintJob(printer_id=printer_id, state=PrintJobState.STARTING, subtask_name="x")
+        s.add(job)
+        s.commit()
+        return job.id
+
+
+def test_a_skip_on_a_file_read_without_ids_asks_for_a_new_reading(worker, monkeypatch):
+    from app.tasks.slicing import read_plate_parts
+
+    w, _adapter, pid, _c = worker
+    asked: list = []
+    monkeypatch.setattr(read_plate_parts, "apply_async", lambda args: asked.append(args))
+    job_id = _seed_active_job(pid)
+    with base.sync_session() as s:
+        job = s.get(PrintJob, job_id)
+        job.state, job.started_at = PrintJobState.PRINTING, datetime.now(UTC)
+        file = s.get(File, job.file_id)
+        file.plate_parts_v, revision_id = 1, file.revision_id
+        s.commit()
+    w.handle_report({"gcode_state": "RUNNING", "s_obj": [3]})
+    assert asked == [[revision_id]]

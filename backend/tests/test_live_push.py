@@ -335,3 +335,22 @@ def test_no_polling_constructs_on_the_state_command_path():
     # the run loop no longer asks adapters for a status on a timer
     run = (APP / "printerd.py").read_text().split("def run(self)")[1].split("def stop(self)")[0]
     assert "request_full_status" not in run
+
+
+def test_a_skip_list_is_handed_over_only_with_the_message_that_carried_it(monkeypatch):
+    stub = StubPrinter()
+    monkeypatch.setattr(bambu, "_build_printer", lambda conn: stub)
+    a = BambuLanAdapter(CONN)
+    got: list[dict] = []
+    a.set_report_handler(got.append)
+    monkeypatch.setattr(a, "_snapshot", lambda: {"connected": True})
+
+    def push(**fields) -> None:
+        body = {"print": {"command": "push_status", **fields}}
+        a._tap_message(None, None, None, SimpleNamespace(topic="t", payload=json.dumps(body)))
+        a.request_full_status()
+
+    push(gcode_state="RUNNING", s_obj=[])  # as in the recorded full statuses
+    push(mc_percent=50)
+    push(s_obj=[458, 480])
+    assert [r.get("s_obj") for r in got] == [[], None, [458, 480]]

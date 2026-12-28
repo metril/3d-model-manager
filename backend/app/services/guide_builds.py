@@ -13,7 +13,7 @@ import math
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 
 import anyio
 from fastapi import HTTPException, status
@@ -542,7 +542,12 @@ async def _build(
     owned = await hardware_match.matching_ids(
         db, actor.user_id, [w for w in wanted if w[0] is not None]
     )
-    needs = [guides._exact(item.quantity) * copies for item in ctx.items]
+    # One rounding for need, suggestion and take: stock counts hundredths, a
+    # need rounds up to them once, after the copies.
+    needs = [
+        (guides._exact(item.quantity) * copies).quantize(Decimal("0.01"), rounding=ROUND_CEILING)
+        for item in ctx.items
+    ]
     found = [owned.get(w) or hardware_match.Found() for w in wanted]
     shares = hardware_match.allocate(list(zip(needs, found, strict=True)))
     for i, item in enumerate(ctx.items):

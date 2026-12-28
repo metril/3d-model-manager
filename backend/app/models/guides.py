@@ -167,7 +167,10 @@ class HardwareSource(Base):
     )
 
 
-HardwareItem.sources = relationship(HardwareSource, lazy="selectin", order_by=HardwareSource.id)
+# The database removes an entry's makers with it (ON DELETE CASCADE).
+HardwareItem.sources = relationship(
+    HardwareSource, lazy="selectin", order_by=HardwareSource.id, passive_deletes="all"
+)
 
 
 class HardwareStock(Base):
