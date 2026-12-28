@@ -81,21 +81,26 @@ export function CatalogueFilters({
     </div>
   );
   return (
-    <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
-      <SearchFilter value={q} onChange={setQ} />
-      <div className="flex w-full flex-col gap-1.5 @2xl:hidden">
-        <Label htmlFor="hardware-category">{t("guideEditor.spec.category")}</Label>
-        <KindSelect id="hardware-category" counted={kinds} value={kind} onChange={(v) => onSearch({ kind: v && kindKey(v), head: undefined })} />
+    <>
+      {/* What of this stays in view depends on the room: see `.hw-filters`. */}
+      <div className="hw-search">
+        <SearchFilter value={q} onChange={setQ} />
       </div>
-      {select("hardware-thread", t("guideEditor.spec.thread"), search.thread, offered(threads, search.thread), String, (thread) => onSearch({ thread }))}
-      {select("hardware-head", t("hardwarePage.headStyle"), search.head, offered(variants, search.head), (o) => t(`guideEditor.option.${o}`, o), (head) => onSearch({ head }))}
-      {length("hardware-from", t("hardwarePage.lengthFrom"), from, setFrom)}
-      {length("hardware-to", t("hardwarePage.lengthTo"), to, setTo)}
-      <label className="flex h-8 items-center gap-2 text-sm">
-        <Checkbox checked={!!search.mine} onCheckedChange={(v) => onSearch({ mine: v === true || undefined })} />
-        {t("hardwarePage.inMyStock")}
-      </label>
-    </div>
+      <div className="hw-rest flex flex-wrap items-end gap-x-3 gap-y-2">
+        <div className="flex w-full flex-col gap-1.5 @2xl:hidden">
+          <Label htmlFor="hardware-category">{t("guideEditor.spec.category")}</Label>
+          <KindSelect id="hardware-category" counted={kinds} value={kind} onChange={(v) => onSearch({ kind: v && kindKey(v), head: undefined })} />
+      </div>
+        {select("hardware-thread", t("guideEditor.spec.thread"), search.thread, offered(threads, search.thread), String, (thread) => onSearch({ thread }))}
+        {select("hardware-head", t("hardwarePage.headStyle"), search.head, offered(variants, search.head), (o) => t(`guideEditor.option.${o}`, o), (head) => onSearch({ head }))}
+        {length("hardware-from", t("hardwarePage.lengthFrom"), from, setFrom)}
+        {length("hardware-to", t("hardwarePage.lengthTo"), to, setTo)}
+        <label className="flex h-8 items-center gap-2 text-sm">
+          <Checkbox checked={!!search.mine} onCheckedChange={(v) => onSearch({ mine: v === true || undefined })} />
+          {t("hardwarePage.inMyStock")}
+        </label>
+      </div>
+    </>
   );
 }
 

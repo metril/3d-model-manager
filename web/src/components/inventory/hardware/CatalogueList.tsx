@@ -51,9 +51,13 @@ function useBelowFilters() {
     if (!node || !view?.ResizeObserver || !scroller) return;
     const observer = new view.ResizeObserver(() => {
       const padding = parseFloat(view.getComputedStyle(scroller).paddingTop) || 0;
-      const held = view.getComputedStyle(node).position === "sticky" ? node.offsetHeight : padding;
+      // The whole block where it is pinned, else the search alone.
+      const pinned = view.getComputedStyle(node).position === "sticky" ? node : search;
+      const held = pinned?.offsetHeight || padding;
       setStyle({ top: held - padding, maxHeight: scroller.clientHeight - held });
     });
+    const search = node.querySelector<HTMLElement>(".hw-search");
+    if (search) observer.observe(search);
     observer.observe(node);
     observer.observe(scroller);
     return () => observer.disconnect();
@@ -130,11 +134,11 @@ export function CatalogueList({
           </>
         )}
       </div>
-      {/* Stays in view while the list scrolls, where the window is tall enough for both. */}
-      <div ref={filtersRef} className="-mx-1 flex flex-col gap-2 bg-background px-1 py-2 [@media(min-height:40rem)]:sticky [@media(min-height:40rem)]:-top-6 [@media(min-height:40rem)]:z-10">
+      {/* Stays in view while the list scrolls: all of it where there is room, else the search alone. */}
+      <div ref={filtersRef} className="hw-filters">
         <CatalogueFilters search={search} onSearch={onSearch} threads={page?.threads ?? []} kinds={page?.kinds} />
         {/* One line of fixed height: what comes and goes moves nothing. */}
-        <div className="flex h-5 items-center justify-between gap-3 text-sm text-muted-foreground">
+        <div className="flex h-5 w-full items-center justify-between gap-3 text-sm text-muted-foreground">
           <p role="status" className="shrink-0">
             {total === undefined ? "" : t("hardwarePage.parts", { count: total })}
             {chosen && ticked !== undefined && (
