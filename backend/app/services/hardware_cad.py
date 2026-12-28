@@ -329,7 +329,7 @@ async def set_pose(
 
     def differs() -> bool:
         mesh = trimesh.load(path, force="mesh", process=False)
-        return cad.size_differs(mesh.vertices, shape, pose["unit"])
+        return cad.size_differs(mesh.vertices, shape, pose, hardware.known_sizes(row))
 
     pose["size_differs"] = await anyio.to_thread.run_sync(differs)
     holder.cad_pose = {**pose, "sure": True, "by": "person"}

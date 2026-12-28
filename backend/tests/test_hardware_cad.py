@@ -20,7 +20,7 @@ from app.config import get_settings
 from app.models.enums import BlobFormat, DerivativeStatus
 from app.models.library import Blob
 from app.pipeline import hardware_cad as cad
-from app.services import blob_sweep, hardware_shapes
+from app.services import blob_sweep, hardware_dimensions, hardware_shapes
 from app.tasks import assembly_views as task
 from app.tasks import base
 from tests import cad_parts
@@ -76,6 +76,85 @@ def test_pose_of_every_turn(tmp_path, name, suffix, unit):
         assert not pose["size_differs"], i
         if name != "insert":  # an insert looks much the same either way up
             assert pose["sure"], i
+
+
+FLIP = [[1, 0, 0], [0, -1, 0], [0, 0, -1]]
+TURNS = [np.eye(3).tolist(), FLIP]
+
+
+def fitted(tmp_path, solid, category, spec, turn, known=None):
+    """The pose of ``solid``, turned, and where it then is."""
+    shape = hardware_shapes.shape(category, {"category": category, **spec}).model_dump(mode="json")
+    path = cad_parts.export(solid, tmp_path / "a.step", turn, [3.0, -4.0, 5.0])
+    mesh = cad.convert_file(path, BlobFormat.STEP)
+    pose = cad.fit(mesh, shape, BlobFormat.STEP, known)
+    return pose, cad.posed(mesh.vertices, pose)
+
+
+def ring(inner, outer, height):
+    return cad_parts._turned([(inner, 0), (outer, 0), (outer, height), (inner, height)])
+
+
+def screw(shaft, length, head, height):
+    points = [(0, -length), (shaft, -length), (shaft, 0), (head, 0), (head, height), (0, height)]
+    return cad_parts._turned(points)
+
+
+TALL = {  # a file higher than the drawn shape: (solid, category, spec, z span)
+    "spring washer": (lambda: ring(6.1, 10.55, 5), "washer",
+                      {"thread": "M12", "style": "spring"}, (0, 5)),
+    "large washer": (lambda: ring(6.5, 18.5, 4), "washer",
+                     {"thread": "M12", "style": "large"}, (0, 4)),
+    "socket head": (lambda: screw(1.5, 8, 2.75, 3.6), "screw",
+                    {"head": "socket", "thread": "M3", "length": 8}, (-8, 3.6)),
+    "long pin": (lambda: screw(1.5, 9, 1.5, 2), "pin", {"diameter": 3, "length": 10}, (-11, 0)),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("turn", TURNS)
+@pytest.mark.parametrize("name", TALL)
+def test_the_seat_face_is_on_the_seat_whatever_the_height(tmp_path, name, turn):
+    solid, category, spec, span = TALL[name]
+    _, placed = fitted(tmp_path, solid(), category, spec, turn)
+    assert (placed[:, 2].min(), placed[:, 2].max()) == pytest.approx(span, abs=0.05)
+
+
+@pytest.mark.parametrize("turn", TURNS)
+def test_the_lead_end_of_an_insert_goes_in(tmp_path, turn):
+    # a narrow lead below, and the groove near the top, unlike the drawn one
+    solid = cad_parts._turned(
+        [(1.5, -5.7), (2.0, -5.7), (2.0, -4.6), (2.3, -4.6), (2.3, -2.4), (2.0, -2.4),
+         (2.0, -1.4), (2.3, -1.4), (2.3, 0), (1.5, 0)]
+    )  # fmt: skip
+    spec = {"thread": "M3", "length": 5.7, "outside_diameter": 4.6}
+    pose, placed = fitted(tmp_path, solid, "insert", spec, turn)
+    low = placed[placed[:, 2] < placed[:, 2].min() + 0.05]
+    assert np.hypot(*low[:, :2].T).max() == pytest.approx(2.0, abs=0.05)
+    assert pose["sure"]
+
+
+SAME_EITHER_WAY = {
+    "washer": (lambda: ring(1.6, 3.5, 0.5), "washer", {"thread": "M3", "style": "flat"}),
+    "pin": (lambda: ring(0, 5, 10), "pin", {"diameter": 10, "length": 10}),
+    "set screw": (lambda: ring(0, 4, 8), "screw", {"head": "set", "thread": "M8", "length": 8}),
+}
+
+
+@pytest.mark.parametrize("turn", TURNS)
+@pytest.mark.parametrize("name", SAME_EITHER_WAY)
+def test_either_way_up_the_same_is_sure(tmp_path, name, turn):
+    solid, category, spec = SAME_EITHER_WAY[name]
+    pose, _ = fitted(tmp_path, solid(), category, spec, turn)
+    assert pose["sure"] and not pose["size_differs"]
+
+
+@pytest.mark.parametrize("length, differs", [(12.7, False), (25.4, True)])
+def test_a_guessed_head_is_not_compared(tmp_path, length, differs):
+    spec = {"head": "socket", "thread": "1/4-20", "length": 12.7}
+    known = hardware_dimensions.known_sizes("screw", spec)
+    solid = screw(3.175, length, 4.7625, 6.35)  # ASME B18.3, narrower than the drawn
+    pose, _ = fitted(tmp_path, solid, "screw", spec, TURNS[1], known)
+    assert pose["size_differs"] is differs
 
 
 def test_without_a_size_it_stands_as_it_is(tmp_path):

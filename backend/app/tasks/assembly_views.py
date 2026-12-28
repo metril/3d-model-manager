@@ -474,12 +474,14 @@ def _convert_cad(settings: Settings, file_id: int) -> tuple[str, trimesh.Trimesh
     return blob_hash, mesh, fmt
 
 
-def _same_pose(old: dict, made: dict, mesh: trimesh.Trimesh, shape: dict | None) -> dict:
+def _same_pose(
+    old: dict, made: dict, mesh: trimesh.Trimesh, shape: dict | None, known: dict | None
+) -> dict:
     """``old`` on the new mesh; one of another size asks for a check."""
     was = np.ptp(old["box"], axis=0)
     if np.allclose(np.ptp(made["box"], axis=0), was, rtol=0.01, atol=1e-3):
         return old | made
-    differs = hardware_cad.size_differs(mesh.vertices, shape, old["unit"])
+    differs = hardware_cad.size_differs(mesh.vertices, shape, old, known)
     return old | made | {"sure": False, "size_differs": differs}
 
 
@@ -531,14 +533,14 @@ def convert_hardware_cad(hardware_id: int, file_id: int, blob_hash: str) -> None
         ready = holder.cad_state == "ready"
         if error is None:
             made = {"faces": len(mesh.faces), "box": mesh.bounds.tolist(), "blob": blob_hash}
-            shape = hardware.shape_dict(row)
+            shape, known = hardware.shape_dict(row), hardware.known_sizes(row)
             if drawn and ready:  # new bytes of the drawn file sit as the old ones did
-                pose = _same_pose(holder.cad_pose, made, mesh, shape)
+                pose = _same_pose(holder.cad_pose, made, mesh, shape, known)
             else:
-                pose = hardware_cad.fit(mesh, shape, fmt) | {"by": "auto"} | made
+                pose = hardware_cad.fit(mesh, shape, fmt, known) | {"by": "auto"} | made
                 pack = session.get(HardwarePackFile, file_id)
                 if pack is not None and pack.pose:  # the pack says how it sits
-                    differs = hardware_cad.size_differs(mesh.vertices, shape, pack.pose["unit"])
+                    differs = hardware_cad.size_differs(mesh.vertices, shape, pack.pose, known)
                     pose |= pack.pose | {"by": "pack", "sure": True, "size_differs": differs}
             if not drawn:  # and no older one still converting takes it back
                 _drop_choices(session, file)

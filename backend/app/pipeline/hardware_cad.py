@@ -136,16 +136,76 @@ def _profile(points: np.ndarray, low: float, high: float) -> np.ndarray:
     return out
 
 
-def size_differs(vertices: np.ndarray, shape: dict | None, unit: str) -> bool:
-    """More than 10 % off the entry's size in some direction."""
+def _across(points: np.ndarray) -> float:
+    """The diameter about the points' own middle."""
+    if not len(points):
+        return 0.0
+    centre = (points[:, :2].min(axis=0) + points[:, :2].max(axis=0)) / 2
+    return float(2 * np.linalg.norm(points[:, :2] - centre, axis=1).max())
+
+
+def size_differs(
+    vertices: np.ndarray, shape: dict | None, pose: dict, known: dict | None = None
+) -> bool:
+    """More than 10 % off the entry's size in some direction. ``known``: where the
+    drawn shape is a guess, the sizes that are not: of the posed file its
+    ``height``, its ``above`` and
+    ``depth`` below the seat and the ``shaft``'s diameter there."""
     if shape is None:
         return False
-    want = np.sort(hardware_mesh.build(shape).extents)
-    have = np.sort(np.ptp(vertices, axis=0)) * (INCH if unit == "inch" else 1.0)
+    if known is None:
+        want = np.sort(hardware_mesh.build(shape).extents)
+        have = np.sort(np.ptp(vertices, axis=0)) * (INCH if pose["unit"] == "inch" else 1.0)
+    else:
+        placed = posed(vertices, pose)
+        z = placed[:, 2]
+        measured = {
+            "height": lambda: np.ptp(z),
+            "above": lambda: z.max(),
+            "depth": lambda: -z.min(),
+            "shaft": lambda: _across(placed[z < 0.2 * z.min()]),
+        }
+        want = np.array(list(known.values()), dtype=float)
+        have = np.array([measured[name]() for name in known], dtype=float)
     return bool((np.abs(have - want) > 0.1 * np.maximum(want, 1e-6)).any())
 
 
-def fit(mesh: trimesh.Trimesh, shape: dict | None, fmt: BlobFormat) -> dict:
+def _shoulder(solid: np.ndarray, faces: np.ndarray) -> float | None:
+    """The height of the largest flat face looking down, above the lower end:
+    the underside of a head, or of a standoff's body over its stud."""
+    a, b, c = (solid[faces[:, i]] for i in range(3))
+    normal = np.cross(b - a, c - a)
+    area = np.linalg.norm(normal, axis=1)
+    z = (a[:, 2] + b[:, 2] + c[:, 2]) / 3
+    low, height = solid[:, 2].min(), np.ptp(solid[:, 2])
+    down = (normal[:, 2] < -0.99 * area) & (z > low + 0.02 * height) & (area > 0)
+    if not down.any():
+        return None
+    _, label = np.unique(np.round(z[down] / (0.005 * height)), return_inverse=True)
+    most = label.reshape(-1) == np.bincount(label.reshape(-1), area[down]).argmax()
+    return float(np.average(z[down][most], weights=area[down][most]))
+
+
+def _seated(solid: np.ndarray, faces: np.ndarray, low: float, high: float) -> float:
+    """How far to move the file along z so that its seat face is on the seat. The
+    drawn shape says which face that is, whatever the file's own height."""
+    if low > -1e-6:  # all above: stands on it
+        return low - float(solid[:, 2].min())
+    if high > 1e-6 and (shoulder := _shoulder(solid, faces)) is not None:
+        return -shoulder
+    return high - float(solid[:, 2].max())  # all below, or no face to go by
+
+
+def _narrow(points: np.ndarray) -> int:
+    """1 when the lower end is the narrower one, -1 the upper, 0 when alike."""
+    profile = _profile(points, points[:, 2].min(), points[:, 2].max())
+    for low, high in ((profile[0], profile[-1]), (profile[:6].mean(), profile[-6:].mean())):
+        if abs(low - high) > 0.03 * profile.max():
+            return 1 if low < high else -1
+    return 0
+
+
+def fit(mesh: trimesh.Trimesh, shape: dict | None, fmt: BlobFormat, known=None) -> dict:
     """``{unit, rotation, seat, sure, size_differs}``. Without a shape to
     compare with, the file stands as it is, on its seat."""
     if shape is None:
@@ -171,6 +231,8 @@ def fit(mesh: trimesh.Trimesh, shape: dict | None, fmt: BlobFormat) -> dict:
             solid = corners * scale @ turn.T
             seat = centre - (solid.min(axis=0) + solid.max(axis=0)) / 2
             solid = solid + seat
+            seat[2] += (shift := _seated(solid, mesh.faces, low[2], high[2]))
+            solid[:, 2] += shift
             placed = points * scale @ turn.T + seat
             box = float((np.abs(np.ptp(solid, axis=0) - want) / want).max())
             seen = _profile(np.vstack([placed, solid]), low[2], high[2])
@@ -178,21 +240,46 @@ def fit(mesh: trimesh.Trimesh, shape: dict | None, fmt: BlobFormat) -> dict:
             near = float(tree.query(placed)[0].mean()) / want.max()
             score = min(box, 3.0) + float(width) + near
             found.append((score, box, unit, turn, seat, placed))
-    score, box, unit, turn, seat, placed = min(found, key=lambda f: f[0])
-    own = cKDTree(placed)
+    best = min(found, key=lambda f: f[0])
+    # denser than the samples, so that the same pose reads as the same
+    dense = np.asarray(trimesh.sample.sample_surface(mesh, 8 * _SAMPLES, seed=1)[0])
+
+    def apart(f) -> float:
+        """How far ``f`` puts the piece from where ``best`` does."""
+        scale = INCH if best[2] == "inch" else 1.0
+        own = cKDTree(dense * scale @ best[3].T + best[4])
+        return float(own.query(f[5])[0].mean()) / want.max()
+
+    def flipped(f) -> bool:
+        return f[2] == best[2] and float(f[3][2] @ best[3][2]) < -0.5
+
+    # A drawn lead end goes in: it chooses between two ends otherwise alike.
+    lead = _narrow(np.vstack([goal, target.vertices]))
+    told, unknown = False, False
+    if lead:
+        near = [f for f in found if flipped(f) and f[0] - best[0] < 0.05]
+        ends = _narrow(best[5])
+        if near and ends == -lead:
+            best, told = min(near, key=lambda f: f[0]), True
+        elif near and ends == lead:
+            told = True
+        elif near:
+            unknown = apart(min(near, key=lambda f: f[0])) > 0.01
+    score, box, unit, turn, seat, placed = best
 
     def other(f) -> bool:
         """A different pose, not one that puts the piece the same way."""
-        if f[2] != unit:
-            return True
-        return float(own.query(f[5])[0].mean()) > 0.03 * want.max()
+        if told and flipped(f):
+            return False
+        return f[2] != unit or apart(f) > 0.03
 
-    rivals = [f[0] for f in found if other(f)]
-    alike = bool(rivals) and min(rivals) - score < 0.02
-    return {
+    # nearest first: the dense tree is asked only about close scores
+    alike = unknown or any(other(f) for f in found if f[0] - score < 0.02)
+    out = {
         "unit": unit,
         "rotation": [round(float(v), 7) + 0.0 for v in Rotation.from_matrix(turn).as_quat()],
         "seat": [round(float(v), 4) + 0.0 for v in seat],
         "sure": bool(box <= 0.15 and not alike),
-        "size_differs": size_differs(corners, shape, unit),
     }
+    out["size_differs"] = size_differs(corners, shape, out, known)
+    return out

@@ -446,3 +446,25 @@ def estimated(category: str, spec: dict[str, Any], standard: str | None = None) 
     if category == "rivet":
         return "head"
     return None
+
+
+def known_sizes(category: str, spec: dict[str, Any], standard: str | None = None) -> dict | None:
+    """``None`` when the drawn shape's outer sizes are a standard's or the part's
+    own. Else what of them is stated, for ``pipeline.hardware_cad.size_differs``."""
+    said = estimated(category, spec, standard) or ""
+    if category == "screw" and "head" in said.split(" and "):
+        d = shapes.diameter(spec["thread"])
+        if spec["head"] in ("countersunk", "set"):
+            return {"height": spec["length"]}
+        if spec["head"] == "shoulder":
+            return {"depth": spec["shoulder_length"] + spec["length"]}
+        return {"depth": spec["length"]} | ({"shaft": d} if d else {})
+    if category == "rivet":
+        return {"depth": spec["length"], "shaft": spec["diameter"]}
+    if category == "standoff":
+        if spec["ends"] == "female_female":
+            return {"height": spec["length"]}
+        return {"above": spec["length"]}
+    if category in ("nut", "washer") and said:
+        return {}  # only the thread is stated, which no outer size is
+    return None
