@@ -19,18 +19,32 @@ export function LazyContent({ children, className }: { children: ReactNode; clas
     const view = element.ownerDocument.defaultView!;
     // The element's own window: a popped-out panel has another.
     if (!view.IntersectionObserver) return;
-    const observer = new view.IntersectionObserver(
-      (entries) => {
-        const visible = entries[entries.length - 1].isIntersecting;
-        // Focus stays where the keyboard left it.
-        if (!visible && element.contains(element.ownerDocument.activeElement)) return;
-        if (!visible && element.childElementCount) element.style.minHeight = `${element.offsetHeight}px`;
-        setNear(visible);
-      },
-      { root: scroller(element), rootMargin: "100% 0px" },
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
+    let observer: IntersectionObserver | undefined;
+    const watch = () => {
+      observer = new view.IntersectionObserver(
+        (entries) => {
+          const visible = entries[entries.length - 1].isIntersecting;
+          // Focus stays where the keyboard left it.
+          if (!visible && element.contains(element.ownerDocument.activeElement)) return;
+          if (!visible && element.childElementCount) element.style.minHeight = `${element.offsetHeight}px`;
+          setNear(visible);
+        },
+        { root: scroller(element), rootMargin: "100% 0px" },
+      );
+      observer.observe(element);
+    };
+    // A dock panel renders before it is in the page, where its scroller can't
+    // be told. The first size comes once it is.
+    const attached = new view.ResizeObserver(() => {
+      if (!element.isConnected) return;
+      attached.disconnect();
+      watch();
+    });
+    attached.observe(element);
+    return () => {
+      attached.disconnect();
+      observer?.disconnect();
+    };
   }, []);
 
   useEffect(() => {

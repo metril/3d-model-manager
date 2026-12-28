@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { TriangleAlertIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -6,26 +6,50 @@ import type { FileOut, GuideOutline, GuideStep } from "@/api/types";
 import { MARKDOWN_CLASSNAME, renderMarkdown } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
 import { GuidePhoto } from "@/components/guide/GuidePhoto";
+import type { GuidePlayback } from "@/components/viewer/guide/playback";
 
 /** Header and rows of the step's parts share it. */
 const COLUMNS = "grid grid-cols-[minmax(0,1fr)_4rem] gap-2";
+
+/** Follows playback by itself: only the rows it leaves and enters render. */
+function ActionButton({
+  playback,
+  id,
+  className,
+  children,
+}: {
+  playback: GuidePlayback;
+  id: string;
+  className: string;
+  children: ReactNode;
+}) {
+  const current = useSyncExternalStore(playback.subscribe, () => playback.getSnapshot().actionId === id);
+  return (
+    <button
+      type="button"
+      aria-current={current ? "step" : undefined}
+      onClick={() => playback.show(id)}
+      className={cn(className, "outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50", current && "bg-muted")}
+    >
+      {children}
+    </button>
+  );
+}
 
 /** One step: warnings, text, actions, what it needs, photos. */
 export function StepDetails({
   guide,
   step,
   files,
-  actionId,
-  onAction,
+  playback,
   large = false,
 }: {
   guide: Pick<GuideOutline, "parts" | "items">;
   step: GuideStep;
   /** The version's files, for the photos. */
   files: FileOut[];
-  actionId?: string | null;
-  /** Absent: there is nothing to play them on. */
-  onAction?: (id: string) => void;
+  /** Absent: there is nothing to play the actions on. */
+  playback?: GuidePlayback;
   /** Touch-sized action rows (the full page). */
   large?: boolean;
 }) {
@@ -80,19 +104,10 @@ export function StepDetails({
             );
             return (
               <li key={action.id}>
-                {onAction ? (
-                  <button
-                    type="button"
-                    aria-current={action.id === actionId ? "step" : undefined}
-                    onClick={() => onAction(action.id)}
-                    className={cn(
-                      actionClass,
-                      "outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring/50",
-                      action.id === actionId && "bg-muted",
-                    )}
-                  >
+                {playback ? (
+                  <ActionButton playback={playback} id={action.id} className={actionClass}>
                     {body}
-                  </button>
+                  </ActionButton>
                 ) : (
                   <div className={actionClass}>{body}</div>
                 )}

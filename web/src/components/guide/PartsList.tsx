@@ -25,7 +25,7 @@ export function PartsList({ guide, onStep }: { guide: GuideOutline; onStep: (ste
   const { components, playback } = useGuideState();
   const progress = useGuideProgress(guide.revision_id);
   const tick = useGuideTick(guide.revision_id);
-  const { selected } = useSyncExternalStore(playback.subscribe, playback.getSnapshot);
+  const selected = useSyncExternalStore(playback.subscribe, () => playback.getSnapshot().selected);
   const [pickedId, setPickedId] = useState<string | null>(null);
   const matches = guide.parts.filter((p) => partComponents(p, components).some((id) => selected.includes(id)));
   // Keeps the chosen row when two parts share a component, and shows one
