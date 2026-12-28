@@ -11,7 +11,7 @@ export interface DrawnHardware {
   /** Items that look the same share it: one geometry, one draw call. */
   key: string;
   shape: HardwareShape | null;
-  cad: { url: string; pose: HardwareCadPose } | null;
+  cad: { url: string; pose: HardwareCadPose; length: number | null } | null;
   /** Threaded: turns while driven in. */
   spins: boolean;
 }
@@ -37,7 +37,7 @@ export function drawnHardware(item: ItemLike): DrawnHardware | null {
   // The named maker's own file, as the server's pictures pick it.
   const own = item.source_id != null ? item.source?.cad : null;
   const file = own && own.state !== "failed" ? own : hardware.cad;
-  const cad = file?.state === "ready" && file.mesh_url && file.pose ? { url: file.mesh_url, pose: file.pose } : null;
+  const cad = file?.state === "ready" && file.mesh_url && file.pose ? { url: file.mesh_url, pose: file.pose, length: file.length } : null;
   const shape = hardware.shape ?? null;
   if (!shape && !cad) return null;
   const spins = THREADED.has(hardware.category);
@@ -80,7 +80,8 @@ const SLIDE_MM = 15;
 /** Without a path a piece slides in along its axis. */
 export function slidePath(axis: GuideVector, drawn: DrawnHardware): GuideVector[] {
   const { from, to } = reach(drawn);
-  const length = drawn.shape?.length ?? to - from;
+  // What is drawn, as the server's pictures measure it.
+  const length = drawn.cad?.length ?? drawn.shape?.length ?? to - from;
   const far = Math.max(1.5 * length, SLIDE_MM);
   return [[axis[0] * far, axis[1] * far, axis[2] * far], [0, 0, 0]];
 }

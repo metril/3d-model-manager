@@ -122,3 +122,19 @@ it("turns a thread the right-hand way as it goes in, and not at rest", () => {
   const kit = drawnKit([item("s", "screw"), item("n", "nut"), item("i", "insert"), item("w", "washer"), item("m", "magnet"), item("p", "pin")]);
   expect([...kit.values()].map((h) => h.spins)).toEqual([true, true, false, false, false, false]);
 });
+
+describe("how far a place slides in", () => {
+  const cad = (length: number) => ({ state: "ready", mesh_url: "/m.glb", pose: { unit: "mm", rotation: [0, 0, 0, 1], seat: [0, 0, 0] }, length });
+  const from = (hardware: object) => {
+    const kit = drawnKit([{ id: "x", hardware: hardware as HardwareOut }]);
+    const [shown] = withSlides([action("a", [place("p", "x", 1)])], kit);
+    return shown!.action.places![0]!.path![0]![2];
+  };
+
+  it("is 1.5 x the length of what is drawn, as in the server's pictures", () => {
+    expect(from({ cad: cad(40) })).toBe(60);
+    expect(from({ cad: cad(20), shape: shape(2) })).toBe(30);
+    expect(from({ cad: cad(4) })).toBe(15);
+    expect(from({ shape: shape(2) })).toBe(15);
+  });
+});

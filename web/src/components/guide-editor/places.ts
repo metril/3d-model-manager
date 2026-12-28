@@ -1,7 +1,7 @@
 /** Pure edits of an action's places (bought parts in 3D), and which holes they
  * can go into. */
 import type { AssemblyHole, GuideAction, GuidePlace, GuideStep, GuideVector } from "@/api/types";
-import { newId, updateAction, type Draft } from "./draft";
+import { newId, updateAction, withoutPlaces, type Draft } from "./draft";
 
 export interface Seat {
   at: GuideVector;
@@ -66,13 +66,9 @@ export function updatePlace(action: GuideAction, id: string, change: Partial<Gui
   return { ...action, places: (action.places ?? []).map((p) => (p.id === id ? { ...p, ...change } : p)) };
 }
 
-/** Also what moves it. */
+/** Also what moves it, in this and later steps. */
 export function removePlace(draft: Draft, step: GuideStep, actionId: string, id: string): Draft {
-  const gone = updateAction(draft, step, actionId, (a) => ({ ...a, places: (a.places ?? []).filter((p) => p.id !== id) }));
-  const content = gone.steps[step.id];
-  if (!content?.actions.some((a) => a.moves.some((m) => m.component === id))) return gone;
-  const actions = content.actions.map((a) => ({ ...a, moves: a.moves.filter((m) => m.component !== id) }));
-  return { ...gone, steps: { ...gone.steps, [step.id]: { ...content, actions } } };
+  return withoutPlaces(updateAction(draft, step, actionId, (a) => a), [id]);
 }
 
 /** Pieces of an item placed in the step. */

@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { Label } from "@/components/ui/label";
+import { shapeGeometry } from "@/components/viewer/guide/hardwareGeometry";
 import { nativeSelectClass } from "@/components/ui/native-select";
 import { failure, makerName } from "@/lib/hardware";
 import { cn } from "@/lib/utils";
@@ -20,25 +21,14 @@ import { DIRECTIONS, flipped, millimetres, pointUp, seatFor, turned, upOf } from
 
 /** The part's own shape, seen through, and the surface it sits on. Only its far
  * faces are drawn: near ones would lie on the file's and flicker through it. */
-function Ghost({ shape }: { shape: HardwareShape }) {
+export function Ghost({ shape }: { shape: HardwareShape }) {
   const radius = Math.max(1, ...shape.solids.flatMap((s) => (s.kind === "box" ? [s.size[0] / 2, s.size[1] / 2] : s.profile.map(([r]) => r))));
-  const material = <meshStandardMaterial color="#2563eb" transparent opacity={0.3} depthWrite={false} side={THREE.BackSide} />;
   return (
     <group>
-      {shape.solids.map((solid, i) =>
-        solid.kind === "box" ? (
-          <mesh key={i} position={[0, 0, solid.z]}>
-            <boxGeometry args={solid.size} />
-            {material}
-          </mesh>
-        ) : (
-          // Lathes turn about y; the part's axis is z.
-          <mesh key={i} rotation={[Math.PI / 2, 0, 0]}>
-            <latheGeometry args={[solid.profile.map(([r, z]) => new THREE.Vector2(r, z)), solid.sides]} />
-            {material}
-          </mesh>
-        ),
-      )}
+      {/* The guide's own mesh, so corners point the same way. */}
+      <mesh geometry={shapeGeometry(shape)!}>
+        <meshStandardMaterial color="#2563eb" transparent opacity={0.3} depthWrite={false} side={THREE.BackSide} />
+      </mesh>
       <mesh>
         <ringGeometry args={[radius * 1.05, radius * 1.5, 48]} />
         <meshBasicMaterial color="#8b9099" transparent opacity={0.35} side={THREE.DoubleSide} />

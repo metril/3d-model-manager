@@ -1,5 +1,5 @@
 /** A catalogue entry, its makers and its files. */
-import { lazy, Suspense, useState, type RefObject } from "react";
+import { lazy, Suspense, useRef, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
@@ -22,6 +22,8 @@ const CadDialog = lazy(() => import("./CadDialog").then((m) => ({ default: m.Cad
 
 type Open = { kind: "source"; source: HardwareSource | null } | { kind: "entry" } | { kind: "cad"; sourceId: number | null } | null;
 
+const nameOf = (el: Element) => el.getAttribute("aria-label") ?? el.textContent;
+
 export function EntrySheet({
   id,
   onClose,
@@ -38,6 +40,12 @@ export function EntrySheet({
   const query = useHardwareEntry(id);
   const hardware = id === null ? null : (query.data ?? null);
   const [open, setOpen] = useState<Open>(null);
+  /** The button that opened a form, by name: the sheet's are new ones after it. */
+  const from = useRef<string | null>(null);
+  const show = (form: Open) => {
+    from.current = document.activeElement && nameOf(document.activeElement);
+    setOpen(form);
+  };
   const uploads = useUploads();
   const [removing, setRemoving] = useState<HardwareSource | "entry" | null>(null);
   const deleteSource = useDeleteSource(id ?? 0);
@@ -52,6 +60,14 @@ export function EntrySheet({
         <SheetContent
           side="right"
           className="w-full sm:max-w-lg"
+          onOpenAutoFocus={(event) => {
+            const sheet = event.currentTarget as HTMLElement;
+            const back = from.current && [...sheet.querySelectorAll("button")].find((b) => nameOf(b) === from.current);
+            from.current = null;
+            if (!back) return;
+            event.preventDefault();
+            back.focus();
+          }}
           onCloseAutoFocus={(event) => {
             // Not while only stepping aside for a form.
             if (id !== null || !opener.current?.isConnected) return;
@@ -76,7 +92,7 @@ export function EntrySheet({
                 <div className="flex items-center justify-between gap-2 pb-2">
                   <h3 className="font-semibold">{t("hardwarePage.makers")}</h3>
                   {can("inventory:write") && (
-                    <Button type="button" variant="outline" size="sm" onClick={() => setOpen({ kind: "source", source: null })}>
+                    <Button type="button" variant="outline" size="sm" onClick={() => show({ kind: "source", source: null })}>
                       {t("hardwarePage.addMaker")}
                     </Button>
                   )}
@@ -104,7 +120,7 @@ export function EntrySheet({
                           </div>
                           {own && (
                             <>
-                              <Button type="button" variant="ghost" size="sm" aria-label={t("hardwarePage.editNamed", { name })} onClick={() => setOpen({ kind: "source", source: s })}>
+                              <Button type="button" variant="ghost" size="sm" aria-label={t("hardwarePage.editNamed", { name })} onClick={() => show({ kind: "source", source: s })}>
                                 {t("common.edit")}
                               </Button>
                               <Button type="button" variant="ghost" size="sm" aria-label={t("hardwarePage.removeNamed", { name })} onClick={() => setRemoving(s)}>
@@ -118,10 +134,10 @@ export function EntrySheet({
                   </ul>
                 )}
               </section>
-              <HardwareFiles hardware={hardware} uploads={uploads} onView={(sourceId) => setOpen({ kind: "cad", sourceId })} />
+              <HardwareFiles hardware={hardware} uploads={uploads} onView={(sourceId) => show({ kind: "cad", sourceId })} />
               {hardware.can_edit && can("inventory:write") ? (
                 <div className="flex gap-2">
-                  <Button type="button" variant="outline" className="flex-1" onClick={() => setOpen({ kind: "entry" })}>
+                  <Button type="button" variant="outline" className="flex-1" onClick={() => show({ kind: "entry" })}>
                     {t("hardwarePage.editEntry")}
                   </Button>
                   <Button type="button" variant="destructive" className="flex-1" onClick={() => setRemoving("entry")}>

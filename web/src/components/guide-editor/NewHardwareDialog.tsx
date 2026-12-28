@@ -22,6 +22,8 @@ const OPTIONS = {
   ends: ["male_female", "female_female"],
   shape: ["disc", "block"],
 };
+/** What the form has no field for: kept as it was. All else is as typed. */
+const UNASKED = ["finish", "drive", "self_tapping", "grade"];
 /** Form keys that are `head` or `style` in the spec. */
 const SPEC_NAME: Record<string, string> = { nut: "style", washer: "style", insert: "style", rivet: "head" };
 
@@ -249,8 +251,10 @@ export function NewHardwareDialog({
         if (missing || halfSize) return t("guideEditor.sizesNeeded");
         try {
           if (editing) {
-            // What the form has no field for (finish, drive, grade) stays.
-            const kept = values.category === editing.category ? { ...editing.spec, material: null } : {};
+            const kept =
+              values.category === editing.category
+                ? Object.fromEntries(Object.entries(editing.spec).filter(([key]) => UNASKED.includes(key)))
+                : {};
             await update.mutateAsync({
               id: editing.id,
               spec: { ...kept, ...toSpec(values) } as HardwareSpec,
