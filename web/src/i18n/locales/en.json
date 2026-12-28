@@ -6333,7 +6333,24 @@
       "adds": "Adds {{what}}",
       "moves": "Moves {{what}}",
       "view": "View {{what}}",
-      "ownView": "Default view"
+      "ownView": "Default view",
+      "field": {
+        "name": "Name",
+        "title": "Title",
+        "text": "Text",
+        "quantity": "Quantity",
+        "ref": "File",
+        "material": "Material",
+        "color": "Color",
+        "print_notes": "Print notes",
+        "hardware_id": "Catalogue item",
+        "details": "Details",
+        "unit": "Unit",
+        "unit_cost": "Unit cost",
+        "url": "Link",
+        "notes": "Notes",
+        "used_for": "Used for"
+      }
     },
     "problem": {
       "sectionTitle": "A section has no title.",
@@ -6358,7 +6375,14 @@
       "leaveDeleted": "Leave deleted",
       "deleteIt": "Delete it"
     },
-    "more": "More"
+    "more": "More",
+    "movedVersion": "A new version was uploaded. Your changes go to it.",
+    "noGuideTitle": "The new version has no guide",
+    "noGuideBody": "Create its guide from your draft?",
+    "createIt": "Create guide",
+    "goneTitle": "Files missing in this version",
+    "goneBody": "These are not in the current version: {{list}}",
+    "saveWithout": "Remove them and save"
   },
   "guideComments": {
     "title": "Comments",

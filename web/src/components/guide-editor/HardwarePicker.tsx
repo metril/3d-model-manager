@@ -1,6 +1,6 @@
 /** "Add" that opens a catalogue search, with a new-entry form and a custom
  * item underneath. */
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { PlusIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -40,10 +40,15 @@ export function HardwarePicker({
     setSeen(first);
     setSelected(first);
   }
+  const trigger = useRef<HTMLButtonElement>(null);
   const pick = (fn: () => void) => () => {
     setOpen(false);
+    // Where a dialog that `fn` opens gives the focus back to.
+    trigger.current?.focus();
     fn();
   };
+  // Else cmdk takes Enter from these buttons and picks the highlighted entry.
+  const own = (event: KeyboardEvent) => event.key === "Enter" && event.stopPropagation();
 
   return (
     <>
@@ -55,7 +60,7 @@ export function HardwarePicker({
         }}
       >
         <PopoverTrigger asChild>
-          <Button type="button" variant="outline">
+          <Button ref={trigger} type="button" variant="outline">
             <PlusIcon />
             {label ?? t("common.add")}
           </Button>
@@ -86,11 +91,11 @@ export function HardwarePicker({
             </CommandList>
             <CommandSeparator alwaysRender />
             <div className="p-1">
-              <Button type="button" variant="ghost" className="w-full justify-start" onClick={pick(() => setCreating(true))}>
+              <Button type="button" variant="ghost" className="w-full justify-start" onClick={pick(() => setCreating(true))} onKeyDown={own}>
                 <PlusIcon />
                 {t("guideEditor.newEntry")}
               </Button>
-              <Button type="button" variant="ghost" className="w-full justify-start" onClick={pick(onCustom)}>
+              <Button type="button" variant="ghost" className="w-full justify-start" onClick={pick(onCustom)} onKeyDown={own}>
                 <PlusIcon />
                 {t("guideEditor.customItem")}
               </Button>

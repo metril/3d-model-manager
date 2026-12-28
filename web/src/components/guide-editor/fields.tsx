@@ -104,21 +104,24 @@ export function EditDialog({
   fields: Field[] | ((values: Record<string, string>) => Field[]);
   initial: Record<string, string>;
   submitLabel?: string;
-  onSubmit: (values: Record<string, string>) => string | void | Promise<string | void>;
+  /** `touched`: the fields changed since the form opened. */
+  onSubmit: (values: Record<string, string>, touched: ReadonlySet<string>) => string | void | Promise<string | void>;
   onClose: () => void;
   busy?: boolean;
 }) {
   const { t } = useTranslation();
   const [values, setValues] = useState(initial);
+  const [opened] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const shown = typeof fields === "function" ? fields(values) : fields;
-  const dirty = Object.keys(values).some((k) => values[k] !== initial[k]);
+  const touched = new Set(Object.keys(values).filter((k) => values[k] !== opened[k]));
+  const dirty = touched.size > 0;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     // Portalled, but React still bubbles it to any form around the trigger.
     event.stopPropagation();
-    const refused = await onSubmit(values);
+    const refused = await onSubmit(values, touched);
     if (refused) setError(refused);
     else onClose();
   }

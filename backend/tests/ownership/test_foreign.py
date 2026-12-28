@@ -4,9 +4,10 @@ existed may change; some are refused outright."""
 from __future__ import annotations
 
 import pytest
+from sqlalchemy import func, select, update
 
 from app.models.enums import BlobFormat, BlobKind
-from app.models.library import PrintBatch
+from app.models.library import Model, PrintBatch, Revision
 from tests.ownership import rules
 from tests.ownership.test_owned import (  # noqa: F401  (fixtures)
     _cloud,
@@ -37,8 +38,6 @@ async def gcode(people, seed_file):  # noqa: F811
     """A sliced file in the owner's model."""
     w, _ = people
     m = await w.model()
-    from app.models.library import Model, Revision
-
     return await seed_file(
         await w.db.get(Model, m["id"]),
         await w.db.get(Revision, m["rid"]),
@@ -221,6 +220,44 @@ async def _tick(w, f):
 @case("DELETE", "/api/revisions/{revision_id}/guide/progress")
 async def _start_over(w, f):
     return await _guided(w), {}
+
+
+async def _stepped(w) -> tuple[int, str]:
+    """The owner's version with a guide of one step: ``(version, step id)``."""
+    rid = (await w.model())["rid"]
+    step = {"id": "s1", "title": "One"}
+    doc = {"sections": [{"id": "a", "title": "A", "steps": [step]}]}
+    url = f"/api/revisions/{rid}/guide"
+    await w.ok(await w.api.put(url, json=doc, headers={"If-None-Match": "*"}))
+    return rid, step["id"]
+
+
+@case("POST", "/api/revisions/{revision_id}/guide/comments")
+async def _remark(w, f):
+    rid, step = await _stepped(w)
+    return f"/api/revisions/{rid}/guide/comments", {"json": {"body": "b", "step_id": step}}
+
+
+@pytest.mark.parametrize(
+    "broken,status,code",
+    [("version", 404, "not_found"), ("step", 422, "unknown_step"), ("trashed", 404, "not_found")],
+)
+async def test_foreign_remark_refused(people, db_session, broken, status, code):  # noqa: F811
+    w, clients = people
+    rid, step = await _stepped(w)
+    if broken == "version":
+        rid = 2**31 - 1
+    if broken == "step":
+        step = "s-of-another-guide"
+    if broken == "trashed":
+        model = await w.db.scalar(select(Revision.model_id).where(Revision.id == rid))
+        await w.db.execute(update(Model).where(Model.id == model).values(deleted_at=func.now()))
+        await w.db.commit()
+    before = await _snapshot(db_session)
+    url = f"/api/revisions/{rid}/guide/comments"
+    r = await clients["intruder"].post(url, json={"body": "b", "step_id": step})
+    assert (r.status_code, r.json()["code"]) == (status, code), r.text
+    _unchanged(before, await _snapshot(db_session))
 
 
 def test_every_foreign_route_has_a_case():

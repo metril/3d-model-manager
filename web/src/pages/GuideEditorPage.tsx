@@ -1,6 +1,6 @@
 /** The assembly guide editor: the guide's outline, the steps being looked at,
  * and a draft of what was changed, saved as operations. */
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { Link, getRouteApi, useBlocker } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2Icon, PlayIcon, TriangleAlertIcon } from "lucide-react";
@@ -21,7 +21,7 @@ import {
   useGuideWarnings,
   usePatchGuide,
 } from "@/api/guides";
-import { useModel } from "@/api/library";
+import { modelQueryOptions, useModel } from "@/api/library";
 import type {
   GuideMotionAction,
   GuideOutline,
@@ -32,9 +32,19 @@ import type {
   ModelDetail,
 } from "@/api/types";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { applyCount, countWarnings, draftProblems, type Count, type Where } from "@/components/guide-editor/checks";
+import {
+  applyCount,
+  countWarnings,
+  draftProblems,
+  goneFiles,
+  withoutGone,
+  type Count,
+  type Gone,
+  type Where,
+} from "@/components/guide-editor/checks";
 import { EditorContext, type EditorValue } from "@/components/guide-editor/context";
 import {
+  EMPTY_DRAFT,
   fromOutline,
   historyReducer,
   itemName,
@@ -44,12 +54,14 @@ import {
   summaries,
   viewOf,
   type Draft,
+  type DraftSection,
+  type ListKey,
 } from "@/components/guide-editor/draft";
 import { EditorStage } from "@/components/guide-editor/EditorStage";
 import { Inspector } from "@/components/guide-editor/Inspector";
 import { NotesTab } from "@/components/guide-editor/NotesTab";
 import { PartsTab } from "@/components/guide-editor/PartsTab";
-import { guideRows, stepRows, type DiffRow, type Names } from "@/components/guide-editor/conflictDiff";
+import { entryRows, guideRows, stepRows, type DiffRow, type Names } from "@/components/guide-editor/conflictDiff";
 import {
   applied,
   buildOps,
@@ -118,12 +130,20 @@ export function GuideEditorPage() {
 
   return (
     <ViewerStateProvider key={model.id} model={model} glbable={glbable}>
-      <Editor key={model.id} model={model} revision={revisionId} outline={outline} />
+      <Editor
+        key={model.id}
+        model={model}
+        revision={revisionId}
+        outline={outline}
+        onRevision={(revision) => setHeld({ model: model.id, revision })}
+      />
     </ViewerStateProvider>
   );
 }
 
-const baseOf = (outline: GuideOutline | null): Base => ({ outline, draft: fromOutline(outline) });
+/** The guide the draft stands on, and the version it belongs to. */
+type At = Base & { revision: number };
+const baseOf = (revision: number, outline: GuideOutline | null): At => ({ revision, outline, draft: fromOutline(outline) });
 
 /** Each draft is carried over once, so the same one stays the same. */
 function memo(map: (draft: Draft) => Draft) {
@@ -140,8 +160,11 @@ const contentOf = ({ section: _section, version: _version, ...step }: GuideStepF
 interface Clash {
   /** What differs, by conflict id. */
   rows: Record<string, DiffRow[]>;
-  from: Base;
+  from: At;
+  /** The version the save goes to. */
+  to: number;
   theirs: GuideOutline | null;
+  changed?: ReadonlySet<string>;
   list: Conflict[];
   choices: Record<string, Choice>;
 }
@@ -152,22 +175,35 @@ const STEPS_PER_REQUEST = 20;
 type Tab = "steps" | "parts" | "notes";
 type Pane = "list" | "actions" | "extras";
 
-function Editor({ model, revision, outline }: { model: ModelDetail; revision: number; outline: GuideOutline | null }) {
+function Editor({
+  model,
+  revision,
+  outline,
+  onRevision,
+}: {
+  model: ModelDetail;
+  revision: number;
+  outline: GuideOutline | null;
+  onRevision: (revision: number) => void;
+}) {
   const { t } = useTranslation();
   useDocumentTitle(`${model.name} · ${t("guideEditor.chip")}`);
   const navigate = routeApi.useNavigate();
   const queryClient = useQueryClient();
   const { assembly, playback } = useViewerState();
-  // The draft belongs to the version it was opened on.
-  const [revisionId] = useState(revision);
-  const [base, setBase] = useState(() => baseOf(outline));
+  // The draft belongs to the version it was opened on, until a save finds a newer one.
+  const [base, setBase] = useState(() => baseOf(revision, outline));
+  const revisionId = base.revision;
   const [history, dispatch] = useReducer(historyReducer, base.draft, newHistory);
   const draft = history.present;
   const dirty = draft !== base.draft;
   const patch = usePatchGuide(revisionId);
   const [saving, setSaving] = useState(false);
   const [clash, setClash] = useState<Clash | null>(null);
-
+  /** A new version without a guide, to be made from the draft. */
+  const [unwritten, setUnwritten] = useState<number | null>(null);
+  /** Files the draft names that the version lacks. */
+  const [gone, setGone] = useState<Gone[] | null>(null);
   const saved = useAssembly(revisionId);
   const components = useMemo(() => saved.data?.components ?? [], [saved.data]);
   const files = useMemo(() => model.current_revision?.files ?? [], [model]);
@@ -175,13 +211,53 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
     (change: (draft: Draft) => Draft, merge?: string) => dispatch({ type: "edit", change, merge }),
     [],
   );
+  const latest = useRef({ base, draft });
+  useLayoutEffect(() => {
+    latest.current = { base, draft };
+  });
+
+  /** The content of steps the draft never opened. */
+  const readSteps = useCallback(async (from: At, ids: string[]) => {
+    const out: GuideStepFull[] = [];
+    for (let i = 0; i < ids.length; i += STEPS_PER_REQUEST) {
+      const some = ids.slice(i, i + STEPS_PER_REQUEST).map(encodeURIComponent).join(",");
+      const page = await api.get<GuideStepsPage>(`/revisions/${from.revision}/guide/steps?ids=${some}`);
+      if (page.version !== from.outline?.version) throw new ApiError(412, "stale");
+      out.push(...page.steps);
+    }
+    return out;
+  }, []);
+  const cachedStep = useCallback(
+    (from: At, id: string) =>
+      queryClient.getQueryData<GuideStepFull>(stepKey(from.revision, id, summaries(from.outline).get(id)?.version)),
+    [queryClient],
+  );
+  const editStep = useCallback<EditorValue["editStep"]>(
+    async (id, change) => {
+      for (;;) {
+        const { base: from, draft } = latest.current;
+        let content: GuideStep | undefined = draft.steps[id];
+        if (!content) {
+          if (!summaries(from.outline).has(id)) return;
+          const full = cachedStep(from, id) ?? (await readSteps(from, [id]))[0];
+          if (latest.current.base !== from) continue;
+          if (!full) return;
+          content = contentOf(full);
+        }
+        const step = content;
+        return edit((d) => change(d, d.steps[id] ?? step));
+      }
+    },
+    [edit, cachedStep, readSteps],
+  );
+
   const known = useMemo(() => summaries(base.outline), [base]);
   const view = useMemo(() => viewOf(draft, known), [draft, known]);
-  const value: EditorValue = { model, revisionId, files, components, draft, view, edit };
+  const value: EditorValue = { model, revisionId, files, components, draft, view, edit, editStep };
 
   // Someone else's save replaces an untouched draft.
-  if (!dirty && !saving && outline && outline.version > (base.outline?.version ?? 0)) {
-    const next = baseOf(outline);
+  if (!dirty && !saving && outline && outline.revision_id === revisionId && outline.version > (base.outline?.version ?? 0)) {
+    const next = baseOf(revisionId, outline);
     setBase(next);
     dispatch({ type: "carry", map: memo((d) => carryOver(d, base, next)) });
   }
@@ -342,27 +418,21 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
     setPane(where.action ? "actions" : where.step ? "extras" : "list");
   }
 
-  function adopt(next: Base, map: (draft: Draft) => Draft) {
+  function adopt(next: At, map: (draft: Draft) => Draft) {
+    queryClient.setQueryData(outlineKey(next.revision), next.outline);
     setBase(next);
     dispatch({ type: "carry", map });
-    queryClient.setQueryData(outlineKey(revisionId), next.outline);
+    if (next.revision !== revision) onRevision(next.revision);
   }
 
-  /** The content of steps the draft never opened. */
-  async function readSteps(from: Base, ids: string[]) {
-    const out: GuideStepFull[] = [];
-    for (let i = 0; i < ids.length; i += STEPS_PER_REQUEST) {
-      const some = ids.slice(i, i + STEPS_PER_REQUEST).map(encodeURIComponent).join(",");
-      const page = await api.get<GuideStepsPage>(`/revisions/${revisionId}/guide/steps?ids=${some}`);
-      if (page.version !== from.outline?.version) throw new ApiError(412, "stale");
-      out.push(...page.steps);
+  async function write(from: At, sent: Draft) {
+    const now = queryClient.getQueryData(modelQueryOptions(model.slug).queryKey) ?? model;
+    if (now.current_revision?.id === from.revision) {
+      const lacking = goneFiles(from.outline, sent, now.current_revision.files);
+      if (lacking.length) return setGone(lacking);
     }
-    return out;
-  }
-
-  async function write(from: Base, sent: Draft) {
     const old = summaries(from.outline);
-    const cached = (id: string) => queryClient.getQueryData<GuideStepFull>(stepKey(revisionId, id, old.get(id)?.version));
+    const cached = (id: string) => cachedStep(from, id);
     const rewrite = stepsToRewrite(from.draft, sent, from.outline);
     // What the save replaces or deletes, so that it can still be undone.
     const replaced = [
@@ -380,9 +450,10 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
     if (!operations.length) return adopt(from, (d) => (d === sent ? from.draft : d));
     const out = await patch.mutateAsync({
       patch: { operations, accept_changed: sent.accept_changed },
-      version: from.over ?? from.outline?.version ?? emptiedGuideVersion(revisionId) ?? 0,
+      version: from.over ?? from.outline?.version ?? emptiedGuideVersion(from.revision) ?? 0,
+      revision: from.revision,
     });
-    const next = baseOf(applied(from.outline, sent, out, true));
+    const next = baseOf(from.revision, applied(from.outline, sent, out, true));
     // What was written is what the server holds: nothing to read again.
     const written = new Map<string, GuideStep>();
     for (const { id, section, version } of out.steps) {
@@ -391,7 +462,7 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
       const content = step ? stepIn(sent, step) : moved && contentOf(moved);
       if (!content) continue;
       written.set(id, content);
-      queryClient.setQueryData(stepKey(revisionId, id, version), { ...content, section, version });
+      queryClient.setQueryData(stepKey(from.revision, id, version), { ...content, section, version });
     }
     setMoves((m) => {
       const all = new Map(m.all);
@@ -405,8 +476,8 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
   }
 
   /** Both versions of everything to choose between. */
-  async function conflictRows(from: Base, sent: Draft, theirs: GuideOutline | null, list: Conflict[]) {
-    const next = baseOf(theirs);
+  async function conflictRows(from: At, sent: Draft, theirs: GuideOutline | null, to: number, list: Conflict[]) {
+    const next = baseOf(to, theirs);
     if (!from.outline && theirs) {
       const sides = (d: Draft, title: (id: string) => string) => ({
         sections: d.sections.map((s) => s.title),
@@ -420,9 +491,15 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
       const mine = sides(sent, (id) => sent.steps[id]?.title ?? "");
       return { "": guideRows(mine, sides(next.draft, (id) => titles.get(id)?.title ?? ""), t) };
     }
-    const changed = list.filter((c) => c.theirs === "edited").map((c) => c.id);
+    const entry = (id: string) => {
+      const [key, own] = id.split("\n") as [ListKey | "sections", string];
+      const find = (d: Draft) => (d[key] as { id: string }[]).find((x) => x.id === own);
+      const bare = (x: ReturnType<typeof find>) =>
+        key === "sections" && x ? { id: own, title: (x as DraftSection).title } : x;
+      return entryRows(bare(find(from.draft))!, bare(find(sent)), bare(find(next.draft)), t);
+    };
+    const changed = list.filter((c) => c.theirs === "edited" && !c.id.includes("\n")).map((c) => c.id);
     const read = new Map((await readSteps(next, changed)).map((s) => [s.id, contentOf(s)]));
-    const old = summaries(from.outline);
     const namesOf = (d: Draft): Names => ({
       part: (id) => d.parts.find((p) => p.id === id)?.name ?? id,
       item: (id) => {
@@ -434,14 +511,15 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
     const names = { mine: namesOf(sent), theirs: namesOf(next.draft) };
     return Object.fromEntries(
       list.map((c) => {
+        if (c.id.includes("\n")) return [c.id, entry(c.id)];
         const mine = c.mine === "deleted" ? null : stepIn(sent, sent.steps[c.id]);
-        const base = queryClient.getQueryData<GuideStepFull>(stepKey(revisionId, c.id, old.get(c.id)?.version));
+        const base = cachedStep(from, c.id);
         return [c.id, stepRows(mine, read.get(c.id) ?? null, base && contentOf(base), names, t)];
       }),
     );
   }
 
-  async function submit(start = base, sending = draft) {
+  async function submit(start: At = latest.current.base, sending = latest.current.draft) {
     const bad = draftProblems(sending)[0];
     if (bad) {
       toast.error(t(`guideEditor.problem.${bad.code}`));
@@ -456,12 +534,16 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
         try {
           return await write(from, sent);
         } catch (error) {
+          // A newer model version was uploaded: the draft goes onto its guide.
+          if (error instanceof ApiError && error.code === "not_current") return await toCurrent(from, error);
           if (!(error instanceof ApiError && error.status === 412) || tries >= 2) throw error;
-          const theirs = await fetchGuideOutline(revisionId);
+          const theirs = await fetchGuideOutline(from.revision);
+          // With what was typed meanwhile.
+          sent = latest.current.draft;
           const list = conflicts(from.outline, sent, theirs);
-          if (list.length) return setClash({ from, theirs, list, choices: {}, rows: await conflictRows(from, sent, theirs, list) });
-          // None of my steps changed there: theirs is taken and mine saved again.
-          const next = baseOf(theirs);
+          if (list.length) return await ask({ from, to: from.revision, theirs }, sent, list);
+          // Nothing of mine changed there: theirs is taken and mine saved again.
+          const next = baseOf(from.revision, theirs);
           const before = from;
           const map = memo((d) => carryOver(d, before, next));
           sent = map(sent);
@@ -470,23 +552,134 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
         }
       }
     } catch (error) {
-      toast.error(error instanceof ApiError ? error.detail : t("guideEditor.saveFailed"));
+      failed(error);
     } finally {
       setSaving(false);
     }
   }
 
-  function resolve({ from, theirs, choices }: Clash) {
+  const failed = (error: unknown) =>
+    void toast.error(error instanceof ApiError ? error.detail : t("guideEditor.saveFailed"));
+
+  async function ask(
+    at: Pick<Clash, "from" | "to" | "theirs" | "changed">,
+    sent: Draft,
+    list: Conflict[],
+    choices: Clash["choices"] = {},
+  ) {
+    setClash({ ...at, list, choices, rows: await conflictRows(at.from, sent, at.theirs, at.to, list) });
+  }
+
+  /** Of the steps mine touches, those whose content differs in `theirs`, a
+   * guide of another version. Every other counts as changed. */
+  async function changedSteps(from: At, sent: Draft, next: At) {
+    const was = summaries(from.outline);
+    const now = summaries(next.outline);
+    const changed = new Set(was.keys());
+    const { deleted } = stepChanges(from.draft.sections, sent.sections);
+    const touched = [...Object.keys(sent.steps), ...deleted].filter((id) => was.has(id) && now.has(id));
+    const unread = touched.filter((id) => !cachedStep(from, id));
+    // The old version's guide may itself have moved on: then nothing to compare.
+    const old = await readSteps(from, unread).catch(() => []);
+    const before = new Map(old.map((s) => [s.id, s]));
+    for (const theirs of await readSteps(next, touched)) {
+      const mine = before.get(theirs.id) ?? cachedStep(from, theirs.id);
+      if (mine && JSON.stringify(contentOf(mine)) === JSON.stringify(contentOf(theirs))) changed.delete(theirs.id);
+    }
+    return changed;
+  }
+
+  async function currentVersion() {
+    const fresh = await queryClient.fetchQuery({ ...modelQueryOptions(model.slug), staleTime: 0 });
+    return fresh.current_revision?.id;
+  }
+
+  async function toCurrent(from: At, refused: ApiError): Promise<void> {
+    const to = await currentVersion();
+    if (to === undefined || to === from.revision) throw refused;
+    const theirs = await fetchGuideOutline(to);
+    if (!theirs) return setUnwritten(to);
+    const sent = latest.current.draft;
+    const next = baseOf(to, theirs);
+    const changed = from.outline ? await changedSteps(from, sent, next) : undefined;
+    const list = conflicts(from.outline, sent, theirs, changed);
+    if (list.length) return ask({ from, to, theirs, changed }, sent, list);
+    const map = memo((d) => carryOver(d, from, next, {}, changed));
+    const carried = map(latest.current.draft);
+    adopt(next, map);
+    toast.message(t("guideEditor.movedVersion"));
+    await write(next, carried);
+  }
+
+  /** The new version's guide, written from the whole draft. */
+  async function create(to: number) {
+    setUnwritten(null);
+    setSaving(true);
+    try {
+      const { base: from, draft: sent } = latest.current;
+      const drafts = [sent, ...history.past, ...history.future];
+      const ids = [...new Set(drafts.flatMap((d) => d.sections.flatMap((s) => s.steps.filter((id) => !d.steps[id]))))];
+      const content = new Map<string, GuideStep>(ids.flatMap((id) => {
+        const full = cachedStep(from, id);
+        return full ? [[id, contentOf(full)] as const] : [];
+      }));
+      // As the old version has them now.
+      const unread = ids.filter((id) => !content.has(id) && summaries(from.outline).has(id));
+      for (let i = 0; i < unread.length; i += STEPS_PER_REQUEST) {
+        const some = unread.slice(i, i + STEPS_PER_REQUEST).map(encodeURIComponent).join(",");
+        const page = await api.get<GuideStepsPage>(`/revisions/${from.revision}/guide/steps?ids=${some}`);
+        for (const step of page.steps) content.set(step.id, contentOf(step));
+      }
+      if (sent.sections.some((s) => s.steps.some((id) => !sent.steps[id] && !content.has(id)))) {
+        throw new ApiError(412, t("guideEditor.saveFailed"));
+      }
+      /** A draft that holds every step it lists. */
+      const map = memo((d) => {
+        const steps: Draft["steps"] = {};
+        const sections = d.sections.map((section) => ({
+          ...section,
+          steps: section.steps.filter((id) => {
+            const step = d.steps[id] ?? content.get(id);
+            if (step) steps[id] = step;
+            return !!step;
+          }),
+        }));
+        return { ...d, sections, steps, reserved: new Set<string>(), accept_changed: undefined };
+      });
+      const next: At = { revision: to, outline: null, draft: EMPTY_DRAFT };
+      const full = map(latest.current.draft);
+      adopt(next, map);
+      await write(next, full);
+    } catch (error) {
+      failed(error);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function saveWithout(lacking: Gone[]) {
+    const map = (d: Draft) => withoutGone(d, lacking);
+    const carried = map(latest.current.draft);
+    edit(map);
+    void submit(latest.current.base, carried);
+  }
+
+  async function resolve(clash: Clash) {
+    const { from, to, theirs, changed, choices } = clash;
     setClash(null);
+    const current = latest.current.draft;
+    const next = baseOf(to, theirs);
     // Two first guides: mine in place of theirs, or theirs as it is.
     if (!from.outline && theirs) {
-      if (choices[""] === "mine") return void submit({ outline: null, draft: from.draft, over: theirs.version }, draft);
-      const next = baseOf(theirs);
+      if (choices[""] === "mine")
+        return void submit({ revision: to, outline: null, draft: from.draft, over: theirs.version }, current);
       return adopt(next, () => next.draft);
     }
-    const next = baseOf(theirs);
-    const map = memo((d) => carryOver(d, from, next, choices));
-    const carried = map(draft);
+    // Something added since the question: ask that too.
+    const list = conflicts(from.outline, current, theirs, changed);
+    if (list.some((c) => !choices[c.id])) return void ask(clash, current, list, choices).catch(failed);
+    const map = memo((d) => carryOver(d, from, next, choices, changed));
+    const carried = map(current);
     adopt(next, map);
     void submit(next, carried);
   }
@@ -660,9 +853,27 @@ function Editor({ model, revision, outline }: { model: ModelDetail; revision: nu
           clash={clash}
           onChoose={(id, choice) => setClash({ ...clash, choices: { ...clash.choices, [id]: choice } })}
           onClose={() => setClash(null)}
-          onSave={() => resolve(clash)}
+          onSave={() => void resolve(clash)}
         />
       )}
+      <ConfirmDialog
+        open={unwritten !== null}
+        onOpenChange={(o) => !o && setUnwritten(null)}
+        title={t("guideEditor.noGuideTitle")}
+        description={t("guideEditor.noGuideBody")}
+        confirmLabel={t("guideEditor.createIt")}
+        cancelLabel={t("formDialog.keepEditing")}
+        onConfirm={() => void create(unwritten!)}
+      />
+      <ConfirmDialog
+        open={gone !== null}
+        onOpenChange={(o) => !o && setGone(null)}
+        title={t("guideEditor.goneTitle")}
+        description={t("guideEditor.goneBody", { list: (gone ?? []).map((g) => `${g.name} (${g.path})`).join(", ") })}
+        confirmLabel={t("guideEditor.saveWithout")}
+        cancelLabel={t("formDialog.keepEditing")}
+        onConfirm={() => saveWithout(gone!)}
+      />
     </EditorContext.Provider>
   );
 }
