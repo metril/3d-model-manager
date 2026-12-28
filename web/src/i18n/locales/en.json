@@ -6392,7 +6392,8 @@
     "saveWithout": "Remove them and save",
     "anyMaker": "Any",
     "makerOf": "Maker of {{name}}",
-    "anotherMaker": "Add for another maker"
+    "anotherMaker": "Add for another maker",
+    "addMaker": "Add maker..."
   },
   "guideComments": {
     "title": "Comments",

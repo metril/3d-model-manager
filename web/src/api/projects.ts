@@ -3,7 +3,7 @@ import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/r
 
 import { api } from "@/api/client";
 import { appendTagParams, type TagMode } from "@/api/tags";
-import type { GuideProjectCounts, HardwareSource, TagRef, Unpriced } from "@/api/types";
+import type { GuideProjectCounts, HardwareHave, HardwareSource, TagRef, Unpriced } from "@/api/types";
 
 export type ProjectStatus = "planning" | "active" | "on_hold" | "completed" | "archived";
 export const PROJECT_STATUSES: ProjectStatus[] = ["planning", "active", "on_hold", "completed", "archived"];
@@ -31,8 +31,12 @@ export interface ProjectItem {
   /** Purchased: the catalogue entry it is, and the maker if only that one. */
   hardware_id: number | null;
   source: HardwareSource | null;
-  /** The owner's stock kept for this line; `null`: no catalogue entry. */
-  in_stock: number | null;
+  /** All of the owner's stock that fits, by maker and material. */
+  have: HardwareHave[];
+  /** Sum of `have`; `null`: no catalogue entry. */
+  have_total: number | null;
+  /** This line's share of it, so no part counts twice in a project. */
+  assigned: number | null;
   /** Purchased lines only. */
   to_buy: number | null;
 }

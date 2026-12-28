@@ -2,7 +2,7 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "@/api/client";
-import type { HardwareCategory, HardwareOut, HardwareSourceIn, HardwareSpec } from "@/api/types";
+import type { HardwareCategory, HardwareOut, HardwareSource, HardwareSourceIn, HardwareSpec } from "@/api/types";
 
 export interface HardwareEntryIn {
   spec: HardwareSpec;
@@ -79,7 +79,9 @@ export const useDeleteHardware = () => useCatalogueMutation((id: number) => api.
 
 export const useSaveSource = (hardwareId: number) =>
   useCatalogueMutation(({ id, ...body }: HardwareSourceIn & { id?: number }) =>
-    id ? api.patch(`/hardware/${hardwareId}/sources/${id}`, body) : api.post(`/hardware/${hardwareId}/sources`, body),
+    id
+      ? api.patch<HardwareSource>(`/hardware/${hardwareId}/sources/${id}`, body)
+      : api.post<HardwareSource>(`/hardware/${hardwareId}/sources`, body),
   );
 
 export const useDeleteSource = (hardwareId: number) =>

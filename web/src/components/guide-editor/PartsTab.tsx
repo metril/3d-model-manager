@@ -23,6 +23,8 @@ import {
 } from "./draft";
 import { EditDialog, NumberInput, type Field } from "./fields";
 import { MakerSelect } from "@/components/inventory/hardware/MakerSelect";
+import { SourceDialog } from "@/components/inventory/hardware/SourceDialog";
+import { useAuth } from "@/api/auth";
 import { HardwarePicker } from "./HardwarePicker";
 import { itemFor, orNull } from "./items";
 
@@ -40,6 +42,8 @@ export function PartsTab({ warnings, focus }: { warnings: Count[]; focus: string
   const { t } = useTranslation();
   const { draft, edit, components, files, view } = useEditor();
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const [naming, setNaming] = useState<DraftItem | null>(null);
+  const { can } = useAuth();
   const [removing, setRemoving] = useState<{ kind: "part" | "item"; id: string; name: string; steps: string[] } | null>(null);
   const order = new Map(view.steps.map((s, i) => [s.id, i + 1]));
   const numbers = (ids: string[]) => ids.map((id) => order.get(id)).join(", ");
@@ -96,6 +100,10 @@ export function PartsTab({ warnings, focus }: { warnings: Count[]; focus: string
 
   /** The same part listed once more, for a maker no line of it names. */
   const another = (item: DraftItem) => {
+    // With no maker there is no Maker control: this is where the first is named.
+    if (item.hardware && !item.hardware.sources.length) {
+      return can("inventory:write") ? [{ id: "maker", label: t("guideEditor.addMaker"), onSelect: () => setNaming(item) }] : [];
+    }
     const taken = new Set(draft.items.filter((i) => i.hardware_id === item.hardware_id).map((i) => i.source_id ?? null));
     const source = item.hardware?.sources.find((s) => !taken.has(s.id));
     if (!source) return [];
@@ -301,6 +309,22 @@ export function PartsTab({ warnings, focus }: { warnings: Count[]; focus: string
           cancelLabel={t("common.cancel")}
           destructive
           onConfirm={() => edit((d) => removeEntry(d, `${removing.kind}s`, removing.id))}
+        />
+      )}
+
+      {naming?.hardware && (
+        <SourceDialog
+          hardwareId={naming.hardware.id}
+          source={null}
+          onClose={() => setNaming(null)}
+          onSaved={(source) =>
+            edit((d) => {
+              const item = d.items.find((i) => i.id === naming.id);
+              if (!item?.hardware) return d;
+              const hardware = { ...item.hardware, sources: [...item.hardware.sources.filter((s) => s.id !== source.id), source] };
+              return upsert(d, "items", { ...item, hardware, source, source_id: source.id });
+            })
+          }
         />
       )}
 
