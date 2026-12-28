@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useSyncExternalStore } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
@@ -12,6 +12,7 @@ import { StepBody } from "@/components/guide/StepBody";
 import { StepTick } from "@/components/guide/StepTick";
 import { useGuideState } from "@/components/model-detail/dock/viewerState";
 import { Button } from "@/components/ui/button";
+import type { GuidePlayback } from "@/components/viewer/guide/playback";
 
 export function AssemblyGuideCard({ model }: { model: ModelDetail }) {
   const { t } = useTranslation();
@@ -37,11 +38,9 @@ const NO_FILES: FileOut[] = [];
 
 function Steps({ guide, files }: { guide: GuideOutline; files: FileOut[] }) {
   const { hasAssembly, playback } = useGuideState();
-  const { actionId } = useSyncExternalStore(playback.subscribe, playback.getSnapshot);
   const progress = useGuideProgress(guide.revision_id);
   const { mutate } = useGuideTick(guide.revision_id);
   const done = useMemo(() => new Set(progress.data?.step), [progress.data]);
-  const onAction = useMemo(() => (hasAssembly ? (id: string) => playback.show(id) : undefined), [hasAssembly, playback]);
   const onTick = useCallback((id: string, done: boolean) => mutate({ kind: "step", id, done }), [mutate]);
   const nextIds = useMemo(() => {
     const ids = guide.sections.flatMap((s) => s.steps.map((step) => step.id));
@@ -61,8 +60,7 @@ function Steps({ guide, files }: { guide: GuideOutline; files: FileOut[] }) {
               step={step}
               nextId={nextIds.get(step.id)}
               files={files}
-              actionId={actionId !== null && step.actions.includes(actionId) ? actionId : null}
-              onAction={onAction}
+              playback={hasAssembly ? playback : undefined}
               done={done.has(step.id)}
               disabled={!progress.data}
               onTick={onTick}
@@ -80,8 +78,7 @@ const StepRow = memo(function StepRow({
   step,
   nextId,
   files,
-  actionId,
-  onAction,
+  playback,
   done,
   disabled,
   onTick,
@@ -90,8 +87,7 @@ const StepRow = memo(function StepRow({
   step: GuideStepSummary;
   nextId?: string;
   files: FileOut[];
-  actionId: string | null;
-  onAction?: (id: string) => void;
+  playback?: GuidePlayback;
   done: boolean;
   disabled: boolean;
   onTick: (id: string, done: boolean) => void;
@@ -111,8 +107,7 @@ const StepRow = memo(function StepRow({
           nextId={nextId}
           guide={guide}
           files={files}
-          actionId={actionId}
-          onAction={onAction}
+          playback={playback}
         />
       </LazyContent>
     </div>

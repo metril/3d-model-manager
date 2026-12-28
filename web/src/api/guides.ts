@@ -1,5 +1,5 @@
 /** A version's assembly guide (one document per version). */
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import {
   useInfiniteQuery,
   useMutation,
@@ -7,6 +7,7 @@ import {
   useQuery,
   useQueryClient,
   type QueryClient,
+  type UseQueryResult,
 } from "@tanstack/react-query";
 
 import { api, ApiError } from "@/api/client";
@@ -221,7 +222,7 @@ async function send(guides: Map<number, Asked>, revisionId: number) {
 
 /** Full steps by id, cached by step and by the version that last changed it.
  * An id the outline lacks is skipped. */
-export function useGuideSteps(revisionId: number, ids: (string | undefined)[]) {
+export function useGuideSteps(revisionId: number | undefined, ids: (string | undefined)[]) {
   const queryClient = useQueryClient();
   const outline = useGuideOutline(revisionId).data;
   const wanted = useMemo(() => {
@@ -230,25 +231,30 @@ export function useGuideSteps(revisionId: number, ids: (string | undefined)[]) {
   }, [outline, ids]);
   return useQueries({
     queries: wanted.map(([id, version]) => ({
-      queryKey: stepKey(revisionId, id, version),
+      queryKey: stepKey(revisionId!, id, version),
       queryFn: async () => {
-        const answer = await askForStep(queryClient, revisionId, id);
-        if (answer.version !== outline!.version) outlineIsStale(queryClient, revisionId);
+        const answer = await askForStep(queryClient, revisionId!, id);
+        if (answer.version !== outline!.version) outlineIsStale(queryClient, revisionId!);
         if (!answer.step) throw new Error("guide_changed");
         // Already newer than the outline: kept for when that catches up.
         if (answer.step.version !== version)
-          queryClient.setQueryData(stepKey(revisionId, id, answer.step.version), answer.step);
+          queryClient.setQueryData(stepKey(revisionId!, id, answer.step.version), answer.step);
         return answer.step;
       },
       staleTime: Infinity,
       retry: false,
     })),
-    combine: (results) => ({
-      steps: new Map(results.flatMap((r) => (r.data ? [[r.data.id, r.data] as const] : []))),
-      isError: results.some((r) => r.isError),
-      retry: () => results.forEach((r) => r.isError && void r.refetch()),
-    }),
+    combine: combineSteps,
   });
+}
+
+/** Outside the hook, so the map keeps its identity until a step changes. */
+function combineSteps(results: UseQueryResult<GuideStepFull>[]) {
+  return {
+    steps: new Map(results.flatMap((r) => (r.data ? [[r.data.id, r.data] as const] : []))),
+    isError: results.some((r) => r.isError),
+    retry: () => results.forEach((r) => r.isError && void r.refetch()),
+  };
 }
 
 /** Pages of a guide, by cursor. A cursor of an older version is refused: the
@@ -281,33 +287,76 @@ function usePages<T extends { version: number; next_cursor: string | null }>(
   });
 }
 
+const NONE: string[] = [];
+
 /** What playback needs of every action, loaded page after page. An action can
- * play once the pages up to it are in. */
+ * play once the pages up to it are in. After an edit, only the steps changed
+ * since the pages were read are read again. */
 export function useGuideMotion(revisionId: number | undefined, enabled = true) {
   const queryClient = useQueryClient();
-  const version = useGuideOutline(enabled ? revisionId : undefined).data?.version;
+  const outline = useGuideOutline(enabled ? revisionId : undefined).data;
+  const key = useMemo(() => ["guide-motion", revisionId], [revisionId]);
   const query = usePages<GuideMotionPage>(
-    ["guide-motion", revisionId, version],
+    key,
     revisionId,
     // The largest page the server gives: fewer round trips.
     "motion?limit=1000",
-    enabled && version !== undefined,
+    enabled && outline != null,
   );
-  const { data, hasNextPage, isFetching, isError, fetchNextPage, refetch } = query;
+  const { data, error, hasNextPage, isFetching, isError, fetchNextPage, refetch } = query;
   useEffect(() => {
     if (hasNextPage && !isFetching && !isError) void fetchNextPage();
   }, [data, hasNextPage, isFetching, isError, fetchNextPage]);
-  const newer = data?.pages.some((page) => page.version !== version) ?? false;
+
+  const read = data?.pages[0].version;
+  const changed = useMemo(() => {
+    if (read === undefined || !outline) return NONE;
+    const ids = outline.sections.flatMap((s) => s.steps.filter((step) => step.version > read).map((step) => step.id));
+    return ids.length ? ids : NONE;
+  }, [outline, read]);
+  // Read again from the start: pages of two versions, a cursor the server no
+  // longer takes, or so much changed that the steps would be more requests.
+  const startOver =
+    data !== undefined &&
+    (data.pages.some((page) => page.version !== read) ||
+      (error instanceof ApiError && error.code === "guide_changed") ||
+      changed.length > data.pages.length * STEPS_PER_REQUEST);
+  useEffect(() => {
+    if (startOver) void queryClient.resetQueries({ queryKey: key });
+  }, [startOver, queryClient, key]);
+  const newer = read !== undefined && outline != null && read > outline.version;
   useEffect(() => {
     if (newer) outlineIsStale(queryClient, revisionId!);
   }, [newer, queryClient, revisionId]);
-  const actions = useMemo(
+  const edited = useGuideSteps(enabled ? revisionId : undefined, startOver ? NONE : changed);
+
+  const loaded = useMemo(
     () => new Map<string, GuideMotionAction>(data?.pages.flatMap((p) => p.actions.map((a) => [a.id, a]))),
     [data],
   );
+  const actions = useMemo(() => {
+    if (!edited.steps.size) return loaded;
+    const merged = new Map(loaded);
+    for (const step of edited.steps.values())
+      for (const action of step.actions) merged.set(action.id, { ...action, step: step.id });
+    return merged;
+  }, [loaded, edited.steps]);
+
+  const failed = isError || edited.isError;
+  const { retry: retryEdited } = edited;
+  const again = useRef(retryEdited);
+  useEffect(() => {
+    again.current = retryEdited;
+  });
   const retry = useMemo(
-    () => (isError ? () => void (hasNextPage ? fetchNextPage() : refetch()) : null),
-    [isError, hasNextPage, fetchNextPage, refetch],
+    () =>
+      failed
+        ? () => {
+            again.current();
+            if (isError) void (hasNextPage ? fetchNextPage() : refetch());
+          }
+        : null,
+    [failed, isError, hasNextPage, fetchNextPage, refetch],
   );
   return { actions, retry };
 }

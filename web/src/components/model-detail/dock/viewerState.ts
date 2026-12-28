@@ -21,6 +21,7 @@ export const ViewerStateContext = createContext<ViewerStateValue | null>(null);
 export interface GuideStateValue {
   playback: GuidePlayback;
   hasAssembly: boolean;
+  assemblyLoading: boolean;
   /** Of the saved assembly; empty without one. */
   components: AssemblyViewState["doc"]["components"];
 }

@@ -132,3 +132,22 @@ it("holds the last action until the one asked for has its movements", () => {
   const guided = result.current!.scene!.guide!;
   expect([guided.playing, guided.run]).toEqual([true, 2]);
 });
+
+it("reads again only the steps an edit changed, not the movements", async () => {
+  const state = server();
+  const client = new QueryClient();
+  const { result } = renderHook(() => useGuideMotion(1), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  });
+  await waitFor(() => expect(result.current.actions.size).toBe(3));
+  const before = result.current.actions;
+  state.requests.length = 0;
+  state.version = 2;
+  state.versions = [1, 2];
+  await act(() => client.invalidateQueries({ queryKey: ["models", "guide", 1] }));
+  await waitFor(() => expect(result.current.actions).not.toBe(before));
+  expect(state.requests).toEqual(["outline", "steps?ids=step1"]);
+  const after = result.current.actions;
+  await act(async () => {});
+  expect(result.current.actions).toBe(after);
+});

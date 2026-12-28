@@ -62,7 +62,11 @@ export function ViewerStateProvider({
   const value = { assembly, assemblyLoading: saved.isLoading, playback, actions };
   const hasAssembly = assembly !== null;
   const components = assembly?.doc.components ?? NO_COMPONENTS;
-  const guideState = useMemo(() => ({ playback, hasAssembly, components }), [playback, hasAssembly, components]);
+  const assemblyLoading = saved.isLoading;
+  const guideState = useMemo(
+    () => ({ playback, hasAssembly, assemblyLoading, components }),
+    [playback, hasAssembly, assemblyLoading, components],
+  );
   return (
     <ViewerStateContext.Provider value={value}>
       <GuideStateContext.Provider value={guideState}>{children}</GuideStateContext.Provider>

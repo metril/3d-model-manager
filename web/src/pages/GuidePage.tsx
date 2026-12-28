@@ -1,6 +1,6 @@
 /** The assembly guide on its own page: one step at a time beside a large 3D
  * stage, for building along. */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, getRouteApi } from "@tanstack/react-router";
 import { ArrowLeftIcon, ChevronLeftIcon, ChevronRightIcon, CircleCheckIcon, CircleIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -14,7 +14,7 @@ import { GuideWarnings } from "@/components/guide/GuideWarnings";
 import { PartsList } from "@/components/guide/PartsList";
 import { StepBody } from "@/components/guide/StepBody";
 import { ViewerStateProvider } from "@/components/model-detail/dock/ViewerStateContext";
-import { useViewerState } from "@/components/model-detail/dock/viewerState";
+import { useGuideState, useViewerState } from "@/components/model-detail/dock/viewerState";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -84,12 +84,17 @@ function Stage({ model }: { model: ModelDetail }) {
   return <ViewerStage {...stageProps} assembly={assembly} variant="window" showWindowButtons={false} externalPlayback compact={!wide} />;
 }
 
+function Bar() {
+  const { playback, actions } = useViewerState();
+  return <PlaybackBar large playback={playback} actions={actions} />;
+}
+
 function Reader({ model, guide }: { model: ModelDetail; guide: GuideOutline }) {
   const { t } = useTranslation();
   const { step: wanted } = routeApi.useSearch();
   const navigate = routeApi.useNavigate();
-  const { assembly, assemblyLoading, playback, actions } = useViewerState();
-  const { actionId } = useSyncExternalStore(playback.subscribe, playback.getSnapshot);
+  // Not the whole viewer state: an action change renders none of the page.
+  const { hasAssembly: hasStage, assemblyLoading, playback } = useGuideState();
   const progress = useGuideProgress(guide.revision_id);
   const tick = useGuideTick(guide.revision_id);
   const reset = useResetGuideProgress(guide.revision_id);
@@ -99,7 +104,6 @@ function Reader({ model, guide }: { model: ModelDetail; guide: GuideOutline }) {
   const at = Math.max(0, steps.findIndex((s) => s.step.id === wanted));
   const current = steps[at];
   const stepId = current?.step.id;
-  const hasStage = assembly !== null;
 
   const go = useMemo(
     () => (id: string) => {
@@ -182,7 +186,7 @@ function Reader({ model, guide }: { model: ModelDetail; guide: GuideOutline }) {
             <Stage model={model} />
             {/* Its height is kept while nothing plays, so the stage never resizes. */}
             <div className={steps.some((s) => s.step.actions.length) ? "h-24 shrink-0" : "hidden"}>
-              <PlaybackBar large playback={playback} actions={actions} />
+              <Bar />
             </div>
           </div>
         )}
@@ -210,8 +214,7 @@ function Reader({ model, guide }: { model: ModelDetail; guide: GuideOutline }) {
                   nextId={next}
                   guide={guide}
                   files={model.current_revision?.files ?? []}
-                  actionId={actionId}
-                  onAction={hasStage ? (id) => playback.show(id) : undefined}
+                  playback={hasStage ? playback : undefined}
                 />
               </>
             ) : (
