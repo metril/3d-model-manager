@@ -421,6 +421,7 @@ _EXEMPT: dict[str, str] = {
         services.trash:_hold_queue_entries
         services.trash:_release_queue_entries
         services.revision_delete:_move_references
+        services.revision_delete:_check_purge
         services.revision_delete:_purge_rows
         services.revision_delete:_discard_local
         services.revision_delete:_trash

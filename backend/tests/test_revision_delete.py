@@ -4,13 +4,25 @@ import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, status
 from sqlalchemy import func, select, text
 
 from app.config import get_settings
-from app.models import File, Model, Note, PendingStorageDelete, PrintJob, PrintQueueEntry, Revision
+from app.db import get_sessionmaker
+from app.models import (
+    File,
+    Model,
+    Note,
+    PendingStorageDelete,
+    PrintBatch,
+    PrintJob,
+    PrintQueueEntry,
+    Project,
+    ProjectItem,
+    Revision,
+)
 from app.models.enums import PrintJobState, QueueState
-from app.services import revision_delete
+from app.services import library, revision_delete
 from app.services.mcp_guard import Origin, over_mcp
 from app.tasks.trash import purge_expired
 
@@ -215,3 +227,153 @@ async def test_trash_beside_a_new_revision(authenticated_client, db_session, see
     )
     assert (made.status_code, deleted.status_code) == (201, 200), made.text + deleted.text
     assert made.json()["id"] in await _listed(authenticated_client, ids)
+
+
+def _user_of(kind, ids, file_id):
+    if kind == "draft batch":
+        return PrintBatch(name="b", model_id=ids["model"], file_id=file_id, quantity=1)
+    if kind == "project":
+        return Project(name="p")
+    return PrintQueueEntry(
+        model_id=ids["model"], file_id=file_id, position=1, state=QueueState(kind)
+    )
+
+
+async def _use(db, kind, ids, file_id):
+    row = _user_of(kind, ids, file_id)
+    db.add(row)
+    await db.flush()
+    if kind == "project":
+        db.add(
+            ProjectItem(
+                project_id=row.id,
+                kind="part",
+                name="x",
+                quantity=1,
+                position=0,
+                model_id=ids["model"],
+                file_id=file_id,
+            )
+        )
+    await db.commit()
+
+
+@pytest.mark.parametrize("kind", ["draft batch", "project", "failed", "skipped"])
+async def test_what_would_become_a_model_line_is_refused(
+    authenticated_client, db_session, seed_file, backend, kind
+):
+    client = authenticated_client
+    ids, paths = await _setup(client, db_session, seed_file, backend)
+    await _use(db_session, kind, ids, ids["gone"])
+    r = await client.delete(f"/api/revisions/{ids['first']}")
+    assert r.status_code == 409 and r.json()["detail"], r.text
+    assert await _listed(client, ids) == [ids["first"], ids["second"]]
+
+
+async def test_purge_refuses_and_auto_purge_skips(
+    authenticated_client, db_session, seed_file, backend
+):
+    client = authenticated_client
+    ids, paths = await _setup(client, db_session, seed_file, backend)
+    third = (await client.post(f"/api/models/{ids['model']}/revisions", json={})).json()["id"]
+    url = f"/api/models/{ids['model']}/revisions/delete-older"
+    assert (await client.post(url)).json() == {"deleted": 2}
+    await _use(db_session, "project", ids, ids["gone"])  # came to use it after the trashing
+    r = await _purge(client, ids)
+    assert r.status_code == 409 and "project" in r.json()["detail"], r.text
+    assert (await client.post("/api/trash/purge-all")).status_code == 409
+
+    await db_session.execute(
+        text("update revisions set deleted_at = :t where id <> :i"),
+        {"t": datetime.now(UTC) - timedelta(days=45), "i": third},
+    )
+    await db_session.commit()
+    assert purge_expired() == 1  # revision 2 goes, revision 1 is in use
+    db_session.expire_all()
+    assert await db_session.get(Revision, ids["first"]) is not None
+    assert await db_session.get(Revision, ids["second"]) is None
+    assert backend.exists(paths[1])
+
+
+async def test_copy_in_the_same_purge_does_not_count(
+    authenticated_client, db_session, seed_file, backend
+):
+    client = authenticated_client
+    ids, _ = await _setup(client, db_session, seed_file, backend)
+    await client.post(f"/api/models/{ids['model']}/revisions", json={})
+    await _use(db_session, "failed", ids, ids["same"])
+    # revision 3 still has the content, so both older ones may go
+    r = await client.post(f"/api/models/{ids['model']}/revisions/delete-older")
+    assert r.json() == {"deleted": 2}, r.text
+
+
+async def test_finished_batch_keeps_its_prints(
+    authenticated_client, db_session, seed_file, backend
+):
+    client = authenticated_client
+    ids, _ = await _setup(client, db_session, seed_file, backend)
+    batch = PrintBatch(
+        name="b", model_id=ids["model"], file_id=ids["gone"], quantity=2, status="active"
+    )
+    db_session.add(batch)
+    await db_session.flush()
+    db_session.add_all(
+        PrintQueueEntry(
+            model_id=ids["model"],
+            file_id=ids["gone"],
+            position=n,
+            state=QueueState.DONE,
+            batch_id=batch.id,
+        )
+        for n in (1, 2)
+    )
+    await db_session.commit()
+    batch_id = batch.id
+    assert (await client.delete(f"/api/revisions/{ids['first']}")).status_code == 204
+    r = await _purge(client, ids)
+    assert r.json() == {"count": 1}, r.text
+
+    out = (await client.get(f"/api/batches/{batch_id}")).json()
+    assert (out["status"], out["file_id"], out["progress"]["done"]) == ("done", None, 2), out
+    assert (await client.post(f"/api/batches/{batch_id}/dispatch")).status_code == 409
+    r = await client.post("/api/queue", json={"model_id": ids["model"]})
+    assert r.status_code == 201, r.text  # a new bare entry, not one of the finished
+
+
+async def test_queueing_waits_for_the_trashing(
+    authenticated_client, db_session, seed_file, backend
+):
+    ids, _ = await _setup(authenticated_client, db_session, seed_file, backend)
+    async with get_sessionmaker()() as trashing, get_sessionmaker()() as queueing:
+        await trashing.execute(select(Model.id).where(Model.id == ids["model"]).with_for_update())
+        await trashing.execute(
+            text("update revisions set deleted_at = now() where id = :i"), {"i": ids["first"]}
+        )
+        held = asyncio.create_task(library.hold_live_file(queueing, ids["gone"]))
+        await asyncio.sleep(0.5)
+        assert not held.done()
+        await trashing.commit()
+        with pytest.raises(HTTPException) as refused:
+            await held
+        assert refused.value.status_code == status.HTTP_404_NOT_FOUND
+
+
+async def test_trash_names_the_owner(
+    member_client, authenticated_client, db_session, member, admin_user
+):
+    r = await member_client.post("/api/models", json={"name": "mine"})
+    mid, first = r.json()["id"], r.json()["current_revision"]["id"]
+    await member_client.post(f"/api/models/{mid}/revisions", json={})
+    assert (await member_client.delete(f"/api/revisions/{first}")).status_code == 204
+    (row,) = (await member_client.get("/api/trash")).json()["revisions"]
+    assert row["created_by_user_id"] == member.id
+
+    # no longer theirs: still listed for them, not theirs to purge
+    model = await db_session.get(Model, mid)
+    model.created_by_user_id = admin_user.id
+    await db_session.commit()
+    (row,) = (await member_client.get("/api/trash")).json()["revisions"]
+    assert row["created_by_user_id"] == admin_user.id
+    r = await member_client.post("/api/trash/revisions/purge", json={"ids": [first]})
+    assert r.status_code == 403, r.text
+    assert (await member_client.post("/api/trash/purge-all")).json() == {"count": 0}

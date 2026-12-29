@@ -158,6 +158,8 @@ async def create_batch(
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"model {payload.model_id} not found")
     _check_plate_sum(payload.quantity, payload.plate_targets)
     await _check_refs(db, payload.printer_id, payload.recipe_id, payload.cost_center_id)
+    if payload.file_id is not None:
+        await library.hold_live_file(db, payload.file_id)
     batch = PrintBatch(
         name=payload.name,
         model_id=model_id,

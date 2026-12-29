@@ -1,5 +1,7 @@
 """revisions can be in the trash
 
+Downgrading drops finished batch prints whose file was purged.
+
 Revision ID: a7d3e9f1c5b2
 Revises: c5b9e2d7a4f1
 Create Date: 2026-12-29 00:00:00.000000
@@ -30,9 +32,26 @@ def upgrade() -> None:
         ondelete="SET NULL",
     )
     op.create_index("ix_revisions_deleted_at", "revisions", ["deleted_at"])
+    # A finished print whose file is purged keeps its row without one.
+    _bare_index("file_id IS NULL AND state <> 'done'")
+
+
+def _bare_index(where: str) -> None:
+    op.drop_index("uq_print_queue_model_id_bare", "print_queue")
+    op.create_index(
+        "uq_print_queue_model_id_bare",
+        "print_queue",
+        ["model_id"],
+        unique=True,
+        postgresql_where=sa.text(where),
+    )
 
 
 def downgrade() -> None:
+    op.execute(
+        "DELETE FROM print_queue WHERE state = 'done' AND file_id IS NULL AND batch_id IS NOT NULL"
+    )
+    _bare_index("file_id IS NULL")
     op.drop_index("ix_revisions_deleted_at", "revisions")
     op.drop_constraint("fk_revisions_deleted_by_user_id_users", "revisions", type_="foreignkey")
     op.drop_column("revisions", "deleted_at")

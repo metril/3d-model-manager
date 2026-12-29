@@ -22,6 +22,7 @@ class TrashRevisionOut(BaseModel):
     model_id: int
     model_slug: str
     model_name: str
+    created_by_user_id: int | None  # the model's owner
     number: int
     name: str | None
     deleted_at: datetime

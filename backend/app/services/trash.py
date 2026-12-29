@@ -268,6 +268,7 @@ async def _list_revisions(
             model_id=m.id,
             model_slug=m.slug,
             model_name=m.name,
+            created_by_user_id=m.created_by_user_id,
             number=r.number,
             name=r.name,
             deleted_at=r.deleted_at,

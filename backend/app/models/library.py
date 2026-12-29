@@ -278,7 +278,7 @@ class PrintQueueEntry(Base):
             "uq_print_queue_model_id_bare",
             "model_id",
             unique=True,
-            postgresql_where=text("file_id IS NULL"),
+            postgresql_where=text("file_id IS NULL AND state <> 'done'"),
         ),
         Index("ix_print_queue_state_position", "state", "position"),
     )

@@ -22,7 +22,7 @@ from app.models.enums import BlobFormat, QueueState, ReviewState, VirtualPrinter
 from app.models.library import Blob, File, Model, PrintQueueEntry, Revision
 from app.services import billing, events, file_parts, slicer_intake, spool_inventory
 from app.services.app_config import get_app_config_sync
-from app.services.library import get_live_file_sync
+from app.services.library import get_live_file_sync, hold_live_file_sync
 from app.services.print_plan import estimate_item_sync
 from app.services.printer_state import read_state_sync
 from app.services.queue_position import append_position_sync
@@ -299,6 +299,8 @@ def _enqueue(
     mapping, slots = (
         orca_mapping(settings, cfg.target_printer_id, options) if cfg.internal else (None, None)
     )
+    if hold_live_file_sync(s, file_id) is None:  # not trashed since it was read
+        return None
     position = append_position_sync(s)
     entry = PrintQueueEntry(
         model_id=model_id,

@@ -215,7 +215,11 @@ async def set_cover(
             await db.execute(
                 select(File)
                 .join(Revision, File.revision_id == Revision.id)
-                .where(File.id == file_id, Revision.model_id == model.id)
+                .where(
+                    File.id == file_id,
+                    Revision.model_id == model.id,
+                    Revision.deleted_at.is_(None),
+                )
                 .options(selectinload(File.blob))
             )
         ).scalar_one_or_none()

@@ -693,6 +693,7 @@ async def _validate_part(db: AsyncSession, model_id: int | None, file_id: int | 
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "part needs model_id")
     await _check_model(db, model_id)
     if file_id is not None:
+        await library.hold_live_file(db, file_id)
         row = (
             await db.execute(
                 select(Revision.model_id)

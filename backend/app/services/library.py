@@ -653,6 +653,32 @@ async def get_live_file(db: AsyncSession, file_id: int) -> File | None:
     ).scalar_one_or_none()
 
 
+def _file_model_lock(file_id: int):
+    return (
+        select(Model.id)
+        .join(Revision, Revision.model_id == Model.id)
+        .join(File, File.revision_id == Revision.id)
+        .where(File.id == file_id)
+        .with_for_update(read=True, of=Model)
+    )
+
+
+async def hold_live_file(db: AsyncSession, file_id: int) -> File:
+    """``get_live_file`` for a caller about to point a row at the file: a share
+    lock on the model, held until commit, keeps its revision out of the trash
+    meanwhile (trashing takes the write lock). 404 if it is gone."""
+    await db.execute(_file_model_lock(file_id))
+    file = await get_live_file(db, file_id)
+    if file is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"file {file_id} not found")
+    return file
+
+
+def hold_live_file_sync(session: SyncSession, file_id: int) -> File | None:
+    session.execute(_file_model_lock(file_id))
+    return get_live_file_sync(session, file_id)
+
+
 def get_live_file_sync(session: SyncSession, file_id: int) -> File | None:
     return session.execute(
         select(File)

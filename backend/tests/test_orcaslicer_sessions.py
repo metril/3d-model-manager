@@ -842,3 +842,16 @@ async def test_session_copies_have_no_scripts(
     _drop(in_dir / "bad.3mf", _3mf(layer_height="0.3"), age=1800)
     scan_orcaslicer_exchange()
     assert len((await db_session.execute(select(File.id))).all()) == before + 1
+
+
+async def test_scan_skips_a_trashed_revision(db_session, seed_file, exchange, rds) -> None:
+    model, rev, f = await _model(db_session, seed_file, "st-trashed")
+    await _enable()
+    _plant(rds, "tokTxxxxxxxxxxxxxxxxxx", model, rev, f)
+    rev.deleted_at = datetime.now(UTC)
+    await db_session.commit()
+    _drop(exchange / "tokTxxxxxxxxxxxxxxxxxx" / "result.3mf", b"3mf-bytes-t")
+
+    scan_orcaslicer_exchange()
+
+    assert await _names(db_session, rev) == {"part.stl"}
