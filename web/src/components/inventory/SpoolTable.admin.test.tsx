@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SpoolOut } from "@/api/types";
@@ -33,7 +33,7 @@ function renderTable() {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
-      <SpoolTable onOpen={vi.fn()} />
+      <SpoolTable onAdd={vi.fn()} onOpen={vi.fn()} />
     </QueryClientProvider>,
   );
 }
@@ -50,14 +50,38 @@ describe("SpoolTable selection toolbar", () => {
     });
   });
 
-  it("shows no toolbar until a row is selected, then header select-all selects both", async () => {
+  it("turns the count row into the selection bar, with equal buttons", async () => {
     renderTable();
     await screen.findByText("Red");
-    expect(screen.queryByRole("toolbar")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("2 spools");
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
     fireEvent.click(screen.getByLabelText("Select PLA Red"));
-    expect(screen.getByText("1 selected")).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText("Select all spools"));
-    expect(screen.getByText("2 selected")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent("1 selected");
+    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+    expect(screen.getByRole("status")).toHaveTextContent("2 selected");
+    const clear = screen.getByRole("button", { name: "Clear" });
+    expect(screen.getByRole("button", { name: "Select all" }).className).toBe(clear.className);
+    expect(screen.getByRole("button", { name: "Delete" }).className).toContain("h-8 w-20 px-1 sm:w-26");
+    fireEvent.click(clear);
+    expect(screen.getByRole("status")).toHaveTextContent("2 spools");
+  });
+
+  it("filters by location here, leaving a hidden spool out of the selection until it is back", async () => {
+    getMock.mockImplementation((path: string) => {
+      if (path.startsWith("/spools")) return Promise.resolve([spool(1, "Red"), { ...spool(2, "Blue"), location_id: 5 }]);
+      if (path === "/storage-locations") return Promise.resolve([{ id: 3, name: "Shelf A", identifier: null, created_at: "" }]);
+      return Promise.resolve([]);
+    });
+    renderTable();
+    await screen.findByText("Red");
+    await screen.findByRole("option", { name: "Shelf A" });
+    fireEvent.click(screen.getByRole("button", { name: "Select all" }));
+    const location = screen.getByRole("combobox", { name: "Location" });
+    fireEvent.change(location, { target: { value: "3" } });
+    expect(screen.queryByText("Blue")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("1 selected");
+    fireEvent.change(location, { target: { value: "" } });
+    expect(screen.getByRole("status")).toHaveTextContent("2 selected");
   });
 
   it("bulk edit sends only the toggled fields", async () => {
@@ -65,7 +89,7 @@ describe("SpoolTable selection toolbar", () => {
     renderTable();
     await screen.findByText("Red");
     fireEvent.click(screen.getByLabelText("Select PLA Red"));
-    fireEvent.click(screen.getByRole("button", { name: "Bulk edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(await screen.findByLabelText("Cost / kg"), { target: { value: "25" } });
     fireEvent.click(screen.getByRole("button", { name: "Update 1 spool" }));
     await waitFor(() => expect(postMock).toHaveBeenCalledWith("/spools/bulk-update", { ids: [1], update: { cost_per_kg: 25 } }));
@@ -76,7 +100,7 @@ describe("SpoolTable selection toolbar", () => {
     renderTable();
     await screen.findByText("Red");
     fireEvent.click(screen.getByLabelText("Select PLA Red"));
-    fireEvent.click(screen.getByRole("button", { name: "Bulk edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(await screen.findByLabelText("Brand"), { target: { value: "X" } });
     fireEvent.click(screen.getByRole("button", { name: "Update 1 spool" }));
     expect(await screen.findByText("#1: bad hex")).toBeInTheDocument();
@@ -126,7 +150,7 @@ describe("SpoolTable with other people's spools", () => {
     renderTable();
     await screen.findByText("Red");
     fireEvent.click(screen.getByLabelText("Select all spools"));
-    expect(screen.getByText("1 that belongs to someone else will be skipped.")).toBeInTheDocument();
+    expect(screen.getByText("1 skipped")).toHaveAttribute("title", "1 that belongs to someone else will be skipped.");
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     expect(await screen.findByText("Delete 2 spools?")).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "Delete" }).at(-1)!);
@@ -140,7 +164,7 @@ describe("SpoolTable with other people's spools", () => {
     renderTable();
     await screen.findByText("Red");
     fireEvent.click(screen.getByLabelText("Select PLA Jade"));
-    for (const name of ["Bulk edit", "Archive", "Delete"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    for (const name of ["Edit", "Archive", "Delete"]) expect(screen.queryByRole("button", { name })).toBeNull();
   });
 
   it("lets an admin change the owner", async () => {
@@ -149,10 +173,10 @@ describe("SpoolTable with other people's spools", () => {
     renderTable();
     await screen.findByText("Red");
     fireEvent.click(screen.getByLabelText("Select PLA Red"));
-    fireEvent.click(screen.getByRole("button", { name: "Change owner…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change owner" }));
     await screen.findByRole("option", { name: "cara" });
     fireEvent.change(screen.getByLabelText("New owner"), { target: { value: "4" } });
-    fireEvent.click(screen.getByRole("button", { name: "Change owner" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Change owner" }));
     await waitFor(() =>
       expect(postMock).toHaveBeenCalledWith("/admin/ownership/assign", { type: "spools", ids: [1], to_user: 4 }),
     );

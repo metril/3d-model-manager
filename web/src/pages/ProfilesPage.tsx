@@ -1,19 +1,19 @@
 /**
  * `/inventory/profiles` (P6 Task 9): slicer profiles and print recipes.
- * Two tabs -- Profiles (a kind-filtered table, zip/sidecar import) and
- * Recipes (a table + `RecipeForm`) -- plus a header chip showing the
- * configured slicer sidecar's health. Mirrors `MaterialsPage`'s
- * list+dialog shape; writes (import, create/edit/delete recipe, delete
- * profile) are hidden without `inventory:write`.
+ * Three tabs -- Profiles (zip/sidecar import), Recipes and Pipelines -- in the
+ * inventory pages' layout, with a header chip showing the configured slicer
+ * sidecar's health. Writes (import, create/edit/delete) are hidden without
+ * `inventory:write`.
  */
 import { useTranslation } from "react-i18next";
-import { useState } from "react";
+import { useState, type ComponentProps } from "react";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { CloudIcon, CopyIcon, EyeIcon, HistoryIcon, PencilIcon, PlusIcon, Trash2Icon, UploadIcon, WrenchIcon } from "lucide-react";
 
 import { useAuth } from "@/api/auth";
-import { useSidebarPrefs } from "@/hooks/useSidebarPrefs";
-import { useMediaQuery } from "@/lib/useMediaQuery";
+import { useDefaultPrinter } from "@/hooks/useDefaultPrinter";
+import { useDraft } from "@/hooks/useDraft";
+import { ListLayout } from "@/components/ui/list-layout";
 import { ApiError } from "@/api/client";
 import { useDeletePipeline, usePipelines, type SlicerPipeline } from "@/api/pipelines";
 import { useDeleteRecipe, useProfileList, useRecipes, useSlicerHealth, type ProfileScope } from "@/api/slicing";
@@ -27,22 +27,17 @@ import { RecipeForm } from "@/components/inventory/RecipeForm";
 import { ProfileScopeSidebar, ScopeBadges, ScopeHeader } from "@/components/inventory/ProfileScopeBar";
 import { canEditItem } from "@/lib/permissions";
 import { isUniversal, profileModelText, profileNozzleText } from "@/lib/profileScope";
-import { parseProfilesSearch, type ProfilesSearch } from "@/pages/profilesSearch";
+import { parseProfilesSearch, profileFiltersOn, type ProfilesSearch } from "@/pages/profilesSearch";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Card, CardContent } from "@/components/ui/card";
 import { PageContainer } from "@/components/ui/page-container";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-const PROFILE_KINDS: { value: ProfileKind | "all"; label: string }[] = [
-  { value: "all", label: "profilesPage.kind.all" },
-  { value: "printer", label: "profilesPage.kind.printer" },
-  { value: "process", label: "profilesPage.kind.process" },
-  { value: "filament", label: "profilesPage.kind.filament" },
-];
+/** What the three tabs' lists share; each adds its actions, count and rows. */
+type Layout = Omit<ComponentProps<typeof ListLayout>, "actions" | "header" | "children">;
 
 function SidecarHealthChip() {
   const { t } = useTranslation();
@@ -56,17 +51,7 @@ function SidecarHealthChip() {
   );
 }
 
-function ProfilesTab({
-  scope,
-  kindFilter,
-  setKindFilter,
-  onAll,
-}: {
-  scope: ProfileScope;
-  kindFilter: ProfileKind | "all";
-  setKindFilter: (k: ProfileKind | "all") => void;
-  onAll: (all: boolean) => void;
-}) {
+function ProfilesTab({ scope, kindFilter, layout }: { scope: ProfileScope; kindFilter: ProfileKind | "all"; layout: Layout }) {
   const { t } = useTranslation();
   const { can } = useAuth();
   const canWrite = can("inventory:write");
@@ -82,53 +67,28 @@ function ProfilesTab({
   const health = useSlicerHealth();
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1">
-          {PROFILE_KINDS.map((k) => (
-            <Button
-              key={k.value}
-              type="button"
-              size="sm"
-              variant={kindFilter === k.value ? "secondary" : "ghost"}
-              aria-pressed={kindFilter === k.value}
-              onClick={() => setKindFilter(k.value)}
-            >
-              {t(k.label)}
-            </Button>
-          ))}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <SidecarHealthChip />
-          <Button type="button" size="sm" variant="outline" onClick={() => setCloudOpen(true)}>
-            <CloudIcon className="size-4" />
-            {t("profilesPage.cloud")}
+    <>
+      <ListLayout
+        {...layout}
+        actions={
+        <>
+          <Button type="button" variant="outline" onClick={() => setCloudOpen(true)}>
+            <CloudIcon /> {t("profilesPage.cloud")}
           </Button>
           {canWrite ? (
-            <Button type="button" size="sm" variant="outline" onClick={() => setImportOpen(true)}>
-              <UploadIcon className="size-4" />
-              {t("profilesPage.import")}
+            <Button type="button" variant="outline" onClick={() => setImportOpen(true)}>
+              <UploadIcon /> {t("profilesPage.import")}
             </Button>
           ) : null}
-        </div>
-      </div>
-
-      {canWrite && health.data?.configured ? <SyncProfilesButton idPrefix="profiles-sync" /> : null}
-
-      <ScopeHeader
-        idPrefix="profiles"
-        shown={shown}
-        total={profileList.data?.total}
-        all={scope.all}
-        onAll={onAll}
-      />
-
-      <Card>
-        <CardContent>
+          {canWrite && health.data?.configured ? <SyncProfilesButton inline /> : null}
+        </>
+        }
+        header={<ScopeHeader idPrefix="profiles" shown={shown} total={profileList.data?.total} />}
+      >
           {profiles.isLoading ? (
             <Skeleton className="h-32 w-full rounded-lg" />
           ) : profiles.isError ? (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="p-4 text-sm text-destructive">
               {profiles.error instanceof ApiError ? profiles.error.detail : t("profilesPage.loadProfiles")}
             </p>
           ) : (profiles.data ?? []).length === 0 ? (
@@ -197,8 +157,7 @@ function ProfilesTab({
               </TableBody>
             </Table>
           )}
-        </CardContent>
-      </Card>
+      </ListLayout>
 
       {(profiles.data ?? [])
         .filter((p) => p.id === historyId)
@@ -220,11 +179,11 @@ function ProfilesTab({
         canWrite={canWrite}
         canAdmin={can("settings:write")}
       />
-    </div>
+    </>
   );
 }
 
-function RecipesTab({ scope, onAll, editId }: { scope: ProfileScope; onAll: (all: boolean) => void; editId?: number }) {
+function RecipesTab({ scope, editId, layout }: { scope: ProfileScope; editId?: number; layout: Layout }) {
   const { t } = useTranslation();
   const { can } = useAuth();
   const canWrite = can("inventory:write");
@@ -258,30 +217,22 @@ function RecipesTab({ scope, onAll, editId }: { scope: ProfileScope; onAll: (all
   }
 
   return (
-    <div className="flex flex-col gap-4">
-      {canWrite ? (
-        <div className="flex justify-end">
-          <Button type="button" size="sm" onClick={openCreate}>
-            <PlusIcon className="size-4" />
-            {t("profilesPage.newRecipe")}
-          </Button>
-        </div>
-      ) : null}
-
-      <ScopeHeader
-        idPrefix="recipes"
-        shown={shown}
-        total={scope.all ? (recipes.data ?? []).length : undefined}
-        all={scope.all}
-        onAll={onAll}
-      />
-
-      <Card>
-        <CardContent>
+    <>
+      <ListLayout
+        {...layout}
+        actions={
+          canWrite ? (
+            <Button type="button" onClick={openCreate}>
+              <PlusIcon /> {t("profilesPage.newRecipe")}
+            </Button>
+          ) : null
+        }
+        header={<ScopeHeader idPrefix="recipes" shown={shown} total={scope.all ? (recipes.data ?? []).length : undefined} />}
+      >
           {recipes.isLoading ? (
             <Skeleton className="h-32 w-full rounded-lg" />
           ) : recipes.isError ? (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="p-4 text-sm text-destructive">
               {recipes.error instanceof ApiError ? recipes.error.detail : t("profilesPage.loadRecipes")}
             </p>
           ) : (recipes.data ?? []).length === 0 ? (
@@ -358,8 +309,7 @@ function RecipesTab({ scope, onAll, editId }: { scope: ProfileScope; onAll: (all
               </TableBody>
             </Table>
           )}
-        </CardContent>
-      </Card>
+      </ListLayout>
 
       {(recipes.data ?? [])
         .filter((r) => r.id === historyId)
@@ -382,12 +332,12 @@ function RecipesTab({ scope, onAll, editId }: { scope: ProfileScope; onAll: (all
         copy={copy}
         onCopy={canWrite ? () => setCopy(true) : undefined}
       />
-    </div>
+    </>
   );
 }
 
 
-function PipelinesTab({ scope }: { scope: ProfileScope }) {
+function PipelinesTab({ scope, layout }: { scope: ProfileScope; layout: Layout }) {
   const { t } = useTranslation();
   const { can } = useAuth();
   const canWrite = can("inventory:write");
@@ -398,32 +348,29 @@ function PipelinesTab({ scope }: { scope: ProfileScope }) {
   const [copy, setCopy] = useState(false);
 
   return (
-    <div className="flex flex-col gap-4">
-      {canWrite ? (
-        <div className="flex justify-end">
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => {
-              setEditing(undefined);
-              setCopy(false);
-              setFormOpen(true);
-            }}
-          >
-            <PlusIcon className="size-4" />
-            {t("profilesPage.newPipeline")}
-          </Button>
-        </div>
-      ) : null}
-
-      <ScopeHeader idPrefix="pipelines" shown={(pipelines.data ?? []).length} />
-
-      <Card>
-        <CardContent>
+    <>
+      <ListLayout
+        {...layout}
+        actions={
+          canWrite ? (
+            <Button
+              type="button"
+              onClick={() => {
+                setEditing(undefined);
+                setCopy(false);
+                setFormOpen(true);
+              }}
+            >
+              <PlusIcon /> {t("profilesPage.newPipeline")}
+            </Button>
+          ) : null
+        }
+        header={<ScopeHeader idPrefix="pipelines" shown={(pipelines.data ?? []).length} />}
+      >
           {pipelines.isLoading ? (
             <Skeleton className="h-32 w-full rounded-lg" />
           ) : pipelines.isError ? (
-            <p role="alert" className="text-sm text-destructive">
+            <p role="alert" className="p-4 text-sm text-destructive">
               {pipelines.error instanceof ApiError ? pipelines.error.detail : t("profilesPage.loadPipelines")}
             </p>
           ) : (pipelines.data ?? []).length === 0 ? (
@@ -510,12 +457,11 @@ function PipelinesTab({ scope }: { scope: ProfileScope }) {
             </Table>
           )}
           {remove.isError ? (
-            <p role="alert" className="mt-2 text-sm text-destructive">
+            <p role="alert" className="px-4 py-3 text-sm text-destructive">
               {remove.error instanceof ApiError ? remove.error.detail : t("profilesPage.deletePipeline")}
             </p>
           ) : null}
-        </CardContent>
-      </Card>
+      </ListLayout>
 
       <PipelineForm
         key={`${editing?.id ?? "new"}-${copy}`}
@@ -525,7 +471,7 @@ function PipelinesTab({ scope }: { scope: ProfileScope }) {
         copy={copy}
         onCopy={canWrite ? () => setCopy(true) : undefined}
       />
-    </div>
+    </>
   );
 }
 
@@ -535,7 +481,7 @@ export function ProfilesPage() {
   const navigate = useNavigate();
   const search = parseProfilesSearch(useSearch({ strict: false }) as Record<string, unknown>);
   const tab = search.tab ?? "profiles";
-  const [kindFilter, setKindFilter] = useState<ProfileKind | "all">("all");
+  const kindFilter: ProfileKind | "all" = search.kind ?? "all";
   function patchSearch(patch: Partial<ProfilesSearch>) {
     void navigate({
       to: ".",
@@ -550,46 +496,54 @@ export function ProfilesPage() {
     q: search.q,
     all: search.all === 1,
   };
-  const onAll = (all: boolean) => patchSearch({ all: all ? 1 : undefined });
-  const narrow = useMediaQuery("(max-width: 639px)");
-  const sidebarPrefs = useSidebarPrefs(`tdmm.profiles.sidebar.${me?.id ?? "anon"}`, narrow);
+  useDefaultPrinter(search.printer, patchSearch);
   const showLayer = tab === "recipes" || (tab === "profiles" && kindFilter === "process");
+  const [q, setQ] = useDraft(search.q, (v) => patchSearch({ q: v }));
+  const facets = { search, onPatch: patchSearch, showLayer };
+  const layout: Layout = {
+    sidebar: (prefs, className) => <ProfileScopeSidebar {...facets} prefs={prefs} className={className} />,
+    prefsKey: `tdmm.profiles.filters.${me?.id ?? "anon"}`,
+    filtersOn: profileFiltersOn(search, showLayer),
+    search: q,
+    onSearch: setQ,
+    searchLabel: t("profileScope.search"),
+    placeholder: t("profileScope.searchByName"),
+    actionsClassName: "grid-cols-2 sm:flex-wrap sm:items-center [&>:only-child]:col-span-2",
+    cardClassName: "[&_td:last-child]:pr-3",
+  };
 
   return (
     <PageContainer width="default">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-foreground">{t("profilesPage.title")}</h1>
-        <p className="text-sm text-muted-foreground">
-          {t("profilesPage.subtitle")}
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">{t("profilesPage.title")}</h1>
+          <p className="text-sm text-muted-foreground">{t("profilesPage.subtitle")}</p>
+        </div>
+        <div className="flex h-8 items-center">
+          <SidecarHealthChip />
+        </div>
       </div>
 
-      <div className="flex items-start gap-4">
-        <div className="sticky top-4 h-[calc(100vh-9rem)] min-h-64 shrink-0 self-start overflow-hidden rounded-xl border bg-card">
-          <ProfileScopeSidebar search={search} onPatch={patchSearch} showLayer={showLayer} prefs={sidebarPrefs} />
-        </div>
-        <div className="min-w-0 flex-1">
       <Tabs
+        className="gap-6"
         value={tab}
         onValueChange={(v) => patchSearch({ tab: v === "profiles" ? undefined : (v as "recipes" | "pipelines") })}
       >
-        <TabsList>
+        <TabsList aria-label={t("profilesPage.title")}>
           <TabsTrigger value="profiles">{t("profilesPage.tab.profiles")}</TabsTrigger>
           <TabsTrigger value="recipes">{t("profilesPage.tab.recipes")}</TabsTrigger>
           <TabsTrigger value="pipelines">{t("profilesPage.tab.pipelines")}</TabsTrigger>
         </TabsList>
-        <TabsContent value="profiles">
-          <ProfilesTab scope={scope} kindFilter={kindFilter} setKindFilter={setKindFilter} onAll={onAll} />
-        </TabsContent>
-        <TabsContent value="recipes">
-          <RecipesTab scope={scope} onAll={onAll} editId={search.edit} />
-        </TabsContent>
-        <TabsContent value="pipelines">
-          <PipelinesTab scope={scope} />
+        <TabsContent value={tab} className="text-base">
+          {tab === "profiles" ? (
+            <ProfilesTab scope={scope} kindFilter={kindFilter} layout={layout} />
+          ) : tab === "recipes" ? (
+            <RecipesTab scope={scope} editId={search.edit} layout={layout} />
+          ) : (
+            <PipelinesTab scope={scope} layout={layout} />
+          )}
         </TabsContent>
       </Tabs>
-        </div>
-      </div>
     </PageContainer>
   );
 }

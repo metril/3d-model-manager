@@ -51,7 +51,8 @@
     "undo": "Undo",
     "download": "Download",
     "dismiss": "Dismiss",
-    "loading": "Loading..."
+    "loading": "Loading...",
+    "narrowList": "Narrow the list"
   },
   "saveBar": {
     "label": "Unsaved changes",
@@ -1515,8 +1516,6 @@
       "capBulk": "Bulk actions are limited to {{max}} spools.",
       "capLabels": "Labels are limited to {{max}} spools.",
       "label": "Spool bulk actions",
-      "selected": "{{n}} selected",
-      "bulkEdit": "Bulk edit",
       "archive": "Archive",
       "restore": "Restore",
       "delete": "Delete",
@@ -1526,7 +1525,6 @@
       "importCsv": "Import CSV",
       "selectAll": "Select all spools",
       "selectRow": "Select {{name}}",
-      "allLocations": "All locations",
       "deleteTitle_one": "Delete {{count}} spool?",
       "deleteTitle_other": "Delete {{count}} spools?",
       "deleteDesc": "This permanently deletes the selected spools and their usage history.",
@@ -1537,7 +1535,14 @@
       "deleted_one": "Deleted {{count}} spool",
       "deleted_other": "Deleted {{count}} spools",
       "actionFailed": "That action failed",
-      "deletedOne": "Spool deleted"
+      "deletedOne": "Spool deleted",
+      "owner": "Change owner",
+      "selectAllShort": "Select all",
+      "ticked_one": "{{count, number}}<word> selected</word>",
+      "ticked_other": "{{count, number}}<word> selected</word>",
+      "maxShort": "Max {{max}}",
+      "labelsMaxShort": "Labels max {{max}}",
+      "skippedShort": "{{n}} skipped"
     },
     "bulk": {
       "title_one": "Edit {{count}} spool",
@@ -1699,7 +1704,9 @@
       "resetTitle": "Reset the colour catalog?",
       "resetDesc": "Restores the built-in colours and removes your edits and additions.",
       "resetDone": "Colour catalog reset"
-    }
+    },
+    "count_one": "{{count, number}} spool",
+    "count_other": "{{count, number}} spools"
   },
   "twofa": {
     "title": "Two-factor authentication",
@@ -3452,10 +3459,10 @@
   },
   "profilesPage": {
     "kind": {
-      "all": "All",
       "printer": "Printer",
       "process": "Process",
-      "filament": "Filament"
+      "filament": "Filament",
+      "any": "Any type"
     },
     "sidecarOff": "Sidecar not configured",
     "sidecarOk": "Sidecar v{{version}}",
@@ -3826,8 +3833,10 @@
     "kept": ", {{n}} kept (edited or imported).",
     "syncing": "Syncing…",
     "sync": "Sync Bambu system profiles",
-    "all": "All Bambu printers (not just mine)",
-    "failed": "Could not sync profiles."
+    "all": "All Bambu printers",
+    "failed": "Could not sync profiles.",
+    "choose": "Choose which printers to sync",
+    "mine": "My printers"
   },
   "spoolUsage": {
     "chart": "Remaining filament over time",
@@ -3972,7 +3981,16 @@
     "paneMaterial": "Material",
     "deletedToast_one": "Deleted \"{{name}}\" · {{count}} print loses its material reference",
     "deletedToast_other": "Deleted \"{{name}}\" · {{count}} prints lose their material reference",
-    "deletedToastNone": "Deleted \"{{name}}\""
+    "deletedToastNone": "Deleted \"{{name}}\"",
+    "anyKind": "Any kind",
+    "anyVendor": "Any vendor",
+    "search": "Search",
+    "searchPlaceholder": "Search by name or vendor",
+    "noMatch": "No materials match these filters.",
+    "count_one": "{{count, number}} material",
+    "count_other": "{{count, number}} materials",
+    "prints_one": "{{count, number}} print",
+    "prints_other": "{{count, number}} prints"
   },
   "settingsPrintables": {
     "title": "Printables account",
@@ -4482,10 +4500,10 @@
   },
   "profileScope": {
     "source": {
-      "override": "override",
-      "live": "live",
-      "last_seen": "last seen",
-      "assumed": "assumed"
+      "override": "Chosen by you",
+      "live": "Reported by the printer",
+      "last_seen": "Last reported by the printer",
+      "assumed": "Not reported, assumed"
     },
     "printer": "Printer",
     "allPrinters": "All printers",
@@ -4498,12 +4516,12 @@
     "searchByName": "Search by name",
     "showingOf": "Showing {{shown}} of {{total}}",
     "showing": "Showing {{shown}}",
-    "showIncompatible": "Show incompatible",
     "anyPrinter": "Any printer",
     "filters": "Profile filters",
-    "collapse": "Collapse filters",
-    "expand": "Expand filters",
-    "resize": "Resize filters"
+    "profileType": "Profile type",
+    "show": "Show",
+    "compatibleOnly": "Compatible only",
+    "showAll": "All"
   },
   "cloudPresets": {
     "status": {
@@ -4925,10 +4943,8 @@
     "low": "Low",
     "search": "Search",
     "searchPlaceholder": "Brand, color or label #",
-    "allMaterials": "All materials",
     "lowStock": "Low stock",
     "needsDrying": "Needs drying",
-    "showArchived": "Show archived",
     "loadFailed": "Couldn't load spools.",
     "none": "No spools match these filters.",
     "remaining": "Remaining",
@@ -4937,7 +4953,15 @@
     "lastDried": "Last dried",
     "spoolmanId": "Spoolman #{{id}}",
     "spoolman": "Spoolman",
-    "deleteFailed": "Couldn't delete the spool"
+    "deleteFailed": "Couldn't delete the spool",
+    "anyMaterial": "Any material",
+    "anyLocation": "Any location",
+    "stock": "Stock",
+    "allSpools": "All spools",
+    "drying": "Drying",
+    "show": "Show",
+    "inUse": "In use",
+    "archived": "Archived"
   },
   "printersPanel": {
     "search": "Search printers",
@@ -6770,8 +6794,8 @@
     "ticked_other": "{{count, number}}<word> selected</word>",
     "searchExample": "Search, e.g. M3 x 8",
     "lengthMm": "Length, mm",
-    "from": "From",
-    "to": "To"
+    "min": "Min",
+    "max": "Max"
   },
   "hardwareImport": {
     "button": "Import",

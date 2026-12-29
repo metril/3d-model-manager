@@ -1,13 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createMemoryHistory, createRootRoute, createRoute, createRouter } from "@tanstack/react-router";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PrintRecipe, SlicerProfile } from "@/api/types";
 import { ProfilesPage } from "@/pages/ProfilesPage";
 
-const { getMock, postMock, postFormMock, authMock } = vi.hoisted(() => ({
+const { getMock, postMock, postFormMock, authMock, toastMock } = vi.hoisted(() => ({
+  toastMock: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
   getMock: vi.fn(),
   postMock: vi.fn(),
   postFormMock: vi.fn(),
@@ -21,6 +22,8 @@ vi.mock("@/api/client", async (importOriginal) => {
     api: { ...actual.api, get: getMock, post: postMock, postForm: postFormMock },
   };
 });
+
+vi.mock("sonner", () => ({ toast: toastMock }));
 
 vi.mock("@/api/auth", () => ({ useAuth: () => authMock() }));
 
@@ -177,26 +180,28 @@ describe("ProfilesPage", () => {
     expect(await screen.findByText("Standard PLA")).toBeInTheDocument();
   });
 
-  it("starts with the filter sidebar collapsed on a narrow screen", async () => {
-    window.localStorage.clear();
-    const original = window.matchMedia;
-    window.matchMedia = ((q: string) => ({ matches: q === "(max-width: 639px)", addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
-    try {
-      renderPage();
-      await screen.findByText("A1 mini 0.4");
-      expect(document.querySelector("nav[data-collapsed]")).toHaveAttribute("data-collapsed", "true");
-    } finally {
-      window.matchMedia = original;
-    }
-  });
-
-  it("filters profiles by kind", async () => {
+  it("opens the filters from a button, in a sheet (phones)", async () => {
     renderPage();
     await screen.findByText("A1 mini 0.4");
-    fireEvent.click(screen.getByRole("button", { name: "Process" }));
-    await waitFor(() =>
-      expect(getMock).toHaveBeenCalledWith(expect.stringContaining("kind=process")),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    const sheet = within(await screen.findByRole("dialog"));
+    expect(sheet.getByRole("combobox", { name: "Profile type" })).toBeInTheDocument();
+  });
+
+  it("keeps the profile type in the address and filters by it", async () => {
+    const router = renderPage();
+    await screen.findByText("A1 mini 0.4");
+    fireEvent.change(screen.getByRole("combobox", { name: "Profile type" }), { target: { value: "process" } });
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ kind: "process" }));
+    expect(getMock).toHaveBeenCalledWith(expect.stringContaining("kind=process"));
+    fireEvent.change(screen.getByRole("combobox", { name: "Profile type" }), { target: { value: "" } });
+    await waitFor(() => expect((router.state.location.search as { kind?: string }).kind).toBeUndefined());
+  });
+
+  it("ignores a profile type it does not know", async () => {
+    renderPage("/?kind=nonsense");
+    await screen.findByText("A1 mini 0.4");
+    expect(screen.getByRole("combobox", { name: "Profile type" })).toHaveValue("");
   });
 
   it("shows a 'not configured' sidecar chip when no sidecar is set up", async () => {
@@ -217,13 +222,13 @@ describe("ProfilesPage", () => {
     await waitFor(() =>
       expect(postMock).toHaveBeenCalledWith("/profiles/import", { from_sidecar: true, all: false }),
     );
-    expect(await screen.findByText(/5 new, 1 updated, 2 kept/)).toBeInTheDocument();
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalledWith(expect.stringMatching(/5 new, 1 updated, 2 kept/)));
 
-    fireEvent.click(screen.getByLabelText(/All Bambu printers/));
-    fireEvent.click(screen.getByRole("button", { name: "Sync Bambu system profiles" }));
-    await waitFor(() =>
-      expect(postMock).toHaveBeenLastCalledWith("/profiles/import", { from_sidecar: true, all: true }),
-    );
+    for (const [name, all] of [["All Bambu printers", true], ["My printers", false]] as const) {
+      fireEvent.keyDown(screen.getByRole("button", { name: "Choose which printers to sync" }), { key: "Enter" });
+      fireEvent.click(await screen.findByRole("menuitem", { name }));
+      await waitFor(() => expect(postMock).toHaveBeenLastCalledWith("/profiles/import", { from_sidecar: true, all }));
+    }
   });
 
   it("hides the sync action when no sidecar is configured", async () => {
@@ -302,7 +307,7 @@ describe("ProfilesPage scope bar", () => {
     const router = renderPage();
     await waitFor(() => expect(router.state.location.search).toMatchObject({ printer: 7 }));
     await waitFor(() => expect(getMock).toHaveBeenCalledWith(expect.stringContaining("printer_id=7")));
-    expect((await screen.findAllByTestId("nozzle-source"))[0]).toHaveTextContent("live");
+    await waitFor(() => expect(screen.getByTestId("nozzle-source")).toHaveTextContent("Reported by the printer"));
     await waitFor(() => expect(screen.getByTestId("profiles-count")).toHaveTextContent("Showing 2 of 3"));
     expect(await screen.findAllByText("Any printer")).not.toHaveLength(0);
   });
@@ -321,7 +326,7 @@ describe("ProfilesPage scope bar", () => {
       return Promise.resolve([]);
     });
     renderPage("/");
-    fireEvent.click(await screen.findByRole("button", { name: "Process" }));
+    fireEvent.change(await screen.findByRole("combobox", { name: "Profile type" }), { target: { value: "process" } });
     expect(await screen.findByText("A1 mini, X1 Carbon")).toBeInTheDocument();
     expect(screen.getByText("0.6/0.8 mm")).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Layer height" })).toBeInTheDocument();
@@ -346,11 +351,26 @@ describe("ProfilesPage scope bar", () => {
     await waitFor(() => expect(router.state.location.search).toMatchObject({ printer: 7 }));
   });
 
-  it("Auto nozzle clears the override", async () => {
+  it("Auto nozzle clears the override, and keeps naming the printer's size", async () => {
     mockScoped();
     const router = renderPage("/?printer=7&nozzle=0.6");
-    fireEvent.click(await screen.findByRole("button", { name: /^Auto/ }));
+    await screen.findByRole("option", { name: "Auto (0.4 mm)" });
+    expect(screen.getByTestId("nozzle-source")).toHaveTextContent("Chosen by you");
+    fireEvent.change(screen.getByRole("combobox", { name: "Nozzle" }), { target: { value: "" } });
     await waitFor(() => expect((router.state.location.search as { nozzle?: number }).nozzle).toBeUndefined());
+  });
+
+  it.each([
+    ["last_seen", "Last reported by the printer"],
+    ["assumed", "Not reported, assumed"],
+  ])("says where a %s nozzle size comes from", async (source, line) => {
+    mockScoped();
+    const base = getMock.getMockImplementation()!;
+    getMock.mockImplementation((path: string) =>
+      path.startsWith("/profiles?") ? Promise.resolve({ items: [], total: 0, nozzle_source: source, nozzle_mm: 0.4 }) : base(path),
+    );
+    renderPage("/?printer=7");
+    await waitFor(() => expect(screen.getByTestId("nozzle-source")).toHaveTextContent(line));
   });
 
   it("passes compatible_only on the recipes tab unless incompatible are shown", async () => {

@@ -5,10 +5,8 @@ import { useTranslation } from "react-i18next";
 import { useHardwareKinds } from "@/api/hardware";
 import type { HardwareCategory, HardwareKindCount } from "@/api/types";
 import { FilterSidebar, type SidebarSection } from "@/components/ui/filter-sidebar";
-import { Input } from "@/components/ui/input";
-import { nativeSelectClass } from "@/components/ui/native-select";
+import { FilterInput, FilterSelect } from "@/components/ui/filter-select";
 import type { SidebarPrefs } from "@/hooks/useSidebarPrefs";
-import { cn } from "@/lib/utils";
 import { filtersOn, parseLength, type HardwareSearch } from "@/pages/hardwareSearch";
 import { kindKey, readKind } from "./kindKey";
 
@@ -44,38 +42,35 @@ export function CatalogueSidebar({ search, onSearch, from, to, threads, kinds: c
   const pick = (label: string, value: string | undefined, options: [string, string][], change: (v?: string) => void, any = t("hardwarePage.anyOption")) => {
     // The chosen one stays offered when nothing matches it any more.
     const offered: [string, string][] = value && !options.some(([v]) => v === value) ? [...options, [value, t(`guideEditor.option.${value}`, value)]] : options;
-    return (
-      <div className="px-2">
-        <select aria-label={label} className={cn(nativeSelectClass, "w-full")} value={value ?? ""} disabled={!offered.length} onChange={(e) => change(e.target.value || undefined)}>
-          <option value="">{any}</option>
-          {offered.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
-        </select>
-      </div>
-    );
+    return <FilterSelect label={label} value={value ?? ""} disabled={!offered.length} onChange={(v) => change(v || undefined)} options={[["", any], ...offered]} />;
   };
-  const length = (label: string, hint: string, [value, change]: LengthDraft) => (
-    <Input inputMode="decimal" aria-label={label} className="min-w-0 tabular-nums" maxLength={12} placeholder={hint} aria-invalid={parseLength(value) === null || undefined} value={value} onChange={(e) => change(e.target.value.replace(",", "."))} />
-  );
+  const side = (label: string, placeholder: string, [value, change]: LengthDraft) => ({ label, placeholder, value, invalid: parseLength(value) === null, onChange: (v: string) => change(v.replace(",", ".")) });
+  const named = (k: { category: HardwareCategory; kind?: string | null }) => k.kind ?? t(`guideEditor.option.${k.category}`);
   const sections: SidebarSection[] = [
     {
       id: "kind", label: t("guideEditor.spec.kind"), icon: ShapesIcon,
-      items: [
-        { id: "all", label: t("hardwarePage.anyKind"), count: kinds.reduce((n, k) => n + k.count, 0), active: !current, onSelect: () => onSearch({ kind: undefined, head: undefined }) },
-        ...kinds.map((k) => ({
-          id: kindKey(k), label: k.kind ?? t(`guideEditor.option.${k.category}`), count: k.count, active: current === kindKey(k),
-          onSelect: () => onSearch({ kind: current === kindKey(k) ? undefined : kindKey(k), head: undefined }),
-        })),
-      ],
+      children: (
+        <FilterSelect
+          label={t("guideEditor.spec.kind")}
+          value={current ?? ""}
+          onChange={(v) => onSearch({ kind: v || undefined, head: undefined })}
+          options={[
+            ["", `${t("hardwarePage.anyKind")} (${kinds.reduce((n, k) => n + k.count, 0)})`],
+            ...kinds.map((k): [string, string] => [kindKey(k), `${named(k)} (${k.count})`]),
+            ...(chosen && !kinds.some((k) => kindKey(k) === current) ? [[current!, `${named(chosen)} (0)`] as [string, string]] : []),
+          ]}
+        />
+      ),
     },
     { id: "thread", label: t("guideEditor.spec.thread"), icon: SplineIcon, children: pick(t("guideEditor.spec.thread"), search.thread, threads.map((x) => [x, x]), (thread) => onSearch({ thread })) },
     { id: "head", label: t("hardwarePage.headStyle"), icon: BoltIcon, children: pick(t("hardwarePage.headStyle"), search.head, variants.map((x) => [x, t(`guideEditor.option.${x}`, x)]), (head) => onSearch({ head })) },
     {
       id: "length", label: t("hardwarePage.lengthMm"), icon: RulerIcon,
-      children: <div className="grid grid-cols-2 gap-2 px-2">{length(t("hardwarePage.lengthFrom"), t("hardwarePage.from"), from)}{length(t("hardwarePage.lengthTo"), t("hardwarePage.to"), to)}</div>,
+      children: <div className="grid grid-cols-2 gap-2 px-2"><FilterInput {...side(t("hardwarePage.lengthFrom"), t("hardwarePage.min"), from)} /><FilterInput {...side(t("hardwarePage.lengthTo"), t("hardwarePage.max"), to)} /></div>,
     },
     { id: "stock", label: t("hardwarePage.stockFilter"), icon: BoxIcon, children: pick(t("hardwarePage.stockFilter"), search.mine ? "mine" : undefined, [["mine", t("hardwarePage.inMyStock")]], (v) => onSearch({ mine: !!v || undefined }), t("hardwarePage.allParts")) },
   ];
   return (
-    <FilterSidebar title={t("library.filters")} outlined filtersOn={filtersOn(search)} sections={sections} prefs={prefs} ariaLabel={t("library.filters")} collapseLabel={t("library.collapseFilters")} expandLabel={t("library.expandFilters")} resizeLabel={t("library.resizeFilters")} className={className} />
+    <FilterSidebar title={t("library.filters")} fields filtersOn={filtersOn(search)} sections={sections} prefs={prefs} ariaLabel={t("library.filters")} collapseLabel={t("library.collapseFilters")} expandLabel={t("library.expandFilters")} resizeLabel={t("library.resizeFilters")} className={className} />
   );
 }
