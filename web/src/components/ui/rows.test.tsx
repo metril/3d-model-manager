@@ -68,6 +68,18 @@ describe("FilterSidebar", () => {
     expect(screen.getByRole("button", { name: "Kinds" })).toBeInTheDocument();
   });
 
+  it("given a count of filters, minimizes to one button that shows it", () => {
+    function Counted({ on }: { on: number }) {
+      const prefs = useSidebarPrefs("test.counted", true);
+      return <FilterSidebar sections={sections} filtersOn={on} prefs={prefs} ariaLabel="Browse" collapseLabel="Collapse" expandLabel="Expand" resizeLabel="Resize" />;
+    }
+    const view = render(<Counted on={0} />);
+    expect(screen.getByRole("button", { name: "Expand" })).toHaveTextContent("");
+    expect(screen.queryByRole("button", { name: "Kinds" })).not.toBeInTheDocument();
+    view.rerender(<Counted on={3} />);
+    expect(screen.getByRole("button", { name: "Expand, 3 on" })).toHaveTextContent("3");
+  });
+
   it("clamps the width between 11 and 20rem and defaults to collapsed only until first toggled", () => {
     const { result } = renderHook(() => useSidebarPrefs("k2", true));
     expect(result.current.collapsed).toBe(true);

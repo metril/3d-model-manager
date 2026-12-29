@@ -558,6 +558,15 @@ describe("LibraryPage", () => {
     await waitFor(() => expect(screen.queryByText(/selected/)).not.toBeInTheDocument());
   });
 
+  it("minimizes the filters to one button that counts those on", async () => {
+    renderLibraryPage(["/library?fav=true&format=%5B%22stl%22%5D"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Collapse filters" }));
+    const open = screen.getByRole("button", { name: "Expand filters, 2 on" });
+    expect(open).toHaveTextContent("2");
+    fireEvent.click(open);
+    expect(screen.getByRole("button", { name: "Collapse filters" })).toBeInTheDocument();
+  });
+
   it("toasts an error, and no success toast, when every add-to-queue call in the selection fails", async () => {
     // Fix-review F3: `Promise.allSettled` swallows rejections silently --
     // a total failure must still tell the user something went wrong.

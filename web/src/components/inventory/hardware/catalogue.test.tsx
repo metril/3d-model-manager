@@ -14,15 +14,17 @@ import { CatalogueList } from "./CatalogueList";
 import { HardwareFiles } from "./HardwareFiles";
 import { useUploads } from "./uploads";
 
-const server = vi.hoisted(() => ({ groups: [] as unknown[], parts: [] as unknown[], got: [] as string[], suggested: [] as unknown[], posted: [] as unknown[], uploads: [] as string[], refuse: "", deletes: [] as unknown[], doomed: 1, stale: false, listed: 0 }));
+const server = vi.hoisted(() => ({ groups: [] as unknown[], parts: [] as unknown[], got: [] as string[], suggested: [] as unknown[], posted: [] as unknown[], uploads: [] as string[], refuse: "", deletes: [] as unknown[], doomed: 1, stale: false, listed: 0, kinds: [] as unknown[], threads: ["M3"], imports: [] as unknown[] }));
 
 vi.mock("@/api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/client")>()),
   api: {
     get: async (url: string) => {
       server.got.push(url);
-      if (url === "/hardware/kinds" || url === "/hardware/imports") return [];
-      if (url.startsWith("/hardware/groups")) return { groups: server.groups, total: server.parts.length, next_cursor: null, threads: ["M3"], suggested: server.suggested, understood: null };
+      if (url === "/hardware/kinds") return server.kinds;
+      if (url === "/hardware/imports") return server.imports;
+      if (url.startsWith("/hardware/imports/")) throw new ApiError(404, "gone");
+      if (url.startsWith("/hardware/groups")) return { groups: server.groups, total: server.parts.length, next_cursor: null, threads: server.threads, kinds: server.kinds, suggested: server.suggested, understood: null };
       if (/^\/hardware\/\d+$/.test(url)) return server.parts[0];
       return { items: server.parts, total: server.parts.length, next_cursor: null, suggested: server.suggested, understood: null };
     },
@@ -72,7 +74,8 @@ function Files({ hardware }: { hardware: HardwareOut }) {
 
 describe("catalogue", () => {
   beforeEach(() => {
-    Object.assign(server, { groups: [], parts: [], got: [], suggested: [], posted: [], uploads: [], refuse: "", deletes: [], doomed: 1, stale: false, listed: 0 });
+    Object.assign(server, { groups: [], parts: [], got: [], suggested: [], posted: [], uploads: [], refuse: "", deletes: [], doomed: 1, stale: false, listed: 0, kinds: [], threads: ["M3"], imports: [] });
+    localStorage.clear();
   });
 
   const M3 = { category: "screw", kind: null, key: "socket|M3", variant: "socket", size: "M3", count: 1 };
@@ -139,15 +142,100 @@ describe("catalogue", () => {
     Object.assign(server, { groups: [M3] });
     wrap(<Catalogue />);
     fireEvent.click(await screen.findByRole("checkbox", { name: "Tick all of Screw · Socket · M3" }));
-    expect(await screen.findByRole("button", { name: "1 ticked, clear" })).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("1 selected"));
+    expect(screen.getByRole("button", { name: "Clear" })).toBeTruthy();
     expect(server.got.some((u) => u.startsWith("/hardware?"))).toBe(false);
+  });
+
+  it("selects all, clears and deletes by buttons, also once a search finds nothing", async () => {
+    Object.assign(server, { groups: [M3], parts: [bolt] });
+    wrap(<Catalogue />);
+    const all = await screen.findByRole("button", { name: "Select all" });
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+    fireEvent.click(all);
+    const box = screen.getByRole("checkbox", { name: "Tick all of Screw · Socket · M3" });
+    await waitFor(() => expect(box.getAttribute("aria-checked")).toBe("true"));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(box.getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
+    fireEvent.click(box);
+    server.groups = [];
+    fireEvent.change(screen.getByRole("textbox", { name: "Search" }), { target: { value: "zzz" } });
+    expect(await screen.findByText("Nothing matches.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Delete" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.queryByRole("toolbar", { name: "Selection" })).toBeNull();
+  });
+
+  it("offers a waiting import to be finished, in place of a new one", async () => {
+    server.imports = [{ id: 3, state: "ready", done: 0, total: 0 }];
+    wrap(<Catalogue />);
+    const finish = await screen.findByRole("button", { name: "Finish import" });
+    expect(within(finish.parentElement!).queryByRole("button", { name: "Import" })).toBeNull();
+    fireEvent.click(finish);
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    await waitFor(() => expect(server.got).toContain("/hardware/imports/3"));
+  });
+
+  const filtered = () => server.got.filter((u) => u.startsWith("/hardware/groups")).at(-1)!;
+  const SCREWS = { category: "screw", kind: null, count: 4 };
+
+  it("narrows by kind, thread, length and stock from the sidebar", async () => {
+    Object.assign(server, { groups: [M3], kinds: [SCREWS] });
+    wrap(<Catalogue />);
+    const panel = within(screen.getByRole("navigation", { name: "Filters" }));
+    const kind = await panel.findByRole("button", { name: /^Screw/ });
+    fireEvent.click(kind);
+    await waitFor(() => expect(filtered()).toContain("category=screw"));
+    expect(panel.getByRole("button", { name: /^Screw/ }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.change(panel.getByRole("combobox", { name: "Thread" }), { target: { value: "M3" } });
+    await waitFor(() => expect(filtered()).toContain("thread=M3"));
+    fireEvent.change(panel.getByRole("textbox", { name: "Length from" }), { target: { value: "8" } });
+    fireEvent.change(panel.getByRole("textbox", { name: "Length to" }), { target: { value: "12,5" } });
+    await waitFor(() => expect(filtered()).toContain("length_to=12.5"));
+    expect(filtered()).toContain("length_from=8");
+    fireEvent.change(panel.getByRole("combobox", { name: "Stock" }), { target: { value: "mine" } });
+    await waitFor(() => expect(filtered()).toContain("mine=true"));
+    fireEvent.click(panel.getByRole("button", { name: /^Any kind/ }));
+    await waitFor(() => expect(filtered()).not.toContain("category="));
+  });
+
+  it("keeps a chosen thread and head offered when nothing has them", async () => {
+    server.threads = [];
+    wrap(<Catalogue start={{ thread: "M99", head: "hex", kind: "washer" }} />);
+    expect(screen.getByRole("combobox", { name: "Thread" })).toHaveProperty("value", "M99");
+    expect(screen.getByRole("combobox", { name: "Head / style" })).toHaveProperty("value", "hex");
+  });
+
+  it("minimizes to one button that counts a length range once, and keeps the focus", async () => {
+    Object.assign(server, { groups: [M3] });
+    wrap(<Catalogue start={{ from: "4", to: "8", thread: "M3" }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Collapse filters" }));
+    const open = screen.getByRole("button", { name: "Expand filters, 2 on" });
+    expect(open.getAttribute("aria-expanded")).toBe("false");
+    expect(open.textContent).toBe("2");
+    expect(document.activeElement).toBe(open);
+    fireEvent.click(open);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Collapse filters" }));
+  });
+
+  it("has the same filters in a sheet on a phone", async () => {
+    Object.assign(server, { groups: [M3], kinds: [SCREWS] });
+    wrap(<Catalogue start={{ thread: "M3" }} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Filters\s*1$/ }));
+    const sheet = within(await screen.findByRole("dialog"));
+    fireEvent.change(sheet.getByRole("combobox", { name: "Stock" }), { target: { value: "mine" } });
+    await waitFor(() => expect(filtered()).toContain("mine=true"));
+    fireEvent.click(sheet.getByRole("button", { name: "Collapse filters" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(screen.getByRole("button", { name: /^Filters\s*2$/ })).toBeTruthy();
   });
 
   it("lists what goes and what stays, deletes it and hands the focus on", async () => {
     Object.assign(server, { groups: [M3], parts: [bolt] });
     wrap(<Catalogue />);
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
-    fireEvent.click(await screen.findByRole("button", { name: "Select all 1 matching" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Select all" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     const dialog = within(screen.getByRole("dialog"));
     expect(await dialog.findByText("1 part will be deleted. Kept: 2 added by someone else, 1 in stock.")).toBeTruthy();
@@ -161,7 +249,7 @@ describe("catalogue", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(server.deletes.at(-1)).toEqual({ ...chosen, digest: "d1" });
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "New catalogue item" })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "New part" })));
   });
 
   it("lists again and says so when what would go has changed", async () => {

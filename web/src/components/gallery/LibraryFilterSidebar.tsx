@@ -44,10 +44,12 @@ export function LibraryFilterSidebar({
   filters,
   prefs,
   className,
+  filtersOn,
 }: {
   filters: LibraryFilters;
   prefs: SidebarPrefs;
   className?: string;
+  filtersOn?: number;
 }) {
   const { t } = useTranslation();
   const tagsQuery = useTags();
@@ -157,6 +159,8 @@ export function LibraryFilterSidebar({
   return (
     <FilterSidebar
       sections={sections}
+      title={t("library.filters")}
+      filtersOn={filtersOn}
       prefs={prefs}
       ariaLabel={t("library.filters")}
       collapseLabel={t("library.collapseFilters")}
