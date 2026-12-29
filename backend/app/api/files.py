@@ -175,7 +175,7 @@ async def recipe_from_settings(
     """Save a 3MF's own settings (plus overrides) as a reusable recipe."""
     from app.api.profiles import create_recipe_from_file_settings
 
-    file = await db.get(File, file_id)
+    file = await library.get_live_file(db, file_id)
     if file is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "file not found")
     return await create_recipe_from_file_settings(db, settings, ctx, file, payload)

@@ -83,11 +83,15 @@ The panels on a model page are locked by default, so you can't drag them by acci
 
 A revision is a snapshot of all of a model's files. Before you change a design, create a **New revision** in the **Revisions** panel. Your changes apply to the new one and the old files stay as they were. You can add notes to each revision and compare two of them. The API and AI tools call a revision a version.
 
+The model's owner and admins can delete old revisions, one at a time or all but the current one. They go to the trash, where you can restore them or delete them for good; the trash empties them after the same time as models. The current revision cannot be deleted, nor one with a file that is queued, being sliced or printing. Deleting one for good also removes its notes, assembly and guide. Print history stays.
+
 ## Delete, restore and archive
 
 **Move to trash** hides a model. Press **Undo** right away, or restore it later from **Trash**. Trashed models are removed for good after 30 days. You can change that in **Settings > Storage**, where 0 keeps them until you empty the trash yourself.
 
 **Delete permanently** and **Empty trash** remove the files from storage and can't be undone.
+
+Deleted revisions are in the **Trash** too. A revision of a trashed model is listed with its model, not on its own.
 
 To hide a model without deleting anything, use **Archive…**.
 

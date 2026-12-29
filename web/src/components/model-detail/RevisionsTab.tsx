@@ -1,10 +1,10 @@
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
-import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { ArrowRightIcon, ChevronDownIcon, ChevronRightIcon, GitCompareIcon, Trash2Icon } from "lucide-react";
+import { toast } from "sonner";
 
 import { useAuth } from "@/api/auth";
 import {
-  useCreateRevision,
   useCreateRevisionNote,
   useDeleteRevisionNote,
   usePatchRevisionNote,
@@ -12,17 +12,15 @@ import {
   useRevisionDiff,
   useRevisions,
 } from "@/api/library";
-import { ApiError } from "@/api/client";
+import { useRestoreRevisions, useTrashRevisions } from "@/api/trash";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { canEditModel } from "@/components/model-detail/permissions";
 import { DiffView } from "@/components/model-detail/DiffView";
 import { NoteItem } from "@/components/model-detail/NoteItem";
 import { ExpandCollapseAll } from "@/components/ExpandCollapseAll";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { DialogClose, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { FormDialog } from "@/components/ui/form-dialog";
-import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime } from "@/lib/format";
@@ -86,92 +84,6 @@ function RevisionSelect({
         ))}
       </SelectContent>
     </Select>
-  );
-}
-
-function NewRevisionDialog({ model }: { model: ModelDetail }) {
-  const [open, setOpen] = useState(false);
-  const { t } = useTranslation();
-  const [name, setName] = useState("");
-  const [note, setNote] = useState("");
-  const createRevision = useCreateRevision(model.slug, model.id);
-
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    createRevision.mutate(
-      { name: name || undefined, note: note || undefined },
-      {
-        onSuccess: () => {
-          setOpen(false);
-          setName("");
-          setNote("");
-        },
-      },
-    );
-  }
-
-  function handleOpenChange(next: boolean) {
-    setOpen(next);
-    if (!next) {
-      setName("");
-      setNote("");
-      createRevision.reset();
-    }
-  }
-
-  const errorMessage =
-    createRevision.error instanceof ApiError
-      ? createRevision.error.detail
-      : createRevision.error
-        ? t("mdRevisions.couldNotCreate")
-        : null;
-
-  return (
-    <>
-      <Button type="button" size="sm" onClick={() => setOpen(true)}>
-        {t("mdRevisions.newRevision")}
-      </Button>
-      <FormDialog
-        open={open}
-        onOpenChange={handleOpenChange}
-        dirty={name !== "" || note !== ""}
-        busy={createRevision.isPending}
-      >
-        <form onSubmit={handleSubmit}>
-          <DialogHeader>
-            <DialogTitle>{t("mdRevisions.newRevision")}</DialogTitle>
-            <DialogDescription>
-              {t("mdRevisions.newDesc")}
-            </DialogDescription>
-          </DialogHeader>
-          <div className="flex flex-col gap-3 py-2">
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="revision-name">{t("mdRevisions.name")}</Label>
-              <Input id="revision-name" value={name} onChange={(event) => setName(event.target.value)} autoFocus />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <Label htmlFor="revision-note">{t("mdRevisions.note")}</Label>
-              <Textarea id="revision-note" value={note} onChange={(event) => setNote(event.target.value)} rows={3} />
-            </div>
-            {errorMessage ? (
-              <p role="alert" className="text-sm text-destructive">
-                {errorMessage}
-              </p>
-            ) : null}
-          </div>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button type="button" variant="outline">
-                {t("common.cancel")}
-              </Button>
-            </DialogClose>
-            <Button type="submit" disabled={createRevision.isPending}>
-              {createRevision.isPending ? t("mdRevisions.creating") : t("mdRevisions.create")}
-            </Button>
-          </DialogFooter>
-        </form>
-      </FormDialog>
-    </>
   );
 }
 
@@ -260,14 +172,69 @@ function RevisionNotes({
   );
 }
 
+/** Two versions side by side, starting from the newest change. */
+function CompareDialog({ revisions }: { revisions: RevisionSummary[] }) {
+  const { t } = useTranslation();
+  const [chosenA, setDiffA] = useState<number>();
+  const [chosenB, setDiffB] = useState<number>();
+  // A chosen version can be trashed while this is mounted.
+  const still = (id: number | undefined) => (revisions.some((r) => r.id === id) ? id : undefined);
+  const diffA = still(chosenA) ?? revisions[1]?.id;
+  const diffB = still(chosenB) ?? revisions[0]?.id;
+  const [open, setOpen] = useState(false);
+  const diffQuery = useRevisionDiff(open ? diffA : undefined, open ? diffB : undefined);
+  const side = (label: string, value: number | undefined, onChange: (id: number) => void) => (
+    <div className="min-w-0 space-y-1.5">
+      <p className="text-sm font-medium">{label}</p>
+      <div className="flex items-center gap-2 *:data-[slot=select-trigger]:min-w-0 *:data-[slot=select-trigger]:flex-1">
+        <RevisionThumb key={value ?? "none"} revisionId={value} />
+        <RevisionSelect revisions={revisions} value={value} onChange={onChange} label={label} />
+      </div>
+    </div>
+  );
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button type="button" variant="outline" size="sm">
+          <GitCompareIcon />
+          {t("mdRevisions.compareShort")}
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="flex max-h-[85svh] flex-col sm:max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{t("mdRevisions.compare")}</DialogTitle>
+          <DialogDescription>{t("mdRevisions.compareDesc")}</DialogDescription>
+        </DialogHeader>
+        <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-2">
+          {side(t("mdRevisions.from"), diffA, setDiffA)}
+          <ArrowRightIcon className="mb-2 size-4 text-muted-foreground" />
+          {side(t("mdRevisions.to"), diffB, setDiffB)}
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto">{diffQuery.data ? <DiffView diff={diffQuery.data} /> : null}</div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 export function RevisionsTab({ model }: { model: ModelDetail }) {
   const revisionsQuery = useRevisions(model.id);
-  const canEdit = canEditModel(useAuth(), model);
   const { t } = useTranslation();
   const revisions = revisionsQuery.data ?? [];
-  const [diffA, setDiffA] = useState<number>();
-  const [diffB, setDiffB] = useState<number>();
-  const diffQuery = useRevisionDiff(diffA, diffB);
+  const canEdit = canEditModel(useAuth(), model);
+  const older = revisions.filter((revision) => revision.id !== model.current_revision?.id);
+  const trash = useTrashRevisions(model.id);
+  const restore = useRestoreRevisions();
+  function moveToTrash(target: number | "older", ids: number[]) {
+    trash.mutate(target, {
+      onSuccess: () =>
+        toast.success(t("mdHeader.movedToTrash"), {
+          action: {
+            label: t("mdHeader.undo"),
+            onClick: () => restore.mutate(ids, { onSuccess: () => toast.success(t("mdHeader.restored")) }),
+          },
+        }),
+    });
+  }
   const { isOpen, toggle, openAll, closeAll, allOpen, allClosed } = useOpenMap(
     revisions.map((revision) => revision.id),
     false,
@@ -282,6 +249,21 @@ export function RevisionsTab({ model }: { model: ModelDetail }) {
             <span className="font-medium">#{revision.number}</span>
             {revision.name ? <span className="text-sm">{revision.name}</span> : null}
             {model.current_revision?.id === revision.id ? <Badge>{t("mdRevisions.current")}</Badge> : null}
+            {canEdit && model.current_revision?.id !== revision.id ? (
+              <ConfirmDialog
+                trigger={
+                  <Button type="button" variant="outline" size="sm" className="ml-auto" disabled={trash.isPending}>
+                    <Trash2Icon />
+                    {t("mdHeader.trash")}
+                  </Button>
+                }
+                title={t("mdRevisions.trashTitle", { number: revision.number })}
+                description={t("mdRevisions.trashDesc", { count: 1 })}
+                confirmLabel={t("mdHeader.trash")}
+                destructive
+                onConfirm={() => moveToTrash(revision.id, [revision.id])}
+              />
+            ) : null}
           </div>
           {revision.note ? <p className="text-sm text-muted-foreground">{revision.note}</p> : null}
           <p className="text-xs text-muted-foreground">
@@ -300,9 +282,9 @@ export function RevisionsTab({ model }: { model: ModelDetail }) {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold">{t("mdRevisions.history")}</h3>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {revisions.length > 0 ? (
             <ExpandCollapseAll
               label={t("mdRevisions.revisionNotes")}
@@ -312,28 +294,26 @@ export function RevisionsTab({ model }: { model: ModelDetail }) {
               onCollapseAll={closeAll}
             />
           ) : null}
-          {canEdit ? <NewRevisionDialog model={model} /> : null}
+          {revisions.length >= 2 ? <CompareDialog revisions={revisions} /> : null}
+          {canEdit && older.length >= 2 ? (
+            <ConfirmDialog
+              trigger={
+                <Button type="button" variant="outline" size="sm" disabled={trash.isPending}>
+                  <Trash2Icon />
+                  {t("mdRevisions.trashOlder")}
+                </Button>
+              }
+              title={t("mdRevisions.trashOlderTitle", { count: older.length })}
+              description={t("mdRevisions.trashDesc", { count: older.length })}
+              confirmLabel={t("mdHeader.trash")}
+              destructive
+              onConfirm={() => moveToTrash("older", older.map((revision) => revision.id))}
+            />
+          ) : null}
         </div>
       </div>
 
-      {revisions.length >= 2 ? (
-        <div className="grid gap-6 xl:grid-cols-[2fr_1fr]">
-          {historyList}
-          <div className="space-y-3 rounded-lg border border-border p-4">
-            <h4 className="text-sm font-semibold">{t("mdRevisions.compare")}</h4>
-            <div className="flex items-center gap-2">
-              <RevisionThumb key={diffA ?? "none-a"} revisionId={diffA} />
-              <RevisionSelect revisions={revisions} value={diffA} onChange={setDiffA} label={t("mdRevisions.from")} />
-              <span className="text-muted-foreground">→</span>
-              <RevisionThumb key={diffB ?? "none-b"} revisionId={diffB} />
-              <RevisionSelect revisions={revisions} value={diffB} onChange={setDiffB} label={t("mdRevisions.to")} />
-            </div>
-            {diffQuery.data ? <DiffView diff={diffQuery.data} /> : null}
-          </div>
-        </div>
-      ) : (
-        historyList
-      )}
+      {historyList}
     </div>
   );
 }

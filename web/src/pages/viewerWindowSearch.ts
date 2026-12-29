@@ -14,6 +14,10 @@ export interface WindowSearch {
   /** `"1"`/`"0"` -> `tools.grid` (Task 6; always present in links minted by
    * `openInWindow`, see that function's comment). */
   grid?: string;
+  /** `"1"`/`"0"`, always written: plain edges, and the assembly's grid and edges. */
+  edges?: string;
+  agrid?: string;
+  aedges?: string;
   /** `"1"` -> `tools.shading = "wireframe"` (Task 6; omitted at the
    * `"solid"` default). */
   wf?: string;
@@ -63,6 +67,9 @@ export function parseViewerWindowSearch(search: Record<string, unknown>): Window
     light: asString(search.light),
     colors: asString(search.colors),
     grid: asString(search.grid),
+    edges: asString(search.edges),
+    agrid: asString(search.agrid),
+    aedges: asString(search.aedges),
     wf: asString(search.wf),
     xr: asString(search.xr),
     rot: asString(search.rot),

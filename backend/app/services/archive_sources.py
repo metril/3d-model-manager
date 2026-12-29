@@ -228,6 +228,13 @@ def _is_plain3mf(f: File) -> bool:
     return n.endswith(".3mf") and not n.endswith(".gcode.3mf")
 
 
+def _live(session: Session, file: File | None) -> File | None:
+    """None for a file of a revision in the trash."""
+    if file is None or session.get(Revision, file.revision_id).deleted_at:
+        return None
+    return file
+
+
 def _changed_after(f: File, ref: datetime | None) -> bool:
     """True when ``f`` was created or rewritten (scanner updates ``mtime`` in
     place) after ``ref``. Unknown ``ref`` counts as changed: unprovable."""
@@ -238,10 +245,14 @@ def _changed_after(f: File, ref: datetime | None) -> bool:
 
 def _printed_file(session: Session, arc: PrintArchive, job: PrintJob | None) -> File | None:
     if job is not None and job.file_id is not None:
-        return session.get(File, job.file_id)
+        return _live(session, session.get(File, job.file_id))
     if arc.archive_blob:
         return session.scalars(
-            select(File).where(File.blob_hash == arc.archive_blob).order_by(File.id).limit(1)
+            select(File)
+            .join(Revision, Revision.id == File.revision_id)
+            .where(File.blob_hash == arc.archive_blob, Revision.deleted_at.is_(None))
+            .order_by(File.id)
+            .limit(1)
         ).first()
     return None
 
@@ -262,7 +273,7 @@ def _traced_source(
         return None, False
     rec = (printed.source_meta or {}).get("sliced_from")
     if isinstance(rec, dict) and rec.get("file_id") is not None:
-        src = session.get(File, rec["file_id"])
+        src = _live(session, session.get(File, rec["file_id"]))
         ok = src is not None and rec.get("blob_hash") == src.blob_hash
         return (src if ok else None), True
     # Pre-record data: queue entries / slice jobs that produced the printed file.
@@ -290,7 +301,7 @@ def _traced_source(
     if len(refs) > 1:
         return None, True
     ((fid, ref),) = refs.items()
-    src = session.get(File, fid)
+    src = _live(session, session.get(File, fid))
     if src is None or _rewritten_after(src, ref, strict[fid]):
         return None, True
     return src, True
@@ -365,7 +376,8 @@ def link_from_model(
         if model is None or model.deleted_at is not None:
             return filled
         rev_id = arc.revision_id or model.current_revision_id
-        if rev_id is None or session.get(Revision, rev_id) is None:
+        rev = session.get(Revision, rev_id) if rev_id is not None else None
+        if rev is None or rev.deleted_at:
             return filled
         wanted = pick_sources(session, arc, model, rev_id, explicit)
         for slot in SLOTS:

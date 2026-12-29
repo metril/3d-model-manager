@@ -32,6 +32,7 @@ const { modelViewerMock, platePanelMock } = vi.hoisted(() => ({
 const savedAssembly = vi.hoisted(() => ({ current: null as unknown, loading: false }));
 vi.mock("@/api/assemblies", () => ({
   useAssembly: () => ({ data: savedAssembly.current, isLoading: savedAssembly.loading }),
+  useColorPick: () => undefined,
 }));
 
 vi.mock("@/components/viewer/ModelViewer", () => ({ default: modelViewerMock }));
@@ -332,6 +333,13 @@ describe("saved assembly", () => {
     savedAssembly.current = undefined;
     show();
     expect((await screen.findByTestId("model-viewer")).dataset.parts).toBe("1:1");
+  });
+
+  it("shows no plate layout under it, with its own grid and edges", async () => {
+    savedAssembly.current = assembly();
+    show();
+    await screen.findByTestId("model-viewer");
+    expect(modelViewerMock.mock.lastCall?.[0]).toMatchObject({ layout: null, tools: { grid: false, edges: true } });
   });
 
   it("adds no segment or control without one", async () => {

@@ -177,6 +177,7 @@ async def create_job(
         )
     if origin.via != "app":
         await _check_mcp_limits(db, user_id)  # holds the lock until the commit below
+    await library.hold_live_file(db, file_id)
     job_id = uuid.uuid4()
     job = SliceJob(
         id=job_id,

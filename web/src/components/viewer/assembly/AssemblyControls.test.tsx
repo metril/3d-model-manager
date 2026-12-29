@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import type { Assembly } from "@/api/assemblies";
+import type { Assembly, PickColor } from "@/api/assemblies";
+import type { FileOut } from "@/api/types";
 import { AssemblyControls } from "@/components/viewer/assembly/AssemblyControls";
 import { AssemblyPartsTree } from "@/components/viewer/assembly/AssemblyPartsTree";
 import { assembly, component } from "@/components/viewer/assembly/fixtures.test-util";
@@ -12,8 +13,10 @@ const report = (next: AssemblyViewState) => {
   state = next;
 };
 
-function Harness({ doc }: { doc: Assembly }) {
-  const view = useAssemblyView(doc, [])!;
+const FILES: FileOut[] = [];
+
+function Harness({ doc, onPick }: { doc: Assembly; onPick?: PickColor }) {
+  const view = useAssemblyView(doc, FILES, undefined, "", undefined, onPick)!;
   report(view);
   return (
     <>
@@ -76,5 +79,33 @@ describe("AssemblyControls", () => {
     const url = state.scene.instances[0].url;
     act(() => state.scene.onFail(url));
     expect(screen.getByRole("status").textContent).toBe("2 failed");
+  });
+});
+
+describe("part colours in the list", () => {
+  const saved = () => assembly({ components: [component("base", { color: "#112233" }), component("lid")] });
+
+  it("shows a plain dot, no control, to those who may not pick", () => {
+    render(<Harness doc={saved()} />);
+    expect(screen.queryByLabelText("Color for base")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reset color for base" })).toBeNull();
+    expect(state.colors.get("base")).toBe("#112233");
+  });
+
+  it("picks, and resets a saved colour", () => {
+    const pick = vi.fn();
+    render(<Harness doc={saved()} onPick={pick} />);
+    fireEvent.change(screen.getByLabelText("Color for lid"), { target: { value: "#ff0000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Reset color for base" }));
+    expect(pick.mock.calls).toEqual([["lid", "#ff0000"], ["base", null]]);
+  });
+
+  it("keeps the parts where they are when only a colour changes", () => {
+    const doc = saved();
+    const view = render(<Harness doc={doc} />);
+    const before = state.scene.instances;
+    view.rerender(<Harness doc={{ ...doc, components: doc.components.map((c) => ({ ...c, color: "#000000" })) }} />);
+    expect(state.scene.instances).toBe(before);
+    expect(state.colors.get("lid")).toBe("#000000");
   });
 });

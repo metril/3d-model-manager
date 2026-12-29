@@ -73,11 +73,18 @@ WRITE_TOOLS = {
     "create_version": False,
     "update_model": True,
     "set_assembly": True,
+    "set_part_colors": True,
     "set_design_source": True,
     "update_assembly_guide": False,
 }
 # Those that can change or remove what is there.
-DESTRUCTIVE = {"update_model", "set_assembly", "set_design_source", "update_assembly_guide"}
+DESTRUCTIVE = {
+    "update_model",
+    "set_assembly",
+    "set_part_colors",
+    "set_design_source",
+    "update_assembly_guide",
+}
 
 
 @pytest.fixture

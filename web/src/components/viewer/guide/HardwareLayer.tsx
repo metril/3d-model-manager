@@ -10,26 +10,28 @@ import { useThree } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 
 import { PartErrorBoundary } from "@/components/viewer/GltfPart";
-import { batchPieces, type Batch, type Look, type StagePlace } from "@/components/viewer/guide/hardware";
+import { batchPieces, isMarked, type Batch, type Look, type StagePlace } from "@/components/viewer/guide/hardware";
 import { cadGeometry, HARDWARE, moveGroup, pieceRotation, ringGeometry, shapeGeometry, turning, type Moving } from "@/components/viewer/guide/hardwareGeometry";
 import type { GuidePlayback } from "@/components/viewer/guide/playback";
 import type { Shading } from "@/components/viewer/tools";
 
 /** Fitted: darker than fitted parts, as in the pictures. */
 const FITTED = "#5c6068";
-const SELECTED = "#2563eb";
+/** Bought parts being fitted or named. No part is ever tinted or marked with it. */
+const HARDWARE_MARK = "#ff6a00";
 
 interface Appearance {
-  accent: string;
+  /** Some are named: the others step back. */
+  naming: boolean;
   shading: Shading;
   plane: THREE.Plane | null;
 }
 
-function paint(material: THREE.MeshStandardMaterial, look: Look, { accent, shading, plane }: Appearance) {
-  const lit = look === "selected" ? SELECTED : look === "new" ? accent : null;
-  material.color.set(look === "fitted" ? FITTED : (lit ?? FITTED));
+function paint(material: THREE.MeshStandardMaterial, look: Look, { naming, shading, plane }: Appearance) {
+  const lit = isMarked(look, naming) ? HARDWARE_MARK : null;
+  material.color.set(lit ?? FITTED);
   material.emissive.set(lit ?? "#000000");
-  material.emissiveIntensity = look === "selected" ? 0.6 : look === "new" ? 0.25 : 1;
+  material.emissiveIntensity = lit ? 0.55 : 1;
   material.wireframe = shading === "wireframe";
   material.transparent = shading === "xray";
   material.opacity = shading === "xray" ? 0.35 : 1;
@@ -73,7 +75,7 @@ function Instances({
   const ref = useRef<THREE.InstancedMesh>(null);
   const rings = useRef<THREE.InstancedMesh>(null);
   const hidden = useRef<THREE.InstancedMesh>(null);
-  const named = batch.look === "selected";
+  const named = isMarked(batch.look, appearance.naming);
   // Full where seen; faint where a part is in front, so a sunk place is found
   // without its ring seeming to lie on the wall before it.
   const ringMaterials = useMemo(() => {
@@ -81,7 +83,7 @@ function Instances({
     const covered = seen.clone();
     covered.depthFunc = THREE.GreaterDepth;
     covered.depthWrite = false;
-    covered.opacity = 0.35;
+    covered.opacity = 0.6;
     return { seen, covered };
   }, []);
   useEffect(
@@ -91,7 +93,7 @@ function Instances({
     },
     [ringMaterials],
   );
-  const ring = ringGeometry(Math.max(r * 1.25, 2), to, SELECTED);
+  const ring = ringGeometry(Math.max(r * 1.25, 2), to, HARDWARE_MARK);
   // Where the piece ends up, not where it is on its way.
   const end = batch.path?.[batch.path.length - 1];
 
@@ -111,19 +113,19 @@ function Instances({
     const position = new THREE.Vector3();
     const one = new THREE.Vector3(1, 1, 1);
     const { list, end } = pieces.current;
-    const marked = [rings.current, hidden.current].filter((m) => m !== null);
+    const marks = [rings.current, hidden.current].filter((m) => m !== null);
     mesh.userData.places = list.map(({ place, index, offset }, i) => {
       const at = place.at[index];
       position.set(at[0] + offset[0], at[1] + offset[1], at[2] + offset[2]);
       mesh.setMatrixAt(i, matrix.compose(position, pieceRotation(place.axis, place.turn ?? 0, rotation), one));
       const [x, y, z] = end ?? offset;
       position.set(at[0] + x, at[1] + y, at[2] + z);
-      for (const mark of marked) mark.setMatrixAt(i, matrix.compose(position, rotation, one));
+      for (const mark of marks) mark.setMatrixAt(i, matrix.compose(position, rotation, one));
       return place.id;
     });
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
-    for (const mark of marked) {
+    for (const mark of marks) {
       mark.instanceMatrix.needsUpdate = true;
       mark.computeBoundingSphere();
     }
@@ -184,17 +186,17 @@ export function HardwareLayer({
   places,
   selected,
   playback,
-  accent,
   shading,
   plane,
 }: {
   places: StagePlace[];
   selected: ReadonlySet<string>;
   playback: GuidePlayback;
-} & Appearance) {
+} & Omit<Appearance, "naming">) {
   const invalidate = useThree((state) => state.invalidate);
   const batches = useMemo(() => batchPieces(places, selected), [places, selected]);
-  const appearance = useMemo(() => ({ accent, shading, plane }), [accent, shading, plane]);
+  const naming = batches.some((b) => b.look === "selected");
+  const appearance = useMemo(() => ({ naming, shading, plane }), [naming, shading, plane]);
   useEffect(() => invalidate(), [batches, invalidate]);
   return (
     <group name={HARDWARE}>

@@ -217,6 +217,7 @@ def _is_auto_import_cover(s, model_id: int, blob_hash: str) -> bool:
                 Revision.model_id == model_id,
                 File.blob_hash == blob_hash,
                 File.rel_path.like("images/01-cover.%"),
+                Revision.deleted_at.is_(None),
             )
             .limit(1)
         ).first()

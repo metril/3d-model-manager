@@ -11,7 +11,7 @@ import json
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image as PILImage
-from sqlalchemy import event, select
+from sqlalchemy import event, select, text
 from sqlalchemy.engine import Engine
 
 from app.mcp_tools import answers
@@ -341,3 +341,20 @@ def test_a_step_picture_can_be_smaller():
     png = out.getvalue()
     assert PILImage.open(io.BytesIO(mcp_library._fit(png, 512))).size == (512, 512)
     assert mcp_library._fit(png) == png
+
+
+async def test_set_cover_refuses_a_trashed_revisions_file(app, rest, person):
+    world = await person()
+    mid, vid = await make_model(rest, world.h)
+    await upload(rest, world.h, vid, "a.png", b"\x89PNG a")
+    fid = await file_id(world.db, vid, "a.png")
+    r = await rest.post(
+        f"{BASE}/models/{mid}/versions", json={"base_version_id": vid}, headers=world.h
+    )
+    assert r.status_code == 201, r.text
+    await world.db.execute(
+        text("update revisions set deleted_at = now() where id = :i"), {"i": vid}
+    )
+    await world.db.commit()
+    async with connect(app, world.h) as client:
+        await _refused(client, "set_cover", model_id=mid, file_id=fid)

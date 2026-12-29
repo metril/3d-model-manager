@@ -1,18 +1,27 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RevisionsTab } from "@/components/model-detail/RevisionsTab";
 import type { ModelDetail, NoteOut, RevisionDetail, RevisionSummary } from "@/api/types";
 
-const { getMock } = vi.hoisted(() => ({ getMock: vi.fn() }));
+const { getMock, postMock, deleteMock, toastMock, me } = vi.hoisted(() => ({
+  getMock: vi.fn(),
+  postMock: vi.fn(),
+  deleteMock: vi.fn(),
+  toastMock: vi.fn(),
+  me: { admin: true },
+}));
+
+vi.mock("sonner", () => ({ toast: { success: toastMock, error: vi.fn() } }));
+vi.mock("@/api/auth", () => ({ useAuth: () => ({ data: { id: 1 }, can: (p: string) => p !== "admin" || me.admin }) }));
 
 vi.mock("@/api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/api/client")>();
   return {
     ...actual,
-    api: { ...actual.api, get: getMock },
+    api: { ...actual.api, get: getMock, post: postMock, delete: deleteMock },
   };
 });
 
@@ -127,15 +136,16 @@ function mockOk() {
     if (path === "/models/1/revisions") return Promise.resolve(REVISIONS);
     const detailMatch = /^\/revisions\/(\d+)$/.exec(path);
     if (detailMatch) return Promise.resolve(revisionDetailFor(Number(detailMatch[1])));
+    if (path.includes("/diff/")) return Promise.resolve({ added: [], removed: [], changed: [], unchanged: [] });
     return Promise.resolve([]);
   });
 }
 
-function renderTab() {
+function renderTab(model: ModelDetail = MODEL) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <RevisionsTab model={MODEL} />
+      <RevisionsTab model={model} />
     </QueryClientProvider>,
   );
 }
@@ -146,51 +156,31 @@ beforeEach(() => {
 });
 
 describe("RevisionsTab -- compare-revisions thumb preview (feat/import-fidelity T4)", () => {
-  it("shows no preview thumb before a revision is picked", async () => {
+  const thumbs = () => screen.queryAllByTestId("revision-thumb").map((img) => img.getAttribute("src"));
+  const src = (id: number) => `/api/revisions/${id}/assembly-thumb`;
+  const open = async () => {
     renderTab();
+    fireEvent.click(await screen.findByRole("button", { name: "Compare" }));
+  };
 
-    await screen.findByText("Compare revisions");
-    expect(screen.queryByTestId("revision-thumb")).not.toBeInTheDocument();
-  });
-
-  it("shows the picked revision's assembly-thumb once selected in 'From'", async () => {
+  it("shows no preview thumb while closed, then both versions of the newest change", async () => {
     renderTab();
-
-    await screen.findByText("Compare revisions");
-    fireEvent.change(screen.getByRole("combobox", { name: "From" }), { target: { value: "10" } });
-
-    const thumb = await screen.findByTestId("revision-thumb");
-    expect(thumb).toHaveAttribute("src", "/api/revisions/10/assembly-thumb");
-  });
-
-  it("hides the thumb gracefully if the assembly-thumb image errors (404)", async () => {
-    renderTab();
-
-    await screen.findByText("Compare revisions");
-    fireEvent.change(screen.getByRole("combobox", { name: "From" }), { target: { value: "10" } });
-    const thumb = await screen.findByTestId("revision-thumb");
-
-    fireEvent.error(thumb);
-
-    await waitFor(() => expect(screen.queryByTestId("revision-thumb")).not.toBeInTheDocument());
+    await screen.findByRole("button", { name: "Compare" });
+    expect(thumbs()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Compare" }));
+    expect(thumbs()).toEqual([src(11), src(10)]);
   });
 
   it("swaps the thumb when a different revision is picked", async () => {
-    renderTab();
+    await open();
+    fireEvent.change(screen.getByRole("combobox", { name: "From" }), { target: { value: "10" } });
+    expect(thumbs()).toEqual([src(10), src(10)]);
+  });
 
-    await screen.findByText("Compare revisions");
-    const fromSelect = screen.getByRole("combobox", { name: "From" });
-
-    fireEvent.change(fromSelect, { target: { value: "10" } });
-    expect(await screen.findByTestId("revision-thumb")).toHaveAttribute(
-      "src",
-      "/api/revisions/10/assembly-thumb",
-    );
-
-    fireEvent.change(fromSelect, { target: { value: "11" } });
-    await waitFor(() =>
-      expect(screen.getByTestId("revision-thumb")).toHaveAttribute("src", "/api/revisions/11/assembly-thumb"),
-    );
+  it("hides the thumb gracefully if the assembly-thumb image errors (404)", async () => {
+    await open();
+    fireEvent.error(screen.getAllByTestId("revision-thumb")[0]);
+    await waitFor(() => expect(thumbs()).toEqual([src(10)]));
   });
 });
 
@@ -247,5 +237,68 @@ describe("RevisionsTab -- notes drawer expand/collapse-all (Round 11 T7)", () =>
     const rev2Toggle = screen.getByRole("button", { name: "Notes (2)" });
     expect(rev2Toggle).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("Second revision note A")).not.toBeInTheDocument();
+  });
+});
+
+describe("RevisionsTab -- moving old versions to the trash", () => {
+  const current = { ...MODEL, current_revision: revisionDetailFor(11) };
+  const three = [...REVISIONS, { ...REVISIONS[0], id: 9, number: 0 }];
+  const confirm = () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Move to trash" }));
+
+  beforeEach(() => {
+    me.admin = true;
+    deleteMock.mockReset().mockResolvedValue(undefined);
+    postMock.mockReset().mockResolvedValue({ deleted: 2 });
+    toastMock.mockReset();
+  });
+
+  it("offers it on old versions only, and to the owner or an admin only", async () => {
+    me.admin = false;
+    renderTab(current);
+    await screen.findByRole("button", { name: "Notes (1)" });
+    expect(screen.queryByRole("button", { name: "Move to trash" })).toBeNull();
+  });
+
+  it("trashes one version and undoes it from the toast", async () => {
+    renderTab(current);
+    const buttons = await screen.findAllByRole("button", { name: "Move to trash" });
+    expect(buttons).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "Move older versions to trash" })).toBeNull();
+    fireEvent.click(buttons[0]);
+    confirm();
+    await waitFor(() => expect(deleteMock).toHaveBeenCalledWith("/revisions/10"));
+    await waitFor(() => expect(toastMock).toHaveBeenCalled());
+    toastMock.mock.calls[0][1].action.onClick();
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/trash/revisions/restore", { ids: [10] }));
+  });
+
+  it("trashes every old version after naming their number", async () => {
+    getMock.mockImplementation((path: string) => Promise.resolve(path === "/models/1/revisions" ? three : { notes: [] }));
+    renderTab(current);
+    fireEvent.click(await screen.findByRole("button", { name: "Move older versions to trash" }));
+    expect(screen.getByText("Move 2 older versions to trash?")).toBeInTheDocument();
+    confirm();
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/models/1/revisions/delete-older"));
+  });
+
+  it("lets the compare dialog drop a chosen version that is gone", async () => {
+    let list = three;
+    getMock.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === "/models/1/revisions" ? list : path.includes("/diff/") ? { added: [], removed: [], changed: [], unchanged: [] } : { notes: [] },
+      ),
+    );
+    const client = new QueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <RevisionsTab model={current} />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Compare" }));
+    const from = screen.getByRole("combobox", { name: "From" });
+    fireEvent.change(from, { target: { value: "9" } });
+    list = REVISIONS;
+    await client.invalidateQueries({ queryKey: ["revisions", 1] });
+    await waitFor(() => expect(from).toHaveValue("11"));
   });
 });

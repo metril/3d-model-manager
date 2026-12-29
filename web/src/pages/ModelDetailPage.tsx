@@ -9,7 +9,7 @@ import { ModelHeader } from "@/components/model-detail/ModelHeader";
 import { useStudioSelection } from "@/components/model-detail/studioSelection";
 import { ModelDetailDock } from "@/components/model-detail/dock/ModelDetailDock";
 import { ModelDetailProvider } from "@/components/model-detail/dock/ModelDetailContext";
-import { LayoutMenu } from "@/components/dock/LayoutMenu";
+import { LayoutItems } from "@/components/dock/LayoutMenu";
 import { addPanelAtDefault, buildDefaultLayout, hasProfileContent } from "@/components/model-detail/dock/defaultLayout";
 import { resetLayout } from "@/components/model-detail/dock/layoutStore";
 import { PANEL_IDS, PANEL_TITLE_KEYS } from "@/components/model-detail/dock/panelMeta";
@@ -89,9 +89,9 @@ export function ModelDetailPage() {
           editMode={editMode}
           onToggleEditMode={() => setEditMode((prev) => !prev)}
           onOpenRelocate={() => setRelocateOpen(true)}
-          panelsMenu={
+          layoutItems={
             docked && dockApi ? (
-              <LayoutMenu
+              <LayoutItems
                 panels={{ api: dockApi, ids: PANEL_IDS, titleKeys: PANEL_TITLE_KEYS, add: addPanelAtDefault }}
                 onReset={() => {
                   resetLayout();

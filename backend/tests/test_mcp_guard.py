@@ -172,6 +172,11 @@ GUARDED = set(
         "services.storage_backends:create_backend_sync",
         "services.storage_backends:set_default_backend",
         "services.storage_backends:set_default_backend_sync",
+        "services.revision_delete:auto_purge_sync",
+        "services.revision_delete:purge",
+        "services.revision_delete:restore",
+        "services.revision_delete:trash_older",
+        "services.revision_delete:trash_revision",
         "services.storage_backends:update_backend",
         "services.storage_backends:update_backend_sync",
         "services.storage_config:set_active_config",
@@ -342,6 +347,8 @@ _EXEMPT: dict[str, str] = {
         api.ext_v2:start_print
         api.ext_v2:start_slice
         api.files:delete_file
+        api.revisions:delete_older_revisions
+        api.revisions:delete_revision
         api.kprofiles:delete_kprofile
         api.pipelines:run_pipeline
         api.print_flow:send_print
@@ -372,6 +379,8 @@ _EXEMPT: dict[str, str] = {
         api.trash:purge
         api.trash:purge_all
         api.trash:restore
+        api.trash:purge_revisions
+        api.trash:restore_revisions
         api.hardware_import:delete_import
         api.hardware_import:delete_mapping
         api.hardware_import:delete_pack_kind
@@ -411,6 +420,11 @@ _EXEMPT: dict[str, str] = {
         services.tags:_replace
         services.trash:_hold_queue_entries
         services.trash:_release_queue_entries
+        services.revision_delete:_move_references
+        services.revision_delete:_check_purge
+        services.revision_delete:_purge_rows
+        services.revision_delete:_discard_local
+        services.revision_delete:_trash
         services.hardware_imports:_fetch
         services.hardware_imports:_new
         services.hardware_imports:_queue

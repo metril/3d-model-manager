@@ -6,7 +6,7 @@ import * as THREE from "three";
 
 import type { GuidePlace, HardwareOut, HardwareShape } from "@/api/types";
 import { actionDuration, actionFrame, type FlatAction } from "@/components/viewer/guide/guideMath";
-import { batchPieces, drawnKit, turnAt, pieceBoxes, withSlides, type StagePlace } from "@/components/viewer/guide/hardware";
+import { batchPieces, drawnKit, isMarked, turnAt, pieceBoxes, withSlides, type StagePlace } from "@/components/viewer/guide/hardware";
 import { cadGeometry, pieceRotation, shapeGeometry } from "@/components/viewer/guide/hardwareGeometry";
 
 // Read when it runs: the image is built without backend/.
@@ -144,4 +144,8 @@ describe("how far a place slides in", () => {
     expect(from({ cad: cad(4) })).toBe(15);
     expect(from({ shape: shape(2) })).toBe(15);
   });
+});
+
+it("marks named pieces, and new ones only while none is named", () => {
+  expect([isMarked("selected", true), isMarked("new", false), isMarked("new", true), isMarked("fitted", false)]).toEqual([true, true, false, false]);
 });

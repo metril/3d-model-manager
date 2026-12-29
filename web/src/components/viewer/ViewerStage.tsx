@@ -4,6 +4,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -23,6 +24,8 @@ import type { ExplodeMode } from "@/components/viewer/explode";
 import type { LightingPreset, LightingRig } from "@/components/viewer/lighting";
 import type { PartColors } from "@/components/viewer/partColors";
 import {
+  assemblyPatch,
+  assemblyTools,
   type SceneStats,
   type ViewerApi,
   type ViewerToolsState,
@@ -430,8 +433,8 @@ export function ViewerStage({
   onOpenWindow,
   showWindowButtons,
   variant,
-  tools,
-  onToolsChange,
+  tools: givenTools,
+  onToolsChange: changeTools,
   stats,
   onStats,
   plateSize,
@@ -452,6 +455,16 @@ export function ViewerStage({
   compact = false,
 }: ViewerStageProps) {
   const { t } = useTranslation();
+  // An assembly has its own grid and edges switches.
+  const forAssembly = assembly !== null;
+  const tools = useMemo(
+    () => (forAssembly ? assemblyTools(givenTools) : givenTools),
+    [forAssembly, givenTools],
+  );
+  const onToolsChange = useCallback(
+    (patch: Partial<ViewerToolsState>) => changeTools(forAssembly ? assemblyPatch(patch) : patch),
+    [forAssembly, changeTools],
+  );
   const plateInfo = assembly ? null : filePlateInfo;
   const stageParts = assembly ? assembly.parts : parts;
   const assemblyFiles = assembly
@@ -664,7 +677,8 @@ export function ViewerStage({
           lighting={lighting}
           tools={tools}
           plateSize={plateSize}
-          layout={layout}
+          // The beds belong to the print project, not to an assembly.
+          layout={assembly ? null : layout}
           onStats={onStats}
           fitSignal={fitSignal}
           apiRef={viewerApiRef}
@@ -769,6 +783,8 @@ export function ViewerStage({
             onQuickColor={handleQuickColor}
             morePanel={
               <ViewerMorePanel
+                // The phone dock has only this button.
+                showEdges={compact}
                 preset={preset}
                 custom={custom}
                 onPresetChange={onPresetChange}

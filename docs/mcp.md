@@ -346,6 +346,7 @@ Write:
 | `update_model` | Change name, description, category, tags or metadata |
 | `get_upload_instructions` | How to upload one new file |
 | `set_assembly` | Replace the assembly of the current version |
+| `set_part_colors` | Colour parts of that assembly, leaving the rest as it is |
 | `update_assembly_guide` | Change the assembly guide of the current version, one step or list at a time; also writes a new one |
 | `set_design_source` | Record or remove the CAD details of a file |
 
@@ -375,7 +376,7 @@ Whatever you allow, a tool can't:
 - delete or replace files, models, profiles or recipes. A changed file goes into a new version, and the old one stays;
 - change scripts.
 
-It can rename models, change their details, replace a model's tags, and replace an assembly or design source record, and change or delete parts of an assembly guide. Ask it to show you the change first if that matters to you. If you lose the right to do something in the app, your tools lose it too.
+It can rename models, change their details, replace a model's tags, colour assembly parts, replace an assembly or design source record, and change or delete parts of an assembly guide. Ask it to show you the change first if that matters to you. If you lose the right to do something in the app, your tools lose it too.
 
 Writes are recorded in the audit log. You can revoke a key or remove a connected tool under **Settings > API** at any time, and it stops working at once. Changing your password removes all your keys and connections.
 

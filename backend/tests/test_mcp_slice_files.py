@@ -88,7 +88,7 @@ async def test_each_scope_lists_its_own_tools(app, person):  # noqa: F811
         _, h = await person(scopes=["library", scope])
         async with connect(app, h) as client:
             names = {t.name for t in (await client.list_tools()).tools}
-        assert len(names) == 25 + len(tools) and tools <= names
+        assert len(names) == 26 + len(tools) and tools <= names
 
 
 async def test_slice_limits_hold_against_parallel_calls(app, rest, person, db_session, held):  # noqa: F811

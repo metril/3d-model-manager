@@ -8,6 +8,7 @@ import { useThree } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 
 import type { FileBox, Instance } from "@/components/viewer/assembly/assemblyMath";
+import { cachedEdges, requestEdges } from "@/components/viewer/edges";
 import { acquireGlb, releaseGlb } from "@/components/viewer/glbRefs";
 import { applyColorOverride } from "@/components/viewer/materialColor";
 import type { Shading } from "@/components/viewer/tools";
@@ -15,6 +16,17 @@ import { ZERO_OFFSET } from "@/components/viewer/viewable";
 
 const HIGHLIGHT = "#2563eb";
 const FITTED = "#8b9099";
+
+/** A part already in place: its own colour, held back. */
+function softened(color: string | undefined): string {
+  if (!color) return FITTED;
+  return `#${new THREE.Color(color).lerp(new THREE.Color(FITTED), 0.45).getHexString()}`;
+}
+
+/** A marked part: its own colour, a little towards the mark. */
+function marked(color: string | undefined): string {
+  return `#${new THREE.Color(color ?? "#cccccc").lerp(new THREE.Color(HIGHLIGHT), 0.25).getHexString()}`;
+}
 
 /** One assembly copy: the part's node (its transform is part-to-file, Z-up mm),
  * or the whole-file GLB turned back from Y-up; then the placement. */
@@ -101,6 +113,7 @@ export function GltfPart({
   color,
   visible,
   shading,
+  edges = false,
   plane,
   offset,
   onLoaded,
@@ -118,6 +131,8 @@ export function GltfPart({
   /** Task 5 "inspection tools" + R10 X-ray -- see the owned-materials effect
    * below for what each mode actually sets. */
   shading: Shading;
+  /** Lines along the part's edges. */
+  edges?: boolean;
   /** Task 5 cross-section: a world-space (normalized-scene) clipping plane,
    * or `null` when sectioning is off. Constructed by `ModelViewer` from
    * `tools.section` via `tools.ts`'s `sectionPlaneParams` -- this component
@@ -145,7 +160,7 @@ export function GltfPart({
   highlight?: boolean;
   /** Guide playback: the accent of a part being fitted now. */
   glow?: string;
-  /** Guide playback: already in place, so greyed. */
+  /** Guide playback: already in place, so held back. */
   fitted?: boolean;
 }) {
   const { scene } = useGLTF(url);
@@ -232,12 +247,13 @@ export function GltfPart({
   // properties too, just with edges drawn) restores all four straight from
   // the untouched source material rather than hand-tracking what they used
   // to be.
+  const shown = highlight ? marked(color) : fitted ? softened(color) : color;
   useEffect(() => {
     forEachMesh(object, (mesh) => {
       ownedMaterialsOf(mesh).forEach((material) => {
         const std = material as THREE.MeshStandardMaterial;
         const source = material.userData.__source as THREE.MeshStandardMaterial | undefined;
-        applyColorOverride(std, source, highlight ? color : fitted ? FITTED : (glow ?? color));
+        applyColorOverride(std, source, shown);
         std.wireframe = shading === "wireframe";
         if (shading === "xray") {
           material.transparent = true;
@@ -252,15 +268,52 @@ export function GltfPart({
         }
         material.clippingPlanes = plane ? [plane] : null;
         if (std.emissive) {
-          const lit = highlight ? HIGHLIGHT : glow;
-          if (lit) std.emissive.set(lit);
+          if (highlight) std.emissive.set(HIGHLIGHT);
           else if (source?.emissive) std.emissive.copy(source.emissive);
-          std.emissiveIntensity = lit ? (highlight ? 0.6 : 0.25) : (source?.emissiveIntensity ?? 1);
+          std.emissiveIntensity = highlight ? 0.15 : (source?.emissiveIntensity ?? 1);
         }
       });
     });
     invalidate();
-  }, [object, color, shading, plane, highlight, glow, fitted, invalidate]);
+  }, [object, shown, shading, plane, highlight, invalidate]);
+
+  // Dark lines, or light ones on a dark part.
+  useEffect(() => {
+    // Marked parts and those being fitted are outlined, never painted over: the
+    // screws in them stay in sight.
+    const outline = highlight ? HIGHLIGHT : glow;
+    if ((!edges && !outline) || shading === "wireframe") return;
+    const base = new THREE.Color(shown ?? "#cccccc");
+    const { l } = base.getHSL({ h: 0, s: 0, l: 0 });
+    const material = new THREE.LineBasicMaterial({
+      color: outline ?? (l < 0.3 ? "#aab2bd" : "#14171b"),
+      transparent: true,
+      opacity: outline ? 1 : l < 0.3 ? 0.55 : 0.6,
+      clippingPlanes: plane ? [plane] : null,
+    });
+    const added: THREE.LineSegments[] = [];
+    let gone = false;
+    const add = (mesh: THREE.Mesh, geometry: THREE.BufferGeometry) => {
+      const lines = new THREE.LineSegments(geometry, material);
+      lines.raycast = () => {};
+      mesh.add(lines);
+      added.push(lines);
+      invalidate();
+    };
+    const meshes: THREE.Mesh[] = [];
+    forEachMesh(object, (mesh) => void meshes.push(mesh));
+    for (const mesh of meshes) {
+      const ready = cachedEdges(mesh.geometry);
+      if (ready) add(mesh, ready);
+      else void requestEdges(mesh.geometry).then((lines) => void (lines && !gone && add(mesh, lines)));
+    }
+    return () => {
+      gone = true;
+      added.forEach((lines) => lines.removeFromParent());
+      material.dispose();
+      invalidate();
+    };
+  }, [object, edges, shading, shown, highlight, glow, plane, invalidate]);
 
   return (
     <group ref={handleGroupRef} visible={visible} position={offset ?? ZERO_OFFSET}>

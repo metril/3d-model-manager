@@ -15,7 +15,7 @@ import anyio
 from fastapi import FastAPI
 from mcp.server.mcpserver import Context, Image
 from PIL import Image as PILImage
-from pydantic import Field
+from pydantic import Field, WithJsonSchema
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import Settings
@@ -24,11 +24,13 @@ from app.mcp_tools.common import (
     Transfer,
     UploadTransfer,
     body_param,
+    inlined,
     read,
     request_state,
     write,
 )
 from app.schemas.assemblies import (
+    AssemblyColorsIn,
     AssemblyIn,
     DesignSourceIn,
 )
@@ -691,7 +693,9 @@ def register(tool: Callable, app: FastAPI) -> None:
         "is gone, with no undo. Read it with get_assembly first and send what you keep, without "
         "the fields a read adds (version, revision_id, status, file_id, blob_hash, format, node, "
         "bbox), which are refused. Units are mm, Z up, as the files have them; a placement with "
-        "zero position and rotation [0,0,0,1] puts a part where its file has it. Returns the "
+        "zero position and rotation [0,0,0,1] puts a part where its file has it. A component's "
+        "color (#rrggbb, null: its own) is replaced too; set_part_colors changes only colours. "
+        "Returns the "
         "saved assembly (of a long one only a part: get_assembly reads it all). Check it with "
         "get_assembly_image.",
         title="Set an assembly",
@@ -713,6 +717,27 @@ def register(tool: Callable, app: FastAPI) -> None:
             lambda db, s, a: assemblies.put_assembly(
                 db, s, a, version_id, assembly, expected_version
             ),
+        )
+        return answers.written(out, ("groups", "components", "views"), "get_assembly")
+
+    @tool(
+        "Colour parts of the current version's assembly of your own model: colors maps "
+        'component id to "#rrggbb", or null for its own colour. Components you leave out, and '
+        "everything else, stay. Returns the saved assembly (of a long one only a part).",
+        title="Set part colours",
+        destructive=True,
+        idempotent=True,
+    )
+    async def set_part_colors(
+        ctx: Context,
+        version_id: VersionNo,
+        colors: Annotated[Any, WithJsonSchema(inlined(AssemblyColorsIn)["properties"]["colors"])],
+    ) -> str:
+        out = await write(
+            app,
+            ctx,
+            "set_part_colors",
+            lambda db, s, a: assemblies.set_colors(db, s, a, version_id, {"colors": colors}),
         )
         return answers.written(out, ("groups", "components", "views"), "get_assembly")
 

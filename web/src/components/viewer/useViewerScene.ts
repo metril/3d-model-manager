@@ -89,6 +89,7 @@ export function useViewerScene({
   files,
   initial,
   persist = true,
+  rememberAssembly = false,
   canCover = true,
   coverUrl,
   defaultAllChecked = false,
@@ -109,6 +110,8 @@ export function useViewerScene({
    * would let comparing settings in a pop-out silently change the tab's saved
    * defaults. */
   persist?: boolean;
+  /** Remember the assembly's grid and edges even without `persist` (guides). */
+  rememberAssembly?: boolean;
   /** False when this user may not change the model's cover. */
   canCover?: boolean;
   /** When `initial.checkedIds` is absent, seed with every file checked
@@ -136,7 +139,7 @@ export function useViewerScene({
     initial?.lighting,
     persist,
   );
-  const { tools, setTools } = useViewerTools(initial?.tools, persist);
+  const { tools, setTools } = useViewerTools(initial?.tools, persist, persist || rememberAssembly);
   const [stats, setStats] = useState<SceneStats | null>(null);
   // `fitSignal` is a counter, not a boolean -- "Fit view" is a one-shot
   // action, not a state, and `ModelViewer`'s `BoundsRefitter` refits on
@@ -421,6 +424,9 @@ export function useViewerScene({
     if (encoded) params.set("colors", encoded);
 
     params.set("grid", tools.grid ? "1" : "0");
+    params.set("edges", tools.edges ? "1" : "0");
+    params.set("agrid", tools.assemblyGrid ? "1" : "0");
+    params.set("aedges", tools.assemblyEdges ? "1" : "0");
     if (tools.shading === "wireframe") params.set("wf", "1");
     if (tools.shading === "xray") params.set("xr", "1");
     if (tools.autoRotate) params.set("rot", "1");

@@ -163,6 +163,7 @@ async def find_model_by_blob_hash(
         .where(
             File.blob_hash == blob_hash,
             Model.deleted_at.is_(None),
+            Revision.deleted_at.is_(None),
             ~File.rel_path.startswith(layout.SNAPSHOT_PREFIX, autoescape=True),
         )
         .order_by(Model.id)

@@ -2886,7 +2886,9 @@
       "quickColors": "Quick colors",
       "paint": "Paint checked parts {{hex}}",
       "grid": "Grid",
-      "gridTip": "Grid (G)"
+      "gridTip": "Grid (G)",
+      "edges": "Edges",
+      "edgesTip": "Outline part edges"
     },
     "bg": {
       "label": "Background",
@@ -2937,7 +2939,9 @@
       "next": "Next action",
       "scrub": "Position in this step",
       "action": "Action {{n}} of {{total}}",
-      "close": "Leave the guide"
+      "close": "Leave the guide",
+      "speed": "Playback speed",
+      "speedValue": "{{speed}}×"
     },
     "assembly": {
       "tab": "Assembly",
@@ -2971,7 +2975,17 @@
       },
       "nothingTitle": "Nothing to show",
       "nothingBody": "No part of this assembly is ready or present.",
-      "loadFailed": "Couldn't load the parts."
+      "loadFailed": "Couldn't load the parts.",
+      "showTip": "Show",
+      "hideTip": "Hide",
+      "only": "Only",
+      "onlyTip": "Show only this",
+      "later": "Later",
+      "shown": "{{n}} of {{total}} shown",
+      "colors": "Colours",
+      "colorsPart": "By part",
+      "colorsPrinted": "As printed",
+      "colorTip": "Change colour"
     }
   },
   "camera": {
@@ -3317,9 +3331,9 @@
     "restored": "Restored {{models}}",
     "purged": "Permanently deleted {{models}}",
     "title": "Trash",
-    "retention_one": "Deleted models are kept for {{count}} day, then permanently removed.",
-    "retention_other": "Deleted models are kept for {{count}} days, then permanently removed.",
-    "retentionForever": "Deleted models are kept until you purge them.",
+    "retention_one": "Deleted models and versions are kept for {{count}} day, then permanently removed.",
+    "retention_other": "Deleted models and versions are kept for {{count}} days, then permanently removed.",
+    "retentionForever": "Deleted models and versions are kept until you purge them.",
     "restore": "Restore",
     "deletePermanently": "Delete permanently",
     "purgeTitle": "Permanently delete {{models}}?",
@@ -3335,7 +3349,11 @@
     "files_one": "{{count}} file",
     "files_other": "{{count}} files",
     "purgedOn": "purged {{date}}",
-    "back": "Back to library"
+    "back": "Back to library",
+    "versions_one": "{{count}} version",
+    "versions_other": "{{count}} versions",
+    "both": "{{a}} and {{b}}",
+    "purgeVersionsDesc": "Removes the versions' notes and guides, with their progress. Files used elsewhere are kept. This cannot be undone."
   },
   "duplicatesPage": {
     "copies_one": "{{count}} copy",
@@ -3684,7 +3702,8 @@
     "movedToTrash": "Moved to trash",
     "undo": "Undo",
     "restored": "Restored",
-    "editDetails": "Edit details"
+    "editDetails": "Edit details",
+    "groupPage": "This page"
   },
   "settingsMakerworld": {
     "title": "MakerWorld profiles",
@@ -4037,7 +4056,7 @@
   },
   "settingsTrash": {
     "title": "Trash retention",
-    "description": "Deleted models stay in the trash for this many days, then are permanently removed along with their files. 0 keeps them until you empty the trash yourself.",
+    "description": "Deleted models and versions stay in the trash for this many days, then are permanently removed along with their files. 0 keeps them until you empty the trash yourself.",
     "label": "Retention (days)",
     "invalid": "Enter a whole number from 0 to 3650.",
     "saving": "Saving…",
@@ -4276,7 +4295,15 @@
     "revisionNotes": "revision notes",
     "compare": "Compare revisions",
     "from": "From",
-    "to": "To"
+    "to": "To",
+    "compareShort": "Compare",
+    "compareDesc": "Files that were added, removed or changed between two versions.",
+    "trashTitle": "Move version #{{number}} to trash?",
+    "trashOlder": "Move older versions to trash",
+    "trashOlderTitle_one": "Move {{count}} older version to trash?",
+    "trashOlderTitle_other": "Move {{count}} older versions to trash?",
+    "trashDesc_one": "It can be restored from the Trash page until it's purged. Print history is kept.",
+    "trashDesc_other": "They can be restored from the Trash page until they're purged. Print history is kept."
   },
   "runDetail": {
     "linkModel": {
@@ -5903,9 +5930,9 @@
       },
       "trash_purge": {
         "name": "Trash purge",
-        "desc": "Permanently deletes trashed models.",
+        "desc": "Permanently deletes trashed models and versions.",
         "field": {
-          "days": "Keep trashed models for"
+          "days": "Keep them for"
         },
         "fieldHint": {
           "days": "0 keeps them forever."

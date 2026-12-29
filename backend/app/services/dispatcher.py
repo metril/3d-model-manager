@@ -41,6 +41,7 @@ from app.services import camera_state as cs
 from app.services import plate_detection as pd
 from app.services import spool_inventory as sinv
 from app.services.ams_match import FilamentNeed, TrayInfo
+from app.services.library import hold_live_file_sync
 from app.services.notify import events
 from app.services.permissions import PrinterAcl, printer_acl_sync
 from app.services.plates import resolve_plate
@@ -919,6 +920,15 @@ def _dispatch(
     instead of a leftover clone (which would have inherited an arbitrary,
     none-sent copy count) appearing alongside it.
     """
+
+    def hold_model() -> None:
+        # Before any queue row: trash and purge lock the model first, then those.
+        hold_live_file_sync(session, item.sliced_file_id)
+
+    # What the tick left unflushed goes first, or the lock's autoflush would
+    # hold the entry's row while waiting for the model's.
+    session.commit()
+    hold_model()
     # Re-select under a row lock: the item was read at the top of the tick and
     # may since have been canceled/claimed. Whoever holds the lock sends; the
     # loser skips (the lock is released by _send_one's commit).
@@ -950,6 +960,7 @@ def _dispatch(
         return False  # failed primary send: nothing was sent
 
     for printer_id in selected[1:]:
+        hold_model()  # the send before committed
         clone = _clone_entry(session, item, copies=1, state=QueueState.READY)
         if unit is not None:
             billing.transfer(session, item, clone, unit * clone.copies)
@@ -958,6 +969,7 @@ def _dispatch(
 
     remaining = original_copies - len(selected)
     if remaining > 0:
+        hold_model()
         # I6: takes `item`'s own slot (densely renumbered), not appended
         # behind whatever else is already queued.
         rest = _clone_entry(

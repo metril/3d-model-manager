@@ -524,7 +524,9 @@ async def enqueue_model(
 
     existing = await db.scalar(
         select(PrintQueueEntry).where(
-            PrintQueueEntry.model_id == model_id, PrintQueueEntry.file_id.is_(None)
+            PrintQueueEntry.model_id == model_id,
+            PrintQueueEntry.file_id.is_(None),
+            PrintQueueEntry.state != QueueState.DONE,
         )
     )
     if existing is not None:
@@ -544,7 +546,9 @@ async def enqueue_model(
         await db.rollback()
         existing = await db.scalar(
             select(PrintQueueEntry).where(
-                PrintQueueEntry.model_id == model_id, PrintQueueEntry.file_id.is_(None)
+                PrintQueueEntry.model_id == model_id,
+                PrintQueueEntry.file_id.is_(None),
+                PrintQueueEntry.state != QueueState.DONE,
             )
         )
         if existing is None:
@@ -634,6 +638,7 @@ async def enqueue_file(
         if batch is None or not (_may_jump(ctx) or batch.created_by_user_id == ctx.user.id):
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"batch {payload.batch_id} not found")
 
+    await library.hold_live_file(db, file.id)  # not trashed since it was read
     # A member's "front" means ahead of their own entries only: append, then swap below.
     position = await _append_position(db, front=payload.front and _may_jump(ctx))
     entry = PrintQueueEntry(
@@ -771,6 +776,12 @@ async def retry_entry(db: AsyncSession, settings: Settings, entry_id: int) -> Qu
     # retire the old one instead of resetting it in place.
     already_charged = await db.run_sync(lambda s: billing.charged(s, entry.id))
     reslice = needs_slice(entry)
+    used = [entry.file_id, None if reslice else entry.sliced_file_id]
+    for file_id in filter(None, used):
+        try:
+            await library.hold_live_file(db, file_id)
+        except HTTPException:
+            raise HTTPException(status.HTTP_409_CONFLICT, "its file is in the trash") from None
     if already_charged:
         new_state = QueueState.WAITING if reslice else QueueState.READY
         position = await _append_position(db, front=False)

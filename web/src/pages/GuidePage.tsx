@@ -84,6 +84,7 @@ function Stage({ model }: { model: ModelDetail }) {
     files: glbable,
     // Reads and writes none of the model page's viewer preferences.
     persist: false,
+    rememberAssembly: true,
     defaultAllChecked: true,
     profilesHidden: true,
   });

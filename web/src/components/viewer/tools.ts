@@ -10,7 +10,7 @@
  * state) as well as the lazy `ModelViewer` chunk (Global Constraints
  * "BUNDLE RULE") for the `ViewerToolsState`/`SceneStats` types.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 
 export type SectionAxis = "x" | "y" | "z";
 
@@ -91,6 +91,10 @@ export function sectionPlaneParams(
 export interface ViewerToolsState {
   grid: boolean; // build-plate grid (persisted)
   shading: Shading; // Task 5 wireframe + R10 xray
+  edges: boolean; // dark lines along the parts' edges (persisted)
+  // Assemblies and guides have their own two (persisted): see `assemblyTools`.
+  assemblyGrid: boolean;
+  assemblyEdges: boolean;
   autoRotate: boolean; // Task 4 wires
   ortho: boolean; // Task 4 wires
   section: SectionState; // Task 5 wires
@@ -110,7 +114,10 @@ export interface ViewerApi {
 
 export const DEFAULT_TOOLS: ViewerToolsState = {
   grid: true,
+  assemblyGrid: false,
   shading: "solid",
+  edges: false,
+  assemblyEdges: true,
   autoRotate: false,
   ortho: false,
   section: { enabled: false, axis: "x", t: 0.5 },
@@ -118,30 +125,43 @@ export const DEFAULT_TOOLS: ViewerToolsState = {
   cameraPreset: null,
 };
 
-const STORAGE_KEY = "viewer-tools";
-
-interface StoredTools {
-  grid: boolean;
+/** `tools` as an assembly or guide sees them. */
+export function assemblyTools(tools: ViewerToolsState): ViewerToolsState {
+  return { ...tools, grid: tools.assemblyGrid, edges: tools.assemblyEdges };
 }
 
-function readStoredGrid(): boolean {
-  if (typeof window === "undefined") return DEFAULT_TOOLS.grid;
+/** A change made there, back in the shared state. */
+export function assemblyPatch({ grid, edges, ...rest }: Partial<ViewerToolsState>): Partial<ViewerToolsState> {
+  return {
+    ...rest,
+    ...(grid === undefined ? {} : { assemblyGrid: grid }),
+    ...(edges === undefined ? {} : { assemblyEdges: edges }),
+  };
+}
+
+const STORAGE_KEY = "viewer-tools";
+
+const PLAIN_KEYS = ["grid", "edges"] as const;
+const ASSEMBLY_KEYS = ["assemblyGrid", "assemblyEdges"] as const;
+type StoredKey = (typeof PLAIN_KEYS)[number] | (typeof ASSEMBLY_KEYS)[number];
+type StoredTools = Partial<Record<StoredKey, boolean>>;
+
+function readStored(): StoredTools {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_TOOLS.grid;
-    const parsed = JSON.parse(raw) as Partial<StoredTools> | null;
-    return typeof parsed?.grid === "boolean" ? parsed.grid : DEFAULT_TOOLS.grid;
+    const parsed = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "{}") as StoredTools | null;
+    return Object.fromEntries(
+      [...PLAIN_KEYS, ...ASSEMBLY_KEYS].flatMap((key) => (typeof parsed?.[key] === "boolean" ? [[key, parsed[key]]] : [])),
+    );
   } catch {
-    // Corrupt JSON / disabled storage -- fall back to the default rather
+    // Corrupt JSON / disabled storage -- fall back to the defaults rather
     // than crashing the viewer tab over a persistence nicety.
-    return DEFAULT_TOOLS.grid;
+    return {};
   }
 }
 
-function writeStoredGrid(grid: boolean): void {
-  if (typeof window === "undefined") return;
+function writeStored(patch: StoredTools): void {
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ grid } satisfies StoredTools));
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...readStored(), ...patch }));
   } catch {
     // Best-effort only (private browsing / quota exceeded).
   }
@@ -162,48 +182,32 @@ export function formatStats(stats: SceneStats): string {
   return `${dims} mm · ${formatTriangles(stats.triangles)} tris`;
 }
 
-/** Persists ONLY `grid` in localStorage -- every other field is session-only
- * (see the file header) and never read from or written to storage. Pass
- * `initial` to seed the whole state directly instead of reading storage --
- * mirrors `useViewerLighting`'s `initial`/`persist` contract so the pop-out
- * window can seed from its own source (today: nothing, tomorrow: its own
- * URL) without clobbering or being clobbered by this tab's localStorage.
- * Seed order for `grid` specifically: `initial.grid` wins over the stored
- * value, which wins over the default. `persist=false` makes this a
- * read/seed-only view that never writes `grid` back -- same rationale as
- * `useViewerLighting`'s pop-out-window case. */
+/** Persists ONLY the grid and edges switches -- every other field is
+ * session-only (see the file header). `initial` wins over the stored values,
+ * which win over the defaults. `persist=false` (the pop-out window, the guide)
+ * never writes the plain view's two back; `persistAssembly` lets a guide still
+ * remember the assembly's. Only what the user changes is written. */
 export function useViewerTools(
   initial?: Partial<ViewerToolsState>,
   persist = true,
+  persistAssembly = persist,
 ): {
   tools: ViewerToolsState;
   setTools: (patch: Partial<ViewerToolsState>) => void;
 } {
-  const [tools, setToolsState] = useState<ViewerToolsState>(() => {
-    const grid = initial?.grid ?? readStoredGrid();
-    return { ...DEFAULT_TOOLS, ...initial, grid };
-  });
+  const [tools, setToolsState] = useState<ViewerToolsState>(() => ({ ...DEFAULT_TOOLS, ...readStored(), ...initial }));
 
-  // Skip the initial run: `tools.grid` was just seeded or read back from
-  // localStorage, so persisting it again on mount would be a redundant
-  // no-op write. Only real changes should hit storage, and only when this
-  // surface is allowed to persist at all. Depending on `tools.grid` alone
-  // (not the whole `tools` object) means a patch that only touches
-  // `wireframe`/`autoRotate`/etc. never re-runs this effect at all -- the
-  // "only grid persisted" contract falls out of the dependency array, not
-  // an extra check.
-  const mounted = useRef(false);
-  useEffect(() => {
-    if (!mounted.current) {
-      mounted.current = true;
-      return;
-    }
-    if (persist) writeStoredGrid(tools.grid);
-  }, [tools.grid, persist]);
-
-  const setTools = useCallback((patch: Partial<ViewerToolsState>) => {
-    setToolsState((prev) => ({ ...prev, ...patch }));
-  }, []);
+  const setTools = useCallback(
+    (patch: Partial<ViewerToolsState>) => {
+      const kept: StoredTools = {};
+      for (const key of [...(persist ? PLAIN_KEYS : []), ...(persistAssembly ? ASSEMBLY_KEYS : [])]) {
+        if (patch[key] !== undefined) kept[key] = patch[key];
+      }
+      if (Object.keys(kept).length > 0) writeStored(kept);
+      setToolsState((prev) => ({ ...prev, ...patch }));
+    },
+    [persist, persistAssembly],
+  );
 
   return { tools, setTools };
 }

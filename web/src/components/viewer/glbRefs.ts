@@ -1,6 +1,8 @@
 import { useGLTF } from "@react-three/drei";
 import type * as THREE from "three";
 
+import { disposeEdges } from "@/components/viewer/edges";
+
 /** Refcounts mounted GLB parts per URL. When the LAST mount of a url goes away
  * (plate swap, profile switch, part removed) its cached glTF is evicted from
  * drei's cache and its geometry/textures are disposed, so cycling through many
@@ -12,6 +14,7 @@ export function disposeScene(scene: THREE.Object3D) {
   scene.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
+    if (mesh.geometry) disposeEdges(mesh.geometry);
     mesh.geometry?.dispose();
     const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     for (const m of mats) {

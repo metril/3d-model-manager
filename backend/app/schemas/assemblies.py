@@ -50,6 +50,8 @@ ItemId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
 ItemName = _text(200, 1, strip=True)
 FilePath = _text(1024, 1)
 PartKey = _text(500, 1)
+# Either case is accepted; stored lower case.
+Color = Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$"), AfterValidator(str.lower)]
 Coord = Annotated[float, Field(ge=-_MAX_LENGTH, le=_MAX_LENGTH, allow_inf_nan=False)]
 Vector = Annotated[list[Coord], Field(min_length=3, max_length=3)]
 Quaternion = Annotated[list[Coord], Field(min_length=4, max_length=4)]
@@ -93,6 +95,7 @@ class Component(_In):
     name: ItemName = Field(description="Name to show")
     group: ItemId | None = Field(None, description="id of an entry in groups")
     ref: Ref = Field(description="The file or part it shows")
+    color: Color | None = Field(None, description='Colour to show it in, "#rrggbb"; null: its own')
     placements: list[Placement] = Field(
         default_factory=lambda: [Placement()],
         min_length=1,
@@ -144,11 +147,20 @@ class AssemblyIn(_In):
     accept_changed: bool = False
 
 
+class AssemblyColorsIn(_In):
+    colors: dict[ItemId, Color | None] = Field(
+        min_length=1,
+        max_length=500,
+        description='Component id to "#rrggbb", or null for its own colour. Others stay.',
+    )
+
+
 class ComponentOut(BaseModel):
     id: str
     name: str
     group: str | None
     ref: Ref
+    color: str | None = None
     placements: list[Placement]
     status: Literal["ok", "changed", "missing", "pending"]
     file_id: int | None = None

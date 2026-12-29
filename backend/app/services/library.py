@@ -640,7 +640,7 @@ async def get_model_by_id(db: AsyncSession, model_id: int) -> Model:
 
 
 async def get_live_file(db: AsyncSession, file_id: int) -> File | None:
-    """The file, or None if missing OR its model is in the trash. Every
+    """The file, or None if missing OR its model or revision is in the trash. Every
     fetch / queue / slice / print path must use this so a trashed model's
     files stop being reachable."""
     return (
@@ -648,9 +648,35 @@ async def get_live_file(db: AsyncSession, file_id: int) -> File | None:
             select(File)
             .join(Revision, File.revision_id == Revision.id)
             .join(Model, Revision.model_id == Model.id)
-            .where(File.id == file_id, Model.deleted_at.is_(None))
+            .where(File.id == file_id, Model.deleted_at.is_(None), Revision.deleted_at.is_(None))
         )
     ).scalar_one_or_none()
+
+
+def _file_model_lock(file_id: int):
+    return (
+        select(Model.id)
+        .join(Revision, Revision.model_id == Model.id)
+        .join(File, File.revision_id == Revision.id)
+        .where(File.id == file_id)
+        .with_for_update(read=True, of=Model)
+    )
+
+
+async def hold_live_file(db: AsyncSession, file_id: int) -> File:
+    """``get_live_file`` for a caller about to point a row at the file: a share
+    lock on the model, held until commit, keeps its revision out of the trash
+    meanwhile (trashing takes the write lock). 404 if it is gone."""
+    await db.execute(_file_model_lock(file_id))
+    file = await get_live_file(db, file_id)
+    if file is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"file {file_id} not found")
+    return file
+
+
+def hold_live_file_sync(session: SyncSession, file_id: int) -> File | None:
+    session.execute(_file_model_lock(file_id))
+    return get_live_file_sync(session, file_id)
 
 
 def get_live_file_sync(session: SyncSession, file_id: int) -> File | None:
@@ -658,7 +684,7 @@ def get_live_file_sync(session: SyncSession, file_id: int) -> File | None:
         select(File)
         .join(Revision, File.revision_id == Revision.id)
         .join(Model, Revision.model_id == Model.id)
-        .where(File.id == file_id, Model.deleted_at.is_(None))
+        .where(File.id == file_id, Model.deleted_at.is_(None), Revision.deleted_at.is_(None))
     ).scalar_one_or_none()
 
 
@@ -1529,7 +1555,7 @@ async def _list_notes(
 async def get_revision_or_404(db: AsyncSession, revision_id: int) -> Revision:
     stmt = (
         select(Revision)
-        .where(Revision.id == revision_id)
+        .where(Revision.id == revision_id, Revision.deleted_at.is_(None))
         .options(
             # Two separate paths (not one chained loader) since `Blob.meta`/
             # `Blob.derivatives` are independent relationships off the same
@@ -1783,7 +1809,7 @@ async def list_revisions(db: AsyncSession, model: Model) -> list[RevisionSummary
     stmt = (
         select(Revision, func.count(File.id))
         .outerjoin(File, and_(File.revision_id == Revision.id, user_file()))
-        .where(Revision.model_id == model.id)
+        .where(Revision.model_id == model.id, Revision.deleted_at.is_(None))
         .group_by(Revision.id)
         .order_by(Revision.number)
     )
@@ -2188,7 +2214,7 @@ async def validate_upload_target(
     _validate_rel_path(rel_path)
     model = await get_model_by_id(db, model_id)
     revision = await db.get(Revision, revision_id)
-    if revision is None or revision.model_id != model.id:
+    if revision is None or revision.model_id != model.id or revision.deleted_at:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND, f"revision {revision_id} not found on model {model_id}"
         )
@@ -2444,6 +2470,8 @@ async def delete_file(db: AsyncSession, settings: Settings, file_id: int) -> Non
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"file {file_id} not found")
     revision = await db.get(Revision, file.revision_id)
     assert revision is not None  # FK guarantees this
+    if revision.deleted_at:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"file {file_id} not found")
     model = await db.get(Model, revision.model_id)
     assert model is not None  # FK guarantees this
     await lock_model_row(db, model)
@@ -2768,7 +2796,7 @@ async def create_note(
     model = await get_model_by_id(db, model_id)
     if revision_id is not None:
         revision = await db.get(Revision, revision_id)
-        if revision is None or revision.model_id != model.id:
+        if revision is None or revision.model_id != model.id or revision.deleted_at:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND,
                 f"revision {revision_id} not found on model {model_id}",
@@ -2786,6 +2814,9 @@ async def create_note(
 
 async def _get_note_or_404(db: AsyncSession, note_id: int) -> Note:
     note = await db.get(Note, note_id)
+    revision_id = note.revision_id if note is not None else None
+    if revision_id is not None and (await db.get(Revision, revision_id)).deleted_at:
+        note = None
     if note is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"note {note_id} not found")
     return note

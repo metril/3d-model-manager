@@ -3,7 +3,9 @@
  * slider move doesn't re-render the other panels. */
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
-import { useAssembly } from "@/api/assemblies";
+import { useAssembly, useColorPick } from "@/api/assemblies";
+import { useAuth } from "@/api/auth";
+import { canEditModel } from "@/components/model-detail/permissions";
 import { useGuideMotion, useGuideOutline } from "@/api/guides";
 import { useAssemblyView } from "@/components/viewer/assembly/useAssemblyView";
 import { flattenOutline } from "@/components/viewer/guide/guideMath";
@@ -32,13 +34,15 @@ export function ViewerStateProvider({
   const saved = useAssembly(revisionId);
   // Another model or file set starts afresh.
   const resetKey = `${model.id}:${glbable.map((file) => file.id).join(",")}`;
-  const base = useAssemblyView(saved.data, model.current_revision?.files ?? [], undefined, resetKey);
+  const outline = useGuideOutline(saved.data ? revisionId : undefined).data;
+  const auth = useAuth();
+  const pick = useColorPick(revisionId, canEditModel(auth, model));
+  const base = useAssemblyView(saved.data, model.current_revision?.files ?? [], undefined, resetKey, outline?.parts, pick);
 
   const [playback] = useState(createGuidePlayback);
   const snapshot = useSyncExternalStore(playback.subscribe, playback.getSnapshot);
   const active = snapshot.actionId !== null;
   const saving = active && !snapshot.draft;
-  const outline = useGuideOutline(saving ? revisionId : undefined).data;
   const motion = useGuideMotion(revisionId, saving);
   const { draft } = snapshot;
   const actions = useMemo(

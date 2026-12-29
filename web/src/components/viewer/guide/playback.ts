@@ -57,6 +57,19 @@ const IDLE: PlaybackSnapshot = { actionId: null, playing: false, speed: 1, selec
 
 const HOLD_S = 1.5;
 
+export const SPEEDS: readonly number[] = [0.25, 0.5, 1, 1.5, 2];
+const SPEED_KEY = "guide-speed";
+
+/** The speed picked last, on this device. */
+function savedSpeed(): number {
+  try {
+    const speed = Number(window.localStorage.getItem(SPEED_KEY));
+    return SPEEDS.includes(speed) ? speed : 1;
+  } catch {
+    return 1;
+  }
+}
+
 export function prefersReducedMotion(): boolean {
   return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 }
@@ -64,7 +77,7 @@ export function prefersReducedMotion(): boolean {
 const clamp = (n: number) => Math.min(1, Math.max(0, n));
 
 export function createGuidePlayback(reduced: () => boolean = prefersReducedMotion) {
-  let snapshot = IDLE;
+  let snapshot: PlaybackSnapshot = { ...IDLE, speed: savedSpeed() };
   let progress = 0;
   let last: number | null = null;
   /** Seconds an action's end has been held (reduced motion). */
@@ -213,7 +226,7 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
         move(1);
         held += dt;
         // Asked here, not on show: the first one may still be fetching the guide.
-        if (held < HOLD_S && following() && !once) return;
+        if (held < HOLD_S / snapshot.speed && following() && !once) return;
       } else {
         move(clamp(progress + (dt * snapshot.speed) / duration));
         if (progress < 1) return;
@@ -222,7 +235,14 @@ export function createGuidePlayback(reduced: () => boolean = prefersReducedMotio
       if (next) playback.show(next);
       else update({ playing: false });
     },
-    setSpeed: (speed: number) => update({ speed }),
+    setSpeed(speed: number) {
+      try {
+        window.localStorage.setItem(SPEED_KEY, String(speed));
+      } catch {
+        // Private mode: kept for this visit only.
+      }
+      update({ speed });
+    },
     select(selected: readonly string[]) {
       if (selected.length) onShow?.();
       update({ selected, pinned: IDLE.pinned });

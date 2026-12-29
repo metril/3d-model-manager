@@ -470,6 +470,7 @@ async def create_job(
         plate_guard.acknowledge_plate(db, ctx, printer)  # commits with the job row below
     if "plate" not in req.model_fields_set:
         req.plate = resolve_plate(await db.get(BlobMeta, file.blob_hash), None, 1)
+    file = await library.hold_live_file(db, file.id)
     file_parts.retry(file)
     job = PrintJob(
         printer_id=printer_id,
@@ -546,6 +547,8 @@ def create_job_sync(
     if not preflight_ok(state):
         gs = state.get("gcode_state") if state else "unknown"
         raise ValueError(f"printer not ready (state={gs}); must be IDLE/FINISH/FAILED")
+    if library.hold_live_file_sync(session, file.id) is None:
+        raise ValueError("file not found")
     file_parts.retry(file)
     job = PrintJob(
         printer_id=printer_id,

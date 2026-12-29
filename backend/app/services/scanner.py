@@ -674,7 +674,7 @@ def _preload_adopt_targets(
     taken: set[tuple[int, str]] = set()
     if model_ids:
         for rev in session.execute(
-            select(Revision).where(Revision.model_id.in_(model_ids))
+            select(Revision).where(Revision.model_id.in_(model_ids), Revision.deleted_at.is_(None))
         ).scalars():
             revisions_by_key[(rev.model_id, rev.dir_name)] = rev
         rev_ids = [r.id for r in revisions_by_key.values()]

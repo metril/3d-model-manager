@@ -111,6 +111,9 @@ export interface StagePlace {
 
 export type Look = "new" | "fitted" | "selected";
 
+/** Named pieces take the mark; those being fitted only while none is named. */
+export const isMarked = (look: Look, naming: boolean) => look === "selected" || (look === "new" && !naming);
+
 export interface Piece {
   place: GuidePlace;
   index: number;

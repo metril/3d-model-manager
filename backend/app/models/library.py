@@ -278,7 +278,7 @@ class PrintQueueEntry(Base):
             "uq_print_queue_model_id_bare",
             "model_id",
             unique=True,
-            postgresql_where=text("file_id IS NULL"),
+            postgresql_where=text("file_id IS NULL AND state <> 'done'"),
         ),
         Index("ix_print_queue_state_position", "state", "position"),
     )
@@ -517,6 +517,11 @@ class Revision(Base):
     name: Mapped[str | None] = mapped_column(String)
     note: Mapped[str | None] = mapped_column(Text)
     dir_name: Mapped[str] = mapped_column(String, nullable=False)
+    # Trash: NULL = live; set = hidden everywhere until restored or purged.
+    deleted_at: Mapped[datetime | None] = mapped_column(index=True)
+    deleted_by_user_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(server_default=func.now(), nullable=False)
 
     files: Mapped[list["File"]] = relationship()
