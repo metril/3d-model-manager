@@ -4056,7 +4056,7 @@
   },
   "settingsTrash": {
     "title": "Trash retention",
-    "description": "Deleted models stay in the trash for this many days, then are permanently removed along with their files. 0 keeps them until you empty the trash yourself.",
+    "description": "Deleted models and versions stay in the trash for this many days, then are permanently removed along with their files. 0 keeps them until you empty the trash yourself.",
     "label": "Retention (days)",
     "invalid": "Enter a whole number from 0 to 3650.",
     "saving": "Saving…",
@@ -5930,9 +5930,9 @@
       },
       "trash_purge": {
         "name": "Trash purge",
-        "desc": "Permanently deletes trashed models.",
+        "desc": "Permanently deletes trashed models and versions.",
         "field": {
-          "days": "Keep trashed models for"
+          "days": "Keep them for"
         },
         "fieldHint": {
           "days": "0 keeps them forever."
