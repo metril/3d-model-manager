@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.52.0](https://github.com/metril/3d-model-manager/compare/v0.51.0...v0.52.0) (2026-12-29)
+
+
+### Features
+
+* hardware catalogue uses the library page's layout ([#519](https://github.com/metril/3d-model-manager/issues/519)) ([dbe65b8](https://github.com/metril/3d-model-manager/commit/dbe65b8b100b3561c9fa938b0efa77bfb45e169d))
+
 ## [0.51.0](https://github.com/metril/3d-model-manager/compare/v0.50.0...v0.51.0) (2026-12-28)
 
 
