@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-/** A field that writes to the address a moment after typing stops. */
+/** A field that writes to the address a moment after typing stops; last: whether something typed is not there yet. */
 export function useDraft(value: string | undefined, commit: (value: string | undefined) => void) {
   const [state, setState] = useState({ draft: value ?? "", seen: value, sent: value });
   // Changed from outside (back, a link): show that; our own echo is left alone.
@@ -24,5 +24,5 @@ export function useDraft(value: string | undefined, commit: (value: string | und
       commit(sent);
     }, 300);
   };
-  return [state.draft, set] as const;
+  return [state.draft, set, (state.draft.trim() || undefined) !== value] as const;
 }

@@ -6762,6 +6762,8 @@
     "allParts": "All parts",
     "newPart": "New part",
     "finishImport": "Finish import",
+    "viewImport": "View import",
+    "narrow": "Narrow the catalogue",
     "clear": "Clear",
     "selection": "Selection",
     "ticked_one": "{{count, number}}<word> selected</word>",

@@ -12,7 +12,9 @@ describe("useDraft", () => {
   it("writes once typing stops, and keeps what is typed past its own echo", () => {
     const commit = vi.fn();
     const hook = draft(commit);
+    expect(hook.result.current[2]).toBe(false);
     act(() => hook.result.current[1]("m"));
+    expect(hook.result.current[2]).toBe(true);
     act(() => hook.result.current[1]("m3 "));
     act(() => void vi.advanceTimersByTime(299));
     expect(commit).not.toHaveBeenCalled();
@@ -31,6 +33,7 @@ describe("useDraft", () => {
     act(() => hook.result.current[1]("m3"));
     hook.rerender({ value: "608" });
     expect(hook.result.current[0]).toBe("608");
+    expect(hook.result.current[2]).toBe(false);
     act(() => void vi.advanceTimersByTime(300));
     expect(commit).not.toHaveBeenCalled();
   });

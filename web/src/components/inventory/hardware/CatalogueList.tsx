@@ -102,11 +102,15 @@ export function CatalogueList({
       setGathering(false);
     }
   };
-  const [q, setQ] = useDraft(search.q, (v) => onSearch({ q: v }));
+  const [q, setQ, typing] = useDraft(search.q, (v) => onSearch({ q: v }));
+  const from = useDraft(search.from, (v) => onSearch({ from: v }));
+  const to = useDraft(search.to, (v) => onSearch({ to: v }));
+  // "All" is what the list shows: not while it still shows another search than the one typed.
+  const settled = !!total && !list.isPlaceholderData && !typing && !from[2] && !to[2];
   const prefs = useSidebarPrefs("tdmm.hardware.sidebar");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const sheetPrefs = useMemo<SidebarPrefs>(() => ({ collapsed: false, rem: 20, setCollapsed: (c) => c && setFiltersOpen(false), setRem: () => undefined }), []);
-  const facets = { search, onSearch, threads: page?.threads ?? [], kinds: page?.kinds };
+  const facets = { search, onSearch, from, to, threads: page?.threads ?? [], kinds: page?.kinds };
   const newButton = useRef<HTMLButtonElement>(null);
   // The row or button that added a part is gone or away: focus comes back here.
   const openAdded = (hw: HardwareOut) => {
@@ -123,7 +127,9 @@ export function CatalogueList({
         </div>
       </div>
       <div className="min-w-0 flex-1">
-        <div className="sticky -top-6 z-20 -mx-1 -mt-6 bg-background px-1 pt-6 pb-3">
+        {/* One block sticks, so that the bar sits under the toolbar however tall it is. On a phone only the toolbar does. */}
+        <div className="contents md:sticky md:-top-6 md:z-20 md:-mt-6 md:block md:bg-background">
+        <div className="sticky -top-6 z-20 -mx-1 -mt-6 bg-background px-1 pt-6 pb-3 md:static md:mt-0">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-40 flex-1 basis-0 sm:max-w-sm">
               <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
@@ -140,7 +146,7 @@ export function CatalogueList({
                 <SheetContent side="left" className="w-80 max-w-[85vw] p-0">
                   <SheetHeader className="sr-only">
                     <SheetTitle>{t("library.filters")}</SheetTitle>
-                    <SheetDescription>{t("library.narrow")}</SheetDescription>
+                    <SheetDescription>{t("hardwarePage.narrow")}</SheetDescription>
                   </SheetHeader>
                   <CatalogueSidebar {...facets} prefs={sheetPrefs} className="!w-full border-r-0" />
                 </SheetContent>
@@ -149,7 +155,7 @@ export function CatalogueList({
             <div className="grid w-full grid-cols-3 gap-2 max-[359px]:[&_svg]:hidden sm:ml-auto sm:flex sm:w-auto">
             {canWrite && unfinished && (
               <Button type="button" variant="outline" onClick={() => openImport(unfinished.id)}>
-                <DownloadIcon /> {t("hardwarePage.finishImport")}
+                <DownloadIcon /> {t(RUNNING.has(unfinished.state) ? "hardwarePage.viewImport" : "hardwarePage.finishImport")}
               </Button>
             )}
             <Button type="button" variant="outline" onClick={() => setExporting(true)}>
@@ -172,9 +178,9 @@ export function CatalogueList({
         </div>
         {/* What is ticked stays within reach under a search that finds nothing. */}
         {(!!groups.length || chosen) && (
-          <div className={cn("rounded-t-xl border bg-card md:sticky md:top-5 md:z-10", !groups.length && "mb-3 rounded-b-xl")}>
+          <div className={cn("rounded-t-xl border bg-card", !groups.length && "mb-3 rounded-b-xl")}>
             <div role="toolbar" aria-label={t("hardwarePage.selection")} className={cn("flex h-12 items-center gap-2 rounded-t-xl px-2 sm:px-3 max-[359px]:[&_svg]:hidden", chosen && "bg-primary/10")}>
-              <Button type="button" size="sm" variant="outline" disabled={gathering || unread} onClick={() => void selectAll()}>
+              <Button type="button" size="sm" variant="outline" disabled={gathering || unread || !settled} onClick={() => void selectAll()}>
                 {t("hardwarePage.selectAll")}
               </Button>
               <p role="status" className="min-w-0 flex-1 truncate px-1 text-sm font-semibold tabular-nums">
@@ -193,6 +199,7 @@ export function CatalogueList({
             </div>
           </div>
         )}
+        </div>
         <div className="flex min-w-0 flex-col gap-3">
       {suggested.map((s) => (
         <div key={s.name} className="flex items-center gap-2 rounded-xl border border-dashed border-border px-3 py-2">

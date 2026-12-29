@@ -14,7 +14,7 @@ import { CatalogueList } from "./CatalogueList";
 import { HardwareFiles } from "./HardwareFiles";
 import { useUploads } from "./uploads";
 
-const server = vi.hoisted(() => ({ groups: [] as unknown[], parts: [] as unknown[], got: [] as string[], suggested: [] as unknown[], posted: [] as unknown[], uploads: [] as string[], refuse: "", deletes: [] as unknown[], doomed: 1, stale: false, listed: 0, kinds: [] as unknown[], threads: ["M3"], imports: [] as unknown[] }));
+const server = vi.hoisted(() => ({ groups: [] as unknown[], parts: [] as unknown[], got: [] as string[], suggested: [] as unknown[], posted: [] as unknown[], uploads: [] as string[], refuse: "", deletes: [] as unknown[], doomed: 1, stale: false, listed: 0, held: null as Promise<void> | null, kinds: [] as unknown[], threads: ["M3"], imports: [] as unknown[] }));
 
 vi.mock("@/api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/client")>()),
@@ -24,6 +24,7 @@ vi.mock("@/api/client", async (importOriginal) => ({
       if (url === "/hardware/kinds") return server.kinds;
       if (url === "/hardware/imports") return server.imports;
       if (url.startsWith("/hardware/imports/")) throw new ApiError(404, "gone");
+      if (url.startsWith("/hardware/groups") && server.held) await server.held;
       if (url.startsWith("/hardware/groups")) return { groups: server.groups, total: server.parts.length, next_cursor: null, threads: server.threads, kinds: server.kinds, suggested: server.suggested, understood: null };
       if (/^\/hardware\/\d+$/.test(url)) return server.parts[0];
       return { items: server.parts, total: server.parts.length, next_cursor: null, suggested: server.suggested, understood: null };
@@ -74,7 +75,7 @@ function Files({ hardware }: { hardware: HardwareOut }) {
 
 describe("catalogue", () => {
   beforeEach(() => {
-    Object.assign(server, { groups: [], parts: [], got: [], suggested: [], posted: [], uploads: [], refuse: "", deletes: [], doomed: 1, stale: false, listed: 0, kinds: [], threads: ["M3"], imports: [] });
+    Object.assign(server, { groups: [], parts: [], got: [], suggested: [], posted: [], uploads: [], refuse: "", deletes: [], doomed: 1, stale: false, listed: 0, held: null, kinds: [], threads: ["M3"], imports: [] });
     localStorage.clear();
   });
 
@@ -167,6 +168,21 @@ describe("catalogue", () => {
     expect(screen.queryByRole("toolbar", { name: "Selection" })).toBeNull();
   });
 
+  it.each(["Search", "Length from"])("selects nothing while the list still shows another search than the one typed: %s", async (name) => {
+    Object.assign(server, { groups: [M3], parts: [bolt] });
+    wrap(<Catalogue />);
+    const all = await screen.findByRole("button", { name: "Select all" });
+    expect(all).toHaveProperty("disabled", false);
+    let answer = () => {};
+    server.held = new Promise<void>((done) => (answer = done));
+    fireEvent.change(screen.getByRole("textbox", { name }), { target: { value: "8" } });
+    expect(all).toHaveProperty("disabled", true);
+    await waitFor(() => expect(filtered()).toMatch(/q=8|length_from=8/));
+    expect(all).toHaveProperty("disabled", true);
+    answer();
+    await waitFor(() => expect(all).toHaveProperty("disabled", false));
+  });
+
   it("offers a waiting import to be finished, in place of a new one", async () => {
     server.imports = [{ id: 3, state: "ready", done: 0, total: 0 }];
     wrap(<Catalogue />);
@@ -175,6 +191,13 @@ describe("catalogue", () => {
     fireEvent.click(finish);
     expect(await screen.findByRole("dialog")).toBeTruthy();
     await waitFor(() => expect(server.got).toContain("/hardware/imports/3"));
+  });
+
+  it("offers to view an import that is still going", async () => {
+    server.imports = [{ id: 3, state: "applying", done: 1, total: 4 }];
+    wrap(<Catalogue />);
+    expect(await screen.findByRole("button", { name: "View import" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Finish import" })).toBeNull();
   });
 
   const filtered = () => server.got.filter((u) => u.startsWith("/hardware/groups")).at(-1)!;
@@ -229,6 +252,17 @@ describe("catalogue", () => {
     fireEvent.click(sheet.getByRole("button", { name: "Collapse filters" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(screen.getByRole("button", { name: /^Filters\s*2$/ })).toBeTruthy();
+  });
+
+  it("keeps a length typed just before the phone's sheet closes", async () => {
+    Object.assign(server, { groups: [M3] });
+    wrap(<Catalogue />);
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    const sheet = within(await screen.findByRole("dialog"));
+    fireEvent.change(sheet.getByRole("textbox", { name: "Length from" }), { target: { value: "8" } });
+    fireEvent.click(sheet.getByRole("button", { name: "Collapse filters" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(filtered()).toContain("length_from=8"));
   });
 
   it("lists what goes and what stays, deletes it and hands the focus on", async () => {
