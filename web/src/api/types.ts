@@ -709,8 +709,22 @@ export interface TrashItem {
   size_bytes: number;
 }
 
+export interface TrashRevision {
+  id: number;
+  model_id: number;
+  model_slug: string;
+  model_name: string;
+  number: number;
+  name: string | null;
+  deleted_at: string;
+  deleted_by: string | null;
+  purge_at: string | null;
+  size_bytes: number;
+}
+
 export interface TrashList {
   items: TrashItem[];
+  revisions?: TrashRevision[];
   retention_days: number;
 }
 

@@ -105,6 +105,8 @@ export function ViewerDock({
         variant={tools.edges ? "secondary" : "outline"}
         size="sm"
         aria-pressed={tools.edges}
+        // Wireframe draws every edge already.
+        disabled={tools.shading === "wireframe"}
         title={t("viewer.dock.edgesTip")}
         onClick={() => onToolsChange({ edges: !tools.edges })}
       >

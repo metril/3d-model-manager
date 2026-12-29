@@ -24,6 +24,8 @@ import type { ExplodeMode } from "@/components/viewer/explode";
 import type { LightingPreset, LightingRig } from "@/components/viewer/lighting";
 import type { PartColors } from "@/components/viewer/partColors";
 import {
+  assemblyPatch,
+  assemblyTools,
   type SceneStats,
   type ViewerApi,
   type ViewerToolsState,
@@ -453,15 +455,14 @@ export function ViewerStage({
   compact = false,
 }: ViewerStageProps) {
   const { t } = useTranslation();
-  // An assembly has its own grid switch, off at first.
+  // An assembly has its own grid and edges switches.
   const forAssembly = assembly !== null;
   const tools = useMemo(
-    () => (forAssembly ? { ...givenTools, grid: givenTools.assemblyGrid } : givenTools),
+    () => (forAssembly ? assemblyTools(givenTools) : givenTools),
     [forAssembly, givenTools],
   );
   const onToolsChange = useCallback(
-    ({ grid, ...rest }: Partial<ViewerToolsState>) =>
-      changeTools(grid === undefined ? rest : forAssembly ? { ...rest, assemblyGrid: grid } : { ...rest, grid }),
+    (patch: Partial<ViewerToolsState>) => changeTools(forAssembly ? assemblyPatch(patch) : patch),
     [forAssembly, changeTools],
   );
   const plateInfo = assembly ? null : filePlateInfo;
@@ -782,6 +783,8 @@ export function ViewerStage({
             onQuickColor={handleQuickColor}
             morePanel={
               <ViewerMorePanel
+                // The phone dock has only this button.
+                showEdges={compact}
                 preset={preset}
                 custom={custom}
                 onPresetChange={onPresetChange}

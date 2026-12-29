@@ -3331,9 +3331,9 @@
     "restored": "Restored {{models}}",
     "purged": "Permanently deleted {{models}}",
     "title": "Trash",
-    "retention_one": "Deleted models are kept for {{count}} day, then permanently removed.",
-    "retention_other": "Deleted models are kept for {{count}} days, then permanently removed.",
-    "retentionForever": "Deleted models are kept until you purge them.",
+    "retention_one": "Deleted models and versions are kept for {{count}} day, then permanently removed.",
+    "retention_other": "Deleted models and versions are kept for {{count}} days, then permanently removed.",
+    "retentionForever": "Deleted models and versions are kept until you purge them.",
     "restore": "Restore",
     "deletePermanently": "Delete permanently",
     "purgeTitle": "Permanently delete {{models}}?",
@@ -3349,7 +3349,11 @@
     "files_one": "{{count}} file",
     "files_other": "{{count}} files",
     "purgedOn": "purged {{date}}",
-    "back": "Back to library"
+    "back": "Back to library",
+    "versions_one": "{{count}} version",
+    "versions_other": "{{count}} versions",
+    "both": "{{a}} and {{b}}",
+    "purgeVersionsDesc": "Removes the versions' notes and guides, with their progress. Files used elsewhere are kept. This cannot be undone."
   },
   "duplicatesPage": {
     "copies_one": "{{count}} copy",
@@ -4293,7 +4297,13 @@
     "from": "From",
     "to": "To",
     "compareShort": "Compare",
-    "compareDesc": "Files that were added, removed or changed between two versions."
+    "compareDesc": "Files that were added, removed or changed between two versions.",
+    "trashTitle": "Move version #{{number}} to trash?",
+    "trashOlder": "Move older versions to trash",
+    "trashOlderTitle_one": "Move {{count}} older version to trash?",
+    "trashOlderTitle_other": "Move {{count}} older versions to trash?",
+    "trashDesc_one": "It can be restored from the Trash page until it's purged. Print history is kept.",
+    "trashDesc_other": "They can be restored from the Trash page until they're purged. Print history is kept."
   },
   "runDetail": {
     "linkModel": {

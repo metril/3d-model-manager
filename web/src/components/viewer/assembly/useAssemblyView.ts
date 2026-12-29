@@ -1,8 +1,8 @@
 /** View state of a saved assembly (view, slider, step, hidden, selected) and
- * the parts it puts on the stage. Nothing here is saved. */
+ * the parts it puts on the stage. Only picked colours are saved. */
 import { useCallback, useMemo, useState } from "react";
 
-import type { Assembly, AssemblyComponent } from "@/api/assemblies";
+import type { Assembly, AssemblyComponent, PickColor } from "@/api/assemblies";
 import type { FileOut, GuidePart } from "@/api/types";
 import type { GuidePlayback } from "@/components/viewer/guide/playback";
 import type { GuideScene } from "@/components/viewer/guide/useGuideScene";
@@ -17,7 +17,7 @@ import {
   type FileBox,
   type Instance,
 } from "@/components/viewer/assembly/assemblyMath";
-import { partTints, type PartColorMode } from "@/components/viewer/assembly/partTints";
+import { filamentColors, partTints, type PartColorMode } from "@/components/viewer/assembly/partTints";
 import { GLB_CACHE_V, glbUrl, type ViewerPart } from "@/components/viewer/viewable";
 
 export interface AssemblyInitial {
@@ -57,6 +57,14 @@ const NO_PARTS: GuidePart[] = [];
 const NO_DOC: Assembly = { version: 0, revision_id: 0, groups: [], components: [], views: [] };
 
 /** `null` while the version has no assembly. */
+/** Alike but for their colours. */
+function sameShape(a: AssemblyComponent[], b: AssemblyComponent[]) {
+  return (
+    a.length === b.length &&
+    a.every((c, i) => (Object.keys({ ...c, ...b[i] }) as (keyof AssemblyComponent)[]).every((k) => k === "color" || c[k] === b[i][k]))
+  );
+}
+
 export function useAssemblyView(
   saved: Assembly | null | undefined,
   files: FileOut[],
@@ -65,8 +73,13 @@ export function useAssemblyView(
   resetKey = "",
   /** The guide's, for their printed colours. */
   printed: Pick<GuidePart, "ref" | "color">[] = NO_PARTS,
+  /** Saves a colour; absent for those who may not. */
+  onPick?: PickColor,
 ) {
   const doc = saved ?? NO_DOC;
+  // A colour is no reason to place, and re-clone, the parts again.
+  const [shape, setShape] = useState(doc.components);
+  if (shape !== doc.components && !sameShape(shape, doc.components)) setShape(doc.components);
   const [viewId, setViewId] = useState(initial?.viewId);
   const [explode, setExplode] = useState(initial?.explode ?? 0);
   const [rawStep, setStepState] = useState<number | null>(initial?.step ?? null);
@@ -74,7 +87,6 @@ export function useAssemblyView(
   const [isolated, setIsolated] = useState<NodeRef | null>(null);
   const [selectedRef, setSelected] = useState<NodeRef | null>(null);
   const [pointed, setPointed] = useState<NodeRef | null>(null);
-  const [picked, setPicked] = useState<ReadonlyMap<string, string>>(new Map());
   const [colorMode, setColorMode] = useState<PartColorMode>("part");
   const [failedUrls, setFailedUrls] = useState<ReadonlySet<string>>(NONE);
 
@@ -100,25 +112,25 @@ export function useAssemblyView(
   const scene = useMemo(
     () =>
       buildInstances(
-        doc.components,
+        shape,
         (c: AssemblyComponent) => {
           const file = files.find((f) => f.blob_hash === c.blob_hash);
           return file ? glbUrl(file) : `/api/blobs/${c.blob_hash}/glb?v=${GLB_CACHE_V}`;
         },
         measured,
       ),
-    [doc, files, measured],
+    [shape, files, measured],
   );
 
   const under = useCallback(
-    (ref: NodeRef) => componentsUnder(ref.id, ref.kind, doc.groups, doc.components),
-    [doc],
+    (ref: NodeRef) => componentsUnder(ref.id, ref.kind, doc.groups, shape),
+    [doc.groups, shape],
   );
   const effectiveHidden = useMemo<ReadonlySet<string>>(() => {
     if (!isolated) return hidden;
     const keep = new Set(under(isolated));
-    return new Set(doc.components.filter((c) => !keep.has(c.id)).map((c) => c.id));
-  }, [doc, hidden, isolated, under]);
+    return new Set(shape.filter((c) => !keep.has(c.id)).map((c) => c.id));
+  }, [shape, hidden, isolated, under]);
 
   const selected = useMemo<ReadonlySet<string>>(
     () =>
@@ -156,10 +168,12 @@ export function useAssemblyView(
     setMeasured((prev) => (prev.has(url) ? prev : new Map(prev).set(url, box)));
   }, []);
 
+  const filaments = useMemo(() => filamentColors(shape, files), [shape, files]);
   const colors = useMemo(
-    () => new Map([...partTints(doc.components, colorMode, printed), ...picked]),
-    [doc, colorMode, printed, picked],
+    () => partTints(doc.components, colorMode, printed, filaments),
+    [doc.components, colorMode, printed, filaments],
   );
+  const picked = useMemo(() => new Set(doc.components.filter((c) => c.color).map((c) => c.id)), [doc.components]);
 
   const sceneModel: AssemblySceneModel = useMemo(
     () => ({ ...scene, selected, colors, offsets, onFail, onMeasured }),
@@ -220,18 +234,14 @@ export function useAssemblyView(
     point: setPointed,
     colors,
     picked,
+    canPick: onPick !== undefined,
     /** `null`: back to the automatic one. */
     pick(id: string, color: string | null) {
-      setPicked((prev) => {
-        const next = new Map(prev);
-        if (color) next.set(id, color);
-        else next.delete(id);
-        return next;
-      });
+      onPick?.(id, color);
     },
     colorMode,
     setColorMode,
-    hasPrinted: printed.some((p) => p.color),
+    hasPrinted: filaments.size > 0 || printed.some((p) => p.color),
     selectedRef,
     select(ref: NodeRef) {
       setSelected((prev) => (prev?.id === ref.id && prev.kind === ref.kind ? null : ref));

@@ -8,6 +8,7 @@ import { useThree } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 
 import type { FileBox, Instance } from "@/components/viewer/assembly/assemblyMath";
+import { cachedEdges, requestEdges } from "@/components/viewer/edges";
 import { acquireGlb, releaseGlb } from "@/components/viewer/glbRefs";
 import { applyColorOverride } from "@/components/viewer/materialColor";
 import type { Shading } from "@/components/viewer/tools";
@@ -25,14 +26,6 @@ function softened(color: string | undefined): string {
 /** A marked part: its own colour, a little towards the mark. */
 function marked(color: string | undefined): string {
   return `#${new THREE.Color(color ?? "#cccccc").lerp(new THREE.Color(HIGHLIGHT), 0.25).getHexString()}`;
-}
-
-const EDGE_ANGLE = 30;
-const edgeCache = new WeakMap<THREE.BufferGeometry, THREE.EdgesGeometry>();
-function edgesOf(geometry: THREE.BufferGeometry): THREE.EdgesGeometry {
-  let found = edgeCache.get(geometry);
-  if (!found) edgeCache.set(geometry, (found = new THREE.EdgesGeometry(geometry, EDGE_ANGLE)));
-  return found;
 }
 
 /** One assembly copy: the part's node (its transform is part-to-file, Z-up mm),
@@ -299,30 +292,28 @@ export function GltfPart({
       clippingPlanes: plane ? [plane] : null,
     });
     const added: THREE.LineSegments[] = [];
-    const draw = () => {
-      const meshes: THREE.Mesh[] = [];
-      forEachMesh(object, (mesh) => void meshes.push(mesh));
-      for (const mesh of meshes) {
-        const lines = new THREE.LineSegments(edgesOf(mesh.geometry), material);
-        lines.raycast = () => {};
-        mesh.add(lines);
-        added.push(lines);
-      }
+    let gone = false;
+    const add = (mesh: THREE.Mesh, geometry: THREE.BufferGeometry) => {
+      const lines = new THREE.LineSegments(geometry, material);
+      lines.raycast = () => {};
+      mesh.add(lines);
+      added.push(lines);
       invalidate();
     };
-    let ready = true;
-    forEachMesh(object, (mesh) => void (ready &&= edgeCache.has(mesh.geometry)));
-    let timer = 0;
-    if (ready) draw();
-    // One part at a time, once the parts themselves are up.
-    else timer = window.setTimeout(draw, 600 + (id % 40) * 60);
+    const meshes: THREE.Mesh[] = [];
+    forEachMesh(object, (mesh) => void meshes.push(mesh));
+    for (const mesh of meshes) {
+      const ready = cachedEdges(mesh.geometry);
+      if (ready) add(mesh, ready);
+      else void requestEdges(mesh.geometry).then((lines) => void (lines && !gone && add(mesh, lines)));
+    }
     return () => {
-      window.clearTimeout(timer);
+      gone = true;
       added.forEach((lines) => lines.removeFromParent());
       material.dispose();
       invalidate();
     };
-  }, [id, object, edges, shading, shown, highlight, glow, plane, invalidate]);
+  }, [object, edges, shading, shown, highlight, glow, plane, invalidate]);
 
   return (
     <group ref={handleGroupRef} visible={visible} position={offset ?? ZERO_OFFSET}>

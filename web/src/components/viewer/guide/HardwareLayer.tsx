@@ -10,7 +10,7 @@ import { useThree } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 
 import { PartErrorBoundary } from "@/components/viewer/GltfPart";
-import { batchPieces, type Batch, type Look, type StagePlace } from "@/components/viewer/guide/hardware";
+import { batchPieces, isMarked, type Batch, type Look, type StagePlace } from "@/components/viewer/guide/hardware";
 import { cadGeometry, HARDWARE, moveGroup, pieceRotation, ringGeometry, shapeGeometry, turning, type Moving } from "@/components/viewer/guide/hardwareGeometry";
 import type { GuidePlayback } from "@/components/viewer/guide/playback";
 import type { Shading } from "@/components/viewer/tools";
@@ -27,10 +27,8 @@ interface Appearance {
   plane: THREE.Plane | null;
 }
 
-const marked = (look: Look, naming: boolean) => look === "selected" || (look === "new" && !naming);
-
 function paint(material: THREE.MeshStandardMaterial, look: Look, { naming, shading, plane }: Appearance) {
-  const lit = marked(look, naming) ? HARDWARE_MARK : null;
+  const lit = isMarked(look, naming) ? HARDWARE_MARK : null;
   material.color.set(lit ?? FITTED);
   material.emissive.set(lit ?? "#000000");
   material.emissiveIntensity = lit ? 0.55 : 1;
@@ -77,7 +75,7 @@ function Instances({
   const ref = useRef<THREE.InstancedMesh>(null);
   const rings = useRef<THREE.InstancedMesh>(null);
   const hidden = useRef<THREE.InstancedMesh>(null);
-  const named = marked(batch.look, appearance.naming);
+  const named = isMarked(batch.look, appearance.naming);
   // Full where seen; faint where a part is in front, so a sunk place is found
   // without its ring seeming to lie on the wall before it.
   const ringMaterials = useMemo(() => {

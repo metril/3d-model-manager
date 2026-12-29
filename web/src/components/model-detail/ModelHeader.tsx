@@ -205,8 +205,9 @@ export function ModelHeader({
 
   return (
     <div className="space-y-3 border-b border-border pb-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-        <div className="min-w-0 flex-1 space-y-2">
+      {/* The actions drop below the title when both don't fit. */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-4">
+        <div className="min-w-0 space-y-2 sm:flex-[1_1_20rem]">
           {/* Keep the page's h1 in the heading outline even while the name
               is editable -- InlineEdit renders spans, so nesting it here is
               valid and screen readers still see a level-1 heading in both
@@ -266,7 +267,7 @@ export function ModelHeader({
             ) : null}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:justify-end">
+        <div className="flex max-w-full flex-wrap items-center gap-2 sm:ml-auto sm:justify-end">
           {/* A star is a deliberate, always-live action -- not part of the
               edit gate the way name/description/tags/archive are. */}
           <Button

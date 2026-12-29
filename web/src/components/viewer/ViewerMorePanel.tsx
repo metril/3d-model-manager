@@ -104,6 +104,8 @@ export interface ViewerMorePanelProps {
   /** Portal target for the Popover/Sheet content -- the fullscreened stage
    * element, so the panel survives fullscreen (risk resolution 2). */
   container: HTMLElement | null;
+  /** Where the dock has no Edges button of its own. */
+  showEdges?: boolean;
 }
 
 /** Body shared by both the Popover (>=900px) and Sheet (<900px) shells --
@@ -130,6 +132,7 @@ function MorePanelBody({
   onOpenWindow,
   showWindowButtons,
   wholeScene = false,
+  showEdges = false,
 }: Omit<ViewerMorePanelProps, "container">) {
   const { t } = useTranslation();
   const handleOrthoToggle = () => {
@@ -239,6 +242,18 @@ function MorePanelBody({
         >
           {t("viewer.autoRotate")}
         </Button>
+        {showEdges && (
+          <Button
+            type="button"
+            variant={tools.edges ? "secondary" : "outline"}
+            size="sm"
+            aria-pressed={tools.edges}
+            disabled={tools.shading === "wireframe"}
+            onClick={() => onToolsChange({ edges: !tools.edges })}
+          >
+            {t("viewer.dock.edges")}
+          </Button>
+        )}
         <Button type="button" variant="outline" size="sm" aria-label={t("viewer.panel.screenshot")} onClick={onScreenshot}>
           <CameraIcon />
           {t("viewer.panel.screenshot")}

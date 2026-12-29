@@ -7,7 +7,7 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getPrintRequest, openPrint } from "@/components/print/printDialogStore";
 import { ModelHeader } from "@/components/model-detail/ModelHeader";
@@ -585,5 +585,29 @@ describe("ModelHeader permissions", () => {
       expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
     }
     getMock.mockImplementation(async () => []);
+  });
+});
+
+describe("ModelHeader -- New revision and Layout", () => {
+  const media = (matches: boolean) =>
+    vi.stubGlobal("matchMedia", () => ({ matches, addEventListener: () => {}, removeEventListener: () => {} }));
+  const openMenu = () => fireEvent.keyDown(screen.getByRole("button", { name: "More actions" }), { key: "Enter" });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("has it in the row when there is room", async () => {
+    media(true);
+    renderHeader(false);
+    await screen.findByRole("button", { name: "New revision" });
+    openMenu();
+    expect(screen.queryByRole("menuitem", { name: "New revision" })).toBeNull();
+  });
+
+  it("moves it into the menu when narrow", async () => {
+    media(false);
+    renderHeader(false);
+    await screen.findByRole("heading", { name: "Articulated Dragon" });
+    expect(screen.queryByRole("button", { name: "New revision" })).toBeNull();
+    openMenu();
+    expect(screen.getByRole("menuitem", { name: "New revision" })).toBeInTheDocument();
   });
 });

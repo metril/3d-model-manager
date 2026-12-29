@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MeshCanvas } from "@/components/viewer/ViewerStage";
 import { PlaybackBar } from "@/components/viewer/guide/PlaybackBar";
+import { assemblyTools } from "@/components/viewer/tools";
 import { useViewerScene } from "@/components/viewer/useViewerScene";
 import { useMediaQuery } from "@/lib/useMediaQuery";
 import { glbFiles } from "@/components/viewer/viewable";
@@ -91,6 +92,7 @@ export function EditorStage({ step, onDrag }: { step: GuideStep | undefined; onD
     slug: model.slug,
     files: glbable,
     persist: false,
+    rememberAssembly: true,
     defaultAllChecked: true,
     profilesHidden: true,
   });
@@ -138,7 +140,7 @@ export function EditorStage({ step, onDrag }: { step: GuideStep | undefined; onD
           assembly={assembly.scene}
           background={stage.background}
           lighting={stage.lighting}
-          tools={{ ...stage.tools, grid: false }}
+          tools={{ ...assemblyTools(stage.tools), grid: false }}
           plateSize={stage.plateSize}
           fitSignal={stage.fitSignal}
           apiRef={stage.viewerApiRef}

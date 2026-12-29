@@ -1,8 +1,10 @@
-import { expect, it, vi } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 
 import { action, guide } from "./fixtures.test-util";
 import { flattenGuide } from "./guideMath";
 import { createGuidePlayback } from "./playback";
+
+beforeEach(() => localStorage.clear());
 
 it("plays one action and stops at its end", () => {
   const playback = createGuidePlayback(() => false);
@@ -111,4 +113,11 @@ it("marks what is pointed at and what is pressed", () => {
   expect(playback.getSnapshot()).toMatchObject({ pinned: ["item:x"], hovered: [] });
   playback.pin(["item:x"]);
   expect(playback.getSnapshot().pinned).toEqual([]);
+});
+
+it("remembers the speed picked last, and ignores one it doesn't offer", () => {
+  createGuidePlayback().setSpeed(0.5);
+  expect(createGuidePlayback().getSnapshot().speed).toBe(0.5);
+  localStorage.setItem("guide-speed", "7");
+  expect(createGuidePlayback().getSnapshot().speed).toBe(1);
 });

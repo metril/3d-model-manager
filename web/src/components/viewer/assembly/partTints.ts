@@ -1,8 +1,8 @@
-/** Colours of an assembly's parts. STL files carry none: a part gets one of its
- * own to tell it from its neighbours, or the colour the guide says it is
- * printed in. */
+/** Colours of an assembly's parts. STL files carry none: a part shows the one
+ * saved for it, else one of its own to tell it from its neighbours, or the one
+ * it is printed in. */
 import type { AssemblyComponent } from "@/api/assemblies";
-import type { GuidePart } from "@/api/types";
+import type { FileOut, GuidePart } from "@/api/types";
 
 export type PartColorMode = "part" | "printed";
 export const PART_COLOR_MODES: readonly PartColorMode[] = ["part", "printed"];
@@ -34,7 +34,6 @@ export function printedColor(text: string | null | undefined): string | undefine
   return found.sort((a, b) => a.at - b.at)[0]?.value;
 }
 
-const UNKNOWN = "#8b9099";
 const refKey = (ref: { path: string; part?: string | null }) => `${ref.path}#${ref.part ?? ""}`;
 
 /** Past the first round the tints repeat, darker then lighter. */
@@ -46,18 +45,48 @@ function tint(i: number): string {
   return `#${channel(1)}${channel(3)}${channel(5)}`;
 }
 
-/** By component id. Copies of one file share a tint. */
+const stem = (path: string) => path.split("/").pop()!.replace(/\.[^.]*$/, "").toLowerCase();
+
+/** By component id: the filament of the prints holding an object named as the
+ * part's file. Only where every such print uses one and the same colour, so
+ * there is nothing to guess. */
+export function filamentColors(components: AssemblyComponent[], files: FileOut[]): Map<string, string> {
+  const byName = new Map<string, Set<string | null>>();
+  for (const file of files) {
+    if (!file.parts?.length) continue;
+    const used = new Set(
+      file.meta?.plates?.flatMap((p) => p.filaments.map((f) => f.color?.slice(0, 7).toLowerCase() ?? null)),
+    );
+    const only = used.size === 1 ? [...used][0] : null;
+    for (const object of file.parts) {
+      const name = stem(object.name);
+      byName.set(name, (byName.get(name) ?? new Set()).add(only));
+    }
+  }
+  return new Map(
+    components.flatMap((c) => {
+      // One body of many is not the whole file the name stands for.
+      const found = c.ref.part === null ? byName.get(stem(c.ref.path)) : undefined;
+      const color = found?.size === 1 ? [...found][0] : null;
+      return color && /^#[0-9a-f]{6}$/.test(color) ? [[c.id, color] as const] : [];
+    }),
+  );
+}
+
+/** By component id. A saved colour wins; copies of one file share a tint. */
 export function partTints(
   components: AssemblyComponent[],
   mode: PartColorMode,
   printed: Pick<GuidePart, "ref" | "color">[],
+  filaments: ReadonlyMap<string, string> = new Map(),
 ): Map<string, string> {
   const known = new Map(printed.map((p) => [refKey(p.ref), printedColor(p.color)]));
   const files = [...new Set(components.map((c) => refKey(c.ref)))];
   return new Map(
     components.map((c) => {
       const key = refKey(c.ref);
-      return [c.id, mode === "printed" ? (known.get(key) ?? UNKNOWN) : tint(files.indexOf(key))];
+      const print = mode === "printed" ? (known.get(key) ?? filaments.get(c.id)) : undefined;
+      return [c.id, c.color ?? print ?? tint(files.indexOf(key))];
     }),
   );
 }

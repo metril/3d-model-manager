@@ -60,7 +60,14 @@ export function AssemblyPartsTree({ state }: { state: AssemblyViewState }) {
         >
           {off ? <EyeOffIcon className="text-muted-foreground" /> : <EyeIcon />}
         </Button>
-        {component && (
+        {component && !state.canPick && (
+          <span
+            className={cn("inline-flex size-6 shrink-0 items-center justify-center", (off || waiting) && "opacity-40")}
+          >
+            <FilamentChip color={color ?? "#cccccc"} />
+          </span>
+        )}
+        {component && state.canPick && (
           <label
             title={t("viewer.assembly.colorTip")}
             className={cn(
@@ -98,7 +105,7 @@ export function AssemblyPartsTree({ state }: { state: AssemblyViewState }) {
             </Badge>
           )}
         </button>
-        {component && state.picked.has(component.id) && (
+        {component && state.canPick && state.picked.has(component.id) && (
           <Button
             type="button"
             variant="ghost"

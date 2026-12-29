@@ -6,6 +6,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TrashList } from "@/api/types";
 import { TrashPage } from "@/pages/TrashPage";
 
+const version = (id: number) => ({
+  id,
+  model_id: 7,
+  model_slug: "m7",
+  model_name: "Widget",
+  number: id,
+  name: null,
+  deleted_at: "2026-10-19T10:00:00Z",
+  deleted_by: "admin",
+  purge_at: null,
+  size_bytes: 10,
+});
+
 const { getMock, postMock, toastSuccessMock, authMock } = vi.hoisted(() => ({
   getMock: vi.fn(),
   postMock: vi.fn(),
@@ -87,5 +100,30 @@ describe("TrashPage", () => {
     expect(within(dialog).getByText("Permanently delete 1 model?")).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete permanently" }));
     await waitFor(() => expect(postMock).toHaveBeenCalledWith("/trash/purge", { ids: [2] }));
+  });
+});
+
+describe("TrashPage with versions", () => {
+  const list = { items: [item(1, 1)], revisions: [version(2)], retention_days: 30 };
+
+  it("restores a mixed selection through both endpoints with one toast", async () => {
+    setup(list, { id: 1 }, false);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Select all" }));
+    expect(screen.getByText("Widget · #2")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Restore \(2\)/ }));
+    await waitFor(() => expect(toastSuccessMock).toHaveBeenCalledWith("Restored 1 model and 1 version"));
+    expect(postMock).toHaveBeenCalledWith("/trash/restore", { ids: [1] });
+    expect(postMock).toHaveBeenCalledWith("/trash/revisions/restore", { ids: [2] });
+  });
+
+  it("empties versions too, saying what goes with them", async () => {
+    setup(list, { id: 1 }, true);
+    fireEvent.click(await screen.findByRole("button", { name: "Empty trash" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Permanently delete 1 model and 1 version?")).toBeInTheDocument();
+    expect(within(dialog).getByText(/notes and guides/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Empty trash" }));
+    await waitFor(() => expect(postMock).toHaveBeenCalledWith("/trash/revisions/purge", { ids: [2] }));
+    expect(postMock).toHaveBeenCalledWith("/trash/purge", { ids: [1] });
   });
 });

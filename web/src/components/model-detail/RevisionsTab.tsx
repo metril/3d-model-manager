@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useState } from "react";
-import { ArrowRightIcon, ChevronDownIcon, ChevronRightIcon, GitCompareIcon } from "lucide-react";
+import { ArrowRightIcon, ChevronDownIcon, ChevronRightIcon, GitCompareIcon, Trash2Icon } from "lucide-react";
+import { toast } from "sonner";
 
 import { useAuth } from "@/api/auth";
 import {
@@ -11,6 +12,9 @@ import {
   useRevisionDiff,
   useRevisions,
 } from "@/api/library";
+import { useRestoreRevisions, useTrashRevisions } from "@/api/trash";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { canEditModel } from "@/components/model-detail/permissions";
 import { DiffView } from "@/components/model-detail/DiffView";
 import { NoteItem } from "@/components/model-detail/NoteItem";
 import { ExpandCollapseAll } from "@/components/ExpandCollapseAll";
@@ -171,8 +175,12 @@ function RevisionNotes({
 /** Two versions side by side, starting from the newest change. */
 function CompareDialog({ revisions }: { revisions: RevisionSummary[] }) {
   const { t } = useTranslation();
-  const [diffA, setDiffA] = useState<number | undefined>(revisions[1]?.id);
-  const [diffB, setDiffB] = useState<number | undefined>(revisions[0]?.id);
+  const [chosenA, setDiffA] = useState<number>();
+  const [chosenB, setDiffB] = useState<number>();
+  // A chosen version can be trashed while this is mounted.
+  const still = (id: number | undefined) => (revisions.some((r) => r.id === id) ? id : undefined);
+  const diffA = still(chosenA) ?? revisions[1]?.id;
+  const diffB = still(chosenB) ?? revisions[0]?.id;
   const [open, setOpen] = useState(false);
   const diffQuery = useRevisionDiff(open ? diffA : undefined, open ? diffB : undefined);
   const side = (label: string, value: number | undefined, onChange: (id: number) => void) => (
@@ -212,6 +220,21 @@ export function RevisionsTab({ model }: { model: ModelDetail }) {
   const revisionsQuery = useRevisions(model.id);
   const { t } = useTranslation();
   const revisions = revisionsQuery.data ?? [];
+  const canEdit = canEditModel(useAuth(), model);
+  const older = revisions.filter((revision) => revision.id !== model.current_revision?.id);
+  const trash = useTrashRevisions(model.id);
+  const restore = useRestoreRevisions();
+  function moveToTrash(target: number | "older", ids: number[]) {
+    trash.mutate(target, {
+      onSuccess: () =>
+        toast.success(t("mdHeader.movedToTrash"), {
+          action: {
+            label: t("mdHeader.undo"),
+            onClick: () => restore.mutate(ids, { onSuccess: () => toast.success(t("mdHeader.restored")) }),
+          },
+        }),
+    });
+  }
   const { isOpen, toggle, openAll, closeAll, allOpen, allClosed } = useOpenMap(
     revisions.map((revision) => revision.id),
     false,
@@ -226,6 +249,21 @@ export function RevisionsTab({ model }: { model: ModelDetail }) {
             <span className="font-medium">#{revision.number}</span>
             {revision.name ? <span className="text-sm">{revision.name}</span> : null}
             {model.current_revision?.id === revision.id ? <Badge>{t("mdRevisions.current")}</Badge> : null}
+            {canEdit && model.current_revision?.id !== revision.id ? (
+              <ConfirmDialog
+                trigger={
+                  <Button type="button" variant="outline" size="sm" className="ml-auto" disabled={trash.isPending}>
+                    <Trash2Icon />
+                    {t("mdHeader.trash")}
+                  </Button>
+                }
+                title={t("mdRevisions.trashTitle", { number: revision.number })}
+                description={t("mdRevisions.trashDesc", { count: 1 })}
+                confirmLabel={t("mdHeader.trash")}
+                destructive
+                onConfirm={() => moveToTrash(revision.id, [revision.id])}
+              />
+            ) : null}
           </div>
           {revision.note ? <p className="text-sm text-muted-foreground">{revision.note}</p> : null}
           <p className="text-xs text-muted-foreground">
@@ -246,7 +284,7 @@ export function RevisionsTab({ model }: { model: ModelDetail }) {
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold">{t("mdRevisions.history")}</h3>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {revisions.length > 0 ? (
             <ExpandCollapseAll
               label={t("mdRevisions.revisionNotes")}
@@ -257,6 +295,21 @@ export function RevisionsTab({ model }: { model: ModelDetail }) {
             />
           ) : null}
           {revisions.length >= 2 ? <CompareDialog revisions={revisions} /> : null}
+          {canEdit && older.length >= 2 ? (
+            <ConfirmDialog
+              trigger={
+                <Button type="button" variant="outline" size="sm" disabled={trash.isPending}>
+                  <Trash2Icon />
+                  {t("mdRevisions.trashOlder")}
+                </Button>
+              }
+              title={t("mdRevisions.trashOlderTitle", { count: older.length })}
+              description={t("mdRevisions.trashDesc", { count: older.length })}
+              confirmLabel={t("mdHeader.trash")}
+              destructive
+              onConfirm={() => moveToTrash("older", older.map((revision) => revision.id))}
+            />
+          ) : null}
         </div>
       </div>
 

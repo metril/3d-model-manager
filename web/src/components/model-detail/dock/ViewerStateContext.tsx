@@ -3,7 +3,9 @@
  * slider move doesn't re-render the other panels. */
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
-import { useAssembly } from "@/api/assemblies";
+import { useAssembly, useColorPick } from "@/api/assemblies";
+import { useAuth } from "@/api/auth";
+import { canEditModel } from "@/components/model-detail/permissions";
 import { useGuideMotion, useGuideOutline } from "@/api/guides";
 import { useAssemblyView } from "@/components/viewer/assembly/useAssemblyView";
 import { flattenOutline } from "@/components/viewer/guide/guideMath";
@@ -33,7 +35,9 @@ export function ViewerStateProvider({
   // Another model or file set starts afresh.
   const resetKey = `${model.id}:${glbable.map((file) => file.id).join(",")}`;
   const outline = useGuideOutline(saved.data ? revisionId : undefined).data;
-  const base = useAssemblyView(saved.data, model.current_revision?.files ?? [], undefined, resetKey, outline?.parts);
+  const auth = useAuth();
+  const pick = useColorPick(revisionId, canEditModel(auth, model));
+  const base = useAssemblyView(saved.data, model.current_revision?.files ?? [], undefined, resetKey, outline?.parts, pick);
 
   const [playback] = useState(createGuidePlayback);
   const snapshot = useSyncExternalStore(playback.subscribe, playback.getSnapshot);

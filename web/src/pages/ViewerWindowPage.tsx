@@ -2,7 +2,10 @@ import { useMemo } from "react";
 import { useParams, useSearch } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
 
-import { useAssembly, type Assembly } from "@/api/assemblies";
+import { useAssembly, useColorPick, type Assembly } from "@/api/assemblies";
+import { useAuth } from "@/api/auth";
+import { useGuideOutline } from "@/api/guides";
+import { canEditModel } from "@/components/model-detail/permissions";
 import { useModel } from "@/api/library";
 import { useAssemblyView, type AssemblyInitial } from "@/components/viewer/assembly/useAssemblyView";
 import type { BackgroundPreset } from "@/components/viewer/background";
@@ -83,6 +86,9 @@ function decodeSection(sec: string | undefined): SectionState | undefined {
 function decodeTools(search: WindowSearch): Partial<ViewerToolsState> {
   const tools: Partial<ViewerToolsState> = {};
   if (search.grid !== undefined) tools.grid = search.grid !== "0";
+  if (search.edges !== undefined) tools.edges = search.edges !== "0";
+  if (search.agrid !== undefined) tools.assemblyGrid = search.agrid !== "0";
+  if (search.aedges !== undefined) tools.assemblyEdges = search.aedges !== "0";
   if (search.wf === "1") tools.shading = "wireframe";
   else if (search.xr === "1") tools.shading = "xray";
   if (search.rot === "1") tools.autoRotate = true;
@@ -120,14 +126,22 @@ function ViewerWindow({
   search,
   saved,
   revisionFiles,
+  revisionId,
+  ownerId,
 }: {
   slug: string;
   files: FileOut[];
   search: WindowSearch;
   saved: Assembly | null;
   revisionFiles: FileOut[];
+  revisionId: number | undefined;
+  ownerId: number | null | undefined;
 }) {
-  const assembly = useAssemblyView(saved, revisionFiles, decodeAssembly(search));
+  // As in the other views: the guide's printed colours, and who may pick.
+  const outline = useGuideOutline(saved ? revisionId : undefined).data;
+  const auth = useAuth();
+  const pick = useColorPick(revisionId, canEditModel(auth, { created_by_user_id: ownerId ?? null }));
+  const assembly = useAssemblyView(saved, revisionFiles, decodeAssembly(search), "", outline?.parts, pick);
   const requestedIds = parseIds(search.ids);
   const validRequested = files.filter((file) => requestedIds.has(file.id)).map((file) => file.id);
   // No ids -> show every part (the old "open the whole model" behavior). Ids
@@ -210,6 +224,8 @@ export function ViewerWindowPage() {
       search={search}
       saved={saved}
       revisionFiles={model.current_revision?.files ?? []}
+      revisionId={model.current_revision?.id}
+      ownerId={model.created_by_user_id}
     />
   );
 }

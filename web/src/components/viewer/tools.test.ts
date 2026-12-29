@@ -1,15 +1,18 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { DEFAULT_TOOLS, formatStats, sectionPlaneParams, useViewerTools } from "@/components/viewer/tools";
+import { assemblyPatch, assemblyTools, DEFAULT_TOOLS, formatStats, sectionPlaneParams, useViewerTools } from "@/components/viewer/tools";
 
 afterEach(() => localStorage.clear());
 
 describe("DEFAULT_TOOLS", () => {
-  it("defaults the grid on and every other tool off/neutral", () => {
+  it("defaults the plain view to grid only, assemblies to edges only", () => {
     expect(DEFAULT_TOOLS).toEqual({
       grid: true,
+      assemblyGrid: false,
       shading: "solid",
+      edges: false,
+      assemblyEdges: true,
       autoRotate: false,
       ortho: false,
       section: { enabled: false, axis: "x", t: 0.5 },
@@ -136,7 +139,7 @@ describe("useViewerTools", () => {
     expect(result.current.tools.autoRotate).toBe(false);
   });
 
-  it("persists only `grid`: patching shading leaves localStorage untouched", () => {
+  it("persists only grid and edges: patching shading leaves localStorage untouched", () => {
     const { result } = renderHook(() => useViewerTools());
 
     act(() => result.current.setTools({ shading: "wireframe", autoRotate: true, explode: 0.5 }));
@@ -215,5 +218,21 @@ describe("useViewerTools", () => {
 
     expect(result.current.tools.grid).toBe(false);
     expect(result.current.tools.shading).toBe("wireframe");
+  });
+});
+
+describe("grid and edges per view", () => {
+  it("are kept apart for assemblies", () => {
+    const { result } = renderHook(() => useViewerTools());
+    expect(assemblyTools(result.current.tools)).toMatchObject({ grid: false, edges: true });
+    act(() => result.current.setTools(assemblyPatch({ grid: true, edges: false })));
+    expect(result.current.tools).toMatchObject({ grid: true, edges: false, assemblyGrid: true, assemblyEdges: false });
+    expect(JSON.parse(localStorage.getItem("viewer-tools")!)).toEqual({ assemblyGrid: true, assemblyEdges: false });
+  });
+
+  it("lets a guide remember the assembly's two without touching the plain ones", () => {
+    const { result } = renderHook(() => useViewerTools(undefined, false, true));
+    act(() => result.current.setTools({ grid: false, assemblyEdges: false }));
+    expect(JSON.parse(localStorage.getItem("viewer-tools")!)).toEqual({ assemblyEdges: false });
   });
 });
