@@ -3,7 +3,7 @@
  * ghost-icon trigger and labeled groups of items. Hidden items and empty
  * groups are skipped; groups are separated by a rule.
  */
-import { Fragment, useState, type ComponentProps } from "react";
+import { Fragment, useState, type ComponentProps, type ReactNode } from "react";
 import { CheckIcon, MoreHorizontalIcon, type LucideIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 
@@ -17,6 +17,9 @@ import {
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
@@ -41,6 +44,8 @@ export interface OverflowItem {
   checked?: boolean;
   /** Colour dots shown after the label (e.g. a printer's loaded filaments). */
   swatches?: string[];
+  /** Opens these menu items beside it instead of acting. */
+  submenu?: ReactNode;
 }
 
 export interface OverflowGroup {
@@ -100,6 +105,16 @@ export function OverflowGroups({ groups }: { groups: OverflowGroup[] }) {
               title: item.title,
               variant: item.destructive ? ("destructive" as const) : ("default" as const),
             };
+            if (item.submenu) {
+              return (
+                <DropdownMenuSub key={item.id}>
+                  <DropdownMenuSubTrigger disabled={item.disabled}>{body}</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent className="max-h-(--radix-dropdown-menu-content-available-height) overflow-y-auto">
+                    {item.submenu}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              );
+            }
             return item.href && !item.disabled ? (
               <DropdownMenuItem key={item.id} asChild {...common}>
                 <a href={item.href} download={item.download || undefined}>{body}</a>

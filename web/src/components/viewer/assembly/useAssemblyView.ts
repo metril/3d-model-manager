@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useState } from "react";
 
 import type { Assembly, AssemblyComponent } from "@/api/assemblies";
-import type { FileOut } from "@/api/types";
+import type { FileOut, GuidePart } from "@/api/types";
 import type { GuidePlayback } from "@/components/viewer/guide/playback";
 import type { GuideScene } from "@/components/viewer/guide/useGuideScene";
 import {
@@ -17,6 +17,7 @@ import {
   type FileBox,
   type Instance,
 } from "@/components/viewer/assembly/assemblyMath";
+import { partTints, type PartColorMode } from "@/components/viewer/assembly/partTints";
 import { GLB_CACHE_V, glbUrl, type ViewerPart } from "@/components/viewer/viewable";
 
 export interface AssemblyInitial {
@@ -36,6 +37,8 @@ export interface AssemblySceneModel {
   box: Box | null;
   shift: [number, number, number];
   selected: ReadonlySet<string>;
+  /** By component id. */
+  colors: ReadonlyMap<string, string>;
   /** Per instance id, mm in the document's Z-up frame. */
   offsets: ReadonlyMap<number, [number, number, number]>;
   onFail: (url: string) => void;
@@ -50,6 +53,7 @@ export interface AssemblySceneModel {
 export type ComponentBadge = "missing" | "changed" | "pending" | "failed";
 
 const NONE: ReadonlySet<string> = new Set();
+const NO_PARTS: GuidePart[] = [];
 const NO_DOC: Assembly = { version: 0, revision_id: 0, groups: [], components: [], views: [] };
 
 /** `null` while the version has no assembly. */
@@ -59,6 +63,8 @@ export function useAssemblyView(
   initial?: AssemblyInitial,
   /** A change forgets all view state. */
   resetKey = "",
+  /** The guide's, for their printed colours. */
+  printed: Pick<GuidePart, "ref" | "color">[] = NO_PARTS,
 ) {
   const doc = saved ?? NO_DOC;
   const [viewId, setViewId] = useState(initial?.viewId);
@@ -67,6 +73,9 @@ export function useAssemblyView(
   const [hidden, setHidden] = useState<ReadonlySet<string>>(NONE);
   const [isolated, setIsolated] = useState<NodeRef | null>(null);
   const [selectedRef, setSelected] = useState<NodeRef | null>(null);
+  const [pointed, setPointed] = useState<NodeRef | null>(null);
+  const [picked, setPicked] = useState<ReadonlyMap<string, string>>(new Map());
+  const [colorMode, setColorMode] = useState<PartColorMode>("part");
   const [failedUrls, setFailedUrls] = useState<ReadonlySet<string>>(NONE);
 
   const [measured, setMeasured] = useState<ReadonlyMap<string, FileBox>>(new Map());
@@ -112,8 +121,11 @@ export function useAssemblyView(
   }, [doc, hidden, isolated, under]);
 
   const selected = useMemo<ReadonlySet<string>>(
-    () => (selectedRef ? new Set(under(selectedRef)) : NONE),
-    [selectedRef, under],
+    () =>
+      selectedRef || pointed
+        ? new Set([...(selectedRef ? under(selectedRef) : []), ...(pointed ? under(pointed) : [])])
+        : NONE,
+    [selectedRef, pointed, under],
   );
 
   const parts: ViewerPart[] = useMemo(
@@ -144,9 +156,14 @@ export function useAssemblyView(
     setMeasured((prev) => (prev.has(url) ? prev : new Map(prev).set(url, box)));
   }, []);
 
+  const colors = useMemo(
+    () => new Map([...partTints(doc.components, colorMode, printed), ...picked]),
+    [doc, colorMode, printed, picked],
+  );
+
   const sceneModel: AssemblySceneModel = useMemo(
-    () => ({ ...scene, selected, offsets, onFail, onMeasured }),
-    [scene, selected, offsets, onFail, onMeasured],
+    () => ({ ...scene, selected, colors, offsets, onFail, onMeasured }),
+    [scene, selected, colors, offsets, onFail, onMeasured],
   );
 
   const badges = useMemo(() => {
@@ -199,6 +216,22 @@ export function useAssemblyView(
       setIsolated(null);
       setHidden(NONE);
     },
+    /** The row under the pointer or focus, marked in 3D. */
+    point: setPointed,
+    colors,
+    picked,
+    /** `null`: back to the automatic one. */
+    pick(id: string, color: string | null) {
+      setPicked((prev) => {
+        const next = new Map(prev);
+        if (color) next.set(id, color);
+        else next.delete(id);
+        return next;
+      });
+    },
+    colorMode,
+    setColorMode,
+    hasPrinted: printed.some((p) => p.color),
     selectedRef,
     select(ref: NodeRef) {
       setSelected((prev) => (prev?.id === ref.id && prev.kind === ref.kind ? null : ref));

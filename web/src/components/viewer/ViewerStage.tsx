@@ -4,6 +4,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type KeyboardEvent,
@@ -430,8 +431,8 @@ export function ViewerStage({
   onOpenWindow,
   showWindowButtons,
   variant,
-  tools,
-  onToolsChange,
+  tools: givenTools,
+  onToolsChange: changeTools,
   stats,
   onStats,
   plateSize,
@@ -452,6 +453,17 @@ export function ViewerStage({
   compact = false,
 }: ViewerStageProps) {
   const { t } = useTranslation();
+  // An assembly has its own grid switch, off at first.
+  const forAssembly = assembly !== null;
+  const tools = useMemo(
+    () => (forAssembly ? { ...givenTools, grid: givenTools.assemblyGrid } : givenTools),
+    [forAssembly, givenTools],
+  );
+  const onToolsChange = useCallback(
+    ({ grid, ...rest }: Partial<ViewerToolsState>) =>
+      changeTools(grid === undefined ? rest : forAssembly ? { ...rest, assemblyGrid: grid } : { ...rest, grid }),
+    [forAssembly, changeTools],
+  );
   const plateInfo = assembly ? null : filePlateInfo;
   const stageParts = assembly ? assembly.parts : parts;
   const assemblyFiles = assembly
@@ -664,7 +676,8 @@ export function ViewerStage({
           lighting={lighting}
           tools={tools}
           plateSize={plateSize}
-          layout={layout}
+          // The beds belong to the print project, not to an assembly.
+          layout={assembly ? null : layout}
           onStats={onStats}
           fitSignal={fitSignal}
           apiRef={viewerApiRef}

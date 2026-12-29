@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import type { DockviewApi } from "dockview-react";
 import { LayoutPanelLeftIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -21,8 +21,8 @@ export interface LayoutMenuPanels {
   add: (api: DockviewApi, id: never) => void;
 }
 
-/** One "Layout" menu for docks and the stats grid: rearrange (unlocks), show/hide panels, reset. */
-export function LayoutMenu({
+/** The items of the Layout menu: rearrange (unlocks), show/hide panels, reset. */
+export function LayoutItems({
   panels,
   onReset,
   canEdit = true,
@@ -48,6 +48,34 @@ export function LayoutMenu({
   }, [api]);
 
   return (
+    <>
+      {children}
+      {children && canEdit ? <DropdownMenuSeparator /> : null}
+      {canEdit ? <DropdownMenuItem onSelect={() => setLayoutLocked(false)}>{t("layout.rearrange")}</DropdownMenuItem> : null}
+      {canEdit && panels ? <DropdownMenuSeparator /> : null}
+      {canEdit && panels?.ids.map((id) => (
+        <DropdownMenuCheckboxItem
+          key={id}
+          checked={present.has(id)}
+          onSelect={(event) => event.preventDefault()}
+          onCheckedChange={(checked) => {
+            if (checked) panels.add(panels.api, id as never);
+            else panels.api.getPanel(id)?.api.close();
+          }}
+        >
+          {t(panels.titleKeys[id])}
+        </DropdownMenuCheckboxItem>
+      ))}
+      {canEdit ? <DropdownMenuSeparator /> : null}
+      {canEdit ? <DropdownMenuItem onSelect={onReset}>{t("layout.reset")}</DropdownMenuItem> : null}
+    </>
+  );
+}
+
+/** One "Layout" menu for docks and the stats grid. */
+export function LayoutMenu(props: ComponentProps<typeof LayoutItems>) {
+  const { t } = useTranslation();
+  return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button type="button" variant="outline" size="sm">
@@ -56,25 +84,7 @@ export function LayoutMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {children}
-        {children && canEdit ? <DropdownMenuSeparator /> : null}
-        {canEdit ? <DropdownMenuItem onSelect={() => setLayoutLocked(false)}>{t("layout.rearrange")}</DropdownMenuItem> : null}
-        {canEdit && panels ? <DropdownMenuSeparator /> : null}
-        {canEdit && panels?.ids.map((id) => (
-          <DropdownMenuCheckboxItem
-            key={id}
-            checked={present.has(id)}
-            onSelect={(event) => event.preventDefault()}
-            onCheckedChange={(checked) => {
-              if (checked) panels.add(panels.api, id as never);
-              else panels.api.getPanel(id)?.api.close();
-            }}
-          >
-            {t(panels.titleKeys[id])}
-          </DropdownMenuCheckboxItem>
-        ))}
-        {canEdit ? <DropdownMenuSeparator /> : null}
-        {canEdit ? <DropdownMenuItem onSelect={onReset}>{t("layout.reset")}</DropdownMenuItem> : null}
+        <LayoutItems {...props} />
       </DropdownMenuContent>
     </DropdownMenu>
   );

@@ -32,13 +32,13 @@ export function ViewerStateProvider({
   const saved = useAssembly(revisionId);
   // Another model or file set starts afresh.
   const resetKey = `${model.id}:${glbable.map((file) => file.id).join(",")}`;
-  const base = useAssemblyView(saved.data, model.current_revision?.files ?? [], undefined, resetKey);
+  const outline = useGuideOutline(saved.data ? revisionId : undefined).data;
+  const base = useAssemblyView(saved.data, model.current_revision?.files ?? [], undefined, resetKey, outline?.parts);
 
   const [playback] = useState(createGuidePlayback);
   const snapshot = useSyncExternalStore(playback.subscribe, playback.getSnapshot);
   const active = snapshot.actionId !== null;
   const saving = active && !snapshot.draft;
-  const outline = useGuideOutline(saving ? revisionId : undefined).data;
   const motion = useGuideMotion(revisionId, saving);
   const { draft } = snapshot;
   const actions = useMemo(

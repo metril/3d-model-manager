@@ -20,6 +20,7 @@ export function AssemblyScene({
   model,
   parts,
   shading,
+  edges,
   plane,
   onLoaded,
   registerGroup,
@@ -27,6 +28,7 @@ export function AssemblyScene({
   model: AssemblySceneModel;
   parts: ViewerPart[];
   shading: Shading;
+  edges: boolean;
   plane: THREE.Plane | null;
   onLoaded: (id: number, box: THREE.Box3, triangles: number) => void;
   registerGroup: (id: number, group: THREE.Group | null) => void;
@@ -67,9 +69,10 @@ export function AssemblyScene({
                   <GltfPart
                     id={instance.id}
                     url={instance.url}
-                    color={undefined}
+                    color={model.colors.get(instance.componentId)}
                     visible={visible.get(instance.id) ?? false}
                     shading={shading}
+                    edges={edges}
                     plane={plane}
                     offset={guide ? undefined : model.offsets.get(instance.id)}
                     onLoaded={onLoaded}
@@ -90,7 +93,6 @@ export function AssemblyScene({
             places={guide.hardware}
             selected={model.selected}
             playback={model.playback}
-            accent={accent ?? "#2563eb"}
             shading={shading}
             plane={plane}
           />

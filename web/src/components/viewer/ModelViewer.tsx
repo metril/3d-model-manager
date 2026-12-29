@@ -1044,6 +1044,7 @@ export default function ModelViewer({
           color={part.color}
           visible={part.visible}
           shading={tools.shading}
+              edges={tools.edges}
           plane={plane}
           offset={offsets.get(part.id)}
           onLoaded={onLoaded}
@@ -1158,6 +1159,7 @@ export default function ModelViewer({
               model={assembly}
               parts={parts}
               shading={tools.shading}
+              edges={tools.edges}
               plane={plane}
               onLoaded={onLoaded}
               registerGroup={registerPartGroup}

@@ -80,7 +80,7 @@ export function ViewerTopOverlay({
         {stats ? <Stats text={formatStats(stats)} /> : t("viewer.noPartsSelected")}
       </div>
       <div
-        className="pointer-events-auto flex shrink-0 items-center gap-1.5 max-sm:gap-1"
+        className="pointer-events-auto flex shrink-0 items-center gap-1.5 max-sm:gap-1 dark:[&>button]:bg-card dark:[&>button]:hover:bg-muted"
         onKeyDown={(event) => event.stopPropagation()}
       >
         {(files.length > 0 || partsPanel) && (
@@ -95,7 +95,8 @@ export function ViewerTopOverlay({
             <PopoverContent
               container={container}
               align="end"
-              className="max-h-[70vh] w-80 overflow-y-auto"
+              collisionPadding={8}
+              className="max-h-[min(70vh,24rem)] w-80 overflow-y-auto"
               onKeyDown={(event) => event.stopPropagation()}
             >
               {partsPanel ?? (

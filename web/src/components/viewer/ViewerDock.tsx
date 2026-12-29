@@ -100,6 +100,16 @@ export function ViewerDock({
         value={tools.shading}
         onChange={(shading) => onToolsChange({ shading })}
       />
+      <Button
+        type="button"
+        variant={tools.edges ? "secondary" : "outline"}
+        size="sm"
+        aria-pressed={tools.edges}
+        title={t("viewer.dock.edgesTip")}
+        onClick={() => onToolsChange({ edges: !tools.edges })}
+      >
+        {t("viewer.dock.edges")}
+      </Button>
       {showColors && <div role="group" aria-label={t("viewer.dock.quickColors")} className="flex shrink-0 items-center gap-1 px-1">
         {QUICK_COLORS.map((hex) => (
           <button

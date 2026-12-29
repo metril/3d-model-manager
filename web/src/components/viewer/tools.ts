@@ -90,7 +90,9 @@ export function sectionPlaneParams(
 
 export interface ViewerToolsState {
   grid: boolean; // build-plate grid (persisted)
+  assemblyGrid: boolean; // the same under an assembly, which has no plate (persisted)
   shading: Shading; // Task 5 wireframe + R10 xray
+  edges: boolean; // dark lines along the parts' edges
   autoRotate: boolean; // Task 4 wires
   ortho: boolean; // Task 4 wires
   section: SectionState; // Task 5 wires
@@ -110,7 +112,9 @@ export interface ViewerApi {
 
 export const DEFAULT_TOOLS: ViewerToolsState = {
   grid: true,
+  assemblyGrid: false,
   shading: "solid",
+  edges: true,
   autoRotate: false,
   ortho: false,
   section: { enabled: false, axis: "x", t: 0.5 },
@@ -119,6 +123,24 @@ export const DEFAULT_TOOLS: ViewerToolsState = {
 };
 
 const STORAGE_KEY = "viewer-tools";
+
+const ASSEMBLY_GRID_KEY = "viewer-assembly-grid";
+
+function readAssemblyGrid(): boolean {
+  try {
+    return window.localStorage.getItem(ASSEMBLY_GRID_KEY) === "true";
+  } catch {
+    return DEFAULT_TOOLS.assemblyGrid;
+  }
+}
+
+function writeAssemblyGrid(on: boolean): void {
+  try {
+    window.localStorage.setItem(ASSEMBLY_GRID_KEY, String(on));
+  } catch {
+    // Kept for this visit only.
+  }
+}
 
 interface StoredTools {
   grid: boolean;
@@ -181,7 +203,8 @@ export function useViewerTools(
 } {
   const [tools, setToolsState] = useState<ViewerToolsState>(() => {
     const grid = initial?.grid ?? readStoredGrid();
-    return { ...DEFAULT_TOOLS, ...initial, grid };
+    const assemblyGrid = initial?.assemblyGrid ?? readAssemblyGrid();
+    return { ...DEFAULT_TOOLS, ...initial, grid, assemblyGrid };
   });
 
   // Skip the initial run: `tools.grid` was just seeded or read back from
@@ -200,6 +223,15 @@ export function useViewerTools(
     }
     if (persist) writeStoredGrid(tools.grid);
   }, [tools.grid, persist]);
+
+  const assemblyMounted = useRef(false);
+  useEffect(() => {
+    if (!assemblyMounted.current) {
+      assemblyMounted.current = true;
+      return;
+    }
+    if (persist) writeAssemblyGrid(tools.assemblyGrid);
+  }, [tools.assemblyGrid, persist]);
 
   const setTools = useCallback((patch: Partial<ViewerToolsState>) => {
     setToolsState((prev) => ({ ...prev, ...patch }));

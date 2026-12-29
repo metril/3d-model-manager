@@ -3,8 +3,9 @@ import { ChevronLeftIcon, ChevronRightIcon, LoaderCircleIcon, PauseIcon, PlayIco
 import { useTranslation } from "react-i18next";
 
 import { Button } from "@/components/ui/button";
+import { nativeSelectClass } from "@/components/ui/native-select";
 import type { FlatAction } from "@/components/viewer/guide/guideMath";
-import type { GuidePlayback } from "@/components/viewer/guide/playback";
+import { SPEEDS, type GuidePlayback } from "@/components/viewer/guide/playback";
 import { cn } from "@/lib/utils";
 
 /** Play, step through and scrub the actions of the current step. Every piece
@@ -23,7 +24,7 @@ export function PlaybackBar({
   editor?: boolean;
 }) {
   const { t } = useTranslation();
-  const { actionId, playing, loadFailed } = useSyncExternalStore(playback.subscribe, playback.getSnapshot);
+  const { actionId, playing, speed, loadFailed } = useSyncExternalStore(playback.subscribe, playback.getSnapshot);
   const positions = useMemo(() => new Map(actions.map((a, i) => [a.action.id, i])), [actions]);
   const current = actions[positions.get(actionId ?? "") ?? -1];
   const inStep = useMemo(() => {
@@ -82,6 +83,21 @@ export function PlaybackBar({
       {icon}
     </Button>
   );
+  const speedPicker = (
+    <select
+      aria-label={t("viewer.guide.speed")}
+      title={t("viewer.guide.speed")}
+      className={cn(nativeSelectClass, "shrink-0 tabular-nums", large ? "h-11 min-w-0 flex-1 text-center" : "h-7 w-17 px-1 text-xs")}
+      value={speed}
+      onChange={(event) => playback.setSpeed(Number(event.target.value))}
+    >
+      {SPEEDS.map((s) => (
+        <option key={s} value={s}>
+          {t("viewer.guide.speedValue", { speed: s })}
+        </option>
+      ))}
+    </select>
+  );
   const previous = actions[current.index - 1];
   const next = actions[current.index + 1];
 
@@ -106,6 +122,7 @@ export function PlaybackBar({
           : button(t("viewer.guide.play"), <PlayIcon />, playback.play)}
         {button(t("viewer.guide.replay"), <RotateCcwIcon />, playback.replay)}
         {button(t("viewer.guide.next"), <ChevronRightIcon />, () => playback.show(next.action.id), !next)}
+        {speedPicker}
       </div>
       <div
         ref={track}
@@ -133,6 +150,7 @@ export function PlaybackBar({
           </span>
         ))}
       </div>
+      {editor && speedPicker}
       <span className={cn("text-center tabular-nums", large ? "w-20" : "w-24")} aria-live="polite">
         {loadFailed ? (
           <button type="button" className="min-h-7 text-destructive underline" onClick={playback.retryLoad}>

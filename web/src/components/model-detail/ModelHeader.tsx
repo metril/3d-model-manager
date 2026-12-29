@@ -8,6 +8,8 @@ import {
   FileArchiveIcon,
   FolderInputIcon,
   FolderKanbanIcon,
+  GitBranchPlusIcon,
+  LayoutPanelLeftIcon,
   ListPlusIcon,
   PencilIcon,
   StarIcon,
@@ -18,6 +20,7 @@ import { toast } from "sonner";
 
 import { useAuth } from "@/api/auth";
 import { useFeatures } from "@/api/features";
+import { NewRevisionDialog } from "@/components/model-detail/NewRevisionDialog";
 import { canEditModel, canSliceModel } from "@/components/model-detail/permissions";
 import { useCanPrintModel } from "@/components/model-detail/useCanPrintModel";
 import { useRestoreTrash } from "@/api/trash";
@@ -28,6 +31,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { AddToProjectDialog } from "@/components/projects/AddToProjectDialog";
 import { InlineEdit } from "@/components/InlineEdit";
 import { useHotkeys } from "@/hooks/useHotkeys";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useBuiltinSlicer } from "@/components/orcaslicer/useBuiltinSlicer";
 import { OrcaSlicerSplitButton, SlicerButtonPlaceholder } from "@/components/orcaslicer/OrcaSlicerSplitButton";
 import { isOrcaSlicerOpenable } from "@/api/orcaslicer";
@@ -135,14 +139,14 @@ export function ModelHeader({
   editMode,
   onToggleEditMode,
   onOpenRelocate,
-  panelsMenu,
+  layoutItems,
 }: {
   model: ModelDetail;
   editMode: boolean;
   onToggleEditMode: () => void;
   onOpenRelocate: () => void;
-  /** Dock "Panels" dropdown; only present when the dockable layout is active. */
-  panelsMenu?: ReactNode;
+  /** Items of the Layout submenu; only when the dockable layout is active. */
+  layoutItems?: ReactNode;
 }) {
   const navigate = useNavigate();
   const { t } = useTranslation();
@@ -156,6 +160,9 @@ export function ModelHeader({
   const enqueueModel = useEnqueueModel();
 
   const [redownloadOpen, setRedownloadOpen] = useState(false);
+  const [revisionOpen, setRevisionOpen] = useState(false);
+  // Below this the row is full: the menu has it.
+  const wide = useMediaQuery("(min-width: 1024px)");
   const [projectOpen, setProjectOpen] = useState(false);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -264,7 +271,7 @@ export function ModelHeader({
               edit gate the way name/description/tags/archive are. */}
           <Button
             type="button"
-            variant="ghost"
+            variant="outline"
             size="icon"
             aria-label={model.favorite ? t("mdHeader.removeFav") : t("mdHeader.addFav")}
             aria-pressed={model.favorite}
@@ -325,9 +332,14 @@ export function ModelHeader({
               {t("mdHeader.addToQueue")}
             </Button>
           ) : null}
-          {panelsMenu}
+          {canEdit && wide ? (
+            <Button type="button" variant="outline" onClick={() => setRevisionOpen(true)}>
+              <GitBranchPlusIcon />
+              {t("mdRevisions.newRevision")}
+            </Button>
+          ) : null}
           {canEdit ? (
-            <Button type="button" variant="ghost" onClick={onToggleEditMode}>
+            <Button type="button" variant="outline" onClick={onToggleEditMode}>
               <PencilIcon />
               {editMode ? t("mdHeader.done") : t("mdHeader.editDetails")}
             </Button>
@@ -347,6 +359,7 @@ export function ModelHeader({
               {
                 label: t("common.groupFile"),
                 items: [
+                  { id: "revision", label: t("mdRevisions.newRevision"), icon: GitBranchPlusIcon, hidden: !canEdit || wide, onSelect: () => setRevisionOpen(true) },
                   { id: "redownload", label: t("mdHeader.redownloadItem"), icon: DownloadIcon, disabled: !canRedownload, hidden: !canEdit, onSelect: () => setRedownloadOpen(true) },
                   /* Plain anchor -- the session cookie carries auth (R11-A). */
                   { id: "zip", label: t("mdHeader.downloadZip"), icon: FileArchiveIcon, href: `/api/models/${model.slug}/zip`, download: true },
@@ -361,11 +374,16 @@ export function ModelHeader({
                 ],
               },
               {
+                label: t("mdHeader.groupPage"),
+                items: [{ id: "layout", label: t("layout.menu"), icon: LayoutPanelLeftIcon, hidden: !layoutItems, submenu: layoutItems }],
+              },
+              {
                 label: t("common.groupDanger"),
                 items: [{ id: "trash", label: t("mdHeader.trashItem"), icon: Trash2Icon, destructive: true, hidden: !canEdit, onSelect: () => setDeleteOpen(true) }],
               },
             ]}
           />
+          <NewRevisionDialog model={model} open={revisionOpen} onOpenChange={setRevisionOpen} />
           <AddToProjectDialog open={projectOpen} onOpenChange={setProjectOpen} modelIds={[model.id]} />
           <RedownloadDialog model={model} open={redownloadOpen} onOpenChange={setRedownloadOpen} />
           <ConfirmDialog

@@ -2886,7 +2886,9 @@
       "quickColors": "Quick colors",
       "paint": "Paint checked parts {{hex}}",
       "grid": "Grid",
-      "gridTip": "Grid (G)"
+      "gridTip": "Grid (G)",
+      "edges": "Edges",
+      "edgesTip": "Outline part edges"
     },
     "bg": {
       "label": "Background",
@@ -2937,7 +2939,9 @@
       "next": "Next action",
       "scrub": "Position in this step",
       "action": "Action {{n}} of {{total}}",
-      "close": "Leave the guide"
+      "close": "Leave the guide",
+      "speed": "Playback speed",
+      "speedValue": "{{speed}}×"
     },
     "assembly": {
       "tab": "Assembly",
@@ -2971,7 +2975,17 @@
       },
       "nothingTitle": "Nothing to show",
       "nothingBody": "No part of this assembly is ready or present.",
-      "loadFailed": "Couldn't load the parts."
+      "loadFailed": "Couldn't load the parts.",
+      "showTip": "Show",
+      "hideTip": "Hide",
+      "only": "Only",
+      "onlyTip": "Show only this",
+      "later": "Later",
+      "shown": "{{n}} of {{total}} shown",
+      "colors": "Colours",
+      "colorsPart": "By part",
+      "colorsPrinted": "As printed",
+      "colorTip": "Change colour"
     }
   },
   "camera": {
@@ -3684,7 +3698,8 @@
     "movedToTrash": "Moved to trash",
     "undo": "Undo",
     "restored": "Restored",
-    "editDetails": "Edit details"
+    "editDetails": "Edit details",
+    "groupPage": "This page"
   },
   "settingsMakerworld": {
     "title": "MakerWorld profiles",
@@ -4276,7 +4291,9 @@
     "revisionNotes": "revision notes",
     "compare": "Compare revisions",
     "from": "From",
-    "to": "To"
+    "to": "To",
+    "compareShort": "Compare",
+    "compareDesc": "Files that were added, removed or changed between two versions."
   },
   "runDetail": {
     "linkModel": {
