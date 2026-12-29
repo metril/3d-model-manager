@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.54.0](https://github.com/metril/3d-model-manager/compare/v0.53.0...v0.54.0) (2026-12-29)
+
+
+### Features
+
+* assembly colours and edges, guide speed, trash for old versions ([#523](https://github.com/metril/3d-model-manager/issues/523)) ([464f72b](https://github.com/metril/3d-model-manager/commit/464f72bbf219dfe5b2fdc72bf6bb235ab14282b5))
+
 ## [0.53.0](https://github.com/metril/3d-model-manager/compare/v0.52.0...v0.53.0) (2026-12-29)
 
 
