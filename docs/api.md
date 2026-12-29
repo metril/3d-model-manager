@@ -122,6 +122,8 @@ An action's `places` puts bought parts into the model: `{id, item, at, axis, tur
 
 The `PUT` routes for details, assemblies and guides replace the whole record (the guide's `PATCH` takes the same headers). Send `If-None-Match: *` to create one, or `If-Match: "v3"` with the version you read to update it. You get `428` if the header is missing and `412` if someone else changed the record first.
 
+Each assembly component can have a `color` (`#rrggbb`, or `null` for its own). `PATCH /versions/{version_id}/assembly/colors` with `{"colors": {"lid": "#ff8800"}}` changes only those colours, without `If-Match`. Deleting versions is not offered here or over MCP.
+
 ## Events from the app
 
 To have the app call you when something happens, add a webhook notification channel. See [integrations](integrations.md).

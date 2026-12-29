@@ -293,7 +293,9 @@ async def set_file_tags(
     exists = await db.scalar(
         select(File.id)
         .join(Revision, Revision.id == File.revision_id)
-        .where(Revision.model_id == model_id, File.rel_path == rel_path)
+        .where(
+            Revision.model_id == model_id, File.rel_path == rel_path, Revision.deleted_at.is_(None)
+        )
         .limit(1)
     )
     if exists is None:

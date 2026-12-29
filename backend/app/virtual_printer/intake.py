@@ -220,7 +220,7 @@ def _session_target(s, sess: SessionTarget | None) -> tuple[Model, Revision] | N
     if sess is None or sess.model_id is None or sess.revision_id is None:
         return None
     model, revision = s.get(Model, sess.model_id), s.get(Revision, sess.revision_id)
-    if model is None or model.deleted_at is not None or revision is None:
+    if model is None or model.deleted_at is not None or revision is None or revision.deleted_at:
         return None
     return (model, revision) if revision.model_id == model.id else None
 

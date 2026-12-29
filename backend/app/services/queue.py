@@ -771,6 +771,10 @@ async def retry_entry(db: AsyncSession, settings: Settings, entry_id: int) -> Qu
     # retire the old one instead of resetting it in place.
     already_charged = await db.run_sync(lambda s: billing.charged(s, entry.id))
     reslice = needs_slice(entry)
+    used = [entry.file_id, None if reslice else entry.sliced_file_id]
+    for file_id in filter(None, used):
+        if await library.get_live_file(db, file_id) is None:
+            raise HTTPException(status.HTTP_409_CONFLICT, "its file is in the trash")
     if already_charged:
         new_state = QueueState.WAITING if reslice else QueueState.READY
         position = await _append_position(db, front=False)

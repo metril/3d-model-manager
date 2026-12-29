@@ -18,7 +18,12 @@ POST /api/models/{slug}/combine
 POST /api/models/{slug}/orient
 POST /api/trash/restore
 POST /api/trash/purge
+POST /api/trash/revisions/restore
+POST /api/trash/revisions/purge
 POST /api/models/{model_id}/revisions
+POST /api/models/{model_id}/revisions/delete-older
+DELETE /api/revisions/{revision_id}
+PATCH /api/revisions/{revision_id}/assembly/colors
 PUT /api/files/{file_id}/design-source
 PUT /api/revisions/{revision_id}/guide
 PATCH /api/guide-comments/{comment_id}
@@ -146,11 +151,13 @@ POST /api/ext/v2/library/models/{model_id}/versions
 PUT /api/ext/v2/library/versions/{version_id}/files
 PUT /api/ext/v2/library/files/{file_id}/design-source
 PUT /api/ext/v2/library/versions/{version_id}/assembly
+PATCH /api/ext/v2/library/versions/{version_id}/assembly/colors
 PUT /api/ext/v2/library/versions/{version_id}/guide
 PATCH /api/ext/v2/library/versions/{version_id}/guide
 MCP update_model
 MCP create_version
 MCP set_assembly
+MCP set_part_colors
 MCP update_assembly_guide
 MCP set_design_source
 MCP save_spool

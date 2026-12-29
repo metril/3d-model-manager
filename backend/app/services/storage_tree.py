@@ -50,7 +50,7 @@ async def get_storage_tree(
     live = File.revision_id.in_(
         select(Revision.id)
         .join(Model, Model.id == Revision.model_id)
-        .where(Model.deleted_at.is_(None))
+        .where(Model.deleted_at.is_(None), Revision.deleted_at.is_(None))
     )
     conditions = [
         live,

@@ -23,8 +23,16 @@ from app.config import Settings
 from app.models import AuditLog, User
 from app.models.enums import TRASH_HOLD, QueueState
 from app.models.library import Blob, File, Model, PrintQueueEntry, Revision
-from app.schemas.trash import TrashItemOut, TrashListOut
-from app.services import assembly_views, jobs, layout, library, pending_deletes, spool
+from app.schemas.trash import TrashItemOut, TrashListOut, TrashRevisionOut
+from app.services import (
+    assembly_views,
+    jobs,
+    layout,
+    library,
+    pending_deletes,
+    revision_delete,
+    spool,
+)
 from app.services.app_config import get_app_config
 from app.services.mcp_guard import deny_over_mcp
 from app.storage.base import StorageBackend
@@ -165,7 +173,16 @@ async def purge_all(
     if not ctx.is_admin:
         stmt = stmt.where(Model.created_by_user_id == ctx.user.id)
     ids = list((await db.execute(stmt)).scalars())
-    return await purge(db, backend, settings, ctx, ids) if ids else 0
+    versions = (
+        select(Revision.id)
+        .join(Model, Model.id == Revision.model_id)
+        .where(Revision.deleted_at.is_not(None), Model.deleted_at.is_(None))
+    )
+    if not ctx.is_admin:
+        versions = versions.where(Model.created_by_user_id == ctx.user.id)
+    revision_ids = list(await db.scalars(versions))
+    n = await revision_delete.purge(db, settings, ctx, revision_ids) if revision_ids else 0
+    return n + (await purge(db, backend, settings, ctx, ids) if ids else 0)
 
 
 async def list_trash(
@@ -217,10 +234,49 @@ async def list_trash(
         )
         for m, uname, n, sz in rows
     ]
-    return TrashListOut(items=items, retention_days=days)
+    revisions = await _list_revisions(db, days, ctx)
+    return TrashListOut(items=items, retention_days=days, revisions=revisions)
 
 
 # -- worker side -------------------------------------------------------------
+
+
+async def _list_revisions(
+    db: AsyncSession, days: int, ctx: AuthContext | None
+) -> list[TrashRevisionOut]:
+    """Versions in the trash on their own: those of a trashed model are not listed."""
+    stmt = (
+        select(Revision, Model, User.username, func.coalesce(func.sum(Blob.size), 0))
+        .join(Model, Model.id == Revision.model_id)
+        .outerjoin(User, User.id == Revision.deleted_by_user_id)
+        .outerjoin(File, and_(File.revision_id == Revision.id, library.user_file()))
+        .outerjoin(Blob, Blob.hash == File.blob_hash)
+        .where(Revision.deleted_at.is_not(None), Model.deleted_at.is_(None))
+        .group_by(Revision.id, Model.id, User.username)
+        .order_by(Revision.deleted_at.desc(), Revision.id.desc())
+    )
+    if ctx is not None and not ctx.is_admin:
+        stmt = stmt.where(
+            or_(
+                Model.created_by_user_id == ctx.user.id,
+                Revision.deleted_by_user_id == ctx.user.id,
+            )
+        )
+    return [
+        TrashRevisionOut(
+            id=r.id,
+            model_id=m.id,
+            model_slug=m.slug,
+            model_name=m.name,
+            number=r.number,
+            name=r.name,
+            deleted_at=r.deleted_at,
+            deleted_by=username,
+            purge_at=r.deleted_at + timedelta(days=days) if days > 0 else None,
+            size_bytes=size,
+        )
+        for r, m, username, size in await db.execute(stmt)
+    ]
 
 
 def purge_model_sync(
@@ -257,7 +313,8 @@ def purge_model_sync(
 
 
 def auto_purge_sync(session: SyncSession, settings: Settings) -> int:
-    """Purge trashed models older than the retention window (0 = keep forever)."""
+    """Purge trashed models and versions older than the retention window
+    (0 = keep forever)."""
     deny_over_mcp()
     from app.services import schedules  # local: avoids an import cycle
 
@@ -288,4 +345,4 @@ def auto_purge_sync(session: SyncSession, settings: Settings) -> int:
     if purged:
         session.add(AuditLog(action="model.auto_purge", payload={"model_ids": purged}))
         session.commit()
-    return len(purged)
+    return len(purged) + revision_delete.auto_purge_sync(session, settings, cutoff)

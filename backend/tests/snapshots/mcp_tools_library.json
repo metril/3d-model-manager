@@ -1129,7 +1129,7 @@
    "openWorldHint": false,
    "readOnlyHint": false
   },
-  "description": "Replace the whole assembly of the current version of your own model: what you leave out is gone, with no undo. Read it with get_assembly first and send what you keep, without the fields a read adds (version, revision_id, status, file_id, blob_hash, format, node, bbox), which are refused. Units are mm, Z up, as the files have them; a placement with zero position and rotation [0,0,0,1] puts a part where its file has it. Returns the saved assembly (of a long one only a part: get_assembly reads it all). Check it with get_assembly_image.",
+  "description": "Replace the whole assembly of the current version of your own model: what you leave out is gone, with no undo. Read it with get_assembly first and send what you keep, without the fields a read adds (version, revision_id, status, file_id, blob_hash, format, node, bbox), which are refused. Units are mm, Z up, as the files have them; a placement with zero position and rotation [0,0,0,1] puts a part where its file has it. A component's color (#rrggbb, null: its own) is replaced too; set_part_colors changes only colours. Returns the saved assembly (of a long one only a part: get_assembly reads it all). Check it with get_assembly_image.",
   "inputSchema": {
    "properties": {
     "assembly": {
@@ -1147,6 +1147,20 @@
        "items": {
         "additionalProperties": false,
         "properties": {
+         "color": {
+          "anyOf": [
+           {
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "type": "string"
+           },
+           {
+            "type": "null"
+           }
+          ],
+          "default": null,
+          "description": "Colour to show it in, \"#rrggbb\"; null: its own",
+          "title": "Color"
+         },
          "group": {
           "anyOf": [
            {
@@ -1423,6 +1437,50 @@
   },
   "name": "set_assembly",
   "title": "Set an assembly"
+ },
+ {
+  "annotations": {
+   "destructiveHint": true,
+   "idempotentHint": true,
+   "openWorldHint": false,
+   "readOnlyHint": false
+  },
+  "description": "Colour parts of the current version's assembly of your own model: colors maps component id to \"#rrggbb\", or null for its own colour. Components you leave out, and everything else, stay. Returns the saved assembly (of a long one only a part).",
+  "inputSchema": {
+   "properties": {
+    "colors": {
+     "description": "Component id to \"#rrggbb\", or null for its own colour. Others stay.",
+     "maxProperties": 500,
+     "minProperties": 1,
+     "patternProperties": {
+      "^[a-z0-9][a-z0-9_-]{0,63}$": {
+       "anyOf": [
+        {
+         "pattern": "^#[0-9a-fA-F]{6}$",
+         "type": "string"
+        },
+        {
+         "type": "null"
+        }
+       ]
+      }
+     },
+     "title": "Colors",
+     "type": "object"
+    },
+    "version_id": {
+     "description": "Version id, from get_model",
+     "type": "integer"
+    }
+   },
+   "required": [
+    "version_id",
+    "colors"
+   ],
+   "type": "object"
+  },
+  "name": "set_part_colors",
+  "title": "Set part colours"
  },
  {
   "annotations": {

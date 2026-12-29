@@ -12,6 +12,7 @@ from fastapi import APIRouter, Query, Request, Response, status
 from app.api.ext_library import DB, Config, FileId, Key, LibraryRoute, VersionId
 from app.schemas.assemblies import (
     MAX_BODY,
+    AssemblyColorsIn,
     AssemblyHolesOut,
     AssemblyIn,
     AssemblyOut,
@@ -186,6 +187,44 @@ async def put_assembly(
     return out
 
 
+@router.patch(
+    "/versions/{version_id}/assembly/colors",
+    response_model=AssemblyOut,
+    summary="Set part colours",
+    description="Colours some components of the current version's assembly; everything else "
+    "stays. No If-Match needed.",
+    response_description="The stored assembly.",
+    responses=errors(
+        {
+            403: "Only the model's creator can change it.",
+            404: "No such version, or it has no assembly.",
+            408: "The body stalled.",
+            409: "The version is not current.",
+        }
+    ),
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/json": {"schema": {}, "example": {"colors": {"lid": "#ff8800"}}}
+            },
+        }
+    },
+)
+async def set_part_colors(
+    version_id: VersionId,
+    request: Request,
+    response: Response,
+    db: DB,
+    settings: Config,
+    actor: Key,
+):
+    await db.commit()
+    out = await assemblies.set_colors(db, settings, actor, version_id, await read_body(request))
+    etag(response, out.version)
+    return out
+
+
 @router.get(
     "/versions/{version_id}/assembly/holes",
     response_model=AssemblyHolesOut,
@@ -219,6 +258,7 @@ async def get_assembly_holes(
 
 put_design_source.body_model = DesignSourceIn  # read by services.ext_openapi
 put_assembly.body_model = AssemblyIn
+set_part_colors.body_model = AssemblyColorsIn
 
 
 IMAGE_RESPONSES = {

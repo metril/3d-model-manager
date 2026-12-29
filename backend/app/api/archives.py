@@ -41,7 +41,7 @@ from app.schemas.archives import (
 from app.schemas.library import TagIdsIn, TagRef
 from app.schemas.print_flow import PlanIn, PlanOut
 from app.schemas.prints import PrintOut
-from app.services import archive_confirm, ownership
+from app.services import archive_confirm, library, ownership
 from app.services import prints as prints_svc
 from app.services import tags as tags_svc
 from app.services.archive import archive_path
@@ -325,7 +325,7 @@ async def _set_model(
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"model {new_id} not found")
         if new_rev is not None:
             rev = await db.get(Revision, new_rev)
-            if rev is None or rev.model_id != new_id:
+            if rev is None or rev.model_id != new_id or rev.deleted_at:
                 raise HTTPException(
                     status.HTTP_422_UNPROCESSABLE_CONTENT, "revision does not belong to model"
                 )
@@ -613,11 +613,14 @@ async def reprint_archive(
         ctx.require_printer(job.printer_id, "print")
 
     file_id: int | None = job.file_id
+    if file_id is not None and await library.get_live_file(db, file_id) is None:
+        file_id = None  # trashed since: another copy may do
     if file_id is None and arc.archive_blob is not None:
-        file = (
-            (await db.execute(select(File).where(File.blob_hash == arc.archive_blob)))
-            .scalars()
-            .first()
+        file = await db.scalar(
+            select(File)
+            .join(Revision, Revision.id == File.revision_id)
+            .where(File.blob_hash == arc.archive_blob, Revision.deleted_at.is_(None))
+            .limit(1)
         )
         file_id = file.id if file is not None else None
     if file_id is None:

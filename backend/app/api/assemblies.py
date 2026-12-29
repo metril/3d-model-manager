@@ -1,6 +1,6 @@
-"""Session routes for the web app: read an assembly, read and edit design
-source details. No session route writes an assembly. (Parts files are served
-by ``app.api.blobs``.)"""
+"""Session routes for the web app: read an assembly, colour its parts, read and
+edit design source details. No other session route writes an assembly. (Parts
+files are served by ``app.api.blobs``.)"""
 
 from __future__ import annotations
 
@@ -38,6 +38,26 @@ async def get_assembly(
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     if assemblies.is_empty(out):
         return Response(status_code=status.HTTP_204_NO_CONTENT)
+    etag(response, out.version)
+    return out
+
+
+@router.patch(
+    "/revisions/{revision_id}/assembly/colors",
+    response_model=AssemblyOut,
+    dependencies=[Depends(require_perm("library:write"))],
+)
+async def set_part_colors(
+    revision_id: int,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    ctx: AuthContext = Depends(require_session),
+):
+    actor = session_actor(ctx)  # read before the commit
+    await db.commit()
+    out = await assemblies.set_colors(db, settings, actor, revision_id, await read_body(request))
     etag(response, out.version)
     return out
 

@@ -12,7 +12,7 @@ from zipstream import ZipStream
 
 from app.api.deps import AuthContext
 from app.config import Settings
-from app.models import Blob, File, Model
+from app.models import Blob, File, Model, Revision
 from app.models.projects import Project, ProjectItem
 from app.services import projects as svc
 from app.services import zip_export
@@ -54,7 +54,8 @@ async def iter_project_zip(
             rows = await db.execute(
                 select(File, Blob)
                 .join(Blob, Blob.hash == File.blob_hash)
-                .where(File.id.in_(picked[mid]))
+                .join(Revision, Revision.id == File.revision_id)
+                .where(File.id.in_(picked[mid]), Revision.deleted_at.is_(None))
                 .order_by(File.rel_path)
             )
             files = [(f, b) for f, b in rows.all()]

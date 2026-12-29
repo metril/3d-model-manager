@@ -94,6 +94,8 @@ def _import_one_orcaslicer(settings: Settings, entry: Path, rec: dict) -> dict |
         with base.sync_session() as s:
             model = s.get(Model, rec["model_id"])
             revision = s.get(Revision, rec["revision_id"])
+        if revision is not None and revision.deleted_at:
+            revision = None
             if model is None or model.deleted_at is not None or revision is None:
                 raise LookupError("session target model/revision is gone")
             rows = s.execute(

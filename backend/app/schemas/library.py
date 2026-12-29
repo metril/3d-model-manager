@@ -461,6 +461,10 @@ class NoteOut(BaseModel):
 # -- revisions --------------------------------------------------------
 
 
+class RevisionsDeleted(BaseModel):
+    deleted: int
+
+
 class RevisionCreate(BaseModel):
     name: RevisionName | None = Field(None, description="Revision name.")
     note: Text | None = Field(None, description="What changed.")

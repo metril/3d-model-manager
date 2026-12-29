@@ -303,6 +303,12 @@ class World:
         await self.ok(await self.api.delete(f"/api/models/{m['slug']}"))
         return m["id"]
 
+    async def old_revision(self) -> dict:
+        """The owner's model with its first revision no longer current."""
+        m = await self.model()
+        await self.ok(await self.api.post(f"/api/models/{m['id']}/revisions", json={}))
+        return m
+
     async def location(self) -> StorageLocation:
         return await self.add(
             StorageLocation(name="Shelf", name_key="shelf", created_by_user_id=self.owner.id)
@@ -382,6 +388,18 @@ simple(
     json={"name": "v2"},
 )
 simple(
+    "POST /api/models/{model_id}/revisions/delete-older",
+    "model",
+    lambda m: f"/api/models/{m['id']}/revisions/delete-older",
+)
+simple(
+    "PATCH /api/revisions/{revision_id}/assembly/colors",
+    "model",
+    lambda m: f"/api/revisions/{m['rid']}/assembly/colors",
+    json={"colors": {"a": None}},
+    allowed=(404,),  # no assembly
+)
+simple(
     "POST /api/models/{model_id}/tags",
     "model",
     lambda m: f"/api/models/{m['id']}/tags",
@@ -458,6 +476,26 @@ async def _restore(w):
 @case("POST /api/trash/purge")
 async def _purge(w):
     return "POST", "/api/trash/purge", {"json": {"ids": [await w.trashed()]}}
+
+
+@case("DELETE /api/revisions/{revision_id}")
+async def _delete_revision(w):
+    m = await w.old_revision()
+    return "DELETE", f"/api/revisions/{m['rid']}", {}
+
+
+@case("POST /api/trash/revisions/restore")
+async def _restore_revision(w):
+    m = await w.old_revision()
+    await w.ok(await w.api.delete(f"/api/revisions/{m['rid']}"))
+    return "POST", "/api/trash/revisions/restore", {"json": {"ids": [m["rid"]]}}
+
+
+@case("POST /api/trash/revisions/purge")
+async def _purge_revision(w):
+    m = await w.old_revision()
+    await w.ok(await w.api.delete(f"/api/revisions/{m['rid']}"))
+    return "POST", "/api/trash/revisions/purge", {"json": {"ids": [m["rid"]]}}
 
 
 @case("PUT /api/files/{file_id}/design-source")
@@ -1102,6 +1140,17 @@ async def _lib_assembly(w):
     return "PUT", url, {"json": {"components": []}, "headers": h}
 
 
+@case(
+    "PATCH /api/ext/v2/library/versions/{version_id}/assembly/colors",
+    refused=(403, 404),
+    allowed=(404,),  # no assembly
+)
+async def _lib_colors(w):
+    m = await w.model()
+    url = f"/api/ext/v2/library/versions/{m['rid']}/assembly/colors"
+    return "PATCH", url, {"json": {"colors": {"a": None}}, "headers": await w.key("library")}
+
+
 @case("PUT /api/revisions/{revision_id}/guide")
 async def _guide(w):
     m = await w.model()
@@ -1450,6 +1499,7 @@ async def test_mcp_write_tools_refuse_others(people, db_session, app, tool):  # 
             "assembly": {"components": []},
             "expected_version": 1,
         },
+        "set_part_colors": {"version_id": m["rid"], "colors": {"a": None}},
         "update_assembly_guide": {
             "version_id": m["rid"],
             "changes": _OPS,

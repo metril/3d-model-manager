@@ -886,7 +886,9 @@ async def undo(db: AsyncSession, settings: Settings, actor: Actor, build_id: int
     if found is None or found.user_id != actor.user_id:
         raise missing
     model_id = found.model_id
-    current = await db.scalar(select(Revision.id).where(Revision.id == found.revision_id))
+    current = await db.scalar(
+        select(Revision.id).where(Revision.id == found.revision_id, Revision.deleted_at.is_(None))
+    )
     if current is None:
         current = (await library.get_model_by_id(db, model_id)).current_revision_id
     model, revision = await readable_version(db, actor, current)

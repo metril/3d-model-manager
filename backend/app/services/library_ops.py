@@ -205,7 +205,7 @@ async def _owned_model(db: AsyncSession, actor: Actor, model_id: int, *, lock: b
 async def _revision(db: AsyncSession, version_id: int) -> Revision:
     stmt = (
         select(Revision)
-        .where(Revision.id == version_id)
+        .where(Revision.id == version_id, Revision.deleted_at.is_(None))
         .options(selectinload(Revision.files).selectinload(File.blob))
         .execution_options(populate_existing=True)
     )
@@ -344,7 +344,11 @@ async def cover_file_id(db: AsyncSession, model_id: int) -> int | None:
         select(File.id)
         .join(Revision, File.revision_id == Revision.id)
         .join(Model, Model.id == Revision.model_id)
-        .where(Model.id == model_id, File.blob_hash == Model.cover_blob_hash)
+        .where(
+            Model.id == model_id,
+            File.blob_hash == Model.cover_blob_hash,
+            Revision.deleted_at.is_(None),
+        )
         .order_by((Revision.id == Model.current_revision_id).desc(), File.id.desc())
         .limit(1)
     )
@@ -428,7 +432,9 @@ async def list_versions(
     model = await _load_model(db, actor, model_id)
     rows = (
         await db.execute(
-            select(Revision).where(Revision.model_id == model.id).order_by(Revision.number)
+            select(Revision)
+            .where(Revision.model_id == model.id, Revision.deleted_at.is_(None))
+            .order_by(Revision.number)
         )
     ).scalars()
     return [VersionOut(**_version(r, model.current_revision_id)) for r in rows]

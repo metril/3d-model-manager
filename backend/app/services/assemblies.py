@@ -32,6 +32,7 @@ from app.schemas.assemblies import (
     MAX_BODY,
     MAX_GROUP_DEPTH,
     MAX_PLACEMENTS,
+    AssemblyColorsIn,
     AssemblyIn,
     AssemblyOut,
     ComponentOut,
@@ -422,6 +423,43 @@ async def put_assembly(
     row.layout_hash = layout_hash(data["components"])
     await db.flush()
     out = await _out(targets, settings, row)
+    await db.commit()
+    return out
+
+
+async def set_colors(
+    db: AsyncSession,
+    settings: Settings,
+    actor: Actor,
+    version_id: int,
+    body: bytes | dict,
+) -> AssemblyOut:
+    """Set the colours of some components of the current version's assembly; the
+    rest stays. Merged under the model lock, which ``put_assembly`` takes too."""
+    colors = parse_body(AssemblyColorsIn, body).colors
+    if actor.revalidate is not None:
+        await actor.revalidate(db)
+    _, revision = await writable_version(db, actor, version_id)
+    row = await _row(db, revision.id)
+    if row is None:
+        raise OpError(
+            status.HTTP_404_NOT_FOUND, "no_assembly", f"version {version_id} has no assembly"
+        )
+    known = {c["id"] for c in row.doc["components"]}
+    if unknown := [i for i in colors if i not in known]:
+        raise ValidationOpError(
+            "unknown_component",
+            [(("colors", i), f"unknown component {i!r}") for i in unknown[:_MAX_ERRORS]],
+        )
+    components = [
+        {**c, "color": colors[c["id"]]} if c["id"] in colors else c for c in row.doc["components"]
+    ]
+    row.doc = {**row.doc, "components": components}
+    row.version += 1
+    row.updated_at = func.now()
+    row.updated_by_user_id = actor.user_id
+    await db.flush()
+    out = await _out(await version_targets(db, revision.id), settings, row)
     await db.commit()
     return out
 

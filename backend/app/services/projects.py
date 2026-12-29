@@ -340,7 +340,14 @@ async def _rollup(db: AsyncSession, project: Project, ctx: AuthContext | None = 
     )
     fids = {i.file_id for i in parts if i.file_id is not None}
     files = (
-        {f.id: f for f in (await db.execute(select(File).where(File.id.in_(fids)))).scalars()}
+        {
+            f.id: f
+            for f in await db.scalars(
+                select(File)
+                .join(Revision, Revision.id == File.revision_id)
+                .where(File.id.in_(fids), Revision.deleted_at.is_(None))
+            )
+        }
         if fids
         else {}
     )
@@ -690,7 +697,7 @@ async def _validate_part(db: AsyncSession, model_id: int | None, file_id: int | 
             await db.execute(
                 select(Revision.model_id)
                 .join(File, File.revision_id == Revision.id)
-                .where(File.id == file_id)
+                .where(File.id == file_id, Revision.deleted_at.is_(None))
             )
         ).scalar()
         if row is None:

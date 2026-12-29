@@ -25,8 +25,14 @@ from app.config import Settings, get_settings
 from app.db import get_db
 from app.models import AssemblyThumb, Revision
 from app.models.enums import DerivativeStatus
-from app.schemas.library import DiffResponse, RevisionCreate, RevisionDetail, RevisionSummary
-from app.services import derivatives, library
+from app.schemas.library import (
+    DiffResponse,
+    RevisionCreate,
+    RevisionDetail,
+    RevisionsDeleted,
+    RevisionSummary,
+)
+from app.services import derivatives, library, revision_delete
 from app.storage.base import StorageBackend
 from app.tasks.pipeline import requeue_missing_assembly
 
@@ -69,6 +75,34 @@ async def create_revision(
     return await library.build_revision_detail(db, revision, settings)
 
 
+@router.post(
+    "/models/{model_id}/revisions/delete-older",
+    response_model=RevisionsDeleted,
+    dependencies=[Depends(require_perm("library:write"))],
+)
+async def delete_older_revisions(
+    model_id: int,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> RevisionsDeleted:
+    """Move every revision but the current one to the trash."""
+    return RevisionsDeleted(deleted=await revision_delete.trash_older(db, ctx, model_id))
+
+
+@router.delete(
+    "/revisions/{revision_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(require_perm("library:write"))],
+)
+async def delete_revision(
+    revision_id: int,
+    db: AsyncSession = Depends(get_db),
+    ctx: AuthContext = Depends(require_session),
+) -> None:
+    """Move an old revision to the trash."""
+    await revision_delete.trash_revision(db, ctx, revision_id)
+
+
 @router.get("/revisions/{revision_id}", response_model=RevisionDetail)
 async def get_revision(
     revision_id: int, db: AsyncSession = Depends(get_db), settings: Settings = Depends(get_settings)
@@ -98,7 +132,7 @@ async def get_assembly_thumb(
     always revalidate rather than caching forever.
     """
     revision = await db.get(Revision, revision_id)
-    if revision is None:
+    if revision is None or revision.deleted_at:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"revision {revision_id} not found")
 
     thumb = await db.get(AssemblyThumb, revision_id)
