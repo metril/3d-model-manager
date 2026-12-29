@@ -150,7 +150,15 @@ describe("SpoolTable with other people's spools", () => {
     renderTable();
     await screen.findByText("Red");
     fireEvent.click(screen.getByLabelText("Select all spools"));
-    expect(screen.getByText("1 skipped")).toHaveAttribute("title", "1 that belongs to someone else will be skipped.");
+    const full = "1 that belongs to someone else will be skipped.";
+    expect(screen.getByText("1 skipped")).toHaveAttribute("aria-hidden", "true");
+    expect(screen.getByText(full)).toHaveClass("sr-only");
+    // On a phone the sentence heads the "..." menu, as text rather than a choice.
+    fireEvent.keyDown(screen.getByRole("button", { name: "More actions" }), { key: "Enter" });
+    const menu = within(await screen.findByRole("menu"));
+    expect(menu.getByText(full)).not.toHaveAttribute("role", "menuitem");
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
     expect(await screen.findByText("Delete 2 spools?")).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "Delete" }).at(-1)!);

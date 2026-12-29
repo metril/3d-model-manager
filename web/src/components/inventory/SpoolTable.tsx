@@ -275,7 +275,12 @@ export function SpoolTable({
           <p role="status" className="truncate text-sm leading-5 font-semibold tabular-nums">
             {chosen ? <Trans i18nKey="spoolAdmin.toolbar.ticked" count={ids.length} components={{ word: <span className="max-sm:sr-only" /> }} /> : spoolsQuery.data ? t("spoolAdmin.count", { count: spools.length }) : ""}
           </p>
-          {chosen && note ? <p className="truncate text-xs leading-4 text-muted-foreground" title={noteFull}>{note}</p> : null}
+          {chosen && note ? (
+            <p className="relative truncate text-xs leading-4 text-muted-foreground" title={noteFull}>
+              <span aria-hidden>{note}</span>
+              <span className="sr-only">{noteFull}</span>
+            </p>
+          ) : null}
         </div>
         {chosen && (
           <>
@@ -287,7 +292,7 @@ export function SpoolTable({
               ))}
             </div>
             <div className="@4xl:hidden">
-              <OverflowMenu size="sm" variant="outline" triggerClassName={BAR} groups={[{ items: actions.map((a) => ({ id: a.id, label: a.label, disabled: a.off, destructive: a.destructive, onSelect: a.run })) }]} />
+              <OverflowMenu size="sm" variant="outline" triggerClassName={BAR} groups={[{ label: noteFull || undefined, items: actions.map((a) => ({ id: a.id, label: a.label, disabled: a.off, destructive: a.destructive, onSelect: a.run })) }]} />
             </div>
             <Button type="button" size="sm" variant="outline" className={BAR} onClick={clear}>
               {t("spoolAdmin.toolbar.clear")}

@@ -150,7 +150,8 @@ export function ProfileScopeSidebar({
 
 /** The count on top of each tab's card. */
 export function ScopeHeader({ shown, total, idPrefix }: {
-  shown: number;
+  /** Omit until the list has arrived: the row stays, blank. */
+  shown?: number;
   /** Omit when the backend can't report an unscoped total. */
   total?: number;
   idPrefix: string;
@@ -159,7 +160,7 @@ export function ScopeHeader({ shown, total, idPrefix }: {
   return (
     <div className="flex h-12 items-center rounded-t-xl border bg-card px-3 sm:px-4">
       <p data-testid={`${idPrefix}-count`} role="status" className="min-w-0 truncate text-sm font-semibold tabular-nums">
-        {total != null ? t("profileScope.showingOf", { shown, total }) : t("profileScope.showing", { shown })}
+        {shown == null ? "" : total != null ? t("profileScope.showingOf", { shown, total }) : t("profileScope.showing", { shown })}
       </p>
     </div>
   );

@@ -231,6 +231,9 @@ function MaterialRow({ material, actions, onEdit, onDelete }: {
   );
 }
 
+/** A material with no kind counts as "Other", so the counts add up. */
+const kindOf = (m: MaterialOut) => (m.kind as string | null)?.trim() || "Other";
+
 export function MaterialsSection() {
   const { t } = useTranslation();
   const materialsQuery = useMaterials();
@@ -249,7 +252,11 @@ export function MaterialsSection() {
   const needle = q.trim().toLowerCase();
   // Kind counts are what the search and the vendor leave.
   const found = all.filter((m) => (!vendor || m.vendor === vendor) && `${m.name} ${m.vendor ?? ""}`.toLowerCase().includes(needle));
-  const materials = found.filter((m) => !kind || m.kind === kind);
+  const materials = found.filter((m) => !kind || kindOf(m) === kind);
+  // Kind is free text: the known ones, then whatever else is held.
+  const held = new Set([...all.map(kindOf), kind]);
+  const others = [...held].filter((k) => k && !(MATERIAL_KINDS as string[]).includes(k)).sort();
+  const kinds = [...MATERIAL_KINDS.filter((k) => held.has(k)), ...others];
   const actions = all.some(canEditItem);
   // The chosen vendor stays offered when its last material is gone.
   const vendors = [...new Set([...all.map((m) => m.vendor), vendor].filter((v): v is string => !!v))].sort();
@@ -275,7 +282,7 @@ export function MaterialsSection() {
           onChange={setKind}
           options={[
             ["", `${t("settingsMaterials.anyKind")} (${found.length})`],
-            ...MATERIAL_KINDS.filter((k) => k === kind || all.some((m) => m.kind === k)).map((k): [string, string] => [k, `${k} (${found.filter((m) => m.kind === k).length})`]),
+            ...kinds.map((k): [string, string] => [k, `${k} (${found.filter((m) => kindOf(m) === k).length})`]),
           ]}
         />
       ),

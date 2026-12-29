@@ -50,7 +50,7 @@ export function SyncProfilesButton({ inline }: { /** In a toolbar: the result is
         primaryLabel={sync.isPending ? t("syncProfiles.syncing") : t("syncProfiles.sync")}
         primaryIcon={RefreshCwIcon}
         onPrimary={() => run(false)}
-        primaryDisabled={sync.isPending}
+        disabled={sync.isPending}
         menuAriaLabel={t("syncProfiles.choose")}
         groups={[{ items: [
           { id: "mine", label: t("syncProfiles.mine"), onSelect: () => run(false) },

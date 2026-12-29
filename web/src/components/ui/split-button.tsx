@@ -17,6 +17,7 @@ export function SplitButton({
   onPrimary,
   primaryAriaLabel,
   primaryDisabled,
+  disabled,
   groups,
   menuAriaLabel,
   dialogs,
@@ -29,6 +30,8 @@ export function SplitButton({
   onPrimary?: () => void;
   primaryAriaLabel?: string;
   primaryDisabled?: boolean;
+  /** Both halves: the menu too. */
+  disabled?: boolean;
   groups: OverflowGroup[];
   menuAriaLabel: string;
   /** Dialogs owned by the actions (rendered beside the button so they outlive the menu). */
@@ -49,7 +52,7 @@ export function SplitButton({
           variant="outline"
           size={size}
           className={cn("min-w-14", fill && "min-w-0 flex-1", visible.length > 0 && "rounded-r-none")}
-          disabled={primaryDisabled}
+          disabled={disabled || primaryDisabled}
           aria-label={primaryAriaLabel ?? primaryLabel}
           onClick={onPrimary}
         >
@@ -64,6 +67,7 @@ export function SplitButton({
               type="button"
               variant="outline"
               size={size}
+              disabled={disabled}
               className={cn("px-1.5", hasPrimary && "rounded-l-none border-l-0")}
               aria-label={menuAriaLabel}
             >

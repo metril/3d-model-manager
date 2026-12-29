@@ -231,6 +231,35 @@ describe("ProfilesPage", () => {
     }
   });
 
+  it("blocks the whole sync control while a sync runs", async () => {
+    getMock.mockImplementation((path: string) => {
+      if (path === "/slicer/health") return Promise.resolve({ configured: true, ok: true, version: "v1" });
+      if (path.startsWith("/profiles?")) return Promise.resolve({ items: [], total: 0, nozzle_source: null });
+      return Promise.resolve([]);
+    });
+    postMock.mockReturnValue(new Promise(() => {}));
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Sync Bambu system profiles" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Choose which printers to sync" })).toBeDisabled());
+    expect(screen.getByRole("button", { name: /Syncing/ })).toBeDisabled();
+  });
+
+  it.each([
+    ["profiles", "/profiles?"],
+    ["recipes", "/recipes"],
+    ["pipelines", "/slicer-pipelines"],
+  ])("leaves the %s count blank while loading and after an error", async (tab, prefix) => {
+    const base = getMock.getMockImplementation()!;
+    let fail = () => {};
+    const held = new Promise((_, reject) => (fail = () => reject(new Error("boom"))));
+    getMock.mockImplementation((path: string) => (path.startsWith(prefix) ? held : base(path)));
+    renderPage(`/?tab=${tab}`);
+    expect(await screen.findByTestId(`${tab}-count`)).toHaveTextContent(/^$/);
+    fail();
+    await screen.findByRole("alert");
+    expect(screen.getByTestId(`${tab}-count`)).toHaveTextContent(/^$/);
+  });
+
   it("hides the sync action when no sidecar is configured", async () => {
     renderPage();
     await screen.findByText("A1 mini 0.4");

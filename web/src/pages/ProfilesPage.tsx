@@ -83,7 +83,7 @@ function ProfilesTab({ scope, kindFilter, layout }: { scope: ProfileScope; kindF
           {canWrite && health.data?.configured ? <SyncProfilesButton inline /> : null}
         </>
         }
-        header={<ScopeHeader idPrefix="profiles" shown={shown} total={profileList.data?.total} />}
+        header={<ScopeHeader idPrefix="profiles" shown={profileList.isSuccess ? shown : undefined} total={profileList.data?.total} />}
       >
           {profiles.isLoading ? (
             <Skeleton className="h-32 w-full rounded-lg" />
@@ -227,7 +227,7 @@ function RecipesTab({ scope, editId, layout }: { scope: ProfileScope; editId?: n
             </Button>
           ) : null
         }
-        header={<ScopeHeader idPrefix="recipes" shown={shown} total={scope.all ? (recipes.data ?? []).length : undefined} />}
+        header={<ScopeHeader idPrefix="recipes" shown={recipes.isSuccess ? shown : undefined} total={scope.all ? (recipes.data ?? []).length : undefined} />}
       >
           {recipes.isLoading ? (
             <Skeleton className="h-32 w-full rounded-lg" />
@@ -365,7 +365,7 @@ function PipelinesTab({ scope, layout }: { scope: ProfileScope; layout: Layout }
             </Button>
           ) : null
         }
-        header={<ScopeHeader idPrefix="pipelines" shown={(pipelines.data ?? []).length} />}
+        header={<ScopeHeader idPrefix="pipelines" shown={pipelines.isSuccess ? pipelines.data.length : undefined} />}
       >
           {pipelines.isLoading ? (
             <Skeleton className="h-32 w-full rounded-lg" />

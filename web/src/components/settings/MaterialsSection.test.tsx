@@ -105,6 +105,21 @@ describe("MaterialsSection -- list", () => {
     expect(row.getByText("2")).toBeInTheDocument();
   });
 
+  it("offers kinds it does not know after the known ones, with counts that add up", async () => {
+    setupGet([
+      material(),
+      material({ id: 2, name: "Carbon", kind: "PA-CF" as MaterialOut["kind"] }),
+      material({ id: 3, name: "Blank", kind: "" as MaterialOut["kind"] }),
+      material({ id: 4, name: "Unset", kind: null as unknown as MaterialOut["kind"] }),
+    ]);
+    renderSection();
+    await screen.findByText("Galaxy Black");
+    const kind = screen.getByRole("combobox", { name: "Kind" });
+    expect(within(kind).getAllByRole("option").map((o) => o.textContent)).toEqual(["Any kind (4)", "PLA (1)", "Other (2)", "PA-CF (1)"]);
+    fireEvent.change(kind, { target: { value: "PA-CF" } });
+    expect(screen.getByRole("status")).toHaveTextContent("1 material");
+  });
+
   it("narrows by search, kind and vendor", async () => {
     setupGet([material(), material({ id: 2, name: "Clear", kind: "PETG", vendor: "Sunlu" })]);
     renderSection();
