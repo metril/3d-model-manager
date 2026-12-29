@@ -1112,7 +1112,8 @@
       "updated": "Updated",
       "category": "Category",
       "openPage": "Open page"
-    }
+    },
+    "filtersOn": "{{label}}, {{n, number}} on"
   },
   "dash": {
     "status": {
@@ -6613,9 +6614,6 @@
   },
   "hardwarePage": {
     "selectAll": "Select all",
-    "clearTicked": "Clear {{count, number}}",
-    "selectAllMatching_one": "Select all {{count, number}} matching",
-    "selectAllMatching_other": "Select all {{count, number}} matching",
     "bulkDelete": {
       "title": "Delete ticked parts?",
       "counting": "Counting…",
@@ -6709,8 +6707,7 @@
       "part_number": "Part no.",
       "hole_mm": "Hole mm",
       "url": "Link",
-      "standard": "Standard",
-      "mine": "Mine"
+      "standard": "Standard"
     },
     "files": "Files",
     "chooseFiles": "Choose files",
@@ -6755,7 +6752,6 @@
     "lengthTo": "Length to",
     "anyOption": "Any",
     "inMyStock": "In my stock",
-    "kinds": "Kinds",
     "groupOther": "Other",
     "bore": "bore {{size}}",
     "diameter": "Ø {{size}}",
@@ -6763,7 +6759,19 @@
     "outerDiameter": "OD {{size}}",
     "openGroup": "Parts in {{name}}",
     "stockFilter": "Stock",
-    "allParts": "All parts"
+    "allParts": "All parts",
+    "newPart": "New part",
+    "finishImport": "Finish import",
+    "viewImport": "View import",
+    "narrow": "Narrow the catalogue",
+    "clear": "Clear",
+    "selection": "Selection",
+    "ticked_one": "{{count, number}}<word> selected</word>",
+    "ticked_other": "{{count, number}}<word> selected</word>",
+    "searchExample": "Search, e.g. M3 x 8",
+    "lengthMm": "Length, mm",
+    "from": "From",
+    "to": "To"
   },
   "hardwareImport": {
     "button": "Import",
@@ -6932,7 +6940,6 @@
     "nothingTicked": "Nothing is ticked.",
     "importN_one": "Import {{count, number}}",
     "importN_other": "Import {{count, number}}",
-    "going": "{{state}} {{done, number}} of {{total, number}}",
     "export": {
       "button": "Export",
       "title": "Export hardware",
@@ -6943,8 +6950,6 @@
       "failed": "Couldn't export.",
       "tickColumn": "Ticked",
       "tickNamed": "Tick {{name}}",
-      "untick_one": "{{count, number}} ticked, clear",
-      "untick_other": "{{count, number}} ticked, clear",
       "what": "Parts",
       "selected": "Selected",
       "matching": "Matching search",

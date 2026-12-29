@@ -1,6 +1,6 @@
-import { useCallback, useRef, useState } from "react";
-import { DownloadIcon, PlusIcon, UploadIcon } from "lucide-react";
-import { useTranslation } from "react-i18next";
+import { useMemo, useRef, useState } from "react";
+import { DownloadIcon, PlusIcon, SearchIcon, SlidersHorizontalIcon, Trash2Icon, UploadIcon } from "lucide-react";
+import { Trans, useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { useAuth } from "@/api/auth";
@@ -8,23 +8,27 @@ import { allHardwareGroups, useExportCount, useHardwareGroups, useHardwareWhole 
 import { RUNNING, useImports } from "@/api/hardwareImports";
 import type { HardwareExportMatch, HardwareOut } from "@/api/types";
 import { NewHardwareDialog } from "@/components/guide-editor/NewHardwareDialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { useSidebarPrefs, type SidebarPrefs } from "@/hooks/useSidebarPrefs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { failure } from "@/lib/hardware";
 import { cn } from "@/lib/utils";
-import { parseLength, type HardwareSearch } from "@/pages/hardwareSearch";
+import { filtersOn, parseLength, type HardwareSearch } from "@/pages/hardwareSearch";
 import { AddStockDialog } from "./AddStockDialog";
 import { BulkDeleteDialog } from "./BulkDeleteDialog";
-import { CatalogueFilters, KindNav } from "./CatalogueFilters";
+import { CatalogueSidebar } from "./CatalogueSidebar";
 import { CatalogueGroups } from "./CatalogueGroups";
 import { groupId, NOTHING, selected, tickGroups } from "./catalogueSelection";
 import { EntrySheet } from "./EntrySheet";
 import { ExportDialog } from "./import/ExportDialog";
 import { ImportDialog } from "./import/ImportDialog";
-import { packTitle } from "./import/review";
 import { readKind } from "./kindKey";
 import { LoadMore } from "./shared";
 import { useAddSuggestion } from "./typed";
+import { useDraft } from "./useDraft";
 
 /** What fits one page starts with its groups open. */
 const ONE_PAGE = 100;
@@ -43,29 +47,6 @@ function matchOf(search: HardwareSearch): HardwareExportMatch {
     mine: search.mine,
   };
   return Object.fromEntries(Object.entries(all).filter(([, v]) => v !== undefined));
-}
-
-/** Where the kinds stay while the list scrolls: under the filters where those stay too. */
-function useBelowFilters() {
-  const [style, setStyle] = useState<React.CSSProperties>({ top: 0 });
-  const ref = useCallback((node: HTMLElement | null) => {
-    const view = node?.ownerDocument.defaultView;
-    const scroller = node?.closest("main");
-    if (!node || !view?.ResizeObserver || !scroller) return;
-    const observer = new view.ResizeObserver(() => {
-      const padding = parseFloat(view.getComputedStyle(scroller).paddingTop) || 0;
-      // The whole block where it is pinned, else the search alone.
-      const pinned = view.getComputedStyle(node).position === "sticky" ? node : search;
-      const held = pinned?.offsetHeight || padding;
-      setStyle({ top: held - padding, maxHeight: scroller.clientHeight - held });
-    });
-    const search = node.querySelector<HTMLElement>(".hw-search");
-    if (search) observer.observe(search);
-    observer.observe(node);
-    observer.observe(scroller);
-    return () => observer.disconnect();
-  }, []);
-  return [ref, style] as const;
 }
 
 export function CatalogueList({
@@ -121,7 +102,15 @@ export function CatalogueList({
       setGathering(false);
     }
   };
-  const [filtersRef, navStyle] = useBelowFilters();
+  const [q, setQ, typing] = useDraft(search.q, (v) => onSearch({ q: v }));
+  const from = useDraft(search.from, (v) => onSearch({ from: v }));
+  const to = useDraft(search.to, (v) => onSearch({ to: v }));
+  // "All" is what the list shows: not while it still shows another search than the one typed.
+  const settled = !!total && !list.isPlaceholderData && !typing && !from[2] && !to[2];
+  const prefs = useSidebarPrefs("tdmm.hardware.sidebar");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const sheetPrefs = useMemo<SidebarPrefs>(() => ({ collapsed: false, rem: 20, setCollapsed: (c) => c && setFiltersOpen(false), setRem: () => undefined }), []);
+  const facets = { search, onSearch, from, to, threads: page?.threads ?? [], kinds: page?.kinds };
   const newButton = useRef<HTMLButtonElement>(null);
   // The row or button that added a part is gone or away: focus comes back here.
   const openAdded = (hw: HardwareOut) => {
@@ -131,77 +120,86 @@ export function CatalogueList({
   const typed = useAddSuggestion(openAdded);
 
   return (
-    <div className="@container flex flex-col gap-3">
-      <div className="flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="outline" onClick={() => setExporting(true)}>
-          <UploadIcon />
-          {t("hardwareImport.export.button")}
-        </Button>
-        {canWrite && (
-          <>
-            <Button type="button" variant="outline" onClick={() => openImport()}>
-              <DownloadIcon />
-              {t("hardwareImport.button")}
-            </Button>
-            <Button ref={newButton} type="button" variant="outline" onClick={() => setCreating({ start: page?.understood ?? null })}>
-              <PlusIcon />
-              {t("guideEditor.newEntry")}
-            </Button>
-          </>
-        )}
-      </div>
-      {/* Stays in view while the list scrolls: all of it where there is room, else the search alone. */}
-      <div ref={filtersRef} className="hw-filters">
-        <CatalogueFilters search={search} onSearch={onSearch} threads={page?.threads ?? []} kinds={page?.kinds} />
-        {/* One line of fixed height: what comes and goes moves nothing. */}
-        <div className="col-span-full flex h-5 w-full items-center gap-3 text-sm whitespace-nowrap text-muted-foreground">
-          <p role="status" className="min-w-0 truncate">
-            {total !== undefined && (
-              // Where there is no room, what is ticked says more than the total.
-              <span className={chosen ? "hidden @md:inline" : undefined}>
-                {t("hardwarePage.parts", { count: total })}
-                {chosen && ticked !== undefined && " · "}
-              </span>
-            )}
-            {chosen && ticked !== undefined && (
-              <button type="button" className="underline underline-offset-2" aria-label={t("hardwareImport.export.untick", { count: ticked })} onClick={() => setSelection(NOTHING)}>
-                <span className="@md:hidden">{t("hardwarePage.clearTicked", { count: ticked })}</span>
-                <span className="hidden @md:inline">{t("hardwareImport.export.untick", { count: ticked })}</span>
-              </button>
-            )}
-          </p>
-          {!!total && !unread && !list.isPlaceholderData && (
-            <button
-              type="button"
-              className="shrink-0 underline underline-offset-2 disabled:opacity-50"
-              disabled={gathering}
-              aria-label={t("hardwarePage.selectAllMatching", { count: total })}
-              onClick={() => void selectAll()}
-            >
-              <span className="@md:hidden">{t("hardwarePage.selectAll")}</span>
-              <span className="hidden @md:inline">{t("hardwarePage.selectAllMatching", { count: total })}</span>
-            </button>
-          )}
-          {canWrite && chosen && (
-            <button type="button" className="shrink-0 text-destructive underline underline-offset-2" onClick={() => setDeleting(true)}>
-              {t("common.delete")}
-            </button>
-          )}
-          {canWrite && unfinished && (
-            <button
-              type="button"
-              className={cn("ml-auto min-w-0 truncate underline underline-offset-2", chosen && "hidden @md:block")}
-              onClick={() => openImport(unfinished.id)}
-            >
-              {unfinished.total && unfinished.state !== "ready"
-                ? t("hardwareImport.going", { state: t(`hardwareImport.state.${unfinished.state}`), done: unfinished.done, total: unfinished.total })
-                : `${t(`hardwareImport.state.${unfinished.state}`)}: ${packTitle(unfinished)}`}
-            </button>
-          )}
+    <div className="flex items-start gap-4">
+      <div className="sticky -top-6 -mt-6 hidden shrink-0 bg-background pt-6 md:block">
+        <div className="flex max-h-[calc(100dvh-6.5rem)] overflow-hidden rounded-lg border bg-card/40 has-data-[collapsed=true]:h-auto has-data-[collapsed=true]:overflow-visible has-data-[collapsed=true]:rounded-none has-data-[collapsed=true]:border-0 has-data-[collapsed=true]:bg-transparent">
+          <CatalogueSidebar {...facets} prefs={prefs} className="border-r-0" />
         </div>
       </div>
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-3 @2xl:grid-cols-[11rem_minmax(0,1fr)]">
-        <KindNav value={search.kind} counted={page?.kinds} style={navStyle} onChange={(kind) => onSearch({ kind, head: undefined })} />
+      <div className="min-w-0 flex-1">
+        {/* One block sticks, so that the bar sits under the toolbar however tall it is. On a phone only the toolbar does. */}
+        <div className="contents md:sticky md:-top-6 md:z-20 md:-mt-6 md:block md:bg-background">
+        <div className="sticky -top-6 z-20 -mx-1 -mt-6 bg-background px-1 pt-6 pb-3 md:static md:mt-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-40 flex-1 basis-0 sm:max-w-sm">
+              <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input aria-label={t("hardwarePage.search")} className="pl-8" maxLength={200} placeholder={t("hardwarePage.searchExample")} value={q} onChange={(e) => setQ(e.target.value)} />
+            </div>
+            <div className="md:hidden">
+              <Sheet open={filtersOpen} onOpenChange={setFiltersOpen}>
+                <SheetTrigger asChild>
+                  <Button type="button" variant="outline">
+                    <SlidersHorizontalIcon /> {t("library.filters")}
+                    {filtersOn(search) > 0 && <Badge variant="secondary">{filtersOn(search)}</Badge>}
+                  </Button>
+                </SheetTrigger>
+                <SheetContent side="left" className="w-80 max-w-[85vw] p-0">
+                  <SheetHeader className="sr-only">
+                    <SheetTitle>{t("library.filters")}</SheetTitle>
+                    <SheetDescription>{t("hardwarePage.narrow")}</SheetDescription>
+                  </SheetHeader>
+                  <CatalogueSidebar {...facets} prefs={sheetPrefs} className="!w-full border-r-0" />
+                </SheetContent>
+              </Sheet>
+            </div>
+            <div className="grid w-full grid-cols-3 gap-2 max-[359px]:[&_svg]:hidden sm:ml-auto sm:flex sm:w-auto">
+            {canWrite && unfinished && (
+              <Button type="button" variant="outline" onClick={() => openImport(unfinished.id)}>
+                <DownloadIcon /> {t(RUNNING.has(unfinished.state) ? "hardwarePage.viewImport" : "hardwarePage.finishImport")}
+              </Button>
+            )}
+            <Button type="button" variant="outline" onClick={() => setExporting(true)}>
+              <UploadIcon /> {t("hardwareImport.export.button")}
+            </Button>
+            {canWrite && (
+              <>
+                {!unfinished && (
+                  <Button type="button" variant="outline" onClick={() => openImport()}>
+                    <DownloadIcon /> {t("hardwareImport.button")}
+                  </Button>
+                )}
+                <Button ref={newButton} type="button" onClick={() => setCreating({ start: page?.understood ?? null })}>
+                  <PlusIcon /> {t("hardwarePage.newPart")}
+                </Button>
+              </>
+            )}
+            </div>
+          </div>
+        </div>
+        {/* What is ticked stays within reach under a search that finds nothing. */}
+        {(!!groups.length || chosen) && (
+          <div className={cn("rounded-t-xl border bg-card", !groups.length && "mb-3 rounded-b-xl")}>
+            <div role="toolbar" aria-label={t("hardwarePage.selection")} className={cn("flex h-12 items-center gap-2 rounded-t-xl px-2 sm:px-3 max-[359px]:[&_svg]:hidden", chosen && "bg-primary/10")}>
+              <Button type="button" size="sm" variant="outline" disabled={gathering || unread || !settled} onClick={() => void selectAll()}>
+                {t("hardwarePage.selectAll")}
+              </Button>
+              <p role="status" className="min-w-0 flex-1 truncate px-1 text-sm font-semibold tabular-nums">
+                {chosen ? (ticked === undefined ? "" : <Trans i18nKey="hardwarePage.ticked" count={ticked} components={{ word: <span className="max-[359px]:sr-only" /> }} />) : total === undefined ? "" : t("hardwarePage.parts", { count: total })}
+              </p>
+              {chosen && (
+                <>
+                  <Button type="button" size="sm" variant="outline" onClick={() => setSelection(NOTHING)}>{t("hardwarePage.clear")}</Button>
+                  {canWrite && (
+                    <Button type="button" size="sm" variant="destructive" className="sm:w-24" onClick={() => setDeleting(true)}>
+                      <Trash2Icon /> {t("common.delete")}
+                    </Button>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        )}
+        </div>
         <div className="flex min-w-0 flex-col gap-3">
       {suggested.map((s) => (
         <div key={s.name} className="flex items-center gap-2 rounded-xl border border-dashed border-border px-3 py-2">

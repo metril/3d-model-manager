@@ -639,8 +639,8 @@ export function LibraryPage() {
         // `-top-6 -mt-6 pt-6` sticks flush under the app bar while the opaque backing hides rows
         // scrolling through <main>'s top padding.
         <div className="sticky -top-6 -mt-6 hidden shrink-0 bg-background pt-6 md:block">
-          <div className="flex h-[calc(100dvh-6.5rem)] overflow-hidden rounded-lg border bg-card/40">
-            <LibraryFilterSidebar filters={facets} prefs={sidebarPrefs} className="min-h-0" />
+          <div className="flex h-[calc(100dvh-6.5rem)] overflow-hidden rounded-lg border bg-card/40 has-data-[collapsed=true]:h-auto has-data-[collapsed=true]:pt-px has-data-[collapsed=true]:overflow-visible has-data-[collapsed=true]:rounded-none has-data-[collapsed=true]:border-0 has-data-[collapsed=true]:bg-transparent">
+            <LibraryFilterSidebar filters={facets} prefs={sidebarPrefs} filtersOn={extraFilterCount + activeFormats.length} className="min-h-0 border-r-0" />
           </div>
         </div>
       ) : null}

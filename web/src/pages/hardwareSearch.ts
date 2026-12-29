@@ -37,3 +37,6 @@ export function parseLength(value: string | undefined): number | null | undefine
   const found = /^(\d+(?:\.\d*)?|\.\d+)\s*(?:mm)?$/i.exec(typed);
   return found ? Number(found[1]) : null;
 }
+
+/** How many of the panel's filters are on; a length counts once. */
+export const filtersOn = (s: HardwareSearch) => [s.kind, s.thread, s.head, s.from || s.to, s.mine].filter(Boolean).length;

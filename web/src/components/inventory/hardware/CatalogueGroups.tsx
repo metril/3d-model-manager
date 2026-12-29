@@ -15,7 +15,7 @@ import { Heading, LoadMore } from "./shared";
 
 /** Heading, group lines and rows share it. */
 const COLUMNS =
-  "grid grid-cols-[1rem_minmax(0,1fr)_4rem] items-center gap-x-2 px-2 @md:px-3 @3xl:grid-cols-[1rem_minmax(0,1fr)_8rem_12rem_5rem_5rem]";
+  "grid grid-cols-[1rem_minmax(0,1fr)_4rem] items-center gap-x-2 px-2 @md:grid-cols-[1rem_minmax(0,1fr)_6rem] @md:px-3 @3xl:grid-cols-[1rem_minmax(0,1fr)_7rem_9rem_5rem_6rem]";
 const WIDE = "hidden min-w-0 truncate text-muted-foreground @3xl:block";
 
 const SIZE_NAMES: Partial<Record<HardwareGroup["category"], "bore" | "diameter" | "innerDiameter" | "outerDiameter">> = {
@@ -73,13 +73,13 @@ function Parts({ group, match, selection, onSelection, onOpen, onStock, whole }:
           role="row"
           key={hw.id}
           // Set in under its group.
-          className={cn(COLUMNS, ROW_LINE, "min-h-12 cursor-pointer py-1.5 pl-7 last:border-b hover:bg-foreground/5 @md:pl-10")}
+          className={cn(COLUMNS, ROW_LINE, "min-h-11 cursor-pointer py-1.5 pl-7.5 last:border-b hover:bg-foreground/5 @md:pl-8.5")}
           onClick={(e) => {
             const name = e.currentTarget.querySelector<HTMLElement>("[data-name]");
             if (onRow(e) && name) onOpen(hw, name);
           }}
         >
-          <span role="cell">
+          <span role="cell" className="flex">
             <Checkbox
               checked={partTicked(selection, hw.id, group, match)}
               aria-label={t("hardwareImport.export.tickNamed", { name: hw.name })}
@@ -101,11 +101,12 @@ function Parts({ group, match, selection, onSelection, onOpen, onStock, whole }:
           </span>
           <span role="cell" className={WIDE}>{hw.standard}</span>
           <span role="cell" className={WIDE} title={brands(hw)}>{brands(hw)}</span>
-          <span role="cell" className={cn(WIDE, "text-right tabular-nums")}>{hw.mine || ""}</span>
-          <span role="cell">
+          <span role="cell" className={cn(WIDE, "tabular-nums")}>{hw.mine || ""}</span>
+          <span role="cell" className="flex">
             {onStock && (
               <Button type="button" variant="outline" size="sm" className="w-full" aria-label={t("hardwarePage.stockNamed", { name: hw.name })} onClick={() => onStock(hw)}>
-                {t("common.add")}
+                <span className="@md:hidden">{t("common.add")}</span>
+                <span className="hidden @md:inline">{t("hardwarePage.addStock")}</span>
               </Button>
             )}
           </span>
@@ -131,13 +132,13 @@ export function CatalogueGroups({
   const { match, selection, onSelection } = actions;
   return (
     <div className="@container min-w-0">
-      <div role="table" aria-label={t("hardwarePage.tab.catalogue")} className="overflow-hidden rounded-xl border border-border bg-card">
+      <div role="table" aria-label={t("hardwarePage.tab.catalogue")} className="overflow-hidden rounded-b-xl border border-t-0 border-border bg-card text-sm">
         <Heading className={COLUMNS}>
           <span role="columnheader" aria-label={t("hardwareImport.export.tickColumn")} />
-          <span role="columnheader">{t("hardwarePage.field.part")}</span>
+          <span role="columnheader" className="pl-5.5">{t("hardwarePage.field.part")}</span>
           <span role="columnheader" className={WIDE}>{t("hardwarePage.field.standard")}</span>
           <span role="columnheader" className={WIDE}>{t("hardwarePage.makers")}</span>
-          <span role="columnheader" className={cn(WIDE, "text-right")}>{t("hardwarePage.field.mine")}</span>
+          <span role="columnheader" className={WIDE}>{t("hardwarePage.stockFilter")}</span>
           <span role="columnheader" />
         </Heading>
         {groups.map((group) => {
@@ -152,14 +153,14 @@ export function CatalogueGroups({
                 className={cn(COLUMNS, ROW_LINE, "min-h-10 cursor-pointer py-1 font-medium last:border-b hover:bg-foreground/5")}
                 onClick={(e) => onRow(e) && onToggle(group)}
               >
-                <span role="cell">
+                <span role="cell" className="flex">
                   <Checkbox
                     checked={groupState(selection, group, match)}
                     aria-label={t("hardwareImport.export.tickGroup", { name })}
                     onCheckedChange={() => onSelection((old) => toggleGroup(old, group, match))}
                   />
                 </span>
-                <span role="cell" className="col-span-2 min-w-0 @md:col-span-1 @3xl:col-span-4">
+                <span role="cell" className="min-w-0 @3xl:col-span-4">
                   <button
                     type="button"
                     aria-expanded={open}
@@ -170,8 +171,7 @@ export function CatalogueGroups({
                     <span className="min-w-0 break-words">{shown}</span>
                   </button>
                 </span>
-                {/* Under the name where there is no room for a column beside it. */}
-                <span role="cell" className="col-span-2 col-start-2 pl-5.5 text-xs font-normal whitespace-nowrap text-muted-foreground tabular-nums @md:col-span-1 @md:col-start-auto @md:pl-0 @md:text-center">
+                <span role="cell" className="text-xs font-normal whitespace-nowrap text-muted-foreground tabular-nums">
                   {t("hardwarePage.parts", { count: group.count })}
                 </span>
               </div>
