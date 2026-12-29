@@ -99,10 +99,46 @@ describe("MaterialsSection -- list", () => {
     setupGet([material()]);
     renderSection();
 
-    expect(await screen.findByText("Galaxy Black")).toBeInTheDocument();
-    expect(screen.getByText("PLA")).toBeInTheDocument();
-    expect(screen.getByText("Bambu")).toBeInTheDocument();
-    expect(screen.getByText("2")).toBeInTheDocument();
+    const row = within((await screen.findByText("Galaxy Black")).closest("tr")!);
+    expect(row.getByText("PLA")).toBeInTheDocument();
+    expect(row.getByText("Bambu")).toBeInTheDocument();
+    expect(row.getByText("2")).toBeInTheDocument();
+  });
+
+  it("offers kinds it does not know after the known ones, with counts that add up", async () => {
+    setupGet([
+      material(),
+      material({ id: 2, name: "Carbon", kind: "PA-CF" as MaterialOut["kind"] }),
+      material({ id: 3, name: "Blank", kind: "" as MaterialOut["kind"] }),
+      material({ id: 4, name: "Unset", kind: null as unknown as MaterialOut["kind"] }),
+    ]);
+    renderSection();
+    await screen.findByText("Galaxy Black");
+    const kind = screen.getByRole("combobox", { name: "Kind" });
+    expect(within(kind).getAllByRole("option").map((o) => o.textContent)).toEqual(["Any kind (4)", "PLA (1)", "Other (2)", "PA-CF (1)"]);
+    fireEvent.change(kind, { target: { value: "PA-CF" } });
+    expect(screen.getByRole("status")).toHaveTextContent("1 material");
+  });
+
+  it("narrows by search, kind and vendor", async () => {
+    setupGet([material(), material({ id: 2, name: "Clear", kind: "PETG", vendor: "Sunlu" })]);
+    renderSection();
+    await screen.findByText("Galaxy Black");
+    const shown = () => ["Galaxy Black", "Clear"].filter((n) => screen.queryByRole("cell", { name: new RegExp(`^${n}`) }));
+    const search = screen.getByRole("textbox", { name: "Search" });
+
+    fireEvent.change(search, { target: { value: "sunlu" } });
+    expect(shown()).toEqual(["Clear"]);
+    expect(screen.getByRole("status")).toHaveTextContent("1 material");
+    fireEvent.change(search, { target: { value: "" } });
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Kind" }), { target: { value: "PLA" } });
+    expect(shown()).toEqual(["Galaxy Black"]);
+    fireEvent.change(screen.getByRole("combobox", { name: "Vendor" }), { target: { value: "Sunlu" } });
+    expect(shown()).toEqual([]);
+    expect(screen.getByText("No materials match these filters.")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("combobox", { name: "Kind" }), { target: { value: "" } });
+    expect(shown()).toEqual(["Clear"]);
   });
 });
 
@@ -112,14 +148,14 @@ describe("MaterialsSection -- add", () => {
     renderSection();
 
     fireEvent.click(await screen.findByRole("button", { name: "Add material" }));
+    const dialog = screen.getByRole("complementary");
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Clear PETG" } });
-    fireEvent.change(screen.getByLabelText("Kind"), { target: { value: "PETG" } });
+    fireEvent.change(within(dialog).getByLabelText("Kind"), { target: { value: "PETG" } });
     fireEvent.click(screen.getByLabelText("Color"));
     fireEvent.change(screen.getByLabelText("Hex color"), { target: { value: "#ffffff" } });
     fireEvent.keyDown(screen.getByLabelText("Hex color"), { key: "Escape" });
-    fireEvent.change(screen.getByLabelText("Vendor"), { target: { value: "Polymaker" } });
+    fireEvent.change(within(dialog).getByLabelText("Vendor"), { target: { value: "Polymaker" } });
 
-    const dialog = screen.getByRole("complementary");
     fireEvent.click(within(dialog).getByRole("button", { name: "Add material" }));
 
     await waitFor(() =>
@@ -140,11 +176,11 @@ describe("MaterialsSection -- edit", () => {
     renderSection();
 
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
-    expect(screen.getByLabelText("Name")).toHaveValue("Galaxy Black");
-    expect(screen.getByLabelText("Kind")).toHaveValue("PLA");
-
-    fireEvent.change(screen.getByLabelText("Vendor"), { target: { value: "Overture" } });
     const dialog = screen.getByRole("complementary");
+    expect(screen.getByLabelText("Name")).toHaveValue("Galaxy Black");
+    expect(within(dialog).getByLabelText("Kind")).toHaveValue("PLA");
+
+    fireEvent.change(within(dialog).getByLabelText("Vendor"), { target: { value: "Overture" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
 
     await waitFor(() =>

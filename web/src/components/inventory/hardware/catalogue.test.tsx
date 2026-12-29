@@ -156,6 +156,10 @@ describe("catalogue", () => {
     fireEvent.click(all);
     const box = screen.getByRole("checkbox", { name: "Tick all of Screw · Socket · M3" });
     await waitFor(() => expect(box.getAttribute("aria-checked")).toBe("true"));
+    // One look for both, and one size for all three.
+    const clear = screen.getByRole("button", { name: "Clear" });
+    expect(clear.className).toBe(all.className);
+    for (const button of [all, clear, screen.getByRole("button", { name: "Delete" })]) expect(button.className).toContain("h-8 w-20 px-1 sm:w-26");
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(box.getAttribute("aria-checked")).toBe("false");
     expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
@@ -207,10 +211,13 @@ describe("catalogue", () => {
     Object.assign(server, { groups: [M3], kinds: [SCREWS] });
     wrap(<Catalogue />);
     const panel = within(screen.getByRole("navigation", { name: "Filters" }));
-    const kind = await panel.findByRole("button", { name: /^Screw/ });
-    fireEvent.click(kind);
+    const kind = panel.getByRole("combobox", { name: "Kind" });
+    const screw = await panel.findByRole<HTMLOptionElement>("option", { name: "Screw (4)" });
+    fireEvent.change(kind, { target: { value: screw.value } });
     await waitFor(() => expect(filtered()).toContain("category=screw"));
-    expect(panel.getByRole("button", { name: /^Screw/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("combobox", { name: "Kind" })).toHaveProperty("value", screw.value);
+    expect(panel.getByRole("textbox", { name: "Length from" })).toHaveProperty("placeholder", "Min");
+    expect(panel.getByRole("textbox", { name: "Length to" })).toHaveProperty("placeholder", "Max");
     fireEvent.change(panel.getByRole("combobox", { name: "Thread" }), { target: { value: "M3" } });
     await waitFor(() => expect(filtered()).toContain("thread=M3"));
     fireEvent.change(panel.getByRole("textbox", { name: "Length from" }), { target: { value: "8" } });
@@ -219,7 +226,7 @@ describe("catalogue", () => {
     expect(filtered()).toContain("length_from=8");
     fireEvent.change(panel.getByRole("combobox", { name: "Stock" }), { target: { value: "mine" } });
     await waitFor(() => expect(filtered()).toContain("mine=true"));
-    fireEvent.click(panel.getByRole("button", { name: /^Any kind/ }));
+    fireEvent.change(panel.getByRole("combobox", { name: "Kind" }), { target: { value: "" } });
     await waitFor(() => expect(filtered()).not.toContain("category="));
   });
 

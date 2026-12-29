@@ -112,7 +112,7 @@ People can change only what they added: models, spools, projects, collections, q
 
 Under **Settings > Access**, choose **Hand over items…** next to a person. Pick who the items are **From** and **To**, check the counts, and confirm. Deleting a person offers the same choice; anything you don't hand over is left without an owner, so only admins can change it.
 
-If one person entered everyone's spools, open **Spools**, select one person's rolls and choose **Change owner…**. Repeat for each person.
+If one person entered everyone's spools, open **Spools**, select one person's rolls and choose **Change owner** (under **…** on a narrow screen). Repeat for each person.
 
 Members can't print until you put them in a group that has access to a printer. In the group, choose which printers its members can print to or control, and whether their jobs need review first. Groups can also give extra permissions on top of the role.
 

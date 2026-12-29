@@ -102,7 +102,7 @@ export function SlicerIntegrationCard() {
             <p className="text-xs text-muted-foreground">
               {t("settingsSlicer.profilesBody", { version: health.data.version ?? "?" })}
             </p>
-            <SyncProfilesButton idPrefix="card-sync" />
+            <SyncProfilesButton />
           </div>
         ) : null}
       </CardContent>

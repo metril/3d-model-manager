@@ -44,7 +44,7 @@ export function FilterSidebar({
   resizeLabel,
   className,
   title,
-  outlined,
+  fields,
   filtersOn,
 }: {
   sections: SidebarSection[];
@@ -56,8 +56,8 @@ export function FilterSidebar({
   className?: string;
   /** Shown beside the collapse button. */
   title?: string;
-  /** Items drawn as outlined buttons, for a sidebar that mixes them with fields. */
-  outlined?: boolean;
+  /** A panel of fields: the collapse button lines up with them. */
+  fields?: boolean;
   /** How many filters are on. Given: minimized, the panel is one button that shows it. */
   filtersOn?: number;
 }) {
@@ -150,7 +150,7 @@ export function FilterSidebar({
   return (
     <div style={{ width: `${rem}rem` }} className={cn("relative flex min-h-0 shrink-0 border-r", className)}>
     <nav aria-label={ariaLabel} data-collapsed="false" className="flex min-w-0 flex-1 flex-col overflow-y-auto px-2 pb-3">
-      <div className={cn("sticky top-0 z-10 -mx-2 flex items-center justify-end bg-card/95 px-2 py-1.5 backdrop-blur", title && "py-px pl-4", outlined && "pr-4")}>{title && <h2 className="flex-1 text-sm font-semibold">{title}</h2>}{toggle}</div>
+      <div className={cn("sticky top-0 z-10 -mx-2 flex items-center justify-end bg-card/95 px-2 py-1.5 backdrop-blur", title && "py-px pl-4", fields && "pr-4")}>{title && <h2 className="flex-1 text-sm font-semibold">{title}</h2>}{toggle}</div>
       {visible.map((section) => (
         <section key={section.id} aria-label={section.label} className="mb-1">
           <div className="flex items-center justify-between px-2 pt-2 pb-1">
@@ -161,7 +161,6 @@ export function FilterSidebar({
               </Button>
             ) : null}
           </div>
-          <div className={outlined && section.items ? "flex flex-col gap-1 px-2" : "contents"}>
           {section.items?.map((item) => (
             <button
               key={item.id}
@@ -170,9 +169,7 @@ export function FilterSidebar({
               onClick={item.onSelect}
               className={cn(
                 "flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[13px] text-foreground/90 hover:bg-muted",
-                outlined && "h-8 rounded-lg border border-input bg-card text-sm shadow-elevation-1 dark:bg-input/20 dark:hover:bg-input/40",
                 item.active && "bg-primary/15 font-medium text-primary hover:bg-primary/20",
-                item.active && outlined && "border-primary/60 dark:bg-primary/15 dark:hover:bg-primary/20",
               )}
             >
               {item.marker}
@@ -180,7 +177,6 @@ export function FilterSidebar({
               {item.count !== undefined ? <span className="text-xs text-muted-foreground tabular-nums">{item.count}</span> : null}
             </button>
           ))}
-          </div>
           {section.children}
         </section>
       ))}

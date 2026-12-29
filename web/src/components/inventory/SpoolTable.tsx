@@ -1,12 +1,12 @@
 /**
- * Spool inventory table (P5 Task 9): search/material/low-stock/archived
- * filters over `useSpools`, a remaining-grams bar per row, a muted
+ * Spool inventory list in the inventory pages' layout: filters, search and
+ * actions, a count row that is also the selection bar, and the table with a remaining-grams bar per row, a muted
  * low-stock badge, resolved printer/AMS slot (or "Ext" for the external
  * spool sentinel), and a row click that opens the detail `Sheet`
  * (`SpoolsPage` owns that sheet; this component only reports the click).
  */
 import { useMemo, useState } from "react";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { toast } from "sonner";
 
 import { useAuth } from "@/api/auth";
@@ -25,9 +25,13 @@ import type { BulkResult, MaterialKind, SpoolOut } from "@/api/types";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { FilamentChip } from "@/components/ui/filament-chip";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { BAR, BAR_SIZE } from "@/components/ui/bulk-bar";
+import { FilterSidebar, type SidebarSection } from "@/components/ui/filter-sidebar";
+import { ListLayout } from "@/components/ui/list-layout";
+import { FilterSelect } from "@/components/ui/filter-select";
+import { OverflowMenu } from "@/components/ui/overflow-menu";
+import { BoxIcon, DownloadIcon, DropletsIcon, EyeIcon, MapPinIcon, PlusIcon, ShapesIcon, UploadIcon } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDateTime, useDebouncedValue } from "@/lib/format";
@@ -71,8 +75,10 @@ function RemainingBar({ spool }: { spool: SpoolOut }) {
 
 export function SpoolTable({
   onOpen,
+  onAdd,
   initialLowStock = false,
 }: {
+  onAdd: () => void;
   onOpen: (spool: SpoolOut) => void;
   initialLowStock?: boolean;
 }) {
@@ -164,128 +170,175 @@ export function SpoolTable({
     deleteAction.mutate(ids, { onSuccess: (res) => report(res, "spoolAdmin.toolbar.deleted") });
   }
 
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="spool-search">{t("spoolTable.search")}</Label>
-          <Input
-            id="spool-search"
-            placeholder={t("spoolTable.searchPlaceholder")}
-            value={q}
-            onChange={(event) => setQ(event.target.value)}
-            className="w-48"
-          />
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="spool-material-filter">{t("spoolAdmin.f.material")}</Label>
-          <Select aria-label={t("spoolAdmin.f.material")} value={materialType} onValueChange={setMaterialType}>
-            <SelectTrigger id="spool-material-filter" aria-label={t("spoolAdmin.f.material")} className="w-32">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL}>{t("spoolTable.allMaterials")}</SelectItem>
-              {MATERIAL_KINDS.map((kind) => (
-                <SelectItem key={kind} value={kind}>
-                  {kind}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="spool-location-filter">{t("spoolAdmin.f.location")}</Label>
-          <Select aria-label={t("spoolAdmin.f.location")} value={locationFilter} onValueChange={setLocationFilter}>
-            <SelectTrigger id="spool-location-filter" aria-label={t("spoolAdmin.f.location")} className="w-36">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL}>{t("spoolAdmin.toolbar.allLocations")}</SelectItem>
-              {(locations.data ?? []).map((l) => (
-                <SelectItem key={l.id} value={String(l.id)}>
-                  {l.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-        <label className="flex items-center gap-2 pb-2 text-sm">
-          <Checkbox checked={lowStockOnly} onCheckedChange={(c) => setLowStockOnly(c === true)} />
-          {t("spoolTable.lowStock")}
-        </label>
-        <label className="flex items-center gap-2 pb-2 text-sm">
-          <Checkbox checked={needsDrying} onCheckedChange={(c) => setNeedsDrying(c === true)} />
-          {t("spoolTable.needsDrying")}
-        </label>
-        <label className="flex items-center gap-2 pb-2 text-sm">
-          <Checkbox checked={showArchived} onCheckedChange={(c) => setShowArchived(c === true)} />
-          {t("spoolTable.showArchived")}
-        </label>
-        <div className="ml-auto flex items-center gap-2 pb-0.5">
-          <Button type="button" size="sm" variant="outline" disabled={exportCsv.isPending} onClick={() => exportCsv.mutate()}>
-            {t("spoolAdmin.toolbar.exportCsv")}
-          </Button>
-          {canWrite ? (
-            <Button type="button" size="sm" variant="outline" onClick={() => setImportOpen(true)}>
-              {t("spoolAdmin.toolbar.importCsv")}
-            </Button>
+  const filtersOn = [materialType !== ALL, locationFilter !== ALL, lowStockOnly, needsDrying, showArchived].filter(Boolean).length;
+  const sections: SidebarSection[] = [
+    {
+      id: "material",
+      label: t("spoolAdmin.f.material"),
+      icon: ShapesIcon,
+      children: (
+        <FilterSelect
+          label={t("spoolAdmin.f.material")}
+          value={materialType === ALL ? "" : materialType}
+          onChange={(v) => setMaterialType(v || ALL)}
+          options={[["", t("spoolTable.anyMaterial")], ...MATERIAL_KINDS.map((k): [string, string] => [k, k])]}
+        />
+      ),
+    },
+    {
+      id: "location",
+      label: t("spoolAdmin.f.location"),
+      icon: MapPinIcon,
+      children: (
+        <FilterSelect
+          label={t("spoolAdmin.f.location")}
+          value={locationFilter === ALL ? "" : locationFilter}
+          onChange={(v) => setLocationFilter(v || ALL)}
+          options={[["", t("spoolTable.anyLocation")], ...(locations.data ?? []).map((l): [string, string] => [String(l.id), l.name])]}
+        />
+      ),
+    },
+    {
+      id: "stock",
+      label: t("spoolTable.stock"),
+      icon: BoxIcon,
+      children: (
+        <FilterSelect
+          label={t("spoolTable.stock")}
+          value={lowStockOnly ? "low" : ""}
+          onChange={(v) => setLowStockOnly(v === "low")}
+          options={[["", t("spoolTable.allSpools")], ["low", t("spoolTable.lowStock")]]}
+        />
+      ),
+    },
+    {
+      id: "drying",
+      label: t("spoolTable.drying"),
+      icon: DropletsIcon,
+      children: (
+        <FilterSelect
+          label={t("spoolTable.drying")}
+          value={needsDrying ? "needs" : ""}
+          onChange={(v) => setNeedsDrying(v === "needs")}
+          options={[["", t("spoolTable.allSpools")], ["needs", t("spoolTable.needsDrying")]]}
+        />
+      ),
+    },
+    {
+      id: "show",
+      label: t("spoolTable.show"),
+      icon: EyeIcon,
+      children: (
+        <FilterSelect
+          label={t("spoolTable.show")}
+          value={showArchived ? "archived" : ""}
+          onChange={(v) => setShowArchived(v === "archived")}
+          options={[["", t("spoolTable.inUse")], ["archived", t("spoolTable.archived")]]}
+        />
+      ),
+    },
+  ];
+
+  const chosen = ids.length > 0;
+  const canChange = canWrite && editable > 0;
+  const removeSelected = () => {
+    if (ids.length === 1) {
+      undo.remove(ids, t("spoolAdmin.toolbar.deletedOne"));
+      clear();
+    } else setDeleteOpen(true);
+  };
+  const actions = [
+    { id: "edit", label: t("common.edit"), show: canChange, off: overBulkCap, run: () => setBulkOpen(true) },
+    { id: "archive", label: showArchived ? t("spoolAdmin.toolbar.restore") : t("spoolAdmin.toolbar.archive"), show: canChange, off: archiveAction.isPending || overBulkCap, run: runArchive },
+    { id: "labels", label: t("spoolAdmin.toolbar.labels"), show: true, off: overLabelCap, run: () => setLabelsOpen(true) },
+    { id: "owner", label: t("spoolAdmin.toolbar.owner"), show: isAdmin, off: overBulkCap, run: () => setOwnerOpen(true) },
+    { id: "delete", label: t("spoolAdmin.toolbar.delete"), show: canChange, off: overBulkCap, run: removeSelected, destructive: true },
+  ].filter((a) => a.show);
+  const skipped = canWrite ? others : 0;
+  const cap = overBulkCap ? "bulk" : overLabelCap ? "labels" : null;
+  const note = [
+    cap === "bulk" ? t("spoolAdmin.toolbar.maxShort", { max: BULK_CAP }) : cap === "labels" ? t("spoolAdmin.toolbar.labelsMaxShort", { max: LABEL_CAP }) : "",
+    skipped > 0 ? t("spoolAdmin.toolbar.skippedShort", { n: skipped }) : "",
+  ].filter(Boolean).join(" · ");
+  const noteFull = [
+    cap === "bulk" ? t("spoolAdmin.toolbar.capBulk", { max: BULK_CAP }) : cap === "labels" ? t("spoolAdmin.toolbar.capLabels", { max: LABEL_CAP }) : "",
+    skipped > 0 ? t("ownership.willSkip", { count: skipped }) : "",
+  ].filter(Boolean).join(" ");
+
+  const header = (
+    <div className="@container rounded-t-xl border bg-card">
+      <div role="toolbar" aria-label={t("spoolAdmin.toolbar.label")} className={cn("flex h-12 items-center gap-2 rounded-t-xl px-2 sm:px-3", chosen && "bg-primary/10")}>
+        <Button type="button" size="sm" variant="outline" className={BAR} disabled={!spools.length} onClick={() => toggleAll(true)}>
+          {t("spoolAdmin.toolbar.selectAllShort")}
+        </Button>
+        <div className="min-w-0 flex-1 sm:px-1">
+          <p role="status" className="truncate text-sm leading-5 font-semibold tabular-nums">
+            {chosen ? <Trans i18nKey="spoolAdmin.toolbar.ticked" count={ids.length} components={{ word: <span className="max-sm:sr-only" /> }} /> : spoolsQuery.data ? t("spoolAdmin.count", { count: spools.length }) : ""}
+          </p>
+          {chosen && note ? (
+            <p className="relative truncate text-xs leading-4 text-muted-foreground" title={noteFull}>
+              <span aria-hidden>{note}</span>
+              <span className="sr-only">{noteFull}</span>
+            </p>
           ) : null}
         </div>
+        {chosen && (
+          <>
+            <div className="hidden items-center gap-2 @4xl:flex">
+              {actions.map((a) => (
+                <Button key={a.id} type="button" size="sm" variant={a.destructive ? "destructive" : "outline"} className={a.destructive ? BAR_SIZE : BAR} disabled={a.off} onClick={a.run}>
+                  {a.label}
+                </Button>
+              ))}
+            </div>
+            <div className="@4xl:hidden">
+              <OverflowMenu size="sm" variant="outline" triggerClassName={BAR} groups={[{ label: noteFull || undefined, items: actions.map((a) => ({ id: a.id, label: a.label, disabled: a.off, destructive: a.destructive, onSelect: a.run })) }]} />
+            </div>
+            <Button type="button" size="sm" variant="outline" className={BAR} onClick={clear}>
+              {t("spoolAdmin.toolbar.clear")}
+            </Button>
+          </>
+        )}
       </div>
+    </div>
+  );
 
-      {ids.length > 0 ? (
-        <div
-          role="toolbar"
-          aria-label={t("spoolAdmin.toolbar.label")}
-          className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-md border bg-card px-3 py-2 shadow-sm"
-        >
-          <span className="text-sm font-medium">{t("spoolAdmin.toolbar.selected", { n: ids.length })}</span>
-          {canWrite && editable > 0 ? (
+  return (
+    <>
+      <ListLayout
+      filtersOn={filtersOn}
+      sidebar={(prefs, className) => (
+        <FilterSidebar title={t("library.filters")} fields filtersOn={filtersOn} sections={sections} prefs={prefs} ariaLabel={t("library.filters")} collapseLabel={t("library.collapseFilters")} expandLabel={t("library.expandFilters")} resizeLabel={t("library.resizeFilters")} className={className} />
+      )}
+      prefsKey="tdmm.spools.filters"
+      search={q}
+      onSearch={setQ}
+      searchLabel={t("spoolTable.search")}
+      placeholder={t("spoolTable.searchPlaceholder")}
+      actions={
+        <>
+          <Button type="button" variant="outline" disabled={exportCsv.isPending} onClick={() => exportCsv.mutate()}>
+            <UploadIcon className="max-sm:hidden" /> {t("spoolAdmin.toolbar.exportCsv")}
+          </Button>
+          {canWrite ? (
             <>
-              <Button type="button" size="sm" variant="outline" disabled={overBulkCap} onClick={() => setBulkOpen(true)}>
-                {t("spoolAdmin.toolbar.bulkEdit")}
+              <Button type="button" variant="outline" onClick={() => setImportOpen(true)}>
+                <DownloadIcon className="max-sm:hidden" /> {t("spoolAdmin.toolbar.importCsv")}
               </Button>
-              <Button type="button" size="sm" variant="outline" disabled={archiveAction.isPending || overBulkCap} onClick={runArchive}>
-                {showArchived ? t("spoolAdmin.toolbar.restore") : t("spoolAdmin.toolbar.archive")}
+              <Button type="button" onClick={onAdd}>
+                <PlusIcon className="max-sm:hidden" /> {t("spoolsPage.add")}
               </Button>
             </>
           ) : null}
-          <Button type="button" size="sm" variant="outline" disabled={overLabelCap} onClick={() => setLabelsOpen(true)}>
-            {t("spoolAdmin.toolbar.labels")}
-          </Button>
-          {canWrite && editable > 0 ? (
-            <Button type="button" size="sm" variant="destructive" disabled={overBulkCap} onClick={() => {
-                if (ids.length === 1) {
-                  undo.remove(ids, t("spoolAdmin.toolbar.deletedOne"));
-                  clear();
-                } else setDeleteOpen(true);
-              }}>
-              {t("spoolAdmin.toolbar.delete")}
-            </Button>
-          ) : null}
-          {isAdmin ? (
-            <Button type="button" size="sm" variant="outline" disabled={overBulkCap} onClick={() => setOwnerOpen(true)}>
-              {t("ownership.changeOwner")}
-            </Button>
-          ) : null}
-          {canWrite && others > 0 ? (
-            <span className="text-xs text-muted-foreground">{t("ownership.willSkip", { count: others })}</span>
-          ) : null}
-          {overBulkCap || overLabelCap ? (
-            <span className="text-xs text-muted-foreground">
-              {overBulkCap ? t("spoolAdmin.toolbar.capBulk", { max: BULK_CAP }) : t("spoolAdmin.toolbar.capLabels", { max: LABEL_CAP })}
-            </span>
-          ) : null}
-          <Button type="button" size="sm" variant="ghost" className="ml-auto" onClick={clear}>
-            {t("spoolAdmin.toolbar.clear")}
-          </Button>
-        </div>
-      ) : null}
-
+        </>
+      }
+      header={header}
+      pinHeader={chosen}
+    >
       {spoolsQuery.isLoading ? (
         <Skeleton className="h-32 w-full rounded-lg" />
       ) : spoolsQuery.isError ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="p-4 text-sm text-destructive">
           {spoolsQuery.error instanceof ApiError ? spoolsQuery.error.detail : t("spoolTable.loadFailed")}
         </p>
       ) : spools.length === 0 ? (
@@ -293,7 +346,7 @@ export function SpoolTable({
           {t(filtered ? "spoolTable.none" : "spoolTable.empty")}
         </p>
       ) : (
-        <Table className="data-table">
+        <Table className="[&_td]:px-1.5 [&_th]:px-1.5">
           <TableHeader>
             <TableRow>
               <TableHead className="w-8">
@@ -359,16 +412,17 @@ export function SpoolTable({
                   </div>
                 </TableCell>
                 <TableCell className="text-muted-foreground">{spool.location ?? "—"}</TableCell>
-                <TableCell className="font-mono text-xs">{slotLabel(spool, printerName)}</TableCell>
-                <TableCell className="text-muted-foreground">{formatDateTime(spool.last_used_at)}</TableCell>
-                <TableCell className="text-muted-foreground" title={driedDetail(spool)}>
-                  {formatDateTime(spool.last_dried_at)}
+                <TableCell className="min-w-24 font-mono text-xs md:whitespace-normal">{slotLabel(spool, printerName)}</TableCell>
+                <TableCell className="text-muted-foreground md:whitespace-normal"><span className="md:block md:w-[6.5rem]">{formatDateTime(spool.last_used_at)}</span></TableCell>
+                <TableCell className="text-muted-foreground md:whitespace-normal" title={driedDetail(spool)}>
+                  <span className="md:block md:w-[6.5rem]">{formatDateTime(spool.last_dried_at)}</span>
                 </TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
       )}
+    </ListLayout>
 
       <BulkEditDialog ids={ids} open={bulkOpen} onOpenChange={setBulkOpen} onDone={clear} />
       {isAdmin ? <ChangeOwnerDialog ids={ids} open={ownerOpen} onOpenChange={setOwnerOpen} onDone={clear} /> : null}
@@ -387,6 +441,6 @@ export function SpoolTable({
         destructive
         onConfirm={runDelete}
       />
-    </div>
+    </>
   );
 }

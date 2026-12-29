@@ -10,9 +10,10 @@ import type { HardwareExportMatch, HardwareOut } from "@/api/types";
 import { NewHardwareDialog } from "@/components/guide-editor/NewHardwareDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { BAR, BAR_SIZE } from "@/components/ui/bulk-bar";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { useSidebarPrefs, type SidebarPrefs } from "@/hooks/useSidebarPrefs";
+import { FILTERS_REM, useSidebarPrefs, type SidebarPrefs } from "@/hooks/useSidebarPrefs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { failure } from "@/lib/hardware";
 import { cn } from "@/lib/utils";
@@ -28,7 +29,7 @@ import { ImportDialog } from "./import/ImportDialog";
 import { readKind } from "./kindKey";
 import { LoadMore } from "./shared";
 import { useAddSuggestion } from "./typed";
-import { useDraft } from "./useDraft";
+import { useDraft } from "@/hooks/useDraft";
 
 /** What fits one page starts with its groups open. */
 const ONE_PAGE = 100;
@@ -107,7 +108,7 @@ export function CatalogueList({
   const to = useDraft(search.to, (v) => onSearch({ to: v }));
   // "All" is what the list shows: not while it still shows another search than the one typed.
   const settled = !!total && !list.isPlaceholderData && !typing && !from[2] && !to[2];
-  const prefs = useSidebarPrefs("tdmm.hardware.sidebar");
+  const prefs = useSidebarPrefs("tdmm.hardware.filters", false, FILTERS_REM);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const sheetPrefs = useMemo<SidebarPrefs>(() => ({ collapsed: false, rem: 20, setCollapsed: (c) => c && setFiltersOpen(false), setRem: () => undefined }), []);
   const facets = { search, onSearch, from, to, threads: page?.threads ?? [], kinds: page?.kinds };
@@ -180,17 +181,17 @@ export function CatalogueList({
         {(!!groups.length || chosen) && (
           <div className={cn("rounded-t-xl border bg-card", !groups.length && "mb-3 rounded-b-xl")}>
             <div role="toolbar" aria-label={t("hardwarePage.selection")} className={cn("flex h-12 items-center gap-2 rounded-t-xl px-2 sm:px-3 max-[359px]:[&_svg]:hidden", chosen && "bg-primary/10")}>
-              <Button type="button" size="sm" variant="outline" disabled={gathering || unread || !settled} onClick={() => void selectAll()}>
+              <Button type="button" size="sm" variant="outline" className={BAR} disabled={gathering || unread || !settled} onClick={() => void selectAll()}>
                 {t("hardwarePage.selectAll")}
               </Button>
               <p role="status" className="min-w-0 flex-1 truncate px-1 text-sm font-semibold tabular-nums">
-                {chosen ? (ticked === undefined ? "" : <Trans i18nKey="hardwarePage.ticked" count={ticked} components={{ word: <span className="max-[359px]:sr-only" /> }} />) : total === undefined ? "" : t("hardwarePage.parts", { count: total })}
+                {chosen ? (ticked === undefined ? "" : <Trans i18nKey="hardwarePage.ticked" count={ticked} components={{ word: <span className="max-sm:sr-only" /> }} />) : total === undefined ? "" : t("hardwarePage.parts", { count: total })}
               </p>
               {chosen && (
                 <>
-                  <Button type="button" size="sm" variant="outline" onClick={() => setSelection(NOTHING)}>{t("hardwarePage.clear")}</Button>
+                  <Button type="button" size="sm" variant="outline" className={BAR} onClick={() => setSelection(NOTHING)}>{t("hardwarePage.clear")}</Button>
                   {canWrite && (
-                    <Button type="button" size="sm" variant="destructive" className="sm:w-24" onClick={() => setDeleting(true)}>
+                    <Button type="button" size="sm" variant="destructive" className={BAR_SIZE} onClick={() => setDeleting(true)}>
                       <Trash2Icon /> {t("common.delete")}
                     </Button>
                   )}

@@ -7,6 +7,8 @@ export interface ProfilesSearch {
   /** Omitted for the default "profiles" tab. */
   tab?: "recipes" | "pipelines";
   printer?: number;
+  /** Profiles tab: the profile type; omitted for all. */
+  kind?: "printer" | "process" | "filament";
   nozzle?: number;
   layer?: number;
   q?: string;
@@ -28,6 +30,7 @@ export function parseProfilesSearch(search: Record<string, unknown>): ProfilesSe
   const q = typeof search.q === "string" && search.q.trim() ? search.q : undefined;
   return {
     tab,
+    kind: search.kind === "printer" || search.kind === "process" || search.kind === "filament" ? search.kind : undefined,
     printer: Number.isInteger(printer) && printer > 0 ? printer : undefined,
     nozzle: Number.isFinite(nozzle) && nozzle > 0 ? nozzle : undefined,
     layer: Number.isFinite(layer) && layer > 0 ? layer : undefined,
@@ -36,3 +39,9 @@ export function parseProfilesSearch(search: Record<string, unknown>): ProfilesSe
     all: search.all === 1 || search.all === "1" || search.all === true || search.all === "true" ? 1 : undefined,
   };
 }
+
+/** How many filters of the profiles page are on; the printer is not one. */
+export const profileFiltersOn = (search: ProfilesSearch, showLayer: boolean) => {
+  const tab = search.tab ?? "profiles";
+  return [tab === "profiles" && search.kind, search.nozzle, showLayer && search.layer, tab !== "pipelines" && search.all].filter(Boolean).length;
+};

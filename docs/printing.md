@@ -63,11 +63,13 @@ The slicer service starts with the rest of the app. Turn it off or change its ad
 
 It needs profiles before it can slice. On **Profiles & recipes**, do one of these:
 
-- **Sync Bambu system profiles**, which fetches the presets for your printers
+- **Sync Bambu system profiles**, which fetches the presets for your printers (the arrow beside it offers **All Bambu printers**)
 - **Import** a profile bundle (`.zip`) from Bambu Studio or OrcaSlicer
 - **Cloud presets**, which brings in your own presets from Orca Cloud or Bambu Cloud
 
 For Bambu Cloud, sign in first under **Settings > Accounts**. You can edit any profile in the app, and the change applies to the next slice. Syncing again never overwrites profiles you imported or edited.
+
+The panel on the left (on a phone, the **Filters** button) narrows the lists by profile type, printer, nozzle and layer height. A line under **Nozzle** says where the size comes from, and **Show** > **All** includes what does not fit the printer. Search sits above the list.
 
 A recipe is a saved set of printer, process and filament profiles, so you can slice in one step. Create one on the **Recipes** tab, or use **Save as recipe** in the print dialog. A recipe can send copies to one printer or spread them across idle ones.
 
@@ -95,7 +97,7 @@ Plate check compares the camera view with photos of your empty plate and holds a
 
 ## AMS and spools
 
-Add your rolls under **Spools**. Each tracks material, color, remaining weight and cost. Finished prints subtract what they used. You can print with anyone's spool, but only its owner or an admin can change it.
+Add your rolls under **Spools**. Each tracks material, color, remaining weight and cost. Filter them by material, location, stock, drying and in use or archived in the panel on the left (on a phone, the **Filters** button). Finished prints subtract what they used. You can print with anyone's spool, but only its owner or an admin can change it.
 
 Assign spools to AMS slots from the printer's page. Spools with a Bambu RFID tag assign themselves. You can also group spools by location, print QR labels, import and export CSV, and see a stock forecast. If you use Spoolman, see [integrations](integrations.md#spoolman).
 

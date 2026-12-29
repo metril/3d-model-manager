@@ -67,7 +67,7 @@ function renderTable(onOpen = vi.fn()) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
-      <SpoolTable onOpen={onOpen} />
+      <SpoolTable onAdd={vi.fn()} onOpen={onOpen} />
     </QueryClientProvider>,
   );
   return onOpen;
@@ -87,7 +87,7 @@ describe("SpoolTable", () => {
     getMock.mockResolvedValue([]);
     renderTable();
     expect(await screen.findByText("No spools yet.")).toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText("Low stock"));
+    fireEvent.change(screen.getByRole("combobox", { name: "Stock" }), { target: { value: "low" } });
     expect(await screen.findByText("No spools match these filters.")).toBeInTheDocument();
   });
 
@@ -97,17 +97,34 @@ describe("SpoolTable", () => {
     expect(screen.getByText("Low")).toBeInTheDocument();
   });
 
-  it("narrows to low-stock spools when the Low stock filter is checked", async () => {
+  it("narrows to low-stock spools when the Stock filter says so", async () => {
     renderTable();
     await screen.findByText("100 g");
 
-    const checkbox = screen.getByLabelText("Low stock");
-    fireEvent.click(checkbox);
+    fireEvent.change(screen.getByRole("combobox", { name: "Stock" }), { target: { value: "low" } });
 
     await waitFor(() => {
       const call = getMock.mock.calls.find((c) => typeof c[0] === "string" && c[0].includes("low_stock=true"));
       expect(call).toBeTruthy();
     });
+  });
+
+  it.each([
+    ["Material", "PETG", "material_type=PETG"],
+    ["Drying", "needs", "needs_drying=true"],
+    ["Show", "archived", "archived=true"],
+  ])("asks the server for %s %s", async (name, value, query) => {
+    renderTable();
+    await screen.findByText("100 g");
+    fireEvent.change(screen.getByRole("combobox", { name }), { target: { value } });
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith(expect.stringContaining(query)));
+  });
+
+  it("searches by what is typed", async () => {
+    renderTable();
+    await screen.findByText("100 g");
+    fireEvent.change(screen.getByRole("textbox", { name: "Search" }), { target: { value: "jade" } });
+    await waitFor(() => expect(getMock).toHaveBeenCalledWith(expect.stringContaining("q=jade")));
   });
 
   it("opens the detail sheet on row click", async () => {

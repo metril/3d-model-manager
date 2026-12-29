@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useDraft } from "./useDraft";
+import { useDraft } from "@/hooks/useDraft";
 
 describe("useDraft", () => {
   beforeEach(() => void vi.useFakeTimers());

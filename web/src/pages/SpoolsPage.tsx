@@ -1,8 +1,8 @@
 /**
  * `/inventory/spools` (P5 Task 9), replacing the P5 placeholder: the spool
- * inventory table, an "Add spool" action (gated on `inventory:write`), a
+ * inventory table (whose toolbar holds "Add spool"), a
  * detail `Sheet` (edit form + usage history) opened by a row click, and a
- * "Materials" link back to `/inventory/materials` (materials themselves
+ * "Materials" button to `/inventory/materials` (materials themselves
  * stayed there, P3). `?low=1` lands with the table's Low stock filter
  * already on, e.g. from a dashboard low-stock badge (Task 10).
  */
@@ -107,7 +107,6 @@ export function SpoolsPage() {
   const navigate = useNavigate();
   const { t } = useTranslation();
   const tab: SpoolsTab = TABS.find((x) => x === tabParam) ?? "spools";
-  const { can } = useAuth();
   const [openId, setOpenId] = useState<number | null>(spoolParam ? Number(spoolParam) : null);
   const [addOpen, setAddOpen] = useState(false);
   const [copying, setCopying] = useState<SpoolOut | undefined>();
@@ -121,14 +120,9 @@ export function SpoolsPage() {
           <p className="text-sm text-muted-foreground">{t("spoolsPage.subtitle")}</p>
         </div>
         <div className="flex items-center gap-2">
-          <Link to="/inventory/materials" className="text-sm text-primary underline-offset-4 hover:underline">
-            {t("spoolsPage.materials")}
-          </Link>
-          {tab === "spools" && can("inventory:write") ? (
-            <Button type="button" onClick={() => setAddOpen(true)}>
-              {t("spoolsPage.add")}
-            </Button>
-          ) : null}
+          <Button asChild variant="outline">
+            <Link to="/inventory/materials">{t("spoolsPage.materials")}</Link>
+          </Button>
         </div>
       </div>
 
@@ -146,7 +140,7 @@ export function SpoolsPage() {
       </Tabs>
 
       {tab === "spools" ? (
-        <SpoolTable onOpen={(spool: SpoolOut) => setOpenId(spool.id)} initialLowStock={low === "1"} />
+        <SpoolTable onAdd={() => setAddOpen(true)} onOpen={(spool: SpoolOut) => setOpenId(spool.id)} initialLowStock={low === "1"} />
       ) : tab === "forecast" ? (
         <ForecastPanel />
       ) : tab === "suppliers" ? (

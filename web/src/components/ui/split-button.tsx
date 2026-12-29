@@ -17,17 +17,21 @@ export function SplitButton({
   onPrimary,
   primaryAriaLabel,
   primaryDisabled,
+  disabled,
   groups,
   menuAriaLabel,
   dialogs,
   className,
   fill,
+  size = "sm",
 }: {
   primaryLabel?: string;
   primaryIcon?: LucideIcon;
   onPrimary?: () => void;
   primaryAriaLabel?: string;
   primaryDisabled?: boolean;
+  /** Both halves: the menu too. */
+  disabled?: boolean;
   groups: OverflowGroup[];
   menuAriaLabel: string;
   /** Dialogs owned by the actions (rendered beside the button so they outlive the menu). */
@@ -35,6 +39,7 @@ export function SplitButton({
   className?: string;
   /** Stretch to the parent width (the primary takes the free space), for fixed-width slots. */
   fill?: boolean;
+  size?: "sm" | "default";
 }) {
   const visible = visibleGroups(groups);
   const hasPrimary = !!primaryLabel && !!onPrimary;
@@ -45,9 +50,9 @@ export function SplitButton({
         <Button
           type="button"
           variant="outline"
-          size="sm"
+          size={size}
           className={cn("min-w-14", fill && "min-w-0 flex-1", visible.length > 0 && "rounded-r-none")}
-          disabled={primaryDisabled}
+          disabled={disabled || primaryDisabled}
           aria-label={primaryAriaLabel ?? primaryLabel}
           onClick={onPrimary}
         >
@@ -61,7 +66,8 @@ export function SplitButton({
             <Button
               type="button"
               variant="outline"
-              size="sm"
+              size={size}
+              disabled={disabled}
               className={cn("px-1.5", hasPrimary && "rounded-l-none border-l-0")}
               aria-label={menuAriaLabel}
             >
