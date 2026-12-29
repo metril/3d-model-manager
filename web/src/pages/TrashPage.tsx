@@ -32,8 +32,8 @@ interface Row {
   id: number;
   revision: boolean;
   name: string;
-  /** `undefined` for versions: the server lists only those the caller may act on. */
-  owner: number | null | undefined;
+  /** The model's creator. */
+  owner: number | null;
   deleted_at: string;
   deleted_by: string | null;
   purge_at: string | null;
@@ -71,14 +71,14 @@ export function TrashPage() {
       key: `r${r.id}`,
       revision: true,
       name: `${r.model_name} · #${r.number}${r.name ? ` ${r.name}` : ""}`,
-      owner: undefined,
+      owner: r.created_by_user_id,
       file_count: null,
     })),
   ].sort((a, b) => b.deleted_at.localeCompare(a.deleted_at));
   const retention = query.data?.retention_days ?? 0;
   const isAdmin = can("admin");
   const canWrite = can("library:write");
-  const mayAct = (owner: Row["owner"]) => isAdmin || owner === undefined || (owner !== null && owner === me?.id);
+  const mayAct = (owner: Row["owner"]) => isAdmin || (owner !== null && owner === me?.id);
   const actionable = items.filter((i) => mayAct(i.owner));
   const chosen = actionable.filter((i) => selected.has(i.key));
   const busy = restore.isPending || purge.isPending || restoreVersions.isPending || purgeVersions.isPending;

@@ -11,6 +11,7 @@ const version = (id: number) => ({
   model_id: 7,
   model_slug: "m7",
   model_name: "Widget",
+  created_by_user_id: 1 as number | null,
   number: id,
   name: null,
   deleted_at: "2026-10-19T10:00:00Z",
@@ -126,4 +127,15 @@ describe("TrashPage with versions", () => {
     await waitFor(() => expect(postMock).toHaveBeenCalledWith("/trash/revisions/purge", { ids: [2] }));
     expect(postMock).toHaveBeenCalledWith("/trash/purge", { ids: [1] });
   });
+});
+
+it("leaves another user's version out of selection and Empty trash", async () => {
+  setup({ items: [item(1, 1)], revisions: [{ ...version(2), created_by_user_id: 99 }], retention_days: 30 }, { id: 1 }, false);
+  expect(await screen.findByText("Widget · #2")).toBeInTheDocument();
+  expect(screen.queryByRole("checkbox", { name: "Select Widget · #2" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Empty trash" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("Permanently delete 1 model?")).toBeInTheDocument();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Empty trash" }));
+  await waitFor(() => expect(postMock.mock.calls).toEqual([["/trash/purge", { ids: [1] }]]));
 });

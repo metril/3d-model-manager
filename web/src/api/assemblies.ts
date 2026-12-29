@@ -105,6 +105,20 @@ function colorSaver(client: QueryClient, revisionId: number): PickColor {
       doc && { ...doc, components: doc.components.map((c) => (colors.has(c.id) ? { ...c, color: colors.get(c.id) } : c)) },
     );
   const openColors = () => new Map([...open].map(([id, pick]) => [id, pick.color]));
+  const patch = (picks: ReadonlyMap<string, { color: string | null }>, keepalive?: boolean) =>
+    api.patch<Assembly>(
+      `/revisions/${revisionId}/assembly/colors`,
+      { colors: Object.fromEntries([...picks].map(([id, pick]) => [id, pick.color])) },
+      { keepalive },
+    );
+
+  // Leaving (a closed pop-out too) would drop what still waits for its turn.
+  window.addEventListener("pagehide", () => {
+    if (open.size === 0) return;
+    clearTimeout(timer);
+    unsent.clear();
+    void patch(open, true).catch(() => {});
+  });
 
   function send() {
     const batch = new Map([...unsent].map((id) => [id, open.get(id)!]));
@@ -112,11 +126,10 @@ function colorSaver(client: QueryClient, revisionId: number): PickColor {
     const mutation = client.getMutationCache().build(client, {
       // One at a time, so an older answer never lands after a newer one.
       scope: { id: `assembly-colors-${revisionId}` },
-      mutationFn: () =>
-        api.patch<Assembly>(`/revisions/${revisionId}/assembly/colors`, {
-          colors: Object.fromEntries([...batch].map(([id, pick]) => [id, pick.color])),
-        }),
-      onSuccess: (doc: Assembly) => {
+      mutationFn: () => patch(batch),
+      onSuccess: async (doc: Assembly) => {
+        // A refetch begun before the save still holds the old colour.
+        await client.cancelQueries({ queryKey: key });
         for (const [id, pick] of batch) {
           saved.set(id, pick.color);
           if (open.get(id) === pick) open.delete(id);
