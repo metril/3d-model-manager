@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.53.0](https://github.com/metril/3d-model-manager/compare/v0.52.0...v0.53.0) (2026-12-29)
+
+
+### Features
+
+* one layout and filter style for the inventory pages ([#521](https://github.com/metril/3d-model-manager/issues/521)) ([42760d9](https://github.com/metril/3d-model-manager/commit/42760d9fdaf078dcb3e3ab30dafc335d9879f0a6))
+
 ## [0.52.0](https://github.com/metril/3d-model-manager/compare/v0.51.0...v0.52.0) (2026-12-29)
 
 
