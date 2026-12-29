@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException, status
@@ -22,8 +23,9 @@ from app.models import (
     Revision,
 )
 from app.models.enums import PrintJobState, QueueState
-from app.services import library, revision_delete
+from app.services import dispatcher, library, revision_delete
 from app.services.mcp_guard import Origin, over_mcp
+from app.tasks.base import sync_session
 from app.tasks.trash import purge_expired
 
 pytestmark = pytest.mark.usefixtures("library_root")
@@ -377,3 +379,63 @@ async def test_trash_names_the_owner(
     r = await member_client.post("/api/trash/revisions/purge", json={"ids": [first]})
     assert r.status_code == 403, r.text
     assert (await member_client.post("/api/trash/purge-all")).json() == {"count": 0}
+
+
+async def test_trash_moves_what_may_still_print_to_the_live_copy(
+    authenticated_client, db_session, seed_file, backend
+):
+    client = authenticated_client
+    ids, _ = await _setup(client, db_session, seed_file, backend)
+    for kind in ("draft batch", "project", "failed", "skipped"):
+        await _use(db_session, kind, ids, ids["same"])
+    assert (await client.delete(f"/api/revisions/{ids['first']}")).status_code == 204
+    for column in (PrintBatch.file_id, ProjectItem.file_id, PrintQueueEntry.file_id):
+        assert set(await db_session.scalars(select(column))) == {ids["copy"]}, column
+
+
+async def test_refusal_keeps_another_users_batch_name(
+    authenticated_client, db_session, seed_file, backend, member
+):
+    ids, _ = await _setup(authenticated_client, db_session, seed_file, backend)
+    await _use(db_session, "draft batch", ids, ids["gone"])
+    doomed = [await db_session.get(File, ids["gone"])]
+    for perms, said in ((set(), "a batch uses"), ({"queue:review"}, "batch 'b' uses")):
+        ctx = SimpleNamespace(is_admin=False, can=perms.__contains__, user=member)
+        with pytest.raises(HTTPException) as refused:
+            await db_session.run_sync(
+                revision_delete._refuse_lost, ctx, ids["model"], [ids["first"]], doomed
+            )
+        assert refused.value.detail.startswith(said), refused.value.detail
+
+
+async def test_dispatch_takes_the_model_before_the_entry(
+    authenticated_client, db_session, seed_file, backend
+):
+    ids, _ = await _setup(authenticated_client, db_session, seed_file, backend)
+    entry = PrintQueueEntry(
+        model_id=ids["model"],
+        file_id=ids["copy"],
+        sliced_file_id=ids["copy"],
+        position=1,
+        state=QueueState.READY,
+    )
+    db_session.add(entry)
+    await db_session.commit()
+    entry_id = entry.id
+
+    def dispatch() -> bool:
+        with sync_session() as s:
+            item = s.get(PrintQueueEntry, entry_id)
+            # nothing past the re-select runs: the entry is held by then
+            return dispatcher._dispatch(s, get_settings(), None, item, [1], None, None)
+
+    mine = select(PrintQueueEntry).where(PrintQueueEntry.id == entry_id)
+    async with get_sessionmaker()() as trashing:
+        await trashing.execute(select(Model.id).where(Model.id == ids["model"]).with_for_update())
+        sending = asyncio.create_task(asyncio.to_thread(dispatch))
+        await asyncio.sleep(0.5)
+        assert not sending.done()
+        row = await trashing.scalar(mine.with_for_update(nowait=True))  # not held by dispatch
+        row.state = QueueState.HELD
+        await trashing.commit()
+    assert await sending is False

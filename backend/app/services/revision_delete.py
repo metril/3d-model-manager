@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 
 from billiard.exceptions import SoftTimeLimitExceeded
 from fastapi import HTTPException, status
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, func, or_, select, true
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import update as sa_update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -140,7 +140,8 @@ async def _trash(db: AsyncSession, ctx: AuthContext, model: Model, ids: list[int
             select(File).where(File.revision_id.in_(ids)).order_by(File.id).with_for_update()
         )
     )
-    await db.run_sync(_refuse_in_use, model.id, ids, files)
+    await db.run_sync(_refuse_in_use, ctx, model.id, ids, files)
+    await db.run_sync(_repoint_live, model.id, ids, files)
     await db.execute(
         sa_update(Revision)
         .where(Revision.id.in_(ids))
@@ -201,12 +202,12 @@ async def purge(db: AsyncSession, settings: Settings, ctx: AuthContext, ids: lis
         require_owner_or_admin(ctx, model.created_by_user_id, "delete a revision of", "model")
     # All locked and checked first: each model commits on its own below.
     for model_id, revision_ids in grouped.items():
-        await db.run_sync(_check_purge, model_id, revision_ids)
+        await db.run_sync(_check_purge, ctx, model_id, revision_ids)
     count = 0
     down: set[int] = set()
     for model_id, revision_ids in grouped.items():
         await _locked_model(db, ctx, model_id, "delete a revision of")
-        done = await db.run_sync(_purge_rows, model_id, revision_ids)
+        done = await db.run_sync(_purge_rows, ctx, model_id, revision_ids)
         _audit(db, ctx, "revision.purge", model_id, done.revision_ids)
         await db.commit()
         _discard_local(settings, done)
@@ -215,9 +216,11 @@ async def purge(db: AsyncSession, settings: Settings, ctx: AuthContext, ids: lis
     return count
 
 
-def _check_purge(session: Session, model_id: int, revision_ids: Sequence[int]) -> None:
+def _check_purge(
+    session: Session, ctx: AuthContext, model_id: int, revision_ids: Sequence[int]
+) -> None:
     files = list(session.scalars(select(File).where(File.revision_id.in_(revision_ids))))
-    _refuse_in_use(session, model_id, revision_ids, files)
+    _refuse_in_use(session, ctx, model_id, revision_ids, files)
 
 
 def auto_purge_sync(session: Session, settings: Settings, cutoff: datetime) -> int:
@@ -234,7 +237,7 @@ def auto_purge_sync(session: Session, settings: Settings, cutoff: datetime) -> i
     for model_id, revision_id in rows:
         try:
             library.lock_model_row_sync(session, model_id)
-            done = _purge_rows(session, model_id, [revision_id])
+            done = _purge_rows(session, None, model_id, [revision_id])
             _audit(session, None, "revision.auto_purge", model_id, done.revision_ids)
             session.commit()
             _discard_local(settings, done)
@@ -265,7 +268,9 @@ def _discard_local(settings: Settings, done: _Purged) -> None:
         derivatives.assembly_thumb_path(settings, revision_id).unlink(missing_ok=True)
 
 
-def _purge_rows(session: Session, model_id: int, revision_ids: Sequence[int]) -> _Purged:
+def _purge_rows(
+    session: Session, ctx: AuthContext | None, model_id: int, revision_ids: Sequence[int]
+) -> _Purged:
     """Drop the rows and queue the stored objects, in the caller's transaction,
     which holds the model lock. A version restored meanwhile is left alone."""
     ids = list(
@@ -285,7 +290,7 @@ def _purge_rows(session: Session, model_id: int, revision_ids: Sequence[int]) ->
         )
     )
     file_ids = [f.id for f in files]
-    _refuse_in_use(session, model_id, ids, files)
+    _refuse_in_use(session, ctx, model_id, ids, files)
     dropped = jobs_service.drop_waiting_sync(session, file_ids)
     if any(library.file_store_pending_sync(session, f) for f in files):
         raise _conflict("a file is still processing; retry once stored")
@@ -307,7 +312,11 @@ def _purge_rows(session: Session, model_id: int, revision_ids: Sequence[int]) ->
 
 
 def _refuse_in_use(
-    session: Session, model_id: int, revision_ids: Sequence[int], doomed: list[File]
+    session: Session,
+    ctx: AuthContext | None,
+    model_id: int,
+    revision_ids: Sequence[int],
+    doomed: list[File],
 ) -> None:
     """409 while something that may still print uses a file of these versions."""
     file_ids = [f.id for f in doomed]
@@ -339,11 +348,15 @@ def _refuse_in_use(
     for stmt, reason in checks:
         if session.scalar(stmt.limit(1)) is not None:
             raise _conflict(reason)
-    _refuse_lost(session, model_id, revision_ids, doomed)
+    _refuse_lost(session, ctx, model_id, revision_ids, doomed)
 
 
 def _refuse_lost(
-    session: Session, model_id: int, revision_ids: Sequence[int], doomed: list[File]
+    session: Session,
+    ctx: AuthContext | None,
+    model_id: int,
+    revision_ids: Sequence[int],
+    doomed: list[File],
 ) -> None:
     """What can't move to an identical live file and would be left naming the
     whole model, which prints its newest file instead."""
@@ -363,13 +376,19 @@ def _refuse_lost(
     lost = [f.id for f in doomed if f.blob_hash not in kept]
     if not lost:
         return
-    batch = session.scalar(
-        select(PrintBatch.name)
+    # Batches are private to their creator and reviewers: name only one the
+    # caller may see. Every signed-in user sees every project.
+    owners = session.execute(
+        select(PrintBatch.name, PrintBatch.created_by_user_id)
         .where(PrintBatch.file_id.in_(lost), PrintBatch.status.in_(("draft", "dispatching")))
-        .limit(1)
-    )
-    if batch is not None:
-        raise _conflict(f"batch {batch!r} uses a file of this revision; delete the batch first")
+        .order_by(PrintBatch.id)
+    ).all()
+    if owners:
+        sees_all = ctx is None or ctx.is_admin or ctx.can("queue:review")
+        seen = next((n for n, by in owners if sees_all or by == ctx.user.id), None)
+        which = "a batch" if seen is None else f"batch {seen!r}"
+        then = "" if seen is None else "; delete the batch first"
+        raise _conflict(f"{which} uses a file of this revision{then}")
     project = session.scalar(
         select(Project.name)
         .join(ProjectItem, ProjectItem.project_id == Project.id)
@@ -393,9 +412,11 @@ def _refuse_lost(
         )
 
 
-def _move_references(
+def _identical(
     session: Session, model_id: int, revision_ids: Sequence[int], doomed: list[File]
-) -> None:
+) -> tuple[dict[int, int], set[int]]:
+    """``({doomed file: identical file elsewhere in the model}, those of them
+    whose identical file is itself in the trash)``; a live one is preferred."""
     current = session.scalar(select(Model.current_revision_id).where(Model.id == model_id))
     survivors = session.execute(
         select(File, Revision.deleted_at)
@@ -426,6 +447,41 @@ def _move_references(
         for old in doomed
         if old.blob_hash in same
     }
+    return moved, {old for old, new in moved.items() if new in trashed}
+
+
+def _repoint_live(
+    session: Session, model_id: int, revision_ids: Sequence[int], doomed: list[File]
+) -> None:
+    """Going to the trash: what may still be dispatched or retried takes the
+    identical live file now, as a trashed one can't be. A restore leaves it there."""
+    moved, unseen = _identical(session, model_id, revision_ids, doomed)
+    moved = {old: new for old, new in moved.items() if old not in unseen}
+    if not moved:
+        return
+    stuck = PrintQueueEntry.state.in_((QueueState.FAILED, QueueState.SKIPPED))
+    for column, only in (
+        (PrintBatch.file_id, PrintBatch.status.in_(("draft", "dispatching"))),
+        (ProjectItem.file_id, true()),
+        (PrintQueueEntry.file_id, stuck),
+        (PrintQueueEntry.sliced_file_id, stuck),
+    ):
+        _repoint(session, column, moved, only)
+
+
+def _repoint(session: Session, column, moved: dict[int, int], *only) -> None:
+    session.execute(
+        sa_update(column.class_)
+        .where(column.in_(list(moved)), *only)
+        .values({column.key: case(moved, value=column)})
+        .execution_options(synchronize_session=False)
+    )
+
+
+def _move_references(
+    session: Session, model_id: int, revision_ids: Sequence[int], doomed: list[File]
+) -> None:
+    moved, _ = _identical(session, model_id, revision_ids, doomed)
     # A batch's finished prints are its record: they stay, without the file.
     session.execute(
         sa_update(PrintQueueEntry)
@@ -440,9 +496,4 @@ def _move_references(
     if not moved:
         return
     for column in _FILE_REFS:
-        session.execute(
-            sa_update(column.class_)
-            .where(column.in_(list(moved)))
-            .values({column.key: case(moved, value=column)})
-            .execution_options(synchronize_session=False)
-        )
+        _repoint(session, column, moved)

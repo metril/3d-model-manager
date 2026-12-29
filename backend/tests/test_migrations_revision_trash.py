@@ -25,3 +25,33 @@ async def test_up_and_down_with_rows(scratch_db) -> None:
         assert await conn.fetchval("select count(*) from revisions") == 1
     finally:
         await conn.close()
+
+
+async def test_down_drops_only_the_finished_rows_that_clash(scratch_db) -> None:
+    sa_url, dsn = scratch_db
+    conn = await asyncpg.connect(dsn)
+    try:
+        await _run_alembic(sa_url, command.upgrade, _REV)
+        rows = {}
+        for slug, states in (
+            ("waits", ("done", "waiting", "done")),
+            ("twice", ("done", "done")),
+            ("once", ("done",)),
+        ):
+            model = await conn.fetchval(
+                "insert into models (slug, name) values ($1, $1) returning id", slug
+            )
+            rows[slug] = [
+                await conn.fetchval(
+                    "insert into print_queue (model_id, position, state) values ($1, 1, $2) "
+                    "returning id",
+                    model,
+                    state,
+                )
+                for state in states
+            ]
+        await _run_alembic(sa_url, command.downgrade, _PREV)
+        kept = [r["id"] for r in await conn.fetch("select id from print_queue order by id")]
+        assert kept == [rows["waits"][1], rows["twice"][1], rows["once"][0]]
+    finally:
+        await conn.close()

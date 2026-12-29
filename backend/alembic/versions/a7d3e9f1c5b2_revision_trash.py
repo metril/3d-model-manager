@@ -1,6 +1,7 @@
 """revisions can be in the trash
 
-Downgrading drops finished batch prints whose file was purged.
+Downgrading drops those finished prints without a file that the old one-bare-row
+per model index has no room for.
 
 Revision ID: a7d3e9f1c5b2
 Revises: c5b9e2d7a4f1
@@ -49,7 +50,16 @@ def _bare_index(where: str) -> None:
 
 def downgrade() -> None:
     op.execute(
-        "DELETE FROM print_queue WHERE state = 'done' AND file_id IS NULL AND batch_id IS NOT NULL"
+        """
+        DELETE FROM print_queue WHERE state = 'done' AND id IN (
+            SELECT id FROM (
+                SELECT id, row_number() OVER (
+                    PARTITION BY model_id ORDER BY state <> 'done' DESC, id DESC
+                ) AS n
+                FROM print_queue WHERE file_id IS NULL AND model_id IS NOT NULL
+            ) bare WHERE n > 1
+        )
+        """
     )
     _bare_index("file_id IS NULL")
     op.drop_index("ix_revisions_deleted_at", "revisions")

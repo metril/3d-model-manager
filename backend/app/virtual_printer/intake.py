@@ -22,7 +22,7 @@ from app.models.enums import BlobFormat, QueueState, ReviewState, VirtualPrinter
 from app.models.library import Blob, File, Model, PrintQueueEntry, Revision
 from app.services import billing, events, file_parts, slicer_intake, spool_inventory
 from app.services.app_config import get_app_config_sync
-from app.services.library import get_live_file_sync, hold_live_file_sync
+from app.services.library import hold_live_file_sync
 from app.services.print_plan import estimate_item_sync
 from app.services.printer_state import read_state_sync
 from app.services.queue_position import append_position_sync
@@ -281,9 +281,9 @@ def _ingest(
 def _enqueue(
     s, settings: Settings, cfg: VpConfig, model_id: int, file_id: int, options: dict[str, Any]
 ) -> int | None:
-    # get_live_file_sync: a file whose model is in the trash is never queued
-    # (the model can be trashed between attach and enqueue); library-only.
-    file = get_live_file_sync(s, file_id)
+    # A file in the trash is never queued (it can be trashed between attach and
+    # enqueue): library-only. Held before any row changes, as trash locks them.
+    file = hold_live_file_sync(s, file_id)
     blob = s.get(Blob, file.blob_hash) if file else None
     if blob is None or blob.format != BlobFormat.GCODE_3MF:
         return None  # not a sliced file: library only, nothing printable to queue
@@ -299,8 +299,6 @@ def _enqueue(
     mapping, slots = (
         orca_mapping(settings, cfg.target_printer_id, options) if cfg.internal else (None, None)
     )
-    if hold_live_file_sync(s, file_id) is None:  # not trashed since it was read
-        return None
     position = append_position_sync(s)
     entry = PrintQueueEntry(
         model_id=model_id,
