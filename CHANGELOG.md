@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.55.0](https://github.com/metril/3d-model-manager/compare/v0.54.0...v0.55.0) (2027-01-02)
+
+
+### Features
+
+* plate side list in the viewer, and dock panels that keep their size ([#531](https://github.com/metril/3d-model-manager/issues/531)) ([f36dfe0](https://github.com/metril/3d-model-manager/commit/f36dfe0e985be596d4644e30e6fae16562d5152d))
+
 ## [0.54.0](https://github.com/metril/3d-model-manager/compare/v0.53.0...v0.54.0) (2026-12-29)
 
 
