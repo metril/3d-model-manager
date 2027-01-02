@@ -65,6 +65,7 @@ import {
 import * as THREE from "three";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useOnRelocate } from "@/lib/windowRelocate";
+import { createHostResizeObserver } from "@/components/viewer/hostResizeObserver";
 import { useContextRecovery } from "@/components/viewer/contextRecovery";
 import { createInvalidateInstaller, createRafScheduler } from "@/components/viewer/rafDriver";
 import { AssemblyScene } from "@/components/viewer/assembly/AssemblyScene";
@@ -1057,6 +1058,9 @@ export default function ModelViewer({
   // Caught by `ViewerStage`'s error boundary ("preview failed").
   if (failed) throw new Error("WebGL context lost");
 
+  const [hostResize] = useState(createHostResizeObserver);
+  useOnRelocate(hostResize.relocate);
+
   return (
     // `antialias: false` -- the scene now renders offscreen into the
     // postprocessing composer's target (see `ViewerEffects` below), where
@@ -1074,6 +1078,7 @@ export default function ModelViewer({
       dpr={[1, 2]}
       gl={{ antialias: false, localClippingEnabled: true }}
       className="h-full w-full"
+      resize={{ polyfill: hostResize.Observer }}
     >
       {/* FIRST child: swaps `invalidate` in its layout effect, which runs
           before any passive effect below (OrbitControls' connect effect has

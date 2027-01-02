@@ -3,7 +3,7 @@ import type { DockviewApi, SerializedDockview } from "dockview-react";
 import { stripPopouts } from "@/components/model-detail/dock/layoutStore";
 import { PANEL_IDS, isPanelId, type PanelId } from "./panelMeta";
 
-export const LAYOUT_KEY = "tdmm.printDashLayout.v1";
+export const LAYOUT_KEY = "tdmm.printDashLayout.v2";
 /** "1" = the customisable dock replaces the classic page. */
 export const MODE_KEY = "tdmm.printDashDock.v1";
 export const LAYOUT_VERSION = 1;

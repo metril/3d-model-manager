@@ -2234,6 +2234,7 @@
     "profileOption": "{{title}} · {{plates}}",
     "showProfile": "Show this profile in the viewer",
     "plateN": "Plate {{index}}",
+    "plateRow": "{{index}}. {{name}}",
     "plateGroup": "Plate",
     "colourChangeTo": "Colour change at {{z}} mm → {{colour}}",
     "zMmTo": "{{z}} mm →",

@@ -7,6 +7,7 @@ import { syncThemeInto } from "@/components/model-detail/dock/popoutTheme";
 import { LockableTab } from "@/components/dock/lockGating";
 import { tabMenuItems, useDockLock } from "@/components/dock/lockGatingHooks";
 import { LayoutEditBanner } from "@/components/dock/LayoutEditBanner";
+import { trackDockedLayout } from "@/components/dock/dockedLayout";
 import { RelocateContext, createRelocateEmitter } from "@/lib/windowRelocate";
 import { recoverLostPopouts } from "@/lib/popoutRecovery";
 import { addPanelAtDefault, buildDefaultLayout } from "./defaultLayout";
@@ -94,7 +95,12 @@ export function PrintDock({ onApi }: { onApi?: (api: DockviewApi | null) => void
       langOff.current = () => i18n.off("languageChanged", onLang);
       if (!restored) buildDefaultLayout(api);
 
-      api.onDidLayoutChange(() => saveLayout(api.toJSON()));
+      trackDockedLayout(api, {
+        save: saveLayout,
+        rebuild: () => buildDefaultLayout(api),
+        gap: DOCK_THEME.gap,
+        mounted: () => !unmounted.current,
+      });
       recoverLostPopouts(api, () => !unmounted.current);
       api.onDidAddPopoutGroup((popout) => {
         themeSyncs.current.get(popout.id)?.();

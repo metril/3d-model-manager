@@ -38,6 +38,10 @@ afterEach(() => {
 });
 
 describe("print dashboard layoutStore", () => {
+  it("uses a fresh key, so layouts saved with bad sizes are dropped", () => {
+    expect(LAYOUT_KEY).toMatch(/v2$/);
+  });
+
   it("round-trips a layout and reports registry panels unseen at save time", () => {
     writeLayout(layout());
     expect(loadLayout()?.layout.panels).toEqual(layout().panels);

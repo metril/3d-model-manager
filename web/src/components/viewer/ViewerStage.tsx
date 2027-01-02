@@ -4,11 +4,13 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { LoaderCircleIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -18,6 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useStageFullscreen } from "@/components/viewer/useStageFullscreen";
 import { PortalContainerContext, resolveOverlayContainer, usePortalContainer } from "@/lib/portalContainer";
+import { useRelocateCount } from "@/lib/windowRelocate";
 import { cn } from "@/lib/utils";
 import type { BackgroundPreset } from "@/components/viewer/background";
 import type { ExplodeMode } from "@/components/viewer/explode";
@@ -36,13 +39,13 @@ import { ViewerMorePanel } from "@/components/viewer/ViewerMorePanel";
 import { ViewerTopOverlay } from "@/components/viewer/ViewerTopOverlay";
 import type { ViewerPart } from "@/components/viewer/viewable";
 import { openPrint } from "@/components/print/printDialogStore";
-import { PlateSelector } from "@/components/viewer/PlateSelector";
+import { PlateRail } from "@/components/viewer/PlateRail";
 import { AssemblyControls } from "@/components/viewer/assembly/AssemblyControls";
 import { AssemblyPartsTree } from "@/components/viewer/assembly/AssemblyPartsTree";
 import { PlaybackBar } from "@/components/viewer/guide/PlaybackBar";
 import type { AssemblySceneModel, AssemblyViewState } from "@/components/viewer/assembly/useAssemblyView";
 import type { FileOut, PlateOut } from "@/api/types";
-import { handlePlateKey, type PlateLayout, type ViewerPlateFile } from "@/components/viewer/plates";
+import { handlePlateKey, hasPlateChoice, type PlateLayout, type ViewerPlateFile } from "@/components/viewer/plates";
 
 // three.js/@react-three/fiber/drei are heavy (Global Constraints "BUNDLE
 // RULE") — load them only once a GLB actually needs rendering, so the main
@@ -141,6 +144,32 @@ class ViewerErrorBoundary extends Component<ViewerErrorBoundaryProps, ViewerErro
     }
     return this.props.children;
   }
+}
+
+/** Too narrow for the plate side list. */
+const NARROW_STAGE_PX = 640;
+
+/** Measures the stage itself, not the window: it may live in a small dock panel
+ * or a pop-out. The stage's width doesn't depend on the list, so this can't loop. */
+function useNarrowStage(stageRef: RefObject<HTMLElement | null>): boolean {
+  const [narrow, setNarrow] = useState(false);
+  // Re-observe from the new window when the dock moves the stage.
+  const moves = useRelocateCount();
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    // A hidden panel measures 0: keep what it was.
+    const measure = () => {
+      if (stage.offsetWidth > 0) setNarrow(stage.offsetWidth < NARROW_STAGE_PX);
+    };
+    measure();
+    const Observer = stage.ownerDocument.defaultView?.ResizeObserver;
+    if (!Observer) return;
+    const observer = new Observer(measure);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [stageRef, moves]);
+  return narrow;
 }
 
 /** The combined multi-part canvas, guarded by its own error boundary. Reused
@@ -638,6 +667,7 @@ export function ViewerStage({
   // other viewer controls. Bound only while this component is mounted.
   const stageRef = useRef<HTMLDivElement | null>(null);
   const { isFullscreen, toggleFullscreen } = useStageFullscreen(stageRef, active);
+  const narrowStage = useNarrowStage(stageRef) || compact;
 
   // Risk resolution 2: the More popover/sheet portals INTO the stage element
   // (not `document.body`) so it still renders while `stageRef.current` is
@@ -657,157 +687,166 @@ export function ViewerStage({
   const outerContainer = usePortalContainer();
   const overlayContainer = resolveOverlayContainer(isFullscreen, portalContainer, outerContainer) ?? null;
 
+  const plateRail = plateInfo ? (
+    <PlateRail
+      {...plateInfo}
+      narrow={narrowStage}
+      onPrint={
+        canPrint
+          ? (plate) => {
+              const file = plateInfo.files?.find((f) => f.blobHash === plateInfo.blobHash);
+              if (file) openPrint({ fileId: file.fileId, plate, allPlates: plate == null });
+            }
+          : undefined
+      }
+    />
+  ) : null;
+  // The side list is only worth its column when some profile has plates to choose.
+  const railOver = plateInfo !== null && (narrowStage || !hasPlateChoice(plateInfo));
+
   return (
     <TooltipProvider>
       <PortalContainerContext.Provider value={overlayContainer ?? undefined}>
       <div
         ref={stageRef}
         className={cn(
-          "relative overflow-hidden rounded-lg border border-border bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+          "relative flex overflow-hidden rounded-lg border border-border bg-card outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
           variant === "inline" ? "h-[450px]" : "min-h-0 flex-1",
           isFullscreen && "h-screen",
         )}
         tabIndex={0}
         onKeyDown={handleCanvasKeyDown}
       >
-        <MeshCanvas
-          parts={stageParts}
-          assembly={assembly?.scene}
-          background={background}
-          lighting={lighting}
-          tools={tools}
-          plateSize={plateSize}
-          // The beds belong to the print project, not to an assembly.
-          layout={assembly ? null : layout}
-          onStats={onStats}
-          fitSignal={fitSignal}
-          apiRef={viewerApiRef}
-          onPartLoaded={handlePartLoaded}
-          onExplodeModeChange={setExplodeMode}
-          onCameraPresetClear={() => onToolsChange({ cameraPreset: null })}
-          hasCoverThumbnail={Boolean(coverUrl) && stageParts.length > 0}
-          onError={handleLoadError}
-          viewCube={!compact}
-        />
-        {assemblyFailed && (
-          <div role="alert" className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/50 text-sm text-muted-foreground">
-            {t("viewer.assembly.loadFailed")}
-          </div>
-        )}
-        {coverUrl && stageParts.length > 0 && thumbnailMounted && (
-          <img
-            src={coverUrl}
-            alt=""
-            aria-hidden="true"
-            data-testid="viewer-thumbnail"
-            className={cn(
-              "pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-[250ms] motion-reduce:transition-none",
-              modelReady ? "opacity-0" : "opacity-100",
-            )}
+        {!railOver && plateRail}
+        {/* Everything drawn over the model centres in what the list leaves. */}
+        <div className="relative min-h-0 min-w-0 flex-1">
+          <MeshCanvas
+            parts={stageParts}
+            assembly={assembly?.scene}
+            background={background}
+            lighting={lighting}
+            tools={tools}
+            plateSize={plateSize}
+            // The beds belong to the print project, not to an assembly.
+            layout={assembly ? null : layout}
+            onStats={onStats}
+            fitSignal={fitSignal}
+            apiRef={viewerApiRef}
+            onPartLoaded={handlePartLoaded}
+            onExplodeModeChange={setExplodeMode}
+            onCameraPresetClear={() => onToolsChange({ cameraPreset: null })}
+            hasCoverThumbnail={Boolean(coverUrl) && stageParts.length > 0}
+            onError={handleLoadError}
+            viewCube={!compact}
           />
-        )}
-        {swapping && modelReady && (
-          <div
-            role="status"
-            aria-label={t("viewer.loadingPlate")}
-            data-testid="viewer-swap-indicator"
-            className="pointer-events-none absolute top-2 right-2 rounded-full bg-background/70 p-1.5 backdrop-blur-sm"
-          >
-            <LoaderCircleIcon className="size-4 animate-spin text-muted-foreground" />
-          </div>
-        )}
-        {coverUrl && stageParts.length > 0 && !modelReady && (
-          <div
-            data-testid="viewer-loading-indicator"
-            className="pointer-events-none absolute top-2 right-2 rounded-full bg-background/70 p-1.5 backdrop-blur-sm"
-          >
-            <LoaderCircleIcon className="size-4 animate-spin text-muted-foreground" />
-          </div>
-        )}
+          {assemblyFailed && (
+            <div role="alert" className="pointer-events-none absolute inset-0 flex items-center justify-center bg-background/50 text-sm text-muted-foreground">
+              {t("viewer.assembly.loadFailed")}
+            </div>
+          )}
+          {coverUrl && stageParts.length > 0 && thumbnailMounted && (
+            <img
+              src={coverUrl}
+              alt=""
+              aria-hidden="true"
+              data-testid="viewer-thumbnail"
+              className={cn(
+                "pointer-events-none absolute inset-0 h-full w-full object-cover transition-opacity duration-[250ms] motion-reduce:transition-none",
+                modelReady ? "opacity-0" : "opacity-100",
+              )}
+            />
+          )}
+          {swapping && modelReady && (
+            <div
+              role="status"
+              aria-label={t("viewer.loadingPlate")}
+              data-testid="viewer-swap-indicator"
+              className="pointer-events-none absolute top-2 right-2 rounded-full bg-background/70 p-1.5 backdrop-blur-sm"
+            >
+              <LoaderCircleIcon className="size-4 animate-spin text-muted-foreground" />
+            </div>
+          )}
+          {coverUrl && stageParts.length > 0 && !modelReady && (
+            <div
+              data-testid="viewer-loading-indicator"
+              className="pointer-events-none absolute top-2 right-2 rounded-full bg-background/70 p-1.5 backdrop-blur-sm"
+            >
+              <LoaderCircleIcon className="size-4 animate-spin text-muted-foreground" />
+            </div>
+          )}
 
-        {/* Overlays: root is `pointer-events-none`, each interactive island
-            opts back in with `pointer-events-auto` (risk resolution 3) so
-            orbit drags reach the canvas everywhere the dock/overlay don't
-            cover. */}
-        <ViewerTopOverlay
-          stats={stats}
-          files={profileActive || assembly ? [] : files}
-          partsPanel={assembly ? <AssemblyPartsTree state={assembly} /> : undefined}
-          checkedIds={checkedIds}
-          onToggleFile={onToggleFile}
-          onSetAllChecked={onSetAllChecked}
-          colors={colors}
-          onSetPartColor={onSetPartColor}
-          onClearPartColor={onClearPartColor}
-          autoRotate={tools.autoRotate}
-          onToggleAutoRotate={handleAutoRotateToggle}
-          onCaptureCover={onCaptureCover}
-          capturingCover={capturingCover}
-          canCaptureCover={canCaptureCover}
-          isFullscreen={isFullscreen}
-          onToggleFullscreen={toggleFullscreen}
-          container={overlayContainer}
-        />
-        {assembly && (
-          <div className="pointer-events-none absolute inset-x-0 top-11 flex justify-center px-2">
-            {/* The guide places the parts itself: the view controls would be dead. */}
-            {assembly.scene.guide && assembly.scene.playback ? (
-              !externalPlayback && <PlaybackBar playback={assembly.scene.playback} actions={assembly.scene.guide.actions} />
-            ) : (
-              <AssemblyControls state={assembly} />
-            )}
-          </div>
-        )}
-        {plateInfo ? (
-          <div className="pointer-events-none absolute inset-x-0 top-11 flex justify-center">
-            <PlateSelector
-              {...plateInfo}
-              onPrint={
-                canPrint
-                  ? (plate) => {
-                      const file = plateInfo.files?.find((f) => f.blobHash === plateInfo.blobHash);
-                      if (file) openPrint({ fileId: file.fileId, plate, allPlates: plate == null });
-                    }
-                  : undefined
+          {/* Overlays: root is `pointer-events-none`, each interactive island
+              opts back in with `pointer-events-auto` (risk resolution 3) so
+              orbit drags reach the canvas everywhere the dock/overlay don't
+              cover. */}
+          <ViewerTopOverlay
+            stats={stats}
+            files={profileActive || assembly ? [] : files}
+            partsPanel={assembly ? <AssemblyPartsTree state={assembly} /> : undefined}
+            checkedIds={checkedIds}
+            onToggleFile={onToggleFile}
+            onSetAllChecked={onSetAllChecked}
+            colors={colors}
+            onSetPartColor={onSetPartColor}
+            onClearPartColor={onClearPartColor}
+            autoRotate={tools.autoRotate}
+            onToggleAutoRotate={handleAutoRotateToggle}
+            onCaptureCover={onCaptureCover}
+            capturingCover={capturingCover}
+            canCaptureCover={canCaptureCover}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={toggleFullscreen}
+            container={overlayContainer}
+          />
+          {assembly && (
+            <div className="pointer-events-none absolute inset-x-0 top-11 flex justify-center px-2">
+              {/* The guide places the parts itself: the view controls would be dead. */}
+              {assembly.scene.guide && assembly.scene.playback ? (
+                !externalPlayback && <PlaybackBar playback={assembly.scene.playback} actions={assembly.scene.guide.actions} />
+              ) : (
+                <AssemblyControls state={assembly} />
+              )}
+            </div>
+          )}
+          {railOver && plateRail ? (
+            <div className="pointer-events-none absolute inset-x-0 top-11">{plateRail}</div>
+          ) : null}
+          <div className={cn("pointer-events-none absolute inset-x-0 bottom-3 flex px-2", compact ? "justify-end" : "justify-center")}>
+            <ViewerDock
+              compact={compact}
+              tools={tools}
+              onToolsChange={onToolsChange}
+              checkedList={checkedList}
+              showColors={!assembly}
+              onQuickColor={handleQuickColor}
+              morePanel={
+                <ViewerMorePanel
+                  // The phone dock has only this button.
+                  showEdges={compact}
+                  preset={preset}
+                  custom={custom}
+                  onPresetChange={onPresetChange}
+                  onCustomChange={onCustomChange}
+                  lightingPreset={lightingPreset}
+                  onLightingChange={onLightingChange}
+                  tools={tools}
+                  onToolsChange={onToolsChange}
+                  explodeMode={explodeMode}
+                  onFit={onFit}
+                  onScreenshot={handleScreenshot}
+                  hasColors={!assembly && hasColors}
+                  onResetColors={onResetColors}
+                  printerId={assembly ? undefined : printerId}
+                  checkedList={assembly ? [] : checkedList}
+                  wholeScene={assembly !== null}
+                  onApplyAmsColors={onApplyAmsColors}
+                  onOpenWindow={assembly ? () => onOpenWindow([], assembly.windowParams()) : onOpenWindow}
+                  showWindowButtons={showWindowButtons}
+                  container={overlayContainer}
+                />
               }
             />
           </div>
-        ) : null}
-        <div className={cn("pointer-events-none absolute inset-x-0 bottom-3 flex px-2", compact ? "justify-end" : "justify-center")}>
-          <ViewerDock
-            compact={compact}
-            tools={tools}
-            onToolsChange={onToolsChange}
-            checkedList={checkedList}
-            showColors={!assembly}
-            onQuickColor={handleQuickColor}
-            morePanel={
-              <ViewerMorePanel
-                // The phone dock has only this button.
-                showEdges={compact}
-                preset={preset}
-                custom={custom}
-                onPresetChange={onPresetChange}
-                onCustomChange={onCustomChange}
-                lightingPreset={lightingPreset}
-                onLightingChange={onLightingChange}
-                tools={tools}
-                onToolsChange={onToolsChange}
-                explodeMode={explodeMode}
-                onFit={onFit}
-                onScreenshot={handleScreenshot}
-                hasColors={!assembly && hasColors}
-                onResetColors={onResetColors}
-                printerId={assembly ? undefined : printerId}
-                checkedList={assembly ? [] : checkedList}
-                wholeScene={assembly !== null}
-                onApplyAmsColors={onApplyAmsColors}
-                onOpenWindow={assembly ? () => onOpenWindow([], assembly.windowParams()) : onOpenWindow}
-                showWindowButtons={showWindowButtons}
-                container={overlayContainer}
-              />
-            }
-          />
         </div>
       </div>
       </PortalContainerContext.Provider>
