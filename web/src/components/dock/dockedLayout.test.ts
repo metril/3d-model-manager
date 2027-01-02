@@ -52,14 +52,22 @@ function setup(mounted = () => true) {
       return active.focus ? { id: active.focus } : undefined;
     },
   };
+  const events: Record<"will" | "did", () => void> = { will: () => {}, did: () => {} };
+  Object.assign(api, {
+    onWillMutateLayout: (fn: () => void) => void (events.will = fn),
+    onDidMutateLayout: (fn: () => void) => void (events.did = fn),
+  });
   const save = vi.fn<(l: SerializedDockview) => void>();
-  trackDockedLayout(api as unknown as DockviewApi, { save, gap: 6, mounted });
+  const rebuild = vi.fn();
+  trackDockedLayout(api as unknown as DockviewApi, { save, rebuild, gap: 6, mounted });
   return {
     api: api as unknown as DockviewApi,
     fromJSON: api.fromJSON,
     element: api.element,
     active,
     saved: () => save.mock.lastCall![0],
+    rebuild,
+    events,
     change(next: SerializedDockview) {
       json = next;
       listener();
@@ -155,6 +163,52 @@ describe("trackDockedLayout", () => {
     vi.runAllTimers();
     expect(t.fromJSON).not.toHaveBeenCalled();
     expect(sizes(t.saved())).toEqual(sizes(withGaps(next, 6)));
+  });
+
+  const tabs = (first: string[], second: string[], popped: string[][] = []) =>
+    layout(
+      branch([leaf("1", first, 500, first.length ? {} : { visible: false }), leaf("2", second, 500)], 600),
+      popped.length ? popped.map((views) => ({ ref: "1", views })) : undefined,
+    );
+  const order = (l: SerializedDockview) =>
+    (l.grid.root.data as unknown as { data: { views: string[] } }[]).map((n) => n.data.views.join(""));
+
+  it.each([
+    ["a tab popped out alone goes back to its place", tabs(["a", "b", "c"], ["d"]), tabs(["b", "c"], ["d"], [["a"]]), tabs(["b", "c", "a"], ["d"]), ["abc", "d"]],
+    ["a reorder beside a popped tab is kept", tabs(["a", "b", "c"], ["d"]), tabs(["c", "b"], ["d"], [["a"]]), tabs(["c", "b", "a"], ["d"]), ["cba", "d"]],
+    ["a reorder while another group is out is kept", tabs(["a"], ["b", "c"]), tabs([], ["c", "b"], [["a"]]), tabs(["a"], ["c", "b"]), ["a", "cb"]],
+    ["a reorder inside a popped-out group is kept", tabs(["a", "b"], ["c"]), tabs([], ["c"], [["b", "a"]]), tabs(["b", "a"], ["c"]), ["ba", "c"]],
+  ])("%s", (_name, before, popped, returned, expected) => {
+    const t = setup();
+    t.change(before);
+    t.change(popped);
+    t.change(returned);
+    vi.runAllTimers();
+    expect(order(t.fromJSON.mock.calls[0][0])).toEqual(expected);
+    expect(order(t.saved())).toEqual(expected);
+  });
+
+  it("rebuilds the default layout when the restore throws", () => {
+    const t = setup();
+    t.fromJSON.mockImplementationOnce(() => {
+      throw new Error("bad layout");
+    });
+    t.change(out());
+    t.change(docked());
+    vi.runAllTimers();
+    expect(t.rebuild).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds the restore while another pop-out is still opening", () => {
+    const t = setup();
+    t.change(out());
+    t.events.will();
+    t.change(docked());
+    vi.runAllTimers();
+    expect(t.fromJSON).not.toHaveBeenCalled();
+    t.events.did();
+    vi.runAllTimers();
+    expect(t.fromJSON).toHaveBeenCalledTimes(1);
   });
 
   it("does not restore after unmount", () => {

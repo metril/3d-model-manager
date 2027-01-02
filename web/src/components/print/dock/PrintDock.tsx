@@ -95,7 +95,12 @@ export function PrintDock({ onApi }: { onApi?: (api: DockviewApi | null) => void
       langOff.current = () => i18n.off("languageChanged", onLang);
       if (!restored) buildDefaultLayout(api);
 
-      trackDockedLayout(api, { save: saveLayout, gap: DOCK_THEME.gap, mounted: () => !unmounted.current });
+      trackDockedLayout(api, {
+        save: saveLayout,
+        rebuild: () => buildDefaultLayout(api),
+        gap: DOCK_THEME.gap,
+        mounted: () => !unmounted.current,
+      });
       recoverLostPopouts(api, () => !unmounted.current);
       api.onDidAddPopoutGroup((popout) => {
         themeSyncs.current.get(popout.id)?.();

@@ -20,7 +20,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { useStageFullscreen } from "@/components/viewer/useStageFullscreen";
 import { PortalContainerContext, resolveOverlayContainer, usePortalContainer } from "@/lib/portalContainer";
-import { useOnRelocate } from "@/lib/windowRelocate";
+import { useRelocateCount } from "@/lib/windowRelocate";
 import { cn } from "@/lib/utils";
 import type { BackgroundPreset } from "@/components/viewer/background";
 import type { ExplodeMode } from "@/components/viewer/explode";
@@ -45,7 +45,7 @@ import { AssemblyPartsTree } from "@/components/viewer/assembly/AssemblyPartsTre
 import { PlaybackBar } from "@/components/viewer/guide/PlaybackBar";
 import type { AssemblySceneModel, AssemblyViewState } from "@/components/viewer/assembly/useAssemblyView";
 import type { FileOut, PlateOut } from "@/api/types";
-import { handlePlateKey, type PlateLayout, type ViewerPlateFile } from "@/components/viewer/plates";
+import { handlePlateKey, hasPlateChoice, type PlateLayout, type ViewerPlateFile } from "@/components/viewer/plates";
 
 // three.js/@react-three/fiber/drei are heavy (Global Constraints "BUNDLE
 // RULE") — load them only once a GLB actually needs rendering, so the main
@@ -154,8 +154,7 @@ const NARROW_STAGE_PX = 640;
 function useNarrowStage(stageRef: RefObject<HTMLElement | null>): boolean {
   const [narrow, setNarrow] = useState(false);
   // Re-observe from the new window when the dock moves the stage.
-  const [moves, setMoves] = useState(0);
-  useOnRelocate(useCallback(() => setMoves((n) => n + 1), []));
+  const moves = useRelocateCount();
   useLayoutEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
@@ -702,6 +701,8 @@ export function ViewerStage({
       }
     />
   ) : null;
+  // The side list is only worth its column when some profile has plates to choose.
+  const railOver = plateInfo !== null && (narrowStage || !hasPlateChoice(plateInfo));
 
   return (
     <TooltipProvider>
@@ -716,7 +717,7 @@ export function ViewerStage({
         tabIndex={0}
         onKeyDown={handleCanvasKeyDown}
       >
-        {!narrowStage && plateRail}
+        {!railOver && plateRail}
         {/* Everything drawn over the model centres in what the list leaves. */}
         <div className="relative min-h-0 min-w-0 flex-1">
           <MeshCanvas
@@ -807,7 +808,7 @@ export function ViewerStage({
               )}
             </div>
           )}
-          {narrowStage && plateRail ? (
+          {railOver && plateRail ? (
             <div className="pointer-events-none absolute inset-x-0 top-11">{plateRail}</div>
           ) : null}
           <div className={cn("pointer-events-none absolute inset-x-0 bottom-3 flex px-2", compact ? "justify-end" : "justify-center")}>

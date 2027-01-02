@@ -115,7 +115,12 @@ export function ModelDetailDock({ onApi }: { onApi?: (api: DockviewApi | null) =
       if (!restored) buildDefaultLayout(api, { hasSliced });
 
       // Disposed with the dockview api when the component unmounts.
-      trackDockedLayout(api, { save: saveLayout, gap: DOCK_THEME.gap, mounted: () => !unmounted.current });
+      trackDockedLayout(api, {
+        save: saveLayout,
+        rebuild: () => buildDefaultLayout(api, { hasSliced }),
+        gap: DOCK_THEME.gap,
+        mounted: () => !unmounted.current,
+      });
       recoverLostPopouts(api, () => !unmounted.current);
       api.onDidAddPopoutGroup((popout) => {
         themeSyncs.current.get(popout.id)?.();

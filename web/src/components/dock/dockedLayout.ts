@@ -38,6 +38,21 @@ function shape(layout: SerializedDockview): string {
 const isPoppedOut = (layout: SerializedDockview) =>
   !!layout.popoutGroups?.length || leaves(root(layout)).some((leaf) => leaf.visible === false);
 
+const tabsOf = (node: Node) => (node.data as Leaf).views ?? [];
+
+/** Panels popped out of a group on their own: dockview appends them at the end
+ * when they return, so their live position means nothing. A group popped out
+ * whole keeps its order. */
+function strays(live: SerializedDockview, docked: SerializedDockview): string[] {
+  const groups = leaves(root(docked)).map(tabsOf);
+  return (live.popoutGroups ?? []).flatMap((popout) => {
+    const { grid, data } = popout as unknown as { grid?: { root: Node }; data?: Leaf };
+    const views = grid ? leaves(grid.root).flatMap(tabsOf) : (data?.views ?? []);
+    const whole = groups.filter((tabs) => tabs.every((id) => views.includes(id))).flat();
+    return views.filter((id) => !whole.includes(id));
+  });
+}
+
 const forgetters = new WeakMap<DockviewApi, () => void>();
 
 /** For a reset: the layout about to be built replaces the remembered one. */
@@ -60,10 +75,18 @@ function keepingView(api: DockviewApi, change: () => void) {
 
 export function trackDockedLayout(
   api: DockviewApi,
-  { save, gap, mounted }: { save: (layout: SerializedDockview) => void; gap: number; mounted: () => boolean },
+  {
+    save,
+    rebuild,
+    gap,
+    mounted,
+  }: { save: (layout: SerializedDockview) => void; rebuild: () => void; gap: number; mounted: () => boolean },
 ): void {
   let docked: SerializedDockview | undefined;
   let out = false;
+  // An addPopoutGroup still waiting for its window (button or tab menu).
+  let busy = false;
+  const moved = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const read = () => withGaps(api.toJSON(), gap);
@@ -73,46 +96,71 @@ export function trackDockedLayout(
   };
   /** The remembered layout with the live tabs, if it still describes the dock. */
   const restorable = (live: SerializedDockview): SerializedDockview | undefined => {
-    if (!docked || shape(stripPopouts(live)) !== shape(docked)) return;
+    const stripped = stripPopouts(live);
+    if (!docked || shape(stripped) !== shape(docked)) return;
+    const liveTabs = leaves(root(stripped)).map(tabsOf);
+    const stayed = (tabs: string[]) => tabs.filter((id) => !moved.has(id)).join();
     const next: SerializedDockview = JSON.parse(JSON.stringify(docked));
     next.panels = live.panels;
     const active = new Set(api.groups.map((group) => group.activePanel?.id));
     for (const leaf of leaves(root(next))) {
       const data = leaf.data as Leaf;
+      const now = liveTabs.find((tabs) => tabs.includes(data.views?.[0] ?? ""));
+      // Take the live order only if the user reordered the tabs that stayed.
+      if (now && stayed(now) !== stayed(tabsOf(leaf))) data.views = now;
       data.activeView = data.views?.find((id) => active.has(id)) ?? data.activeView;
       if (api.activePanel && data.views?.includes(api.activePanel.id)) next.activeGroup = data.id;
     }
     return next;
   };
   const restore = () => {
-    if (!mounted()) return;
+    if (!mounted() || busy) return;
     const live = read();
     if (isPoppedOut(live)) return;
-    out = false;
     const next = restorable(live);
+    out = false;
+    moved.clear();
     if (!next) return remember(live);
+    try {
+      keepingView(api, () => api.fromJSON(next, { reuseExistingPanels: true }));
+    } catch (error) {
+      // dockview has cleared the dock by now: don't leave a blank page.
+      console.error(error);
+      return rebuild();
+    }
     remember(next);
-    keepingView(api, () => api.fromJSON(next, { reuseExistingPanels: true }));
+  };
+  const schedule = () => {
+    // A task, so the lost pop-out recovery (a microtask) has finished.
+    clearTimeout(timer);
+    timer = setTimeout(restore);
   };
 
   forgetters.set(api, () => {
     clearTimeout(timer);
     docked = undefined;
     out = false;
+    moved.clear();
   });
   const first = read();
   if (!isPoppedOut(first)) docked = first;
+
+  api.onWillMutateLayout(() => {
+    busy = true;
+  });
+  api.onDidMutateLayout(() => {
+    busy = false;
+    if (out) schedule();
+  });
 
   api.onDidLayoutChange(() => {
     const live = read();
     if (isPoppedOut(live)) {
       clearTimeout(timer);
       out = true;
+      if (docked) for (const id of strays(live, docked)) moved.add(id);
       save(restorable(live) ?? live);
-    } else if (out) {
-      // A task, so the lost pop-out recovery (a microtask) has finished.
-      clearTimeout(timer);
-      timer = setTimeout(restore);
-    } else remember(live);
+    } else if (out) schedule();
+    else remember(live);
   });
 }

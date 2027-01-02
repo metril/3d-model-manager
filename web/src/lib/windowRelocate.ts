@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 /** Tiny emitter announcing "a hosted surface may have moved to another
  * browser window" (dock pop-out / re-dock). Surfaces that schedule work on a
@@ -24,6 +24,13 @@ export const RelocateContext = createContext<RelocateEmitter | null>(null);
 
 export function useRelocateEmitter(): RelocateEmitter | null {
   return useContext(RelocateContext);
+}
+
+/** Counts the moves, for effects that must run again in the new window. */
+export function useRelocateCount(): number {
+  const [moves, setMoves] = useState(0);
+  useOnRelocate(() => setMoves((n) => n + 1));
+  return moves;
 }
 
 /** Calls `callback` whenever the surrounding dock moves a panel between windows. */

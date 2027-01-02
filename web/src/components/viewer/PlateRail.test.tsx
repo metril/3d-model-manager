@@ -83,25 +83,41 @@ describe("PlateRail profiles", () => {
     expect(onFileChange).toHaveBeenCalledWith("*");
   });
 
-  it("shows no rows for a 1-plate profile, rows for a 2-plate one", () => {
-    const { rerender } = render(<PlateRail blobHash="a" plates={profiles[0].plates} value={null} onChange={() => {}} files={profiles} onFileChange={() => {}} />);
-    expect(screen.queryByRole("radio")).toBeNull();
-    rerender(<PlateRail blobHash="d" plates={profiles[3].plates} value={null} onChange={() => {}} files={profiles} onFileChange={() => {}} />);
+  it("shows a single plate as one selected row when another profile has more, and keeps Print plate 1", () => {
+    const onPrint = vi.fn();
+    const onChange = vi.fn();
+    const { rerender } = render(<PlateRail blobHash="a" plates={profiles[0].plates} value={null} onChange={onChange} files={profiles} onFileChange={() => {}} onPrint={onPrint} />);
+    const row = screen.getByRole("radio");
+    expect(row).toHaveAttribute("aria-checked", "true");
+    expect(row).toHaveTextContent("1. P1");
+    fireEvent.click(row);
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Print plate 1" }));
+    expect(onPrint).toHaveBeenCalledWith(1);
+    rerender(<PlateRail blobHash="d" plates={profiles[3].plates} value={null} onChange={onChange} files={profiles} onFileChange={() => {}} />);
     expect(screen.getAllByRole("radio")).toHaveLength(3);
-    expect(screen.getByRole("combobox")).toHaveTextContent("15% infill · 2 plates");
-    expect(screen.getByRole("combobox").parentElement?.textContent).not.toMatch(/·\s*$/);
+  });
+
+  it("is a dropdown and Print in one row when every profile has a single plate", () => {
+    const singles = profiles.slice(0, 2);
+    render(<PlateRail blobHash="a" plates={singles[0].plates} value={null} onChange={() => {}} files={singles} onFileChange={() => {}} onPrint={() => {}} />);
+    expect(screen.queryByTestId("plate-rail")).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.getByRole("combobox", { name: /Print profile/ })).toHaveTextContent("100% infill · 1 plate");
+    expect(screen.getByText("· 1 plate")).not.toHaveClass("sr-only");
+    expect(screen.getByRole("button", { name: "Print plate 1" })).toBeInTheDocument();
   });
 });
 
 describe("PlateRail trigger + pause marker", () => {
-  it("keeps the plate-count suffix as its own non-shrinking span and exposes the full label", () => {
-    const files = [{ fileId: 1, blobHash: "a", label: "A very long profile title 15% infill no AM", plates: [plate(1), plate(2)] }];
+  it("shows only the profile name beside the list, keeping the count in the title and accessible name", () => {
+    const label = "A very long profile title 15% infill no AM";
+    const files = [{ fileId: 1, blobHash: "a", label, plates: [plate(1), plate(2)] }];
     render(<PlateRail blobHash="a" plates={files[0].plates} value={null} onChange={() => {}} files={files} onFileChange={() => {}} />);
-    const trigger = screen.getByRole("combobox", { name: /Print profile/ });
-    expect(trigger).toHaveAttribute("title", "A very long profile title 15% infill no AM · 2 plates");
-    const suffix = screen.getByText("· 2 plates");
-    expect(suffix).toHaveClass("shrink-0", "whitespace-nowrap");
-    expect(screen.getByText("A very long profile title 15% infill no AM")).toHaveClass("truncate");
+    const trigger = screen.getByRole("combobox", { name: /Print profile .* 2 plates/ });
+    expect(trigger).toHaveAttribute("title", `${label} · 2 plates`);
+    expect(screen.getByText("· 2 plates")).toHaveClass("sr-only");
+    expect(screen.getByText(label)).toHaveClass("truncate");
   });
 
   it("marks plates that pause", () => {

@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { PlateSwatches } from "@/components/viewer/PlateFilaments";
 import {
   ALL_FILES,
+  hasPlateChoice,
   plateLabel,
   plateThumbUrl,
   plateTitle,
@@ -19,6 +20,7 @@ import {
 } from "@/components/viewer/plates";
 import { useRovingRadioGroup } from "@/components/viewer/useRovingRadioGroup";
 import { humanizeDuration } from "@/lib/format";
+import { useRelocateCount } from "@/lib/windowRelocate";
 import { cn } from "@/lib/utils";
 import type { PlateOut } from "@/api/types";
 
@@ -69,7 +71,7 @@ const rowClass = (on: boolean) =>
 
 const thumbClass = "grid size-9 shrink-0 place-items-center rounded-md bg-muted object-cover text-muted-foreground";
 
-/** "All plates" and one row per plate, scrolling. */
+/** "All plates" and one row per plate (just the row for a single plate), scrolling. */
 function PlateList({
   blobHash,
   plates,
@@ -88,11 +90,18 @@ function PlateList({
 }) {
   const { t } = useTranslation();
   const rowName = useRowName();
-  const options = useMemo(() => ["all", ...plates.map((p) => String(p.index))], [plates]);
-  const { itemProps } = useRovingRadioGroup(options, value == null ? "all" : String(value), (o) => onChange(o === "all" ? null : Number(o)));
+  // One plate is always the selected one: there is nothing to change.
+  const only = plates.length === 1 ? plates[0].index : null;
+  const selected = only ?? value;
+  const options = useMemo(() => [...(only == null ? ["all"] : []), ...plates.map((p) => String(p.index))], [only, plates]);
+  const { itemProps } = useRovingRadioGroup(options, selected == null ? "all" : String(selected), (o) => {
+    if (only == null) onChange(o === "all" ? null : Number(o));
+  });
   const ref = useRef<HTMLDivElement | null>(null);
   // Keeps the selected row in view by moving this list's own scroll only:
-  // `scrollIntoView` would move the page too.
+  // `scrollIntoView` would move the page too. Moving the dock panel to another
+  // window resets the scroll and needs that window's observer, hence `moves`.
+  const moves = useRelocateCount();
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
@@ -109,7 +118,7 @@ function PlateList({
     const observer = new Observer(reveal);
     observer.observe(box);
     return () => observer.disconnect();
-  }, [value, plates]);
+  }, [selected, plates, moves]);
   const props = (option: string) => {
     const item = itemProps(option);
     return {
@@ -131,15 +140,17 @@ function PlateList({
       // The scrollbar is hidden so that rows keep the card's full width.
       className={cn("relative flex min-h-0 flex-col gap-1 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden", className)}
     >
-      <button type="button" {...props("all")} className={rowClass(value == null)}>
-        <span className={thumbClass}>
-          <LayoutGridIcon aria-hidden className="size-4" />
-        </span>
-        <span className="flex min-w-0 flex-col">
-          <span className="truncate leading-5">{t("profiles.allPlates")}</span>
-          <span className="truncate text-xs leading-4 text-muted-foreground">{t("profiles.plateCount", { count: plates.length })}</span>
-        </span>
-      </button>
+      {only == null ? (
+        <button type="button" {...props("all")} className={rowClass(selected == null)}>
+          <span className={thumbClass}>
+            <LayoutGridIcon aria-hidden className="size-4" />
+          </span>
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate leading-5">{t("profiles.allPlates")}</span>
+            <span className="truncate text-xs leading-4 text-muted-foreground">{t("profiles.plateCount", { count: plates.length })}</span>
+          </span>
+        </button>
+      ) : null}
       {plates.map((p) => {
         const name = rowName(p);
         const detail = plateTitle(p, t);
@@ -148,7 +159,7 @@ function PlateList({
             key={p.index}
             type="button"
             {...props(String(p.index))}
-            className={rowClass(value === p.index)}
+            className={rowClass(selected === p.index)}
             title={detail ? `${name} · ${detail}` : name}
             onPointerEnter={() => preload(p)}
             onFocus={() => preload(p)}
@@ -177,9 +188,10 @@ function PlateList({
 
 /** Viewer chooser beside the canvas: a print-profile dropdown (every profile
  * 3MF, plus "All files" when other meshes exist), a scrolling list of the
- * selected profile's plates ("All plates" first; none for a single plate) and
- * Print at the bottom. `narrow` is one row instead: a button that opens the
- * dropdown and list in a popover, and Print. */
+ * selected profile's plates and Print at the bottom. `narrow` is one row
+ * instead: a button that opens the dropdown and list in a popover, and Print.
+ * Where no profile has plates to choose (`hasPlateChoice`), it is the dropdown
+ * and Print in one row at any width. */
 export function PlateRail({
   blobHash,
   plates,
@@ -213,7 +225,9 @@ export function PlateRail({
   const single = plates && plates.length === 1 ? plates[0].index : null;
   const printPlate = value ?? single;
   const canPrintHere = !!onPrint && (printPlate != null || list.length > 1);
-  if (!showPicker && list.length === 0 && !canPrintHere) return null;
+  const side = hasPlateChoice({ plates, files });
+  const rows = side && plates && plates.length === 1 ? plates : list;
+  if (!showPicker && rows.length === 0 && !canPrintHere) return null;
 
   const optionLabel = (f: ViewerPlateFile) =>
     f.plates.length > 0 ? t("profiles.profileOption", { title: f.label, plates: t("profiles.plateCount", { count: f.plates.length }) }) : f.label;
@@ -239,13 +253,14 @@ export function PlateRail({
       <SelectTrigger
         aria-labelledby={`${labelId} ${valueId}`}
         title={current ? optionLabel(current) : undefined}
-        className="w-full shrink-0 *:data-[slot=select-value]:min-w-0"
+        className={cn("w-full shrink-0 *:data-[slot=select-value]:min-w-0", !side && "bg-card dark:bg-card dark:hover:bg-muted")}
       >
         {current ? (
           <SelectValue>
             <span id={valueId} className="flex min-w-0 items-baseline gap-1">
               <span className="min-w-0 truncate">{current.label}</span>{" "}
-              {currentPlates ? <span className="shrink-0 whitespace-nowrap text-muted-foreground">· {currentPlates}</span> : null}
+              {/* Beside a list the count is already under "All plates". */}
+              {currentPlates ? <span className={side ? "sr-only" : "shrink-0 whitespace-nowrap text-muted-foreground"}>· {currentPlates}</span> : null}
             </span>
           </SelectValue>
         ) : (
@@ -264,8 +279,8 @@ export function PlateRail({
   ) : null;
 
   const plateList = (className?: string, onPick?: () => void) =>
-    list.length > 0 ? (
-      <PlateList blobHash={blobHash} plates={list} value={value} onChange={onChange} onPick={onPick} className={className} />
+    rows.length > 0 ? (
+      <PlateList blobHash={blobHash} plates={rows} value={value} onChange={onChange} onPick={onPick} className={className} />
     ) : null;
 
   const print =
@@ -275,16 +290,26 @@ export function PlateRail({
       </Button>
     ) : null;
 
+  if (!side) {
+    return (
+      <div className="flex justify-center gap-2 px-2">
+        {picker ? <div className="pointer-events-auto w-52 min-w-0">{picker}</div> : null}
+        {/* The slot stays when there is nothing to print, so the dropdown doesn't shift. */}
+        {onPrint ? <div className="pointer-events-auto w-36 shrink-0">{print}</div> : null}
+      </div>
+    );
+  }
+
   if (narrow) {
-    const selected = list.find((p) => p.index === value);
+    const selected = rows.length === 1 ? rows[0] : list.find((p) => p.index === value);
     const buttonLabel = selected
-      ? plateLabel(selected, t, plateTotal(list))
+      ? plateLabel(selected, t, plateTotal(rows))
       : list.length > 0
         ? t("profiles.allPlates")
         : (current?.label ?? t("profiles.allFiles"));
     return (
       <div className="mx-auto flex w-full max-w-sm justify-end gap-2 px-2">
-        {picker || list.length > 0 ? (
+        {picker || rows.length > 0 ? (
           <Popover open={open} onOpenChange={setOpen}>
             <PopoverTrigger asChild>
               <Button type="button" variant="outline" title={buttonLabel} className="pointer-events-auto min-w-0 flex-1 justify-between bg-card dark:bg-card">
@@ -310,11 +335,11 @@ export function PlateRail({
 
   return (
     <div className="flex min-h-0 w-56 shrink-0 flex-col p-2">
-      {/* With a list the card fills the height, so Print stays put; without one it is only as tall as its content. */}
-      <div data-testid="plate-rail" className={cn("flex min-h-0 w-52 flex-col gap-2 rounded-lg border border-border bg-background p-2", list.length > 0 && "flex-1")}>
+      {/* Fills the height whatever the profile, so Print stays put. */}
+      <div data-testid="plate-rail" className="flex min-h-0 w-52 flex-1 flex-col gap-2 rounded-lg border border-border bg-background p-2">
         {picker}
         {plateList("flex-1")}
-        {print}
+        <div className="mt-auto shrink-0">{print}</div>
       </div>
     </div>
   );

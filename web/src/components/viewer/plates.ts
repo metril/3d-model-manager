@@ -21,6 +21,11 @@ export function selectablePlates(plates: PlateOut[] | null | undefined): PlateOu
 export const plateGlbUrl = (blobHash: string, plate: number) => `/api/blobs/${blobHash}/plates/${plate}/glb?v=${GLB_CACHE_V}`;
 export const plateThumbUrl = (blobHash: string, plate: number) => `/api/blobs/${blobHash}/plates/${plate}/thumb`;
 
+/** Whether any profile has plates to choose between. */
+export function hasPlateChoice(nav: { plates: PlateOut[] | null | undefined; files?: ViewerPlateFile[] }): boolean {
+  return selectablePlates(nav.plates).length > 0 || !!nav.files?.some((f) => selectablePlates(f.plates).length > 0);
+}
+
 /** "Plate 2 · Lid" (name omitted when empty or just the default "Plate N");
  * with `total`, "Plate 2/4 · Lid". The one label shared by the viewer, tiles, pickers. */
 export function plateLabel(plate: Pick<PlateOut, "index" | "name">, t: TFunction, total?: number): string {
