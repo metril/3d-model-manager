@@ -3,7 +3,7 @@ name = "tdmm-slicer"
 version = "0.55.0"
 description = "FastAPI wrapper around the OrcaSlicer CLI"
 requires-python = ">=3.12"
-dependencies = ["fastapi>=0.115,<0.169", "uvicorn[standard]>=0.34,<0.59", "python-multipart==0.0.37"]
+dependencies = ["fastapi>=0.115,<0.171", "uvicorn[standard]>=0.34,<0.59", "python-multipart==0.0.37"]
 
 [project.optional-dependencies]
 dev = ["pytest", "httpx"]
