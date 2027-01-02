@@ -1,5 +1,6 @@
 import i18n from "i18next";
 import type { DockviewApi, IDockviewPanel } from "dockview-react";
+import { forgetDockedLayout } from "@/components/dock/dockedLayout";
 import { profileFiles } from "@/components/viewer/plates";
 import type { FileOut } from "@/api/types";
 
@@ -34,6 +35,7 @@ export function hasProfileContent(files: FileOut[]): boolean {
 }
 
 export function buildDefaultLayout(api: DockviewApi, opts: { hasSliced?: boolean } = {}): void {
+  forgetDockedLayout(api);
   api.clear();
   const { leftTop, leftBottom, rightTop } = DEFAULT_GROUPS;
   const { rightBottom } = DEFAULT_GROUPS;

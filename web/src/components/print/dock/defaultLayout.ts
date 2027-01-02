@@ -1,5 +1,6 @@
 import i18n from "i18next";
 import type { DockviewApi, IDockviewPanel } from "dockview-react";
+import { forgetDockedLayout } from "@/components/dock/dockedLayout";
 
 import { DEFAULT_GROUPS, PANEL_TITLE_KEYS, type DefaultGroup, type PanelId } from "./panelMeta";
 
@@ -17,6 +18,7 @@ function addPanel(api: DockviewApi, id: PanelId, position?: Position) {
 /** The classic page as dock groups: printers (left), queue over archives
  * (right rail), the extras tabbed under the printers. */
 export function buildDefaultLayout(api: DockviewApi): void {
+  forgetDockedLayout(api);
   api.clear();
   const { main, railTop, railBottom, extras } = DEFAULT_GROUPS;
   const printers = addPanel(api, main[0]);

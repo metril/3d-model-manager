@@ -1,6 +1,6 @@
 /**
  * Pure plate helpers + two tiny module-level stores shared by the viewer's
- * PlateSelector, the model-detail ProfilesPanel/PlatePanel and the print/slice
+ * PlateRail, the model-detail ProfilesPanel/PlatePanel and the print/slice
  * pickers: the viewer's active profile blob (`useActiveViewerBlob`) and the
  * selected plate per blob (`useSelectedPlate`). No React-three here (viewer
  * math lives in pure modules), and no prop plumbing between those components.
@@ -22,7 +22,7 @@ export const plateGlbUrl = (blobHash: string, plate: number) => `/api/blobs/${bl
 export const plateThumbUrl = (blobHash: string, plate: number) => `/api/blobs/${blobHash}/plates/${plate}/thumb`;
 
 /** "Plate 2 · Lid" (name omitted when empty or just the default "Plate N");
- * with `total`, "Plate 2/4 · Lid". The one label shared by chips, tiles, pickers. */
+ * with `total`, "Plate 2/4 · Lid". The one label shared by the viewer, tiles, pickers. */
 export function plateLabel(plate: Pick<PlateOut, "index" | "name">, t: TFunction, total?: number): string {
   const base = total != null ? t("profiles.plateOf", { index: plate.index, total }) : t("profiles.plateN", { index: plate.index });
   const name = plate.name?.trim();
@@ -37,7 +37,7 @@ export function plateForFile(plate: number | null | undefined, plateFileId: numb
   return fileId == null || fileId === plateFileId ? plate : null;
 }
 
-/** Highest plate index (chips say "2/4" even when plate numbers have gaps). */
+/** Highest plate index ("2/4" stays right when plate numbers have gaps). */
 export const plateTotal = (plates: PlateOut[]): number => plates.reduce((m, p) => Math.max(m, p.index), 0);
 
 /** A colour safe to put in a `style` (hex only); anything else is dropped. */
@@ -68,7 +68,7 @@ export function plateTotals(plates: PlateOut[]): { seconds: number | null; grams
   return { seconds: sum("prediction_s"), grams: sum("weight_g") };
 }
 
-/** Next/previous plate in the chip order [All, 1, 2, ...] with wrap-free clamping; null = All. */
+/** Next/previous plate in the list order [All, 1, 2, ...] with wrap-free clamping; null = All. */
 export function stepPlate(plates: PlateOut[], value: number | null, dir: 1 | -1): number | null {
   const order: (number | null)[] = [null, ...plates.map((p) => p.index)];
   const i = Math.max(0, order.indexOf(value));
@@ -117,7 +117,7 @@ export function handlePlateKey(key: string, nav: PlateNav | null | undefined): b
 }
 
 const warmed = new Set<string>();
-/** Warm the HTTP cache for a plate GLB (chip hover/focus) so the swap is instant. */
+/** Warm the HTTP cache for a plate GLB (row hover/focus) so the swap is instant. */
 export function preloadPlateGlb(blobHash: string, plate: number) {
   const url = plateGlbUrl(blobHash, plate);
   if (warmed.has(url) || typeof fetch !== "function") return;
@@ -313,7 +313,7 @@ export function useSelectedPlate(blobHash: string | null | undefined): number | 
   return useSyncExternalStore(subscribe, () => getSelectedPlate(blobHash));
 }
 
-/** Plain-text tooltip for a plate chip. */
+/** Plain-text tooltip for a plate row. */
 export function plateTitle(plate: PlateOut, t: TFunction): string | undefined {
   const parts: string[] = [];
   if (plate.fits === false) parts.push(t("profiles.tooFar"));

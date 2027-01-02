@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { LockableTab } from "@/components/dock/lockGating";
 import { tabMenuItems, useDockLock } from "@/components/dock/lockGatingHooks";
 import { LayoutEditBanner } from "@/components/dock/LayoutEditBanner";
+import { trackDockedLayout } from "@/components/dock/dockedLayout";
 import { RelocateContext, createRelocateEmitter } from "@/lib/windowRelocate";
 import { recoverLostPopouts } from "@/lib/popoutRecovery";
 import { useModelDetail } from "./ModelDetailContext";
@@ -114,7 +115,7 @@ export function ModelDetailDock({ onApi }: { onApi?: (api: DockviewApi | null) =
       if (!restored) buildDefaultLayout(api, { hasSliced });
 
       // Disposed with the dockview api when the component unmounts.
-      api.onDidLayoutChange(() => saveLayout(api.toJSON()));
+      trackDockedLayout(api, { save: saveLayout, gap: DOCK_THEME.gap, mounted: () => !unmounted.current });
       recoverLostPopouts(api, () => !unmounted.current);
       api.onDidAddPopoutGroup((popout) => {
         themeSyncs.current.get(popout.id)?.();
